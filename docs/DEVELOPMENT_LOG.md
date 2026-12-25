@@ -5,6 +5,166 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.15.0: the prototype's result text, report and history move into PrototypeReport
+
+### 1. What problem or opportunity was identified
+
+* The v1.14.0 review pass named the next structural step: `Auto.kt` was 1,116 lines in one object
+  that mixed the one-tap pipeline with all result formatting, the run history file, the
+  manual-check file and the report builder. `docs/PROJECT_STATUS.md` priority 4 listed the larger
+  Kotlin files; after the v1.13.0 split, `Auto.kt` was the last large file kept as one object.
+* Every change to a card line, the report or the history format meant editing the same file as
+  the training pipeline, and the pipeline's call sites were hard to find among the formatters.
+
+### 2. What was investigated
+
+* External call sites (`grep AutoPrototype.` outside `Auto.kt`): `DashboardScreen.kt` uses
+  `BUDGETS`, `running`, `cancelRequested`, `loadManualCheck`, `specSummary`, `cardState`,
+  `validCheckpoints`, `manualCheck`, `report`, `start` and `checkpointChoiceLabel`;
+  `TrainingScreen.kt` uses `maskedCompletion`. No other file names `CardState`, `SampleRow` or
+  `CheckRow` or calls `load`, `stateFile` or the history functions.
+* Member map of `Auto.kt`: constants and run state at the top; then `load`/`persist`/`start`/`run`,
+  the step helpers, `buildChecks`, sampling, `evaluateUnseen`, the masked completion helper,
+  checkpoint helpers and `manualCheck`; from the card cache to the end of the file (lines
+  705–1,115) only the card state, detail formatters, `specSummary`, `report`, `unseenSummary`,
+  the history functions and the number formatters. The v1.14.0 review had already merged the two
+  copies of the unseen text into one `unseenSummary(r)`.
+* Dependencies of the result side: it reads the saved result with `AutoPrototype.load(ctx)` and the
+  live run state (`running`, `step`, `progress`, `progressPm`), `Engine.logsDir()`,
+  `Engine.refreshStatus()`, `Native.specJson()` and the package information. The pipeline calls
+  the moved helpers `unseenSummary` (check text), `f3`/`fmtEta` (train progress), `UNIFORM_NLL`
+  (result field), `loadHistory`/`historyFile`/`saveHistory`/`appendHistory` (`start`) and
+  `manualCheckFile` (`manualCheck` writes the file).
+* Saved files (`prototype.json`, `prototype_history.json`, `manual_check.json`) and their JSON
+  keys are private formats; the refactor had to keep every key and every output string unchanged.
+
+### 3. What changes were implemented
+
+* New file `app/src/main/java/com/iqmax/ima/PrototypeReport.kt` (460 lines), object
+  `PrototypeReport` with the KDoc "Text and saved-file layer of the automatic prototype". It holds:
+  * constants `UNIFORM_NLL = ln(256,000)`, `HISTORY_MAX = 12`, `HISTORY_SHOWN = 6`;
+  * data classes `SampleRow`, `CheckRow`, `CardState`;
+  * the card state (`cardState`, cache `cardCacheFor`/`cardCacheValue`) and `otherDetail`,
+    `specSummary`, `report`;
+  * the history file (`historyFile`, `readHistoryFile`, `historyEntry`, `loadHistory`,
+    `saveHistory`, `appendHistory`, `historyLines`) and the manual-check file
+    (`manualCheckFile`, `loadManualCheck`);
+  * the detail formatters (`unseenSummary`, `budgetName`, `budgetLabel`, `sampleRows`,
+    `sampleSummary`, `checkRows`, `previousLine`, `startLine`, `readyDetail`, `stoppedDetail`,
+    `sampleMeta`) and the number helpers (`floats`, `f3`, `pct`, `fmtEta`).
+  The moved code refers to the kept side as `AutoPrototype.load(ctx)`, `AutoPrototype.running`,
+  `AutoPrototype.step`, `AutoPrototype.progress`, `AutoPrototype.progressPm`,
+  `AutoPrototype.SAMPLE_VOCAB_MIN` and `AutoPrototype.CHUNK_TOKENS`.
+* `Auto.kt` (674 lines) keeps the pipeline and the run state; its KDoc names `PrototypeReport`.
+  Calls into the moved code are qualified: `PrototypeReport.loadHistory`, `historyFile`,
+  `saveHistory`, `appendHistory` (`start`), `UNIFORM_NLL` (`run`), `unseenSummary` (`buildChecks`),
+  `f3` and `fmtEta` (`train`), `manualCheckFile` (`manualCheck`).
+* `DashboardScreen.kt`: four call sites changed to `PrototypeReport.loadManualCheck`,
+  `PrototypeReport.specSummary`, `PrototypeReport.cardState` and `PrototypeReport.report`.
+* Build 463 failed to compile because six moved members called from `AutoPrototype` were still
+  `private` in `PrototypeReport` (`f3`, `fmtEta`, `saveHistory`, `appendHistory`, `UNIFORM_NLL`,
+  `unseenSummary`); they are public now. Nothing else changed between build 463 and build 464.
+* `app/build.gradle.kts`: version 1.15.0, versionCode 23.
+
+### 4. Which files and components were affected
+
+* `app/src/main/java/com/iqmax/ima/PrototypeReport.kt` (new), `Auto.kt`, `DashboardScreen.kt`,
+  `app/build.gradle.kts`.
+* Documentation: `docs/ARCHITECTURE.md` (file map, AutoPrototype/PrototypeReport section, history,
+  report and data-flow lines), `docs/CHANGELOG.md`, `docs/DEVELOPMENT_LOG.md`, `docs/TESTING.md`,
+  `docs/PROJECT_STATUS.md`, `README.md` (file list, install line, releases table, measured row).
+* No engine, tokenizer, JNI, native library, manifest, resource, data format or dependency change.
+
+### 5. Why the chosen implementation was appropriate
+
+* Two objects in the same package with clear ownership: `AutoPrototype` produces the data,
+  `PrototypeReport` turns saved data and live state into text and owns the history and manual-check
+  files. Reads go one way (report reads `AutoPrototype.load` and the live state); the pipeline
+  calls the report only for the moved helpers it needs (history writes, check text, number
+  formatting, manual-check path).
+* No JSON key, file name, output string or entry point used by other screens changed, so the risk
+  is limited to the move; saved results, history entries, checkpoints and token streams from
+  earlier versions load as before.
+* The split is one new file, not a set of tiny files: the formatters are small and share the same
+  data, so keeping them together avoids passing many parameters and keeps `unseenSummary` shared
+  by the check and the detail in one place.
+
+### 6. What tests or checks were performed
+
+* Build 463: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD FAILED in 2m 6s with
+  the six `Cannot access … it is private in 'com/iqmax/ima/PrototypeReport'` errors; members made
+  public.
+* Build 464 (final release build): `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD
+  SUCCESSFUL in 3m 41s; APK 11,695,668 bytes, SHA-256
+  `7be2f38d0f395d1dad536c34554ce4907f393afb39717db05086fe83b11a0884`, versionCode 23, versionName
+  1.15.0; `aapt2 dump badging`: native-code `arm64-v8a` + `x86_64`; `apksigner verify --print-certs`:
+  certificate SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`;
+  `ConfigSplitIndexTest` 9 tests, 0 skipped, 0 failures, 0 errors; no compiler warnings in the log.
+* Emulator (API 37, x86_64): build 464 installed with `adb install -r` over the v1.14.0 data
+  (9 runs in `prototype_history.json`, 7 checkpoints, saved choices Quick / Continue /
+  `proto_1225_110754`, saved READY result `proto_1225_133019`):
+  * Dashboard after launch: restored `Quick: 32 chunks × 16 tokens (512 tokens)`, `Start: continue
+    from a checkpoint`, `proto_1225_110754 · 512 tokens`; card `READY` with the saved detail,
+    `unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform
+    reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks): next-token loss +0.000 ·
+    loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL +0.000 · speed`, `AUTOMATIC CHECKS  7 / 7
+    passed` with `✓ unseen: …`, `✓ mask: …`, `✓ samples: …`, and `RUN HISTORY — newest first (6
+    runs)` (`#1 12-25 13:34 … eval 12.344 … proto_1225_133019`).
+  * Report dialog (`Report (view, copy, share)`): `IMA Trainer — automatic prototype report`, `app:
+    1.15.0 (versionCode 23) · package com.iqmax.ima`, `device: Google sdk_gphone64_x86_64 ·
+    Android 17 (API 37) · x86_64+arm64-v8a`, `MODEL SPEC (reported by the engine)`, `status:
+    READY`, `budget: Quick (32 chunks)`, the unseen line, `AUTOMATIC CHECKS (7 / 7 passed)`, `  ✓
+    unseen: NLL 12.344 …`, `RUN HISTORY (newest first, 9 runs)` (`#1 12-25 13:34 …`, `#2 12-25
+    13:14 …`); closed with BACK.
+  * Settings: `Installed: v1.15.0 · source: github.com/kengineerog/phonetrainerapp / Up to date:
+    v1.15.0 (latest release: v1.14.0). / Last check: 2026-12-25 13:59:37`.
+  * Quick run, Continue from `proto_1225_110754` (246 s to READY): checkpoint `proto_1225_140008`,
+    `32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.39 tok/s · 6776 ms/chunk`, `unseen:
+    NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453
+    (ln 256,000)`, `vs previous Quick run (32 chunks): next-token loss +0.000 · loss EMA +0.000 ·
+    top-1 accuracy +0.0% · unseen NLL +0.000 · speed +0.09 tok/s`, `AUTOMATIC CHECKS  7 / 7
+    passed` (data, vocabulary, training, checkpoint, unseen, mask, samples), `RUN HISTORY — newest
+    first (6 runs)` (`#1 12-25 14:04 · Quick 32 chunks · from proto_1225_110754 (512 tokens
+    before) / 512 tokens · EMA 18.719 · next 12.041 · top-1 2.1% · eval 12.344 / 2.39 tok/s ·
+    proto_1225_140008`, `#2 … proto_1225_133019`, `#3 … proto_1225_131010`).
+  * Manual check after a relaunch (`Check now`, prompt left empty): the report showed `LAST MANUAL
+    CHECK (not part of the automatic result)`, `prompt: "The " · session: loaded checkpoint
+    proto_1225_140008`, `text: "MIRANavofast" · 3 tokens · readable 12 · all ids inside true ·
+    stopped by boundary true`.
+  * No app FATAL EXCEPTION in the crash log; `/sdcard/ui.xml` removed. Emulator state after the
+    checks: history file 10 runs (card shows the newest 6), 8 checkpoints (newest
+    `proto_1225_140008`), saved choices unchanged, last manual check saved.
+
+### 7. Results
+
+* The split compiles with 0 warnings, the 9 host tests pass, and the emulator shows the same card,
+  checks, history, report and Settings text as v1.14.0; a continued Quick run on build 464
+  exercised the moved pipeline-side helpers (`appendHistory`, `loadHistory`, `historyFile`,
+  `unseenSummary`, `UNIFORM_NLL`, `f3`, `fmtEta`) and the manual check exercised
+  `manualCheckFile` and `loadManualCheck`.
+* `Auto.kt`: 1,116 → 674 lines; `PrototypeReport.kt`: 460 lines.
+* Final release build: 464, 11,695,668 bytes, SHA-256 `7be2f38d…`.
+
+### 8. What remains unresolved
+
+* Not exercised on the emulator: the pipeline branches this change did not touch (dataset
+  download, vocabulary build, tokenization, SAF paths), the inline manual-check box text (not
+  captured in the dump; the report showed the saved manual check) and a physical phone.
+* `docs/PROJECT_STATUS.md` priority 4: the `docs/ARCHITECTURE.md` trim where it repeats the README
+  is still open.
+* The limits of v1.14.0 are unchanged: the held-out sample is 128 tokens right after the trained
+  part, not cut at EOS, and the measured values stay near the uniform reference 12.453.
+
+### 9. Compatibility
+
+* `prototype.json`, `prototype_history.json`, `manual_check.json`, checkpoints and token streams
+  are unchanged; results and history entries from earlier versions render exactly as before.
+* Other screens use the same `AutoPrototype` entry points as before (`BUDGETS`, `running`,
+  `cancelRequested`, `start`, `manualCheck`, `maskedCompletion`, `validCheckpoints`,
+  `checkpointChoiceLabel`).
+
+---
+
 ## 2026-12-25 — v1.14.0: the automatic prototype scores the trained model on unseen tokens
 
 ### 1. What problem or opportunity was identified

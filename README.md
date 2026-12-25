@@ -31,7 +31,7 @@ tokenizer/                  pure-Rust byte-level BPE (Android-portable Gigatoken
 app/                        Android application (Kotlin, AGP 9.5, built-in Kotlin, compileSdk 36, minSdk 29)
   src/main/java/com/iqmax/ima/
     Native.kt Engine.kt Storage.kt Datasets.kt Tokenizer.kt Experiments.kt CheckpointStore.kt Auto.kt
-    PrototypePrefs.kt ConfigSplit.kt Ui.kt MainActivity.kt DashboardScreen.kt DatasetsScreen.kt
+    PrototypeReport.kt PrototypePrefs.kt ConfigSplit.kt Ui.kt MainActivity.kt DashboardScreen.kt DatasetsScreen.kt
     VocabularyScreen.kt TrainingScreen.kt HardwareScreen.kt ExperimentsScreen.kt
     CheckpointsScreen.kt SettingsScreen.kt TrainingService.kt Update.kt
   src/main/jniLibs/         prebuilt libima_engine.so + libima_tokenizer.so (arm64-v8a, x86_64)
@@ -321,12 +321,12 @@ cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniL
 ./gradlew assembleRelease   # signed with keystore/ima-release.jks (passwords in keystore.properties)
 ```
 
-Installable build for the phone: `dist/IMA-Trainer-1.14.0.apk`
+Installable build for the phone: `dist/IMA-Trainer-1.15.0.apk`
 ([download the latest release](https://github.com/kengineerog/phonetrainerapp/releases/latest))
 (release build, signed with APK
-Signature Scheme v2, package `com.iqmax.ima`, version 1.14.0, versionCode 22, minSdk 29, native code for
+Signature Scheme v2, package `com.iqmax.ima`, version 1.15.0, versionCode 23, minSdk 29, native code for
 `arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
-or run `adb install -r dist/IMA-Trainer-1.14.0.apk`. Version 1.0.1 and later check GitHub Releases
+or run `adb install -r dist/IMA-Trainer-1.15.0.apk`. Version 1.0.1 and later check GitHub Releases
 for updates inside the app (see Releases below). A phone that still runs 1.0.0 must install 1.0.1
 (or a newer release) once by hand, because 1.0.0 has no updater. Uninstall any earlier debug IMA build first: a debug
 APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
@@ -340,6 +340,7 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 
 | Release | APK | Size | SHA-256 |
 |---|---|---:|---|
+| [v1.15.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.15.0) | `IMA-Trainer-1.15.0.apk` | 11,695,668 bytes | `7be2f38d0f395d1dad536c34554ce4907f393afb39717db05086fe83b11a0884` |
 | [v1.14.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.14.0) | `IMA-Trainer-1.14.0.apk` | 11,694,752 bytes | `ce6a6b5479022982f3322d06e8c9b452b31fa07828db5dc45bf1cb7e4d22c414` |
 | [v1.13.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.13.0) | `IMA-Trainer-1.13.0.apk` | 11,690,724 bytes | `eb39af5dc160527540be5d9076b2e7f9a55669a26060b2abba86204819ecc8e0` |
 | [v1.12.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.12.0) | `IMA-Trainer-1.12.0.apk` | 11,691,108 bytes | `fae6155fba8e23b9b8256fdfb8530257a0df5be92077fc5a7433eacca231a931` |
@@ -363,7 +364,7 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 | [v1.0.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.1) | `IMA-Trainer-1.0.1.apk` | 11,485,184 bytes | `10d8ae4b58e108b11d4017e5d48b4afead3f9143f4fc3dfa0304b133c377a447` |
 | [v1.0.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.0) | `IMA-Trainer-1.0.0.apk` | 11,465,004 bytes | `d885d05564ed8aece429465c04a93e415cc0b51fcd5d5407c99d0927d120fe87` |
 
-All twenty-two are signed with the same key (certificate SHA-256
+All twenty-three are signed with the same key (certificate SHA-256
 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), so newer releases install as
 updates over older ones and keep app data. Future releases must use the same key; Android rejects
 an update signed with a different key. Version 1.0.0 has no updater, so a phone on 1.0.0 must
@@ -435,6 +436,7 @@ or `cmake -S engine -B build/host -DIMA_BUILD_HOST=ON && cmake --build build/hos
 No physical Redmi Note 7 Pro was connected during this build. Run `bash tools/device_probe.sh` with
 the phone attached (USB debugging) to capture its real topology, thermal zones, storage and GPU
 loader availability; the app repeats the same discovery at runtime.
+| Emulator, v1.15.0 release APK (build 464 `7be2f38d…`, versionCode 23) | installed over the v1.14.0 data (9 saved runs, 7 checkpoints, saved choices). Dashboard at launch restored `Quick: 32 chunks × 16 tokens (512 tokens)`, `Start: continue from a checkpoint` and `proto_1225_110754 · 512 tokens`, and showed the saved READY result `proto_1225_133019` with `unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL +0.000 · speed`, `AUTOMATIC CHECKS  7 / 7 passed` with `✓ unseen: NLL 12.344 …`, and `RUN HISTORY — newest first (6 runs)` with `#1 12-25 13:34 … eval 12.344 … proto_1225_133019`. Report dialog (`Report (view, copy, share)`): `IMA Trainer — automatic prototype report`, `app: 1.15.0 (versionCode 23) · package com.iqmax.ima`, `device: Google sdk_gphone64_x86_64 · Android 17 (API 37) · x86_64+arm64-v8a`, `MODEL SPEC (reported by the engine)`, `status: READY`, `budget: Quick (32 chunks)`, `unseen: NLL 12.344 …`, `AUTOMATIC CHECKS (7 / 7 passed)`, `  ✓ unseen: NLL 12.344 …`, `RUN HISTORY (newest first, 9 runs)` (`#1 12-25 13:34 …`, `#2 12-25 13:14 …`); closed with BACK. Settings: `Installed: v1.15.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.15.0 (latest release: v1.14.0). / Last check: 2026-12-25 13:59:37`. Quick run, Continue from `proto_1225_110754` (246 s): checkpoint `proto_1225_140008`, `32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.39 tok/s · 6776 ms/chunk`, `unseen: NLL 12.344 …`, `vs previous Quick run (32 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL +0.000 · speed +0.09 tok/s`, `AUTOMATIC CHECKS  7 / 7 passed` (data, vocabulary, training, checkpoint, unseen, mask, samples), `RUN HISTORY — newest first (6 runs)` (`#1 12-25 14:04 … eval 12.344 … 2.39 tok/s · proto_1225_140008`). Manual check after a relaunch (`Check now`, prompt left empty): the report showed `LAST MANUAL CHECK (not part of the automatic result)`, `prompt: "The " · session: loaded checkpoint proto_1225_140008`, `text: "MIRANavofast" · 3 tokens · readable 12 · all ids inside true · stopped by boundary true`. No app FATAL EXCEPTION. Not exercised: the pipeline branches the v1.15.0 move did not touch (download, vocabulary build, tokenization, SAF paths), the inline manual-check box text, and a physical phone |
 
 ## Known limits
 

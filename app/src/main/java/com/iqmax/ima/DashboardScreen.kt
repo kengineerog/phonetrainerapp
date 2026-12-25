@@ -228,7 +228,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 "The training screen reports measured tokens/s and the real processed-token count. Experiments compare configurations on small token budgets; treat them as preliminary measurements, not architectural proof.",
             11f, Palette.dim))
         c.addView(honest)
-        runCatching { showManual(AutoPrototype.loadManualCheck(act)) }
+        runCatching { showManual(PrototypeReport.loadManualCheck(act)) }
         return act.screenScroll(c)
     }
 
@@ -239,7 +239,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 kParams.set("${s.optLong("totalParams")}")
                 kPayload.set("${s.optLong("payloadBytes")} bytes" + if (s.optBoolean("valid")) "  ✓ exact" else "  ✗ invalid")
                 kEngram.set("${s.optLong("engramParams")} (exact 64M)")
-                kComponents.text = AutoPrototype.specSummary(s)
+                kComponents.text = PrototypeReport.specSummary(s)
                 specLoaded = true
             }
         }
@@ -291,7 +291,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
 
     private fun refreshAuto(live: JSONObject? = null) {
         if (!::autoDetail.isInitialized) return
-        val cs = AutoPrototype.cardState(act, live)
+        val cs = PrototypeReport.cardState(act, live)
         setChip(autoBadge, cs.badge, chipFg(cs.state), chipBg(cs.state))
         autoDetail.text = cs.detail
         if (cs.state == "running") {
@@ -426,7 +426,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
 
     /** Plain-text report dialog: selectable text with Copy (clipboard) and Share (text intent). */
     private fun showReport() {
-        val text = AutoPrototype.report(act)
+        val text = PrototypeReport.report(act)
         val tv = act.label(text, 10.5f, Palette.text, mono = true)
         tv.setTextIsSelectable(true)
         val scroll = ScrollView(act).apply {

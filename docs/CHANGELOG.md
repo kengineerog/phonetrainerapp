@@ -2,7 +2,63 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0 and v1.14.0 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0 and v1.15.0 work).
+
+## v1.15.0 — 2026-12-25
+
+**The prototype's result text, report and history move out of the pipeline object**
+
+* What changed: the result-side code of `AutoPrototype` moved into a new object `PrototypeReport`
+  (`PrototypeReport.kt`, 460 lines): the Dashboard card state with its cache, the plain-text
+  report, `specSummary`, the detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`,
+  `startLine`, `previousLine`, `sampleRows`, `sampleMeta`, `sampleSummary`, `checkRows`,
+  `unseenSummary`, `budgetName`, `budgetLabel`), the number formatters (`f3`, `pct`, `fmtEta`,
+  `floats`), the run history (`historyFile`, `readHistoryFile`, `historyEntry`, `loadHistory`,
+  `saveHistory`, `appendHistory`, `historyLines`) and the manual-check file (`manualCheckFile`,
+  `loadManualCheck`). `SampleRow`, `CheckRow`, `CardState`, `UNIFORM_NLL`, `HISTORY_MAX` and
+  `HISTORY_SHOWN` moved with them. `AutoPrototype` (`Auto.kt`, 1,116 → 674 lines) keeps the one-tap
+  pipeline, the automatic checks, sampling, `evaluateUnseen`, masked generation, the checkpoint
+  choice labels, `manualCheck` and the shared run state (`load`, `persist`, `stateFile`). The
+  Dashboard now calls `PrototypeReport.cardState`, `PrototypeReport.report`,
+  `PrototypeReport.specSummary` and `PrototypeReport.loadManualCheck`.
+* Why: the v1.14.0 review named the next structural step: `Auto.kt` was 1,116 lines in one object
+  that mixed the pipeline with all text formatting, history I/O and the report. The split gives
+  each object one job without changing behavior, file formats or the entry points other screens use
+  (`AutoPrototype.BUDGETS`, `running`, `cancelRequested`, `start`, `manualCheck`,
+  `maskedCompletion`, `validCheckpoints`, `checkpointChoiceLabel`).
+* Files: `app/src/main/java/com/iqmax/ima/PrototypeReport.kt` (new), `Auto.kt`,
+  `DashboardScreen.kt` (four call sites), `app/build.gradle.kts` (version 1.15.0, versionCode 23).
+  No engine, tokenizer, native library, resource, manifest, data format or dependency change.
+* Compatibility: `prototype.json`, `prototype_history.json`, `manual_check.json`, checkpoints and
+  token streams are unchanged; saved results and history entries render with the same text.
+* Verified (final build 464; build 463 failed to compile before the visibility fix): build 464
+  (`gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 41s, APK
+  11,695,668 bytes, SHA-256 `7be2f38d0f395d1dad536c34554ce4907f393afb39717db05086fe83b11a0884`,
+  versionCode 23, versionName 1.15.0, native code `arm64-v8a` + `x86_64`, same key);
+  `ConfigSplitIndexTest` 9 tests, 0 failed; 0 compiler warnings. Emulator API 37 x86_64, build 464
+  installed over the v1.14.0 data (9 saved runs, 7 checkpoints, saved choices):
+  * the Dashboard restored `Quick`, `Start: continue from a checkpoint`, `proto_1225_110754 · 512
+    tokens` and the saved READY result `proto_1225_133019` with `unseen: NLL 12.344 (17.81
+    bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)`,
+    `AUTOMATIC CHECKS  7 / 7 passed` with `✓ unseen: …` and `RUN HISTORY — newest first (6 runs)`
+    (`#1 … eval 12.344`);
+  * report dialog: `IMA Trainer — automatic prototype report`, `app: 1.15.0 (versionCode 23) ·
+    package com.iqmax.ima`, `status: READY`, the unseen line, `AUTOMATIC CHECKS (7 / 7 passed)`
+    with `  ✓ unseen: …`, `RUN HISTORY (newest first, 9 runs)`; closed with BACK;
+  * Settings: `Installed: v1.15.0 · source: github.com/kengineerog/phonetrainerapp / Up to date:
+    v1.15.0 (latest release: v1.14.0). / Last check: 2026-12-25 13:59:37`;
+  * Quick run, Continue from `proto_1225_110754` (246 s): checkpoint `proto_1225_140008`, 32
+    chunks · 512 tokens · 2.39 tok/s · 6776 ms/chunk, `unseen: NLL 12.344 …`, `vs previous Quick
+    run (32 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL
+    +0.000 · speed +0.09 tok/s`, `AUTOMATIC CHECKS  7 / 7 passed` (data, vocabulary, training,
+    checkpoint, unseen, mask, samples), history `#1 12-25 14:04 … eval 12.344 … proto_1225_140008`;
+  * manual check after a relaunch (`Check now`, prompt left empty): the report printed `LAST
+    MANUAL CHECK (not part of the automatic result)` with `prompt: "The " · session: loaded
+    checkpoint proto_1225_140008` and `text: "MIRANavofast" · 3 tokens · readable 12 · all ids
+    inside true · stopped by boundary true`.
+  * Not exercised: the pipeline branches that did not change (download, vocabulary build,
+    tokenization, SAF paths), the inline manual-check box text (not captured in the dump) and a
+    physical phone. No app FATAL EXCEPTION in the log.
 
 ## v1.14.0 — 2026-12-25
 

@@ -705,6 +705,58 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.15.0 PrototypeReport split (emulator API 37, x86_64)
+
+* Build 463: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD FAILED in 2m 6s:
+  `Auto.kt` called members of `PrototypeReport` that were still `private` (`f3`, `fmtEta`,
+  `saveHistory`, `appendHistory`, `UNIFORM_NLL`, `unseenSummary`). Made them public; no other
+  change.
+* Build 464 (final release build): `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD
+  SUCCESSFUL in 3m 41s, APK 11,695,668 bytes, SHA-256
+  `7be2f38d0f395d1dad536c34554ce4907f393afb39717db05086fe83b11a0884`, versionCode 23, versionName
+  1.15.0, `aapt2 dump badging`: native-code `arm64-v8a` + `x86_64`, same key
+  (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `ConfigSplitIndexTest` 9
+  tests, 0 skipped, 0 failed, 0 errors; 0 compiler warnings.
+* Installed over the v1.14.0 data (9 runs in `prototype_history.json`, 7 checkpoints, saved choices
+  Quick / Continue / `proto_1225_110754`, saved READY result `proto_1225_133019`).
+* Dashboard after launch: restored `Quick: 32 chunks × 16 tokens (512 tokens)`, `Start: continue
+  from a checkpoint`, `proto_1225_110754 · 512 tokens`; card `READY` with `budget: Quick (32
+  chunks) / start: continued from proto_1225_110754 (512 tokens trained before this run) / … /
+  checkpoint: proto_1225_133019 (see Checkpoints) / unseen: NLL 12.344 (17.81 bits/token) on 128
+  tokens after the trained part · uniform reference 12.453 (ln 256,000) / vs previous Quick run
+  (32 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL +0.000
+  · speed`; `AUTOMATIC CHECKS  7 / 7 passed` with `✓ unseen: NLL 12.344 …`, `✓ mask: 3 / 3 prompts
+  · all ids inside [16, 11262) · mask applied`, `✓ samples: 3 / 3 prompts returned tokens ·
+  readable text: 3 / 3`; `RUN HISTORY — newest first (6 runs)` with `#1 12-25 13:34 · Quick 32
+  chunks · from proto_1225_110754 (512 tokens before) / 512 tokens · EMA 18.719 · next 12.041 ·
+  top-1 2.1% · eval 12.344 / 2.30 tok/s · proto_1225_133019`.
+* Report dialog (`Report (view, copy, share)`): `IMA Trainer — automatic prototype report`, `app:
+  1.15.0 (versionCode 23) · package com.iqmax.ima`, `device: Google sdk_gphone64_x86_64 · Android
+  17 (API 37) · x86_64+arm64-v8a`, `MODEL SPEC (reported by the engine)`, `status: READY`, `budget:
+  Quick (32 chunks)`, `unseen: NLL 12.344 …`, `AUTOMATIC CHECKS (7 / 7 passed)`, `  ✓ unseen: NLL
+  12.344 …`, `RUN HISTORY (newest first, 9 runs)` with `#1 12-25 13:34 …` and `#2 12-25 13:14 …`;
+  closed with BACK. The dialog button labels were not captured in the dump.
+* Settings: `Installed: v1.15.0 · source: github.com/kengineerog/phonetrainerapp / Up to date:
+  v1.15.0 (latest release: v1.14.0). / Last check: 2026-12-25 13:59:37`.
+* Quick run, Continue from `proto_1225_110754`, 246 s to READY: checkpoint `proto_1225_140008`,
+  `32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.39 tok/s · 6776 ms/chunk`, `unseen:
+  NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln
+  256,000)`, `vs previous Quick run (32 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1
+  accuracy +0.0% · unseen NLL +0.000 · speed +0.09 tok/s`, `AUTOMATIC CHECKS  7 / 7 passed` (data,
+  vocabulary, training, checkpoint, unseen, mask, samples), `RUN HISTORY — newest first (6 runs)`
+  with `#1 12-25 14:04 · Quick 32 chunks · from proto_1225_110754 (512 tokens before) / 512 tokens
+  · EMA 18.719 · next 12.041 · top-1 2.1% · eval 12.344 / 2.39 tok/s · proto_1225_140008`, `#2 …
+  proto_1225_133019`, `#3 … proto_1225_131010`.
+* Manual check after a relaunch (`Check now`, prompt left empty → `"The "`): the Dashboard report
+  showed `LAST MANUAL CHECK (not part of the automatic result)`, `prompt: "The " · session: loaded
+  checkpoint proto_1225_140008`, `text: "MIRANavofast" · 3 tokens · readable 12 · all ids inside
+  true · stopped by boundary true` (the inline manual box text was not captured in the dump).
+* No app FATAL EXCEPTION in the crash log; `/sdcard/ui.xml` removed. Emulator state after these
+  checks: history file 10 runs (card shows the newest 6), 8 checkpoints (newest
+  `proto_1225_140008`), saved choices unchanged, last manual check saved.
+* Not exercised: the pipeline branches this change did not touch (download, vocabulary build,
+  tokenization, SAF paths) and a physical phone.
+
 ### v1.14.0 held-out evaluation on unseen tokens (emulator API 37, x86_64)
 
 * Build 459: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 4m 21s,

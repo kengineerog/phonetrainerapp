@@ -44,7 +44,8 @@ app/src/main/java/com/iqmax/ima/
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
   Experiments.kt            TokenSrc, Arm, ExperimentDef, Experiments: the 12 controlled experiments
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
-  Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check, card state, report
+  Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
+  PrototypeReport.kt        PrototypeReport: card state, report, history and text formatters; prototype_history.json, manual_check.json
   PrototypePrefs.kt         saved Dashboard prototype choices (budget, start mode, Continue checkpoint)
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
@@ -140,9 +141,22 @@ swap is in progress it returns the last saved status instead of waiting.
 
 `Engine.init(ctx)` applies the saved scheduler profile and excluded core.
 
-### AutoPrototype (Auto.kt)
+### AutoPrototype (Auto.kt) and PrototypeReport (PrototypeReport.kt)
 
-The one-tap pipeline lives in `AutoPrototype`:
+The one-tap pipeline lives in `AutoPrototype`; the saved result's text and files live in
+`PrototypeReport`: the Dashboard card state, the plain-text report, the run history and its lines,
+the last manual check file, the `unseen` check text (`unseenSummary`) and the number formatters
+(`f3`, `pct`, `fmtEta`, `floats`). `PrototypeReport` reads the saved result with
+`AutoPrototype.load(ctx)` and the live run state (`AutoPrototype.running`, `step`, `progress`,
+`progressPm`). The pipeline calls `PrototypeReport` for the history reads and writes
+(`loadHistory`, `historyFile`, `saveHistory`, `appendHistory`), the `unseen` check text, the train
+progress numbers (`f3`, `fmtEta`) and the manual-check file (`manualCheckFile`). `AutoPrototype`
+keeps the shared run state (`running`, `cancelRequested`, `step`, `progress`, `progressPm`,
+`result`, `prevSummary`), `load`/`persist`/`stateFile` (`prototype.json`) and the constants
+`DATASET_ID`, `DATASET_FILE`, `CHUNK_TOKENS`, `SAMPLE_TOKENS`, `EVAL_CHUNKS`, `SAMPLE_VOCAB_MIN`
+and `BUDGETS`; `PrototypeReport` holds `UNIFORM_NLL`, `HISTORY_MAX = 12` and `HISTORY_SHOWN = 6`.
+
+The pipeline steps of `AutoPrototype`:
 
 1. **Data**: reuse the newest non-empty `.tokens` stream (microSD via SAF first when newer, then
    internal), else an existing raw file (plain-text-like files first, then the largest, internal and
@@ -188,23 +202,24 @@ The one-tap pipeline lives in `AutoPrototype`:
    (ln 256,000 = 12.453, the uniform-guess cross-entropy over the 256,000 output ids), or
    `evalError` (with `evalTokens` 0) when the evaluator returns no tokens (the stream ends at the
    trained part) or fails. No weight, optimizer state or checkpoint changes.
-8. **Checks**: `buildChecks` records measured checks: data, vocabulary, training, checkpoint, mask
-   and samples, plus `unseen` (NLL, bits/token, token count and the uniform reference) when
-   `evalNll` exists. Each check is a real file or value test; the card and the report show them
+8. **Checks**: `AutoPrototype.buildChecks` records measured checks: data, vocabulary, training,
+   checkpoint, mask and samples, plus `unseen` (NLL, bits/token, token count and the uniform
+   reference, from `PrototypeReport.unseenSummary(r)`) when `evalNll` exists. Each check is a real file or value test; the card and the report show them
    with ✓/✗ and a passed count. The training check accepts EOS-truncated chunks
    (`chunks == budget` and `0 < tokens <= chunks × chunkTokens`).
 9. **Save**: `filesDir/experiments/prototype.json` holds the result (including per-chunk loss
    curves, candidates, checks, `finishedAt` and the key numbers of the previous finished run).
-10. **History**: when a run ends `ready`, `appendHistory(ctx, before, out)` writes the run summary
-   to `filesDir/experiments/prototype_history.json` (newest first, at most `HISTORY_MAX = 12`) before
-   the result object changes, so a card built for the new result already includes the run.
-   `loadHistory(ctx)` returns the file, or on first use a single entry seeded from the saved ready
-   result (`finishedAt`, else `time`); nothing is invented. `cardState` adds up to
-   `HISTORY_SHOWN = 6` formatted entries (`historyLines`) to `CardState.history`; the Dashboard
-   shows them in the `RUN HISTORY — newest first` list. Entry time is `finishedAt`; a seeded entry
-   from a result saved before 1.3.1 uses `time` (start). On first use `start()` writes the seeded
-   entries with `saveHistory` before the running state replaces the result, so a stopped/error run
-   cannot drop the last ready run; `appendHistory` uses the same write helper.
+10. **History**: when a run ends `ready`, `PrototypeReport.appendHistory(ctx, before, out)` writes
+   the run summary to `filesDir/experiments/prototype_history.json` (newest first, at most
+   `HISTORY_MAX = 12`) before the result object changes, so a card built for the new result already
+   includes the run. `PrototypeReport.loadHistory(ctx)` returns the file, or on first use a single
+   entry seeded from the saved ready result (`finishedAt`, else `time`); nothing is invented.
+   `PrototypeReport.cardState` adds up to `HISTORY_SHOWN = 6` formatted entries (`historyLines`)
+   to `CardState.history`; the Dashboard shows them in the `RUN HISTORY — newest first` list.
+   Entry time is `finishedAt`; a seeded entry from a result saved before 1.3.1 uses `time`
+   (start). On first use `start()` writes the seeded entries with `PrototypeReport.saveHistory`
+   before the running state replaces the result, so a stopped/error run cannot drop the last ready
+   run; `appendHistory` uses the same write helper.
 
 `start()` captures the key numbers of the last finished `ready` run in `prevSummary` (budget,
 loss EMA, next-token loss, tokens/s, top-1 accuracy, unseen NLL); the new result stores them as
@@ -212,11 +227,12 @@ loss EMA, next-token loss, tokens/s, top-1 accuracy, unseen NLL); the new result
 next-token loss, loss EMA, top-1 accuracy, unseen NLL, speed; a value missing in either run, for
 example unseen NLL in a run saved before v1.14.0, is left out). The history entry (`historyEntry`)
 stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines` prints it as
-`eval` (or `–`).
+`eval` (or `–`). `previousLine`, `historyEntry` and `historyLines` live in `PrototypeReport`.
 A run interrupted by process death is reported as `interrupted` on the next load.
 
 `manualCheck(ctx, prompt, maxTokens=24)` runs one masked completion through `maskedCompletion` with
-the typed prompt, stores it in `filesDir/experiments/manual_check.json`, and returns the prompt, the
+the typed prompt, stores it in `filesDir/experiments/manual_check.json` (`PrototypeReport.manualCheckFile`),
+and returns the prompt, the
 session used, text, all returned ids, mask bounds, in-mask flag, readable count, boundary flag and
 time. A new app process starts with fresh weights: when `Engine.refreshStatus()` reports 0
 `modelProcessedTokens`, `manualCheck` loads the latest valid checkpoint (`CheckpointStore.list`,
@@ -224,28 +240,28 @@ time. A new app process starts with fresh weights: when `Engine.refreshStatus()`
 checkpoint it records `current session (untrained: ...)`. It refuses to run while
 `AutoPrototype.running` or `Engine.training` is true, and never changes `prototype.json`.
 
-`cardState(ctx, live)` converts the saved result (or live status while running) into a `CardState`:
+`PrototypeReport.cardState(ctx, live)` converts the saved result (or live status while running) into a `CardState`:
 state, badge, progress, loss series, detail text, sample rows, sample summary and check rows. The
 built state is cached against the saved result object, so the 1.5 s Dashboard ticker does not
 rebuild strings every tick. Saved results from v1.1.0 (no `inMask`/`readable` candidate fields, no
 `checks`) are shown with the v1.1.0 ranking rule (longest text first) and a note that the mask was
 not re-checked.
 
-`specSummary(spec)` formats the `Native.specJson()` component lines and the `vocab · hidden ·
-heads` line for both the Dashboard spec card and the report. `otherDetail(r)` is the detail text
+`PrototypeReport.specSummary(spec)` formats the `Native.specJson()` component lines and the
+`vocab · hidden · heads` line for both the Dashboard spec card and the report. `otherDetail(r)` is the detail text
 for a saved non-ready result (`error`, `stopped`, `interrupted`, fallback `none`), shared by
 `cardState` and `report` so the text never depends on the live `running` flag. `historyLines(ctx,
 max = HISTORY_SHOWN, loaded = null)` formats up to `max` entries from an already-loaded array when
 given; the card uses the default 6, the report passes its loaded array and its length so every
 saved run (up to `HISTORY_MAX = 12`) is printed.
 
-`report(ctx)` builds the plain-text report: a header (app version and versionCode from
+`PrototypeReport.report(ctx)` builds the plain-text report: a header (app version and versionCode from
 `PackageManager`, package name, `Build` manufacturer/model, Android release and API level,
 `SUPPORTED_ABIS`, time), `Native.specJson()` totals with `specSummary(spec)`, the saved result
 (`readyDetail`, checks from `checkRows`, samples from `sampleRows`/`sampleSummary`; for `running`
 the live `step`/`progress`; for `stopped`, `error` or `interrupted` `otherDetail(r)`; a fixed
-sentence when `load(ctx)` is null), the saved manual check (`loadManualCheck`) and `RUN HISTORY`
-from `loadHistory` + `historyLines(ctx, n, history)`. The Dashboard's `showReport()` shows the
+sentence when `AutoPrototype.load(ctx)` is null), the saved manual check (`loadManualCheck`) and
+`RUN HISTORY` from `loadHistory` + `historyLines(ctx, n, history)`. The Dashboard's `showReport()` shows the
 report in an `AlertDialog` with a selectable monospace `TextView` in a `ScrollView` and buttons
 Copy (`ClipboardManager.setPrimaryClip`), Share (`ACTION_SEND` `text/plain` chooser) and Close.
 The report is built when the dialog opens; it reads saved files and native spec data only and
@@ -465,7 +481,7 @@ raw file ──► streaming (SAF) or parallel (internal) encoder ──► .tok
 .tokens ──► jni trainSession ──► binary model session ──► checkpoint (filesDir/checkpoints/proto_*)
 model session ──► generate with mask [16, vocabSize) ──► 3 samples (best first)
 result + checks + per-chunk loss curves ──► filesDir/experiments/prototype.json
-Dashboard ──► AutoPrototype.cardState() ──► auto card, checks, samples, manual check
+Dashboard ──► PrototypeReport.cardState() ──► auto card, checks, samples, manual check
 ```
 
 ## Design decisions
