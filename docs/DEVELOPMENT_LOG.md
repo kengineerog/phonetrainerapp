@@ -5,6 +5,125 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.5.0: Dashboard report (view, copy, share)
+
+### 1. What problem or opportunity was identified
+
+* The automatic prototype card shows the last run (result lines, checks, samples, history), and
+  `logs/prototype.json` / `logs/prototype_history.json` keep the raw data in app storage, which is
+  not reachable without root on the phone. There was no way to take a complete, self-contained
+  record of a run out of the app (for a lab notebook, a bug report or a side-by-side comparison)
+  without retyping the numbers.
+* The remaining priorities in `docs/PROJECT_STATUS.md` need either physical hardware, native
+  engine work, network/dataset changes or a larger UI refactor. A report feature is a bounded,
+  useful addition to experiment tracking and diagnostics that works with the existing saved data.
+
+### 2. What was investigated
+
+* `AutoPrototype` (Auto.kt): `load(ctx)`, `cardState(ctx, live)`, `readyDetail(r)`, `checkRows(r)`,
+  `sampleRows(r)`, `sampleSummary(r)`, `historyLines(ctx)`, `loadHistory(ctx)`,
+  `loadManualCheck(ctx)` and `stateFile` / `historyFile` paths; these already hold every value
+  shown on the card, so the report can reuse them instead of duplicating formatting rules.
+* `DashboardScreen` (ScreensA.kt): the automatic prototype card ends with the `MANUAL CHECK` block;
+  `act.label(..., mono = true)`, `ScrollView`, `act.toast`, `Intent` and `Palette` are available.
+* `Update.versionName(ctx)` reads the package version through `PackageManager`; the report reads
+  version, versionCode, package name and `Build.*` fields directly so it needs no new API.
+* Emulator tooling: `adb shell cmd clipboard` is not implemented and `dumpsys clipboard` prints
+  nothing on this image, so clipboard content is verified by pasting it into an app text field
+  with `KEYCODE_PASTE` (keyevent 279).
+
+### 3. What changes were implemented
+
+* `Auto.kt`: new `AutoPrototype.report(ctx): String`:
+  * header: app versionName and longVersionCode (`PackageManager.getPackageInfo`), package name,
+    `Build.MANUFACTURER` + `Build.MODEL` (deduplicated), Android release and API level,
+    `Build.SUPPORTED_ABIS`, generation time;
+  * `MODEL SPEC (reported by the engine)` from `Native.specJson()`: total parameters, payload
+    bytes, Engram parameters, `valid`, the component actual/target lines (`ok` / `MISMATCH`),
+    vocab / hidden / heads / headDim;
+  * `RESULT`: status and finish time (`finishedAt`, else `time`); for `ready`, `readyDetail(r)`
+    plus `AUTOMATIC CHECKS (passed / total)` from `checkRows(r)` and `SAMPLES (best first)` from
+    `sampleRows(r)` / `sampleSummary(r)` with prompt, text and meta lines (newlines in prompt and
+    text shown as `\n`); for `running`, `stopped`, `error`, `interrupted` the
+    `cardState(ctx).detail` text; for an unknown status a fixed line; with no saved result a fixed
+    sentence that no result exists yet;
+  * `LAST MANUAL CHECK (not part of the automatic result)` when `loadManualCheck(ctx)` returns a
+    saved `ok` result: prompt, session, text, tokens, readable count, in-mask and boundary flags;
+  * `RUN HISTORY (newest first, N run(s))` from `historyLines(ctx)` plus a note when the history
+    file holds more runs than are shown.
+  The function only reads saved files and native spec data; it writes nothing.
+* `ScreensA.kt` (`DashboardScreen`): new `showReport()` builds the report when pressed and shows it
+  in an `AlertDialog` (`Automatic prototype report`) with a selectable monospace `TextView` in a
+  `ScrollView`; `Copy` writes `ClipData.newPlainText("IMA Trainer report", text)` to the
+  `ClipboardManager` and shows the toast `Report copied to clipboard` (the dialog closes as the
+  positive button does by default); `Share` starts `Intent.createChooser` for an `ACTION_SEND`
+  `text/plain` intent with subject `IMA Trainer report` and the report as `EXTRA_TEXT` (failure
+  shows `No app available to share the report`); `Close` dismisses. A full-width button
+  `Report (view, copy, share)` is added at the bottom of the automatic prototype card, after the
+  manual check block.
+* `app/build.gradle.kts`: version 1.5.0, versionCode 13.
+
+### 4. Which files and components were affected
+
+* `app/src/main/java/com/iqmax/ima/Auto.kt`, `app/src/main/java/com/iqmax/ima/ScreensA.kt`,
+  `app/build.gradle.kts`, `docs/*`, `README.md`. No native, storage, saved-result or history
+  format changes; no new permissions or dependencies.
+
+### 5. Why the chosen implementation is appropriate
+
+* Reusing `readyDetail`, `checkRows`, `sampleRows`, `sampleSummary`, `historyLines` and
+  `cardState` keeps the report identical to what the card shows, including the old-result
+  compatibility rules (v1.1.0 candidates, missing start mode, seeded history entries); there is no
+  second formatter to drift out of sync.
+* The report holds only values already saved in `prototype.json` / `prototype_history.json` /
+  `manual_check.json` or read at runtime from the engine spec, package manager and `Build`; no
+  value is computed or estimated for the report.
+* A dialog with selectable text plus clipboard and `ACTION_SEND` text intent needs no storage
+  permission, no SAF picker flow and no new dependency, and lets the user take the report to any
+  app on the phone.
+
+### 6. What tests or checks were performed
+
+* Build 30: `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 4s.
+* APK: 11,603,416 bytes, SHA-256
+  `c8aaa8ad15b08552f9b2ae835e6959fd1e276c4280c90cc6f84f8d4f07aef6a5`, versionCode 13, versionName
+  1.5.0, arm64-v8a + x86_64, same certificate `ee3194a2…40853`.
+* Emulator (API 37, x86_64), build 30 installed over the v1.4.1 data (saved Quick result
+  `proto_1225_024003`, 1-run history); details in `docs/TESTING.md`:
+  * `Report (view, copy, share)` opened the dialog; the selectable text (2,659 characters) had the
+    header, the engine spec (256,000,000 parameters, 32,000,000 payload bytes, Engram 64,000,000,
+    valid: true, 8 components ok), the READY result lines with the same values as the card, 6/6
+    checks with details, the three samples best first, the 1-run history and the app/device lines.
+  * `COPY` closed the dialog; `KEYCODE_PASTE` into the Datasets search field pasted the full
+    2,659-character report (app line, checks and history lines present). The toast was not
+    visible in the UI dump.
+  * `SHARE` opened the system share sheet (`Sharing text`) with the report preview and targets
+    (Quick Share, Chrome, Gemini, Drive, Messages); back returned without a crash.
+  * After a fresh-process manual check (`session: loaded checkpoint proto_1225_024003`, text
+    `accusationAEdiles`), the next report (2,875 characters) included `LAST MANUAL CHECK (not part
+    of the automatic result)` with the saved values, and the automatic result was unchanged.
+  * No new `FATAL EXCEPTION` in logcat; app process alive.
+* Not exercised: report with no saved result; report of a running, stopped, interrupted or error
+  run.
+
+### 7. What results were obtained
+
+* The Dashboard can now open a complete plain-text report of the saved prototype run, copy it to
+  the clipboard and send it through the system share sheet; all values matched the saved result
+  and the engine spec, and a saved manual check is included in the report.
+
+### 8. What remains unresolved
+
+* Priorities in `docs/PROJECT_STATUS.md` remain: physical phone verification, prototype sample
+  quality, declared fixed tensors, dataset manifest config/split and parallel tokenizer in the UI,
+  splitting large Kotlin files.
+* The report does not include experiment results (`experiments/results.json`) or the training-tab
+  session metrics; it is scoped to the automatic prototype result and the saved manual check.
+* The Settings About text still names an external-scale export that is not a UI action; the
+  checkpoint files stay in app storage (noted for a later round).
+
+---
+
 ## 2026-12-25 — v1.4.1: restore loaded screen data after a tab switch
 
 ### 1. What problem or opportunity was identified

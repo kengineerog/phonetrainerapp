@@ -195,6 +195,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         manualOut = act.label("", 11f, Palette.text, mono = true)
         manual.addV(manualOut)
         auto.addV(manual)
+        auto.addRow(act.button("Report (view, copy, share)") { showReport() })
         c.addView(auto)
 
         val spec = act.card("Model specification (validated natively)")
@@ -446,6 +447,36 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 showManual(jo)
             }
         }
+    }
+
+    /** Plain-text report dialog: selectable text with Copy (clipboard) and Share (text intent). */
+    private fun showReport() {
+        val text = AutoPrototype.report(act)
+        val tv = act.label(text, 10.5f, Palette.text, mono = true)
+        tv.setTextIsSelectable(true)
+        val scroll = ScrollView(act).apply {
+            setPadding(act.dp(14f), act.dp(10f), act.dp(14f), act.dp(4f))
+            addView(tv)
+        }
+        android.app.AlertDialog.Builder(act)
+            .setTitle("Automatic prototype report")
+            .setView(scroll)
+            .setPositiveButton("Copy") { _, _ ->
+                val cm = act.getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("IMA Trainer report", text))
+                act.toast("Report copied to clipboard")
+            }
+            .setNeutralButton("Share") { _, _ ->
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "IMA Trainer report")
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                runCatching { act.startActivity(Intent.createChooser(send, "Share IMA Trainer report")) }
+                    .onFailure { act.toast("No app available to share the report") }
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun startAuto() {

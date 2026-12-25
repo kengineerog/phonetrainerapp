@@ -39,7 +39,7 @@ tokenizer/                  pure-Rust byte-level BPE
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
   Core.kt                   Engine, Storage, Datasets, Tokenizer, Experiments, CheckpointStore
-  Auto.kt                   AutoPrototype: one-tap pipeline, checks, samples, manual check, card state
+  Auto.kt                   AutoPrototype: one-tap pipeline, checks, samples, manual check, card state, report
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
   ScreensA.kt               Dashboard, Datasets, Vocabulary, Training screens
@@ -172,6 +172,18 @@ built state is cached against the saved result object, so the 1.5 s Dashboard ti
 rebuild strings every tick. Saved results from v1.1.0 (no `inMask`/`readable` candidate fields, no
 `checks`) are shown with the v1.1.0 ranking rule (longest text first) and a note that the mask was
 not re-checked.
+
+`report(ctx)` builds the plain-text report: a header (app version and versionCode from
+`PackageManager`, package name, `Build` manufacturer/model, Android release and API level,
+`SUPPORTED_ABIS`, time), `Native.specJson()` totals and component lines, the saved result
+(`readyDetail`, checks from `checkRows`, samples from `sampleRows`/`sampleSummary`; for `running`,
+`stopped`, `error` or `interrupted` the `cardState(ctx).detail` text; a fixed sentence when
+`load(ctx)` is null), the saved manual check (`loadManualCheck`) and `historyLines` with a count
+from `loadHistory` plus a note when the file holds more runs than are shown. The Dashboard's
+`showReport()` shows the report in an `AlertDialog` with a selectable monospace `TextView` in a
+`ScrollView` and buttons Copy (`ClipboardManager.setPrimaryClip`), Share (`ACTION_SEND`
+`text/plain` chooser) and Close. The report is built when the dialog opens; it reads saved files
+and native spec data only and changes no state.
 
 ### Storage (Core.kt)
 

@@ -686,6 +686,95 @@ object AutoPrototype {
         return cs
     }
 
+    /**
+     * Plain-text report of the saved automatic prototype result (result lines, automatic checks,
+     * samples best first), the last manual check, the run history, and the model spec and device
+     * the engine/app report at runtime. Only saved or measured values are printed; a section says
+     * so when nothing exists yet.
+     */
+    fun report(ctx: Context): String {
+        val sb = StringBuilder()
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val pi = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
+        val device = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" ")
+        sb.append("IMA Trainer — automatic prototype report\n")
+        sb.append("app: ").append(pi?.versionName ?: "?").append(" (versionCode ").append(pi?.longVersionCode ?: -1)
+            .append(") · package ").append(ctx.packageName).append("\n")
+        sb.append("device: ").append(device.ifEmpty { "unknown" }).append(" · Android ").append(android.os.Build.VERSION.RELEASE)
+            .append(" (API ").append(android.os.Build.VERSION.SDK_INT).append(") · ")
+            .append(android.os.Build.SUPPORTED_ABIS.joinToString("+")).append("\n")
+        sb.append("generated: ").append(stamp.format(java.util.Date())).append("\n")
+        val spec = runCatching { JSONObject(Native.specJson()) }.getOrNull()
+        if (spec != null) {
+            sb.append("\nMODEL SPEC (reported by the engine)\n")
+            sb.append("parameters: ").append(spec.optLong("totalParams")).append(" · packed payload: ")
+                .append(spec.optLong("payloadBytes")).append(" bytes · Engram: ").append(spec.optLong("engramParams"))
+                .append(" · valid: ").append(spec.optBoolean("valid")).append("\n")
+            val comps = spec.optJSONArray("components")
+            if (comps != null) for (i in 0 until comps.length()) {
+                val o = comps.getJSONObject(i)
+                sb.append(String.format(Locale.US, "  %-16s %,12d / %,12d  %s\n", o.optString("name"), o.optLong("actual"),
+                    o.optLong("target"), if (o.optLong("actual") == o.optLong("target")) "ok" else "MISMATCH"))
+            }
+            sb.append("vocab ").append(spec.optInt("vocab")).append(" · hidden ").append(spec.optInt("hidden"))
+                .append(" · heads ").append(spec.optInt("heads")).append("×").append(spec.optInt("headDim")).append("\n")
+        }
+        val r = load(ctx)
+        if (r == null) {
+            sb.append("\nRESULT\nNo automatic prototype result is saved yet. Press Start on the Dashboard to make one.\n")
+        } else {
+            val st = r.optString("status")
+            sb.append("\nRESULT\nstatus: ").append(st.uppercase(Locale.US)).append("\n")
+            val t = r.optLong("finishedAt", r.optLong("time", 0L))
+            if (t > 0) sb.append("time: ").append(stamp.format(java.util.Date(t))).append("\n")
+            when (st) {
+                "ready" -> {
+                    sb.append(readyDetail(r)).append("\n")
+                    val checks = checkRows(r)
+                    if (checks.isNotEmpty()) {
+                        val passed = checks.count { it.ok }
+                        sb.append("\nAUTOMATIC CHECKS (").append(passed).append(" / ").append(checks.size).append(" passed)\n")
+                        for (c in checks) sb.append(if (c.ok) "  ✓ " else "  ✗ ").append(c.name).append(": ").append(c.detail).append("\n")
+                    }
+                    val rows = sampleRows(r)
+                    if (rows.isNotEmpty()) {
+                        sb.append("\nSAMPLES (best first)\n")
+                        val sum = sampleSummary(r)
+                        if (sum.isNotEmpty()) sb.append(sum).append("\n")
+                        for ((i, s) in rows.withIndex()) {
+                            sb.append(i + 1).append(". prompt: \"").append(s.prompt.replace("\n", "\\n")).append("\"\n")
+                            sb.append("   text: \"").append(s.text.replace("\n", "\\n")).append("\"\n")
+                            sb.append("   ").append(s.meta).append("\n")
+                        }
+                    }
+                }
+                "stopped", "error", "interrupted", "running" -> sb.append(cardState(ctx).detail).append("\n")
+                else -> sb.append("No result lines available for this saved status.\n")
+            }
+        }
+        val manual = loadManualCheck(ctx)
+        if (manual != null && manual.optBoolean("ok")) {
+            sb.append("\nLAST MANUAL CHECK (not part of the automatic result)\n")
+            sb.append("prompt: \"").append(manual.optString("prompt").replace("\n", "\\n")).append("\" · session: ")
+                .append(manual.optString("session")).append("\n")
+            sb.append("text: \"").append(manual.optString("text").replace("\n", "\\n")).append("\" · ")
+                .append(manual.optInt("tokens")).append(" tokens · readable ").append(manual.optInt("readable"))
+                .append(" · all ids inside ").append(manual.optBoolean("inMask")).append(" · stopped by boundary ")
+                .append(manual.optBoolean("stoppedByBoundary")).append("\n")
+        }
+        val hist = runCatching { loadHistory(ctx) }.getOrNull()
+        val hn = hist?.length() ?: 0
+        if (hn > 0) {
+            sb.append("\nRUN HISTORY (newest first, ").append(hn).append(if (hn == 1) " run)\n" else " runs)\n")
+            val lines = historyLines(ctx)
+            for (l in lines) sb.append(l).append("\n")
+            if (hn > lines.size) sb.append("(").append(hn - lines.size).append(" older runs kept in ")
+                .append(historyFile(ctx).name).append(")\n")
+        }
+        return sb.toString().trimEnd() + "\n"
+    }
+
     private fun budgetName(chunks: Int): String = when (chunks) {
         32 -> "Quick"
         128 -> "Standard"

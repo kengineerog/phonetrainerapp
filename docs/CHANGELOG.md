@@ -1,8 +1,44 @@
 # IMA Trainer — Changelog
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
-history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0 and
-v1.4.1 work).
+history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1
+and v1.5.0 work).
+
+## v1.5.0 — 2026-12-25
+
+**Added**
+- **Report on the Dashboard**: a `Report (view, copy, share)` button at the bottom of the automatic
+  prototype card opens a dialog with a selectable plain-text report. `AutoPrototype.report(ctx)`
+  composes it from saved and measured values only:
+  * header: app version and versionCode (from the package manager), package name, device
+    manufacturer/model, Android release and API level, supported ABIs, generation time;
+  * `MODEL SPEC (reported by the engine)`: `Native.specJson()` totals, the eight component
+    actual/target lines and the vocabulary/hidden/heads line;
+  * `RESULT`: status and finish time; for `ready` the same result lines as the card
+    (`readyDetail`) plus `AUTOMATIC CHECKS (passed / total)` and `SAMPLES (best first)` with prompt,
+    text and meta lines; for `running`, `stopped`, `error` or `interrupted` the card detail text;
+    with no saved result a sentence that no result exists yet;
+  * `LAST MANUAL CHECK (not part of the automatic result)` when a saved manual check exists;
+  * `RUN HISTORY (newest first, N run(s))` from `historyLines`, with a note when the history file
+    holds more runs than are shown.
+  Dialog buttons: `Copy` puts the report on the clipboard (`ClipData.newPlainText`) and closes the
+  dialog; `Share` sends it as `text/plain` through Android's share chooser (`EXTRA_SUBJECT`,
+  `EXTRA_TEXT`); `Close` dismisses it.
+- `app/build.gradle.kts`: version 1.5.0, versionCode 13.
+
+**Why**
+- Results were visible on the Dashboard card and in `logs/prototype_history.json`, but there was
+  no way to take a complete, self-contained record off the card (for a lab notebook, a bug report
+  or a comparison) without retyping numbers. A plain-text report with the device, spec, checks,
+  samples and history, copied or shared from the app, makes each run reviewable outside the phone,
+  and it only prints values that were saved or measured.
+
+**Affected files**: `app/src/main/java/com/iqmax/ima/Auto.kt` (`AutoPrototype.report`),
+`app/src/main/java/com/iqmax/ima/ScreensA.kt` (`DashboardScreen.showReport` and the Report button),
+`app/build.gradle.kts`, `docs/*`, `README.md`.
+
+**Compatibility**: no native library, storage format, saved-result or history format changes. No
+new permissions and no new dependencies. Version 1.5.0, versionCode 13.
 
 ## v1.4.1 — 2026-12-25
 
