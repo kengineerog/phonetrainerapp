@@ -703,8 +703,11 @@ verified build): 11,625,772 bytes, SHA-256
 
 ### v1.8.0 activity recreation and picker results (emulator API 37, x86_64)
 
-Build 38 (`gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 22s) is the final APK: here is
-how the activity-recreation fix was checked.
+Build 38 (`gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 22s) was the first verified
+build; build 39 (review-pass fixes: `failExport` deletes the empty document when the checkpoint
+vanished after the picker, `PickAction` constants, screen index computed once; `gradle --no-daemon
+assembleRelease` → BUILD SUCCESSFUL in 4m 17s) is the final APK. The checks below are from build 38
+unless marked build 39.
 
 * Installed over the v1.7.0 state (checkpoint `proto_1225_034336`, 2-run history). Test files on
   the SD card: `import_new.zip` (valid deflated archive of `imp_test_1225`), `import_dup.zip`
@@ -742,19 +745,48 @@ how the activity-recreation fix was checked.
   second tap opened the picker; `import_dup.zip` → `import: failed — a checkpoint named
   proto_1225_034336 already exists — delete it first` (t≈6 s); cards unchanged; `Verify` on
   `IMP_TEST_1225` loaded it (`512 steps / 512 tokens`).
-* Not exercised: Training `Import .tokens via SAF`, Datasets `Storage folder (SAF)` and the
-  download-dialog folder picker (and its download continuation) after a recreation, export when
-  the checkpoint vanished while the picker was open, and `always_finish_activities`-triggered
-  destruction (it did not trigger on this emulator image).
-* Cleanup: the imported card was deleted; test zips, `note.txt`, the exported zip and `ima180`
-  were removed from the SD card (Download empty, 504 MB free); `always_finish_activities` set
-  back to 0 and `font_scale` to 1.0. Logcat held one old `FATAL EXCEPTION` from 2026-12-24 21:38
-  (the `uiautomator` dump tool, not the app); no new `FATAL EXCEPTION`.
+* Build 39 (review-pass fixes; `am kill-all` sometimes left the process alive while the picker
+  was open and `am kill com.iqmax.ima` then killed it, pid → none, so the tests checked the pid
+  before continuing):
+  * In-process import: `import_new.zip` → `import: imp_test_1225 · 64.1 MB · 8 files · 20763 ms`;
+    cards `IMP_TEST_1225`, `PROTO_1225_034336`.
+  * Process death while the import picker was open → `import_dup.zip`: new process 12908,
+    Checkpoints tab restored, `import: failed — a checkpoint named proto_1225_034336 already
+    exists — delete it first`; cards unchanged.
+  * In-process export: `Export .zip…` on `imp_test_1225` → `export: ima_ckpt_imp_test_1225.zip ·
+    64.1 MB · 8 files · 10504 ms`; the pulled file (67,224,389 bytes) passed `unzip -t`
+    (`No errors detected`).
+  * In-process cancel: Back returned to Checkpoints with no new import line; a second tap opened
+    the picker again; `import_dup.zip` → duplicate refusal at t≈6 s; `Verify` on `IMP_TEST_1225`
+    → `manifest + blobs verified, loaded`, `512 steps / 512 tokens`.
+  * Process death while the Training import picker was open → `t.tokens` (128 bytes): new process
+    13857, Training tab restored (`TRAINING ENGINE` visible); the token spinner lists `[internal]
+    imported_1798209710703.tokens (128 B · ~32 tokens)`.
+  * Process death while the Datasets `Storage folder (SAF)` tree picker was open → `ima180b` on
+    the SD card → new process 14323, Datasets tab restored, manifest text `Target: microSD
+    (SDCARD) · free 345.4 MB of 510.0 MB / SAF root:
+    content://com.android.externalstorage.documents/tree/0000-0000%3Aima180b / manifest: 1
+    verified files · 1.1 MB · 0 duplicates / · Trelis/tiny-shakespeare/input.txt — 1.1 MB —
+    verified — unique`; Settings → `Use internal storage` then showed `Storage target: internal
+    app storage`.
+* Not exercised: the Datasets download-dialog folder picker and its download continuation after a
+  recreation, export when the checkpoint vanished while the picker was open (and the `(partial
+  file removed)` text), an activity recreated while an import/export worker is running, and
+  `always_finish_activities`-triggered destruction (it did not trigger on this emulator image).
+  Vocabulary text import and the Settings storage-folder picker were verified on build 38 and not
+  repeated after the action-constant change (their handlers did not change).
+* Cleanup: the imported card was deleted; test zips, `note.txt`, `t.tokens`, the exported zip and
+  `ima180` / `ima180b` were removed from the SD card (Download empty, 504 MB free);
+  `always_finish_activities` set back to 0 and `font_scale` to 1.0. Logcat held one old `FATAL
+  EXCEPTION` from 2026-12-24 21:38 (the `uiautomator` dump tool, not the app); no new `FATAL
+  EXCEPTION`.
 
-Final v1.8.0 APK (build 38): 11,629,152 bytes, SHA-256
-`2bc8b6653a24960616bc6743e575e1be62573f1767da3a606c79406a3f2c500f`, versionCode 16, versionName
+Final v1.8.0 APK (build 39): 11,629,716 bytes, SHA-256
+`e32091f9b510d8bcb5221c69f28d2e70f31f5eb44ed041092bebb53d83ebf6af`, versionCode 16, versionName
 1.8.0, same key (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump
-badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
+badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build 38 (first verified
+build): 11,629,152 bytes, SHA-256
+`2bc8b6653a24960616bc6743e575e1be62573f1767da3a606c79406a3f2c500f`.
 
 ## Known failures
 

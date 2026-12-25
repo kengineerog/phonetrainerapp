@@ -25,6 +25,17 @@ abstract class Screen(val act: MainActivity) {
     open fun onPick(action: String, uri: Uri?, arg: String) {}
 }
 
+/** Action names that tell a screen's [Screen.onPick] which picker result arrived. */
+object PickAction {
+    const val STORAGE_FOLDER = "storage_folder"
+    const val DOWNLOAD_FOLDER = "download_folder"
+    const val IMPORT_TEXT = "import_text"
+    const val EXPORT_VOCAB = "export_vocab"
+    const val IMPORT_TOKENS = "import_tokens"
+    const val IMPORT_CHECKPOINT = "import_checkpoint"
+    const val EXPORT_CHECKPOINT = "export_checkpoint"
+}
+
 class MainActivity : AppCompatActivity() {
     private lateinit var tabBar: android.widget.GridLayout
     private lateinit var content: FrameLayout
@@ -174,8 +185,9 @@ class MainActivity : AppCompatActivity() {
 
     /** Opens the system document picker; the result goes to [screen].onPick(action, uri, arg). */
     fun pickOpenFile(screen: Screen, action: String, mime: String = "*/*", arg: String = "") {
-        if (screens.indexOf(screen) !in screens.indices) return
-        pendingPick = PickRequest(REQ_OPEN, screens.indexOf(screen), action, arg)
+        val tab = screens.indexOf(screen)
+        if (tab !in screens.indices) return
+        pendingPick = PickRequest(REQ_OPEN, tab, action, arg)
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime
@@ -185,14 +197,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun pickTree(screen: Screen, action: String, arg: String = "") {
-        if (screens.indexOf(screen) !in screens.indices) return
-        pendingPick = PickRequest(REQ_TREE, screens.indexOf(screen), action, arg)
+        val tab = screens.indexOf(screen)
+        if (tab !in screens.indices) return
+        pendingPick = PickRequest(REQ_TREE, tab, action, arg)
         @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE)
     }
 
     fun createDoc(name: String, screen: Screen, action: String, arg: String = "", mime: String = "application/octet-stream") {
-        if (screens.indexOf(screen) !in screens.indices) return
-        pendingPick = PickRequest(REQ_CREATE, screens.indexOf(screen), action, arg)
+        val tab = screens.indexOf(screen)
+        if (tab !in screens.indices) return
+        pendingPick = PickRequest(REQ_CREATE, tab, action, arg)
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime

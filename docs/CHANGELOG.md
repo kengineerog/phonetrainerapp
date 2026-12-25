@@ -22,7 +22,10 @@ v1.5.0, v1.6.0, v1.7.0 and v1.8.0 work).
   * Picker helpers take the target screen and an action name instead of a lambda:
     `pickOpenFile(screen, action, mime = "*/*", arg = "")`, `pickTree(screen, action, arg = "")`,
     `createDoc(name, screen, action, arg = "", mime = "application/octet-stream")`. A request is
-    recorded only when the screen belongs to the activity.
+    recorded only when the screen belongs to the activity. The action names are constants in
+    `PickAction` (`STORAGE_FOLDER`, `DOWNLOAD_FOLDER`, `IMPORT_TEXT`, `EXPORT_VOCAB`,
+    `IMPORT_TOKENS`, `IMPORT_CHECKPOINT`, `EXPORT_CHECKPOINT`); handlers toast
+    `Unknown picker action: <action>` for anything else.
   * `DatasetsScreen.onPick`: `storage_folder` sets the SAF tree, toasts and redraws the manifest
     text; `download_folder` does the same and continues `startDownload()` only when the dataset is
     still inspected and files are selected (after a recreation the screen is fresh, so the folder
@@ -37,7 +40,9 @@ v1.5.0, v1.6.0, v1.7.0 and v1.8.0 work).
     calls `runImport(uri)` / `runExport(uri, name)`, which set the busy flag themselves (a
     recreated screen starts idle). `runExport` re-reads the checkpoint directory after the picker
     and reports `export: failed — checkpoint <name> is no longer complete` when the checkpoint is
-    gone or incomplete.
+    gone or incomplete; the failure helper `failExport(uri, msg)` deletes the empty document that
+    `ACTION_CREATE_DOCUMENT` created and appends `(partial file removed)` or `(partial file could
+    not be removed)`, exactly like the worker's error path (one helper for both).
   * `SettingsScreen.onPick`: `storage_folder` saves the tree, toasts and redraws.
 - `app/build.gradle.kts`: version 1.8.0, versionCode 16.
 
@@ -48,10 +53,30 @@ v1.5.0, v1.6.0, v1.7.0 and v1.8.0 work).
   instance. Saving the pending request and the current tab also covers process death while the
   picker is in front and keeps the user on the same tab after a configuration change.
 
-**Affected files**: `app/src/main/java/com/iqmax/ima/MainActivity.kt`,
-`app/src/main/java/com/iqmax/ima/ScreensA.kt` (Datasets, Vocabulary, Training),
-`app/src/main/java/com/iqmax/ima/ScreensB.kt` (Checkpoints, Settings), `app/build.gradle.kts`,
-`docs/*`, `README.md`.
+**Review pass (after build 38)**: (1) when `runExport` found the checkpoint gone or incomplete
+after the picker returned, it returned without deleting the empty document that
+`ACTION_CREATE_DOCUMENT` had created and without the `(partial file removed)` /
+`(partial file could not be removed)` suffix; the path now uses one helper `failExport(uri, msg)`
+shared with the worker's error path (`deletePartialDocument` asks the provider to delete the
+document). (2) Picker action names were string literals duplicated between the call site and
+`onPick`; they are constants in `PickAction` now, and each handler toasts `Unknown picker
+action: <action>` instead of ignoring an unknown action. (3) `pickOpenFile` / `pickTree` /
+`createDoc` compute the screen index once. Verified on build 39 (the final APK): process-death
+duplicate import (new process, Checkpoints tab, refusal), process-death Training `Import .tokens
+via SAF` (`[internal] imported_1798209710703.tokens (128 B · ~32 tokens)`), process-death
+Datasets `Storage folder (SAF)` (`Target: microSD (SDCARD) · free 345.4 MB of 510.0 MB / SAF root:
+…%3Aima180b`), in-process export (`export: ima_ckpt_imp_test_1225.zip · 64.1 MB · 8 files ·
+10504 ms`, archive passed `unzip -t`), in-process cancel, duplicate refusal and Verify
+(`512 steps / 512 tokens`). Not triggered on the emulator: the vanished-checkpoint export branch,
+the `(partial file removed)` text, the Datasets download-dialog folder picker and its
+continuation after a recreation, and an activity recreated while an import/export worker is
+running (the new screen starts idle and does not show that job's status).
+
+**Affected files**: `app/src/main/java/com/iqmax/ima/MainActivity.kt` (`PickAction`, `Screen.onPick`,
+`PickRequest`, picker helpers, `onSaveInstanceState`), `app/src/main/java/com/iqmax/ima/ScreensA.kt`
+(Datasets, Vocabulary, Training), `app/src/main/java/com/iqmax/ima/ScreensB.kt` (Checkpoints:
+`onPick`, `runImport`, `runExport`, `failExport`, `deletePartialDocument`; Settings),
+`app/build.gradle.kts`, `docs/*`, `README.md`.
 
 **Compatibility**: no native library, checkpoint, vocabulary or saved-result format changes. No
 new permissions and no new dependencies. Version 1.8.0, versionCode 16.

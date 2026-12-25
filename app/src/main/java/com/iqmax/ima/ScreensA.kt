@@ -558,7 +558,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         st.addV(manifestText)
         st.addRow(
             act.button("Refresh manifest") { updateManifestText() },
-            act.button("Storage folder (SAF)") { act.pickTree(this, "storage_folder") }
+            act.button("Storage folder (SAF)") { act.pickTree(this, PickAction.STORAGE_FOLDER) }
         )
         c.addView(st)
         rootScroll = act.screenScroll(c)
@@ -569,12 +569,12 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
     override fun onPick(action: String, uri: Uri?, arg: String) {
         if (uri == null) return
         when (action) {
-            "storage_folder" -> {
+            PickAction.STORAGE_FOLDER -> {
                 Storage.setSafTree(act, uri)
                 act.toast("SAF storage root set")
                 updateManifestText()
             }
-            "download_folder" -> {
+            PickAction.DOWNLOAD_FOLDER -> {
                 Storage.setSafTree(act, uri)
                 act.toast("Storage folder set: " + Storage.target(act).label)
                 updateManifestText()
@@ -582,6 +582,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                 // saved and the user picks the files again. In the same activity the download continues.
                 if (currentMeta != null && selected.isNotEmpty()) startDownload()
             }
+            else -> act.toast("Unknown picker action: $action")
         }
     }
 
@@ -726,7 +727,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
             android.app.AlertDialog.Builder(act)
                 .setTitle("Save datasets to microSD?")
                 .setMessage("No microSD folder is selected. Datasets will be saved to internal storage unless you pick a folder on the microSD card now. You can also change this later in Settings.")
-                .setPositiveButton("Choose microSD folder") { _, _ -> act.pickTree(this, "download_folder") }
+                .setPositiveButton("Choose microSD folder") { _, _ -> act.pickTree(this, PickAction.DOWNLOAD_FOLDER) }
                 .setNegativeButton("Use internal storage") { _, _ -> beginDownload() }
                 .show()
             return
@@ -913,14 +914,14 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun importText() {
-        act.pickOpenFile(this, "import_text")
+        act.pickOpenFile(this, PickAction.IMPORT_TEXT)
     }
 
     /** SAF picker results: imported raw text and the exported vocabulary file (also after an activity recreation). */
     override fun onPick(action: String, uri: Uri?, arg: String) {
         if (uri == null) return
         when (action) {
-            "import_text" -> thread {
+            PickAction.IMPORT_TEXT -> thread {
                 try {
                     val dst = File(File(act.filesDir, "imported").apply { mkdirs() }, "imported_" + System.currentTimeMillis() + ".txt")
                     act.contentResolver.openInputStream(uri)?.use { ins -> FileOutputStream(dst).use { ins.copyTo(it) } }
@@ -933,7 +934,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
                     }
                 } catch (t: Throwable) { main.post { act.toast("Import failed: ${t.message}") } }
             }
-            "export_vocab" -> {
+            PickAction.EXPORT_VOCAB -> {
                 val f = Tokenizer.vocabFile(act)
                 if (!f.exists()) { act.toast("No vocabulary file to export"); return }
                 thread {
@@ -943,6 +944,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
                     } catch (t: Throwable) { main.post { act.toast("Export failed: ${t.message}") } }
                 }
             }
+            else -> act.toast("Unknown picker action: $action")
         }
     }
 
@@ -1035,7 +1037,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
     private fun exportVocab() {
         val f = Tokenizer.vocabFile(act)
         if (!f.exists()) { act.toast("No vocabulary file to export"); return }
-        act.createDoc("ima_256k.imavocab", this, "export_vocab")
+        act.createDoc("ima_256k.imavocab", this, PickAction.EXPORT_VOCAB)
     }
 }
 
@@ -1200,12 +1202,12 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun importTokens() {
-        act.pickOpenFile(this, "import_tokens")
+        act.pickOpenFile(this, PickAction.IMPORT_TOKENS)
     }
 
     /** Result of the token-stream import picker (also after an activity recreation). */
     override fun onPick(action: String, uri: Uri?, arg: String) {
-        if (action != "import_tokens" || uri == null) return
+        if (action != PickAction.IMPORT_TOKENS || uri == null) return
         thread {
             try {
                 val dst = File(Engine.tokenizedDir(), "imported_" + System.currentTimeMillis() + ".tokens")

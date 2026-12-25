@@ -71,7 +71,8 @@ current tab are stored in the saved instance state (`onSaveInstanceState`: `ima_
 so after an activity recreation or process death while a picker is open, `onCreate` restores the
 tab (a saved tab wins over the notification `open_tab` extra) and `onActivityResult` selects the
 request's tab if needed and calls `Screen.onPick` on it (`uri` is null when the user cancels).
-Notification permission is requested on API 33+.
+The action names are constants in `PickAction` (MainActivity.kt); a handler that gets an unknown
+action shows `Unknown picker action: <action>`. Notification permission is requested on API 33+.
 
 `build()` runs again on every tab switch and creates new views, so per-view caches are reset at the
 start of `build()` (or the view is redrawn from a long-lived field) and the next `refresh()` refills
@@ -250,9 +251,10 @@ again before returning `ok`, so a checkpoint rewritten during the export is repo
 this, "export", name, mime = "application/zip")`; `onPick("export", uri, name)` calls `runExport`,
 which re-reads the checkpoint directory (and reports `checkpoint <name> is no longer complete` if
 it vanished while the picker was open), runs `exportZip` on a worker thread, updates
-`exportProgress` / `exportResult` and, when the result is not ok, asks
-`DocumentsContract.deleteDocument` to remove the partial document and appends whether that
-succeeded. Export ticks call
+`exportProgress` / `exportResult` and, when the result is not ok, calls `failExport(uri, msg)`:
+`deletePartialDocument` asks `DocumentsContract.deleteDocument` to remove the partial or empty
+document and the status line appends `(partial file removed)` or `(partial file could not be
+removed)`. Export ticks call
 `updateStatus(refreshEngine = false)`, which reuses the cached engine session line instead of
 calling `Engine.refreshStatus()`.
 

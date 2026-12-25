@@ -52,8 +52,12 @@ files, why, checks, results, and what remains open.
     `Updates.autoStart`.
   * `pickOpenFile(screen, action, mime = "*/*", arg = "")`, `pickTree(screen, action, arg = "")`,
     `createDoc(name, screen, action, arg = "", mime = "application/octet-stream")` record
-    `PickRequest(code, screens.indexOf(screen), action, arg)` and start the picker; a screen that
-    is not in `screens` records nothing and starts nothing.
+    `PickRequest(code, screenTab, action, arg)` (the screen index is computed once) and start the
+    picker; a screen that is not in `screens` records nothing and starts nothing.
+  * `object PickAction` holds the action names (`STORAGE_FOLDER`, `DOWNLOAD_FOLDER`,
+    `IMPORT_TEXT`, `EXPORT_VOCAB`, `IMPORT_TOKENS`, `IMPORT_CHECKPOINT`, `EXPORT_CHECKPOINT`) used
+    by the call sites and the `when (action)` branches; an unknown action shows
+    `Unknown picker action: <action>` instead of being ignored.
   * `onActivityResult` persists the URI permission as before; for the three picker request codes
     it takes `pendingPick`, clears it, checks the code and tab, selects the tab when needed and
     calls `screens[p.tab].onPick(p.action, uri, p.arg)`.
@@ -74,12 +78,16 @@ files, why, checks, results, and what remains open.
     the token list; guarded by `::tokenSpinner.isInitialized`).
 * `ScreensB.kt`:
   * `CheckpointsScreen`: `importCheckpoint()` / `exportCheckpoint(info)` validate and open the
-    picker (`import` / `export`, arg = checkpoint name). `onPick` resets the busy flag on cancel
-    or calls `runImport(uri)` / `runExport(uri, name)`; both runners set `importing` /
-    `exporting` at the start (a recreated screen starts idle) and keep the previous worker body.
-    `runExport` re-reads `CheckpointStore.list` after the picker and fails with
-    `export: failed — checkpoint <name> is no longer complete` when the checkpoint is gone or
-    incomplete.
+    picker (`PickAction.IMPORT_CHECKPOINT` / `PickAction.EXPORT_CHECKPOINT`, arg = checkpoint
+    name). `onPick` resets the busy flag on cancel or calls `runImport(uri)` /
+    `runExport(uri, name)`; both runners set `importing` / `exporting` at the start (a recreated
+    screen starts idle) and keep the previous worker body. `runExport` re-reads
+    `CheckpointStore.list` after the picker and fails with `export: failed — checkpoint <name>
+    is no longer complete` when the checkpoint is gone or incomplete. The export failure code is
+    one helper `failExport(uri, msg)` (used by the worker error path and the vanished-checkpoint
+    path): `deletePartialDocument(uri)` asks the provider to delete the empty or partial
+    document and the status appends `(partial file removed)` or `(partial file could not be
+    removed)`.
   * `SettingsScreen`: `Choose storage folder` calls `act.pickTree(this, "storage_folder")`;
     `onPick` saves the tree, toasts and calls `show()`.
 * `app/build.gradle.kts`: version 1.8.0, versionCode 16.
@@ -146,8 +154,43 @@ files, why, checks, results, and what remains open.
   were removed from the SD card (Download empty, 504 MB free); `always_finish_activities` set
   back to 0 and `font_scale` to 1.0. Logcat held one old `FATAL EXCEPTION` from 2026-12-24 21:38
   (the `uiautomator` dump tool, not the app); no new `FATAL EXCEPTION`.
-* Final APK (build 38): 11,629,152 bytes, SHA-256
-  `2bc8b6653a24960616bc6743e575e1be62573f1767da3a606c79406a3f2c500f`.
+* Review pass on build 38 (section 9): `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL
+  in 4m 17s; build 39 APK 11,629,716 bytes, SHA-256
+  `e32091f9b510d8bcb5221c69f28d2e70f31f5eb44ed041092bebb53d83ebf6af`, versionCode 16, versionName
+  1.8.0, same certificate. Installed on the emulator; `am kill-all` sometimes left the process
+  alive while the picker was open and `am kill com.iqmax.ima` then killed it (pid → none), so the
+  tests checked the pid before continuing.
+  * In-process import: `import_new.zip` → `import: imp_test_1225 · 64.1 MB · 8 files · 20763 ms`;
+    cards `IMP_TEST_1225`, `PROTO_1225_034336`.
+  * Process death while the import picker was open → `import_dup.zip`: new process 12908,
+    Checkpoints tab restored, `import: failed — a checkpoint named proto_1225_034336 already
+    exists — delete it first`; cards unchanged.
+  * In-process export: `Export .zip…` on `imp_test_1225` → `export: ima_ckpt_imp_test_1225.zip ·
+    64.1 MB · 8 files · 10504 ms`; the pulled file (67,224,389 bytes) passed `unzip -t`
+    (`No errors detected`).
+  * In-process cancel: Back returned to Checkpoints with no new import line; a second tap opened
+    the picker again; `import_dup.zip` → duplicate refusal at t≈6 s; `Verify` on `IMP_TEST_1225`
+    → `manifest + blobs verified, loaded`, `512 steps / 512 tokens`.
+  * Process death while the Training import picker was open → `t.tokens` (128 bytes): new process
+    13857, Training tab restored (`TRAINING ENGINE` visible); the token spinner lists `[internal]
+    imported_1798209710703.tokens (128 B · ~32 tokens)`.
+  * Process death while the Datasets `Storage folder (SAF)` tree picker was open → `ima180b` on
+    the SD card → new process 14323, Datasets tab restored, manifest text `Target: microSD
+    (SDCARD) · free 345.4 MB of 510.0 MB / SAF root:
+    content://com.android.externalstorage.documents/tree/0000-0000%3Aima180b / manifest: 1
+    verified files · 1.1 MB · 0 duplicates / · Trelis/tiny-shakespeare/input.txt — 1.1 MB —
+    verified — unique`; Settings → `Use internal storage` then showed `Storage target: internal
+    app storage`.
+  * Not exercised on build 39: the vanished-checkpoint export branch, the `(partial file
+    removed)` text, and an activity recreated while an import/export worker is running.
+    Vocabulary text import and the Settings storage-folder picker were verified on build 38 and
+    were not repeated after the action-constant change (the handlers did not change); the
+    Datasets download-dialog folder picker and its continuation after a recreation remain
+    untested.
+  * Cleanup: imported card deleted (`PROTO_1225_034336 · VALID LAYOUT`), test files and
+    `ima180b` removed (Download empty, 504 MB free); no new FATAL EXCEPTION.
+* Final APK (build 39): 11,629,716 bytes, SHA-256
+  `e32091f9b510d8bcb5221c69f28d2e70f31f5eb44ed041092bebb53d83ebf6af`.
 
 ### 7. What results were observed
 
@@ -161,19 +204,48 @@ files, why, checks, results, and what remains open.
   resetting to Dashboard.
 * Normal in-process picker behavior did not change: cancel returns to the screen with the busy
   flag cleared, a second tap opens the picker again, and a duplicate import fails as before.
+* On build 39 the refactored handlers still work after a process death: the Training token
+  import added `[internal] imported_1798209710703.tokens (128 B · ~32 tokens)` to the list on the
+  restored Training tab, and the Datasets storage-folder picker saved `ima180b` on the restored
+  Datasets tab (`SAF root: …%3Aima180b`, 1 verified manifest file). The in-process export and
+  cancel/duplicate/Verify behavior was unchanged.
 
 ### 8. What remains unresolved
 
-* Not exercised on the emulator: Training `Import .tokens via SAF`, Datasets `Storage folder
-  (SAF)` and the download-dialog folder picker (and its download continuation) after a
-  recreation, export when the checkpoint vanished while the picker was open, and the
-  `always_finish_activities` developer option (it did not trigger activity destruction on this
-  emulator image; recreation was tested with `am kill-all` and a font-scale relaunch).
+* Not exercised on the emulator: the Datasets download-dialog folder picker and its download
+  continuation after a recreation, export when the checkpoint vanished while the picker was open
+  (and the `(partial file removed)` text), an activity recreated while an import or export worker
+  is running, and the `always_finish_activities` developer option (it did not trigger activity
+  destruction on this emulator image; recreation was tested with process kill and a font-scale
+  relaunch).
 * After a recreation, in-memory screen choices are fresh (inspected dataset and selected files,
   chosen token stream/raw source, chosen Continue checkpoint), and the download-dialog folder
   picker saves the folder without resuming the download.
+* If the activity is recreated while an import or export worker is running, the job stays on the
+  old screen object: the new screen is idle, shows no status for the running job and lets the
+  user start another import or export; the old worker still finishes its file.
 * Export and import still share the same worker pattern without a common runner; the files
   above remain large (`ScreensA.kt`, `Core.kt`).
+
+### 9. Review pass on build 38 (before the release)
+
+* Findings from the review and fixes in build 39 (the final APK):
+  1. `runExport` returned when the checkpoint was gone or incomplete after the picker, without
+     deleting the empty document `ACTION_CREATE_DOCUMENT` had created and without the
+     `(partial file removed)` / `(partial file could not be removed)` suffix. Fixed: one helper
+     `failExport(uri, msg)` with `deletePartialDocument(uri)` is used by the worker error path
+     and the vanished-checkpoint path.
+  2. Picker action strings were duplicated between call sites and `onPick`. Fixed: `PickAction`
+     constants and an `Unknown picker action: <action>` toast in each handler.
+  3. The screen index was computed twice in each `pick*` helper. Fixed: computed once.
+* Verified after the fixes on build 39: in-process import, export, cancel, duplicate refusal and
+  Verify; process-death import (duplicate refusal), Training token import and Datasets storage
+  folder (see `docs/TESTING.md`).
+* Left open: an activity recreated while an import/export worker is running keeps the job on the
+  old screen (the new screen starts idle; the worker finishes its file without a visible status);
+  the vanished-checkpoint branch, the `(partial file removed)` text, the Datasets download
+  continuation after a recreation and `always_finish_activities`-triggered destruction were not
+  triggered on the emulator.
 
 ---
 

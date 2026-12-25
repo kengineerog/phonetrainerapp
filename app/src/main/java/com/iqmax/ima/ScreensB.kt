@@ -547,14 +547,15 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
     private fun importCheckpoint() {
         if (importing) { act.toast("A checkpoint import is already running"); return }
         importing = true
-        act.pickOpenFile(this, "import", mime = "application/zip")
+        act.pickOpenFile(this, PickAction.IMPORT_CHECKPOINT, mime = "application/zip")
     }
 
     /** Picker results for checkpoint import and export (also delivered after an activity recreation). */
     override fun onPick(action: String, uri: Uri?, arg: String) {
         when (action) {
-            "import" -> if (uri == null) importing = false else runImport(uri)
-            "export" -> if (uri == null) exporting = false else runExport(uri, arg)
+            PickAction.IMPORT_CHECKPOINT -> if (uri == null) importing = false else runImport(uri)
+            PickAction.EXPORT_CHECKPOINT -> if (uri == null) exporting = false else runExport(uri, arg)
+            else -> act.toast("Unknown picker action: $action")
         }
     }
 
@@ -601,7 +602,20 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
         val cur = CheckpointStore.list(act).firstOrNull { it.name == info.name }
         if (cur == null || !cur.valid) { act.toast("Export needs a complete checkpoint (manifest.sha256 + 32,000,000-byte weights.bin)"); return }
         exporting = true
-        act.createDoc("ima_ckpt_${cur.name}.zip", this, "export", cur.name, mime = "application/zip")
+        act.createDoc("ima_ckpt_${cur.name}.zip", this, PickAction.EXPORT_CHECKPOINT, cur.name, mime = "application/zip")
+    }
+
+    /** Asks the document provider to delete a partial or empty export document and reports whether it worked. */
+    private fun deletePartialDocument(uri: Uri): Boolean = runCatching {
+        android.provider.DocumentsContract.deleteDocument(act.contentResolver, uri)
+    }.getOrDefault(false)
+
+    /** Reports a failed export in the status line and toast; a partial or empty document is deleted first. */
+    private fun failExport(uri: Uri, msg: String) {
+        val deleted = deletePartialDocument(uri)
+        exportProgress = ""
+        exportResult = "failed — $msg" + if (deleted) " (partial file removed)" else " (partial file could not be removed)"
+        main.post { updateStatus(false); act.toast("Export failed: $msg") }
     }
 
     /** Writes the checkpoint named [name] to the document [uri] chosen in the save picker. */
@@ -611,11 +625,7 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
         val cur = CheckpointStore.list(act).firstOrNull { it.name == name && it.valid }
         if (cur == null) {
             exporting = false
-            val msg = "checkpoint $name is no longer complete"
-            exportProgress = ""
-            exportResult = "failed — $msg"
-            updateStatus(false)
-            act.toast("Export failed: $msg")
+            failExport(uri, "checkpoint $name is no longer complete")
             return
         }
         exporting = true
@@ -624,14 +634,6 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
         exportResult = ""
         main.post { updateStatus(false) }
         thread {
-                fun fail(msg: String) {
-                    val deleted = runCatching {
-                        android.provider.DocumentsContract.deleteDocument(act.contentResolver, uri)
-                    }.getOrDefault(false)
-                    exportProgress = ""
-                    exportResult = "failed — $msg" + if (deleted) " (partial file removed)" else " (partial file could not be removed)"
-                    main.post { updateStatus(false); act.toast("Export failed: $msg") }
-                }
                 try {
                     var lastPost = 0L
                     val r = CheckpointStore.exportZip(cur, { act.contentResolver.openOutputStream(uri) }) { done, total ->
@@ -647,10 +649,10 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
                         exportResult = "$fileName · ${fmtBytes(r.optLong("bytes"))} · ${r.optInt("files")} files · ${r.optLong("ms")} ms"
                         main.post { updateStatus(false); act.toast("Exported $fileName (${fmtBytes(r.optLong("bytes"))})") }
                     } else {
-                        fail(r.optString("error"))
+                        failExport(uri, r.optString("error"))
                     }
                 } catch (t: Throwable) {
-                    fail(t.message ?: t.toString())
+                    failExport(uri, t.message ?: t.toString())
                 } finally {
                     exporting = false
                 }
@@ -680,7 +682,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         safText = act.label("", 12f, Palette.text, mono = true)
         stor.addV(safText)
         stor.addRow(
-            act.button("Choose storage folder", primary = true) { act.pickTree(this, "storage_folder") },
+            act.button("Choose storage folder", primary = true) { act.pickTree(this, PickAction.STORAGE_FOLDER) },
             act.button("Use internal storage") { Storage.setSafTree(act, null); show(); act.toast("Datasets now go to internal app storage") }
         )
         c.addView(stor)
@@ -729,7 +731,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     /** Result of the storage-folder picker (also after an activity recreation). */
     override fun onPick(action: String, uri: Uri?, arg: String) {
-        if (action != "storage_folder" || uri == null) return
+        if (action != PickAction.STORAGE_FOLDER || uri == null) return
         Storage.setSafTree(act, uri)
         val t = Storage.target(act)
         act.toast("Storage folder saved: " + t.label + (if (t.removable) "" else " (not removable storage)"))
