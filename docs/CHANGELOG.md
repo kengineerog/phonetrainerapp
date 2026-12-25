@@ -47,10 +47,13 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
   part · uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks): next-token
   loss −0.252 · loss EMA +0.321 · top-1 accuracy +2.5% · unseen NLL −0.189 · speed +0.13 tok/s`,
   checks 7/7 and history `#1 12-25 15:39 · Quick 32 chunks · from proto_1225_110754 (512 tokens
-  before) … proto_1225_153558`; no app FATAL EXCEPTION. Not exercised: the pre-training offset
-  error on the emulator (host test only), a fresh-weights run on build 468, a manual check on
-  build 468, the report of an `error` or `interrupted` result, the report dialog button labels,
-  physical phone. See `docs/TESTING.md` §v1.17.0.
+  before) … proto_1225_153558`; no app FATAL EXCEPTION. Release record: GitHub release `v1.17.0`
+  (id 497838151, tag and `main` at `cebaa3f`, asset 11,699,944 bytes, digest `sha256:6f6b3e8c…`);
+  the in-app updater then reported `Up to date: v1.17.0 (latest release: v1.17.0).` (`Last check:
+  2026-12-25 15:43:39`). Not exercised: the pre-training offset error on the emulator (host test
+  only), a fresh-weights run on build 468, a manual check on build 468, the report of an `error`
+  or `interrupted` result, the report dialog button labels, physical phone. See
+  `docs/TESTING.md` §v1.17.0.
 
 ## v1.16.1 — 2026-12-25
 

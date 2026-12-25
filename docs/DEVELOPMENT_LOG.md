@@ -87,6 +87,10 @@ files, why, checks, results, and what remains open.
   `proto_1225_153558`; checks 7/7; history `#1 12-25 15:39 · Quick 32 chunks · from
   proto_1225_110754 (512 tokens before) / 498 tokens · EMA 18.849 · next 11.760 · top-1 4.0% ·
   eval 11.764 / 2.26 tok/s · proto_1225_153558`; no app FATAL EXCEPTION.
+* Release record: published as GitHub release `v1.17.0` (id 497838151, tag and `main` at commit
+  `cebaa3f`); `/releases/latest` returned the asset `IMA-Trainer-1.17.0.apk` 11,699,944 bytes with
+  digest `sha256:6f6b3e8c…`; the in-app updater then reported `Up to date: v1.17.0 (latest release:
+  v1.17.0).` (`Last check: 2026-12-25 15:43:39`).
 * Not exercised: the pre-training offset error on the emulator (host test only), a fresh-weights
   run on build 468, a manual check on build 468, the report of `error` / `interrupted` results,
   the report dialog button labels, physical phone.
