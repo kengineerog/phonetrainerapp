@@ -5,6 +5,159 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.12.0: dashboard prototype choices are saved
+
+### 1. What problem or opportunity was identified
+
+* Known limitation (`docs/PROJECT_STATUS.md`): "The checkpoint chosen in the Continue selector is
+  kept in memory only; a tab switch or a new app process resets it to `Latest valid` (fresh
+  weights and `Latest valid` on a new process)." The budget spinner and the start-mode spinner
+  also reset on every rebuild (the Dashboard is rebuilt on each tab switch) and on a new app
+  process.
+* A user who picks Standard or a specific checkpoint for a longer experiment lost that choice
+  after looking at another tab or closing the app.
+
+### 2. What was investigated
+
+* `DashboardScreen.build()` (ScreensA.kt) created the three spinners fresh, reset `selectedCkpt`
+  to null and saved nothing.
+* `AutoPrototype` (Auto.kt) already reads and writes small settings through `Storage.prefs(ctx)`
+  (`ima_settings` SharedPreferences), used for the HF token, storage folder, scheduler profile and
+  the Automatic prototype's training configuration.
+* The Continue spinner is filled later by `showCkptChoices` (on a card refresh when the checkpoint
+  directory changes), and Android calls a spinner's selection listener on layout and when the
+  adapter changes. A selection callback with position 0 before the list is loaded must not
+  overwrite the saved choice.
+
+### 3. What changes were implemented
+
+* New `PrototypePrefs` object (`PrototypePrefs.kt`): `budget`/`setBudget` (`proto_budget`, index
+  0..2), `continueFromCheckpoint`/`setContinueFromCheckpoint` (`proto_start_mode`, 0 fresh / 1
+  continue) and `continueCheckpoint`/`setContinueCheckpoint` (`proto_continue_ckpt`, name or ""
+  for latest valid), all in `Storage.prefs`.
+* `DashboardScreen` (ScreensA.kt): `build()` restores `selectedCkpt` and the budget and start
+  spinners; the listeners save only when the value differs from the saved one; the checkpoint
+  spinner is enabled when the saved mode is continue; `showCkptChoices` ignores selection
+  callbacks while it rebuilds the adapter (`loadingChoices` flag) and also ignores callbacks
+  while the list is empty; a saved checkpoint that is not in the valid list is cleared (with its
+  saved name) and `Latest valid` is shown.
+* `app/build.gradle.kts`: version 1.12.0, versionCode 20.
+
+### 4. Files and components affected
+
+* `app/src/main/java/com/iqmax/ima/PrototypePrefs.kt` (new: saved Dashboard prototype choices).
+* `app/src/main/java/com/iqmax/ima/ScreensA.kt` (DashboardScreen).
+* `app/build.gradle.kts` (version).
+* No native code change and no data format change (the preferences file gains three keys).
+
+### 5. Why the chosen implementation is appropriate
+
+* `Storage.prefs` is the existing settings store; no new file or dependency.
+* The saved name is checked against the valid checkpoint list on every refresh, so a deleted
+  checkpoint is never passed to `AutoPrototype.start`; the fallback is the same `Latest valid`
+  path the app already used.
+* The rebuild guard keeps Android's adapter callbacks from being taken for a user choice, so
+  restoring a saved choice is not undone by the first layout pass.
+
+### 6. What tests or checks were performed
+
+* Build 454 (before the review pass): `gradle --no-daemon testDebugUnitTest assembleRelease` →
+  BUILD SUCCESSFUL in 3m 29s, APK 11,690,536 bytes, SHA-256
+  `cf3996bba10b64cda4c873ba4b80c287f5f4ef0cf2c610064c45ce38ab511ec3`. On build 454 the emulator
+  checks ran (saved choices, fallback, fresh Quick run 6/6 checks saving `proto_1225_110754`).
+* Build 455 (final, after the review pass in section 9): same command → BUILD SUCCESSFUL in 3m 46s,
+  APK 11,691,108 bytes, SHA-256
+  `fae6155fba8e23b9b8256fdfb8530257a0df5be92077fc5a7433eacca231a931`, versionCode 20,
+  versionName 1.12.0, native-code arm64-v8a + x86_64, certificate `ee3194a2…`; unit tests
+  `ConfigSplitIndexTest` 9 tests, 0 failed.
+* Build 455 on the emulator (installed over build 454 data): the Dashboard restored `Standard`,
+  `Start: continue from a checkpoint`, chosen `proto_1225_110754 · 512 tokens` and the hint
+  `Continue (chosen checkpoint): load proto_1225_110754 (512 tokens trained) first, …`.
+  * Chose budget `Quick: 32 chunks × 16 tokens (512 tokens)` and pressed Start: RUNNING at 2/32
+    chunks after 28 s … 30/32 after 210 s (2.26–2.46 tok/s) → READY, `budget: Quick (32 chunks) /
+    start: continued from proto_1225_110754 (512 tokens trained before this run) / … / checkpoint:
+    proto_1225_114052`, `AUTOMATIC CHECKS 6 / 6 passed`, `RUN HISTORY — newest first (4 runs)`
+    with `#1 12-25 11:44 · Quick 32 chunks · from proto_1225_110754 (512 tokens before) / 512
+    tokens · EMA 18.719 · next 12.041 · top-1 2.1%`.
+  * Afterwards the Continue spinner listed `proto_1225_114052 · 1,024 tokens` and
+    `proto_1225_110754 · 512 tokens`; the Dashboard still showed the chosen `proto_1225_110754 ·
+    512 tokens` and the `(chosen checkpoint)` hint (the list rebuild did not replace the saved
+    choice).
+* Emulator API 37 x86_64, build 454 installed over the v1.11.0 data (one valid checkpoint
+  `PROTO_1225_034336`, 512 steps, run history 2 runs).
+  * First Dashboard build after the upgrade (no saved keys): `Quick: 32 chunks × 16 tokens (512
+    tokens)`, `Start: fresh weights`, `Latest valid: proto_1225_034336` — the old defaults.
+  * Fresh Quick run on build 454 (Start pressed): RUNNING at 3/32 chunks after 23 s … 30/32 after
+    206 s (2.19–2.42 tok/s) → READY; `AUTOMATIC CHECKS 6 / 6 passed` (`data: token stream
+    input.txt_82186.tokens · 480,812 tokens`, `vocabulary: 11,262 tokens loaded · hash
+    69afe6f26e40`, `training: 32 / 32 chunks · 512 tokens of max 512`, `checkpoint:
+    proto_1225_110754 · 64.1 MB · weights 32,000,000 B + manifest ok`, `mask: 3 / 3 prompts · all
+    ids inside [16, 11262)`, `samples: 3 / 3 prompts returned tokens · readable text: 3 / 3`);
+    `RUN HISTORY — newest first (3 runs)`. Checkpoints then held `PROTO_1225_110754` and
+    `PROTO_1225_034336`, both `VALID LAYOUT`.
+  * Set budget `Standard: 128 chunks × 16 tokens (2,048 tokens)`, start mode `Start: continue from
+    a checkpoint`, Continue checkpoint `proto_1225_034336 · 512 tokens` (the spinner listed
+    `Latest valid: proto_1225_110754`, `proto_1225_110754 · 512 tokens`, `proto_1225_034336 · 512
+    tokens`); hint `Continue (chosen checkpoint): load proto_1225_034336 (512 tokens trained)
+    first, …`.
+  * Tab switch Datasets → Dashboard: same three selections and hint.
+  * `am force-stop com.iqmax.ima` and relaunch: same three selections and hint.
+  * Checkpoints → Delete on `PROTO_1225_034336` (dialog `Delete proto_1225_034336? This removes
+    the checkpoint directory permanently.` → DELETE): the list then held only `PROTO_1225_110754`.
+    Dashboard then showed `Latest valid: proto_1225_110754`, `Start: continue from a checkpoint`,
+    `Standard: …`, hint `Continue (latest valid checkpoint): load proto_1225_110754 (512 tokens
+    trained) first, …` (fallback); force-stop + relaunch kept that fallback state.
+  * Chose `Start: fresh weights`, force-stop + relaunch: `Start: fresh weights` and `Standard`
+    kept.
+  * `adb shell settings put system font_scale 1.15` (activity recreated): `Standard`, `Start:
+    fresh weights`, `Latest valid: proto_1225_110754` kept; chose Continue + `proto_1225_110754 ·
+    512 tokens`, set font scale back to 1.0 (activity recreated): `Standard`, `Start: continue
+    from a checkpoint`, `proto_1225_110754 · 512 tokens`, hint `Continue (chosen checkpoint):
+    load proto_1225_110754 …`.
+  * No app `FATAL EXCEPTION`; `ui.xml` removed from `/sdcard`; font scale back to 1.0.
+
+### 7. Results
+
+* The Dashboard keeps the selected budget, start mode and Continue checkpoint across a tab
+  switch, an activity recreation and a new app process; a chosen checkpoint that disappears falls
+  back to `Latest valid`, and the restored choice drives an actual continued run. Final release
+  build 455 (11,691,108 bytes, SHA-256 `fae6155f…`).
+
+### 8. What remains unresolved
+
+* Not exercised: a fresh install on the emulator (no saved keys; the upgrade with missing keys
+  was verified and shows the same defaults), a saved Continue mode with no valid checkpoint at
+  all, and checkpoint lists with many entries.
+* Emulator state after the checks (build 455): two checkpoints `proto_1225_114052` (1,024 tokens,
+  from the continued run) and `proto_1225_110754` (512 tokens); Dashboard choices `Quick`,
+  Continue, chosen `proto_1225_110754`; run history 4 runs.
+* The token stream, raw-source and experiment file selections still live in memory only.
+  Priorities in `docs/PROJECT_STATUS.md` remain: physical phone verification, prototype sample
+  quality, declared fixed tensors, splitting large Kotlin files.
+
+### 9. Review pass on build 454 (before the release)
+
+* An independent audit of the build 454 change (scores: spec 8, design 5, correctness 8, quality 7)
+  checked the code, build log, APK, test XML and the emulator, and found these gaps:
+  * the preference helpers lived in `AutoPrototype` (the pipeline object) while the screen owned
+    the policy;
+  * the budget and start-mode listeners saved the restored value again on the initial layout
+    callbacks;
+  * the guard comment in the checkpoint listener explained only one of its two conditions;
+  * Start in Continue mode with the restored choice was not exercised (the feature's main path);
+  * `PROJECT_STATUS.md` did not list v1.12.0 in the "no native source change" sentence;
+  * the release pipeline was not finished yet (as expected at audit time).
+* Fixes applied (all in the working tree before the release):
+  * the three keys moved to the new `PrototypePrefs` object (`PrototypePrefs.kt`); `Auto.kt` has
+    no net change;
+  * the budget and start-mode listeners write only when the value differs from the saved one;
+  * the checkpoint listener comment names both conditions (rebuild in progress, list not loaded);
+  * `PROJECT_STATUS.md` lists v1.12.0 in the native-source sentence; release finished in the
+    documented order (dist, commit, push, release, updater check, record);
+  * build 455 re-verified on the emulator including an actual continued run from the restored
+    chosen checkpoint (section 6).
+* Remaining design gap: `ScreensA.kt` and the other large Kotlin files are still not split.
+
 ## 2026-12-25 — v1.11.0: dataset manifest records config and split
 
 ### 1. What problem or opportunity was identified

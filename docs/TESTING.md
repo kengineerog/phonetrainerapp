@@ -705,6 +705,68 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.12.0 automatic prototype choices are saved (emulator API 37, x86_64)
+
+* Build 454 (before the review pass): `gradle --no-daemon testDebugUnitTest assembleRelease` →
+  BUILD SUCCESSFUL in 3m 29s, APK 11,690,536 bytes, SHA-256
+  `cf3996bba10b64cda4c873ba4b80c287f5f4ef0cf2c610064c45ce38ab511ec3`. The checks below ran on
+  build 454.
+* Build 455 (final, after the review pass: `PrototypePrefs.kt`, write-only-on-change):
+  `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 46s, APK
+  11,691,108 bytes, SHA-256
+  `fae6155fba8e23b9b8256fdfb8530257a0df5be92077fc5a7433eacca231a931`, versionCode 20,
+  versionName 1.12.0, native-code `arm64-v8a` + `x86_64`, certificate `ee3194a2…`;
+  `ConfigSplitIndexTest` 9 tests, 0 failed.
+* Build 455 on the emulator: installed over build 454 data; the Dashboard restored `Standard`,
+  `Start: continue from a checkpoint`, chosen `proto_1225_110754 · 512 tokens`, hint `Continue
+  (chosen checkpoint): load proto_1225_110754 (512 tokens trained) first, …`. Chose `Quick: 32
+  chunks × 16 tokens (512 tokens)` and pressed Start: RUNNING at 2/32 chunks after 28 s … 30/32
+  after 210 s (2.26–2.46 tok/s) → READY, `budget: Quick (32 chunks) / start: continued from
+  proto_1225_110754 (512 tokens trained before this run) / … / checkpoint: proto_1225_114052`,
+  `AUTOMATIC CHECKS 6 / 6 passed`, `RUN HISTORY — newest first (4 runs)` (`#1 12-25 11:44 · Quick
+  32 chunks · from proto_1225_110754 (512 tokens before) / 512 tokens · EMA 18.719 · next 12.041 ·
+  top-1 2.1%`). Afterwards the Continue spinner listed `proto_1225_114052 · 1,024 tokens` and
+  `proto_1225_110754 · 512 tokens`; the Dashboard still showed the chosen `proto_1225_110754 · 512
+  tokens` and the `(chosen checkpoint)` hint.
+* Installed over the v1.11.0 data (one valid checkpoint `PROTO_1225_034336`, 512 steps, run
+  history 2 runs). First Dashboard build after the upgrade (no saved keys): `Quick: 32 chunks × 16
+  tokens (512 tokens)`, `Start: fresh weights`, `Latest valid: proto_1225_034336` — the old
+  defaults.
+* Fresh Quick run on build 454 (Start pressed): RUNNING at 3/32 chunks after 23 s … 30/32 after
+  206 s (2.19–2.42 tok/s) → READY; `AUTOMATIC CHECKS 6 / 6 passed` (`data: token stream
+  input.txt_82186.tokens · 480,812 tokens`, `vocabulary: 11,262 tokens loaded · hash 69afe6f26e40`,
+  `training: 32 / 32 chunks · 512 tokens of max 512`, `checkpoint: proto_1225_110754 · 64.1 MB ·
+  weights 32,000,000 B + manifest ok`, `mask: 3 / 3 prompts · all ids inside [16, 11262)`,
+  `samples: 3 / 3 prompts returned tokens · readable text: 3 / 3`); `RUN HISTORY — newest first (3
+  runs)`. Checkpoints then held `PROTO_1225_110754` and `PROTO_1225_034336`, both `VALID LAYOUT`.
+* Saved choices:
+  * Set budget `Standard: 128 chunks × 16 tokens (2,048 tokens)`, start mode `Start: continue from
+    a checkpoint`, Continue checkpoint `proto_1225_034336 · 512 tokens` (the spinner listed
+    `Latest valid: proto_1225_110754`, `proto_1225_110754 · 512 tokens`, `proto_1225_034336 · 512
+    tokens`); hint `Continue (chosen checkpoint): load proto_1225_034336 (512 tokens trained)
+    first, …`.
+  * Tab switch Datasets → Dashboard: same three selections and hint.
+  * Force-stop (`am force-stop com.iqmax.ima`) and relaunch: same three selections and hint.
+  * Checkpoints → Delete on `PROTO_1225_034336` (dialog `Delete proto_1225_034336? This removes
+    the checkpoint directory permanently.` → DELETE): the list then held only `PROTO_1225_110754`.
+    Dashboard then showed `Latest valid: proto_1225_110754`, `Start: continue from a checkpoint`,
+    `Standard: …`, hint `Continue (latest valid checkpoint): load proto_1225_110754 (512 tokens
+    trained) first, …` (fallback); force-stop + relaunch kept that fallback state.
+  * Chose `Start: fresh weights`, force-stop + relaunch: `Start: fresh weights` and `Standard`
+    kept.
+  * `adb shell settings put system font_scale 1.15` (activity recreated): `Standard`, `Start:
+    fresh weights`, `Latest valid: proto_1225_110754` kept; chose Continue + `proto_1225_110754 ·
+    512 tokens`, set font scale back to 1.0 (activity recreated): `Standard`, `Start: continue
+    from a checkpoint`, `proto_1225_110754 · 512 tokens`, hint `Continue (chosen checkpoint):
+    load proto_1225_110754 …`.
+  * Emulator state after all checks (build 455): two checkpoints `proto_1225_114052` (1,024
+    tokens) and `proto_1225_110754` (512 tokens); Dashboard choices `Quick`, Continue, chosen
+    `proto_1225_110754`; run history 4 runs; font scale 1.0.
+  * No app `FATAL EXCEPTION`; `ui.xml` removed from `/sdcard`.
+  * Not exercised: a fresh install on the emulator (no saved keys; the upgrade with missing keys
+    showed the old defaults), a saved Continue mode with no valid checkpoint at all, checkpoint
+    lists with many entries.
+
 ### v1.11.0 dataset config/split in the manifest (emulator API 37, x86_64)
 
 * Unit test: `gradle --no-daemon testDebugUnitTest` → `ConfigSplitIndexTest`: 9 tests, 0 failed,

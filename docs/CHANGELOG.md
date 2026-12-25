@@ -2,7 +2,53 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0 and v1.11.0 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0 and v1.12.0 work).
+
+## v1.12.0 — 2026-12-25
+
+**Automatic prototype: the budget, start mode and Continue checkpoint are saved**
+
+* What changed: the Dashboard's budget spinner, start-mode spinner and Continue checkpoint choice
+  are saved in the app settings (`ima_settings`: `proto_budget`, `proto_start_mode`,
+  `proto_continue_ckpt`) and restored when the Dashboard is built again (tab switch, activity
+  recreation, new app process). A saved checkpoint that is not in the valid checkpoint list is
+  cleared and the selector falls back to `Latest valid`.
+* Why: the choices lived in memory only. A tab switch reset the chosen Continue checkpoint, and a
+  new app process reset the budget, start mode and checkpoint to the defaults.
+* Files: `PrototypePrefs.kt` (new: `PrototypePrefs.budget`/`setBudget`,
+  `continueFromCheckpoint`/`setContinueFromCheckpoint`, `continueCheckpoint`/
+  `setContinueCheckpoint` for the keys `proto_budget`, `proto_start_mode`, `proto_continue_ckpt`),
+  `ScreensA.kt` (DashboardScreen: restore in `build()`, save in the spinner listeners only when
+  a value changes, `loadingChoices` guard in `showCkptChoices` so adapter selection callbacks are
+  not taken for a user choice), `app/build.gradle.kts` (version 1.12.0, versionCode 20).
+* Compatibility: no data format change; the three keys live in the existing settings
+  preferences. An upgrade starts with the old defaults when the keys are missing (Quick, fresh
+  weights, `Latest valid`); a fresh install on the emulator was not run (same missing-keys path
+  as the upgrade, which was verified).
+* Verified on the Android emulator API 37 (build 455, see `docs/TESTING.md`): the saved choices
+  survived a tab switch, an activity recreation (font scale change) and a force-stop + relaunch;
+  deleting the chosen checkpoint in the Checkpoints tab made the Dashboard fall back to
+  `Latest valid` and that state survived a relaunch; a fresh Quick run on build 454 passed 6/6
+  automatic checks and saved checkpoint `proto_1225_110754`; on build 455 the restored `Quick`,
+  `Continue` and chosen `proto_1225_110754` drove an actual continued run (`start: continued from
+  proto_1225_110754 (512 tokens trained before this run)`, checkpoint `proto_1225_114052`, 6/6
+  checks, run history 4 runs) and the new checkpoint in the list did not replace the chosen one.
+
+**Review pass (build 455, final APK)**
+- The audit of build 454 found: the preference helpers lived in `AutoPrototype` (the pipeline
+  object) instead of a clear owner; the budget and start-mode listeners saved the restored value
+  again on initial callbacks; the guard comment covered only one of its two conditions; Start in
+  Continue mode with the restored choice was not exercised; `PROJECT_STATUS.md` did not list
+  v1.12.0 in the "no native source change" sentence.
+- Fixes in build 455: the three keys moved to the new `PrototypePrefs` object (`PrototypePrefs.kt`,
+  `Auto.kt` has no net change); the budget and start-mode listeners write only when the value
+  differs from the saved one; the listener comment names both conditions; the docs list v1.12.0
+  in the native-source sentence. Build 455: `gradle --no-daemon testDebugUnitTest assembleRelease`
+  → BUILD SUCCESSFUL in 3m 46s, APK 11,691,108 bytes, SHA-256
+  `fae6155fba8e23b9b8256fdfb8530257a0df5be92077fc5a7433eacca231a931`; re-verified on the
+  emulator (restored choices, continued run, checkpoint list rebuild).
+- Not verified: a fresh install (no saved keys) on the emulator; a saved Continue mode with no
+  valid checkpoint at all; checkpoint lists with many entries.
 
 ## v1.11.0 — 2026-12-25
 

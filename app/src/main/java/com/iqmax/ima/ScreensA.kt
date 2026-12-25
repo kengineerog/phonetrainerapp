@@ -78,9 +78,11 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private var startHintKey = ""
     /** Names of the valid checkpoints in the Continue selector (spinner position minus 1), newest first. */
     private var ckptChoiceNames: List<String> = emptyList()
-    /** Checkpoint chosen for Continue, or null for "latest valid". Kept while that checkpoint still exists. */
+    /** Checkpoint chosen for Continue, or null for "latest valid". Saved in the app settings; kept while that checkpoint still exists. */
     private var selectedCkpt: String? = null
     private var ckptSig = ""
+    /** True while the Continue spinner list is rebuilt: selection callbacks from the adapter update are ignored. */
+    private var loadingChoices = false
     private lateinit var autoBadge: TextView
     private lateinit var autoDetail: TextView
     private lateinit var autoProgress: ProgressBar
@@ -103,7 +105,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         // start empty. Otherwise the rebuild signatures (and ckptSig for the checkpoint selector)
         // match the old values and the new holders are never filled: checks, history, samples and
         // the Continue checkpoint list would stay empty after a tab switch.
-        startHintKey = ""; ckptSig = ""; ckptChoiceNames = emptyList(); selectedCkpt = null
+        startHintKey = ""; ckptSig = ""; ckptChoiceNames = emptyList(); loadingChoices = false
+        selectedCkpt = PrototypePrefs.continueCheckpoint(act).ifEmpty { null }
         checksSig = ""; historySig = ""; samplesSig = ""
         val c = act.vbox()
         val head = act.card("IMA — Iq-Max-Autocomplete", "RE-256 recurrent-depth binary transformer · 256,000,000 parameters · 1-bit weights, optimizer state and KV cache")
@@ -115,22 +118,37 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 "Samples are masked to the built vocabulary, so the text decodes. You can also type a prompt and press Check now for a manual check. " +
                 "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
         autoSpinner = act.darkSpinner(AutoPrototype.BUDGETS.map { it.first })
+        autoSpinner.setSelection(PrototypePrefs.budget(act).coerceIn(0, AutoPrototype.BUDGETS.size - 1), false)
+        autoSpinner.onSelect { pos ->
+            val i = pos.coerceIn(0, AutoPrototype.BUDGETS.size - 1)
+            if (i != PrototypePrefs.budget(act)) PrototypePrefs.setBudget(act, i)
+        }
         auto.addV(autoSpinner)
         autoStartSpinner = act.darkSpinner(listOf("Start: fresh weights", "Start: continue from a checkpoint"))
+        val startCont = PrototypePrefs.continueFromCheckpoint(act)
+        autoStartSpinner.setSelection(if (startCont) 1 else 0, false)
         auto.addV(autoStartSpinner)
         // Checkpoint for Continue: "Latest valid: <name>" or one entry per valid checkpoint. Off for fresh weights.
         autoCkptSpinner = act.darkSpinner(mutableListOf("Latest valid checkpoint"))
-        autoCkptSpinner.isEnabled = false
-        autoCkptSpinner.alpha = 0.45f
+        autoCkptSpinner.isEnabled = startCont
+        autoCkptSpinner.alpha = if (startCont) 1f else 0.45f
         auto.addV(autoCkptSpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = act.dp(4f) })
         autoStartSpinner.onSelect { pos ->
             autoCkptSpinner.isEnabled = pos == 1
             autoCkptSpinner.alpha = if (pos == 1) 1f else 0.45f
+            if ((pos == 1) != PrototypePrefs.continueFromCheckpoint(act)) PrototypePrefs.setContinueFromCheckpoint(act, pos == 1)
             startHintKey = ""
         }
         autoCkptSpinner.onSelect { pos ->
+            // Not a user choice: callbacks while the list is rebuilt (loadingChoices) and before the
+            // valid checkpoint list has loaded (ckptChoiceNames is empty).
+            if (loadingChoices || ckptChoiceNames.isEmpty()) return@onSelect
             val name = if (pos <= 0) null else ckptChoiceNames.getOrNull(pos - 1)
-            if (name != selectedCkpt) { selectedCkpt = name; refreshAuto() }
+            if (name != selectedCkpt) {
+                selectedCkpt = name
+                PrototypePrefs.setContinueCheckpoint(act, name)
+                refreshAuto()
+            }
         }
         autoStartHint = act.label("", 10.5f, Palette.dim)
         auto.addV(autoStartHint)
@@ -488,15 +506,24 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         val sig = items.joinToString("|")
         if (sig == ckptSig) return
         ckptSig = sig
-        ckptChoiceNames = valid.map { it.name }
-        @Suppress("UNCHECKED_CAST")
-        val ad = autoCkptSpinner.adapter as android.widget.ArrayAdapter<String>
-        ad.clear()
-        ad.addAll(items)
-        ad.notifyDataSetChanged()
-        val want = if (selectedCkpt != null && ckptChoiceNames.contains(selectedCkpt)) ckptChoiceNames.indexOf(selectedCkpt) + 1 else 0
-        autoCkptSpinner.setSelection(want.coerceIn(0, items.size - 1), false)
-        if (selectedCkpt != null && !ckptChoiceNames.contains(selectedCkpt)) selectedCkpt = null
+        loadingChoices = true
+        try {
+            ckptChoiceNames = valid.map { it.name }
+            @Suppress("UNCHECKED_CAST")
+            val ad = autoCkptSpinner.adapter as android.widget.ArrayAdapter<String>
+            ad.clear()
+            ad.addAll(items)
+            ad.notifyDataSetChanged()
+            val want = if (selectedCkpt != null && ckptChoiceNames.contains(selectedCkpt)) ckptChoiceNames.indexOf(selectedCkpt) + 1 else 0
+            autoCkptSpinner.setSelection(want.coerceIn(0, items.size - 1), false)
+        } finally {
+            loadingChoices = false
+        }
+        // A chosen checkpoint that no longer exists (deleted, imported over) falls back to "latest valid".
+        if (selectedCkpt != null && !ckptChoiceNames.contains(selectedCkpt)) {
+            selectedCkpt = null
+            PrototypePrefs.setContinueCheckpoint(act, null)
+        }
     }
 }
 

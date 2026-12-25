@@ -40,6 +40,7 @@ app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
   Core.kt                   Engine, Storage, Datasets, Tokenizer, Experiments, CheckpointStore
   Auto.kt                   AutoPrototype: one-tap pipeline, checks, samples, manual check, card state, report
+  PrototypePrefs.kt         saved Dashboard prototype choices (budget, start mode, Continue checkpoint)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
   ScreensA.kt               Dashboard, Datasets, Vocabulary, Training screens
@@ -142,8 +143,14 @@ The one-tap pipeline lives in `AutoPrototype`:
    On the Dashboard the start-mode spinner chooses fresh weights or Continue; while Continue is
    selected, a second spinner lists `Latest valid: <name>` plus one line per valid checkpoint
    (`<name> · <n> tokens`, `AutoPrototype.checkpointChoiceLabel`). The list is rebuilt only when the
-   run state, the checkpoint directory or the selection changes; the chosen name is kept while
-   that checkpoint exists and falls back to `Latest valid` when it does not. The hint under the
+   run state, the checkpoint directory or the selection changes; `showCkptChoices` ignores spinner
+   selection callbacks while it rebuilds the list (`loadingChoices`) and while the list is empty.
+   The budget index, start mode and chosen checkpoint name are saved in `Storage.prefs`
+   (`proto_budget`, `proto_start_mode`, `proto_continue_ckpt`, through the `PrototypePrefs`
+   object in `PrototypePrefs.kt`) and restored in `DashboardScreen.build()`, so a tab switch, an
+   activity recreation and a new app process keep them; the listeners write only when a value
+   differs from the saved one. A chosen checkpoint that is not in the valid list is cleared
+   (with its saved name) and the selector falls back to `Latest valid`. The hint under the
    spinners names the checkpoint Continue will load.
 5. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram with
    n-gram and associative memory, MTP, ACL, binary KV), run `Engine.startTraining` with chunk 16
