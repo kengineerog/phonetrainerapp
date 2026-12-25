@@ -433,6 +433,12 @@ checkpoints, raw `input.txt`, two token streams), fresh app process:
   before the next scan; the Vocabulary source list during an active vocabulary build (on the
   1.1 MB corpus the build finishes in under 2 s, too fast to switch tabs into); the 5 s rescan for
   an empty list.
+* In-app updater after the v1.4.1 release was published: Settings → Check now reported
+  `Installed: v1.4.1 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.4.1 (latest
+  release: v1.4.1).`, `Last check: 2026-12-25 02:48:35`. (Before the check, the stored status still
+  named `latest release: v1.4.0` from the pre-release check.) The GitHub API `/releases/latest`
+  returned tag `v1.4.1`, release id 497222278, asset `IMA-Trainer-1.4.1.apk` 11,597,064 bytes with
+  digest `sha256:2c318f2a…`; the raw README on main holds the same hash.
 
 Final v1.4.1 APK: 11,597,064 bytes, SHA-256
 `2c318f2a22fd6991c4c20adbd02da6e8905e58aa3b372fb7c895ff7768037d2a`, versionCode 12, versionName

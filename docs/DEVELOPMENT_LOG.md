@@ -125,6 +125,11 @@ files, why, checks, results, and what remains open.
     focused window)` during the package-update dialog transition). The process was not blocked
     (main thread sleeping, 0% CPU, no second `am_anr` event), and after HOME and a relaunch the
     app ran normally; all checks above ran on that process. No `FATAL EXCEPTION` in logcat.
+* In-app updater after the v1.4.1 release was published: Settings → Check now reported
+  `Installed: v1.4.1 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.4.1 (latest
+  release: v1.4.1).`, `Last check: 2026-12-25 02:48:35`. GitHub API `/releases/latest` returned tag
+  `v1.4.1`, release id 497222278, asset `IMA-Trainer-1.4.1.apk` 11,597,064 bytes with digest
+  `sha256:2c318f2a…`; the raw README on main holds the same hash.
 * Not exercised: fallback when a selected token stream / raw source / experiment file is deleted
   before the next scan; the Vocabulary source list during an active build (the 1.1 MB corpus
   build finishes in under 2 s, too fast to switch tabs into); the 5 s rescan for an empty list.
