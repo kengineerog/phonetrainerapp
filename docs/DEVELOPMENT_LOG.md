@@ -149,6 +149,10 @@ files, why, checks, results, and what remains open.
   of each file row when the metadata identifies it, and the stored values in the manifest text.
   Old entries keep working and show `config/split unknown`. The resolver rules are covered by 9
   host JVM tests. Final release build 453 (11,688,820 bytes, SHA-256 `81a5c509…`).
+* Release record: GitHub release `v1.11.0` (id 497627567, tag and `main` at `47caf83`), asset
+  `IMA-Trainer-1.11.0.apk` 11,688,820 bytes, digest `sha256:81a5c509…`, state `uploaded`; the
+  README on `main` holds the same size and hash. Settings → Check now after publication:
+  `Up to date: v1.11.0 (latest release: v1.11.0).`, `Last check: 2026-12-25 10:57:48`.
 
 ### 8. What remains unresolved
 
