@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-25 (v1.2.0).
+Updated: 2026-12-25 (v1.3.0).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.2.0 (versionCode 8) |
+| Current version | 1.3.0 (versionCode 9) |
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0 or v1.3.0) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Standard budget run, checks, samples, manual check, probe verified (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Standard budget run, checks, samples, manual check, probe, fresh and continued prototype starts verified (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -27,11 +27,13 @@ Updated: 2026-12-25 (v1.2.0).
   stop, MTP draft check under the same mask.
 * **Tokenizer**: pure-Rust byte-level BPE (16 specials + 256 byte tokens + up to 255,728 merges),
   vocabulary lock hash, streaming int32 LE token streams.
-* **Automatic prototype** (Dashboard): one tap runs data → vocabulary → tokenize → train →
-  checkpoint → 3 masked samples (best first) → automatic checks, with a state chip, progress bar,
-  live loss chart, saved result, "vs previous run" comparison, manual check box. The manual check
-  loads the latest valid checkpoint when the app process has no trained tokens yet, and shows the
-  session it used.
+* **Automatic prototype** (Dashboard): one tap runs data → vocabulary → tokenize → starting weights
+  → train → checkpoint → 3 masked samples (best first) → automatic checks, with a state chip,
+  progress bar, live loss chart, saved result, "vs previous run" comparison, manual check box. The
+  start mode is chosen on the card: fresh weights (session reset to the same deterministic weights
+  every run) or continue from the latest valid checkpoint (refused on a vocabulary-lock mismatch);
+  the result records the start it used. The manual check loads the latest valid checkpoint when the
+  app process has no trained tokens yet, and shows the session it used.
 * **Screens**: Dashboard, Datasets (HF API, verified downloads, dedup), Vocabulary, Training
   (metrics, charts, histograms, causal/mask explanation, probe), Hardware (CPU topology,
   scheduler, benchmark, GPU probe, telemetry), Experiments (12 definitions; 11 runnable), Checkpoints
@@ -51,6 +53,8 @@ Updated: 2026-12-25 (v1.2.0).
   trained model. Full 256B-token pretraining cannot finish on a phone.
 * A chunk stops at EOS, so trained tokens can be fewer than `chunks × chunkTokens` (2,004 of 2,048
   in the measured Standard run); the UI and checks report the real count.
+* Continue from checkpoint trains the selected budget again from the start of the same token
+  stream (a restart of training weights, not a new data offset).
 * Several declared tensors are fixed (not trained): about 3.6M parameters (`ctrl.w_value`,
   `ctrl.b_value`, `mem.*` projections, ACL adapter routers, summary slots, head gate, attention
   sink, cycle/scope/domain/boundary embeddings, byte embeddings, char-class projection).
@@ -77,13 +81,22 @@ Updated: 2026-12-25 (v1.2.0).
    or a small set of stage reports) without hiding the real loss values.
 4. Train the remaining declared tensors or remove them from the learned count with a documented
    decision (spec change must be explicit).
-5. Add a checkpoint resume flow for the automatic prototype (continue from a chosen checkpoint).
-6. Record config/split in the dataset manifest and call the parallel tokenizer from the UI.
-7. Split the large Kotlin files (`ScreensA.kt` for four screens, `Core.kt` for six objects) when
+5. Record config/split in the dataset manifest and call the parallel tokenizer from the UI.
+6. Split the large Kotlin files (`ScreensA.kt` for four screens, `Core.kt` for six objects) when
    they are next touched, and trim `docs/ARCHITECTURE.md` where it repeats the README.
+7. Keep a run history of finished automatic runs (a prototype history list for longer
+   comparisons) and let Continue choose a specific checkpoint instead of only the latest.
+
+Done in v1.3.0: checkpoint resume for the automatic prototype (fresh weights / continue from the
+latest valid checkpoint, recorded in the result).
 
 ## Important outstanding issues
 
-* None known in the v1.2.0 scope. The v1.1.0-era display bug for old saved results (candidates
+* None known in the v1.3.0 scope. The v1.1.0-era display bug for old saved results (candidates
   showing "ids outside" / "readable 0") and the wrong training-check rule were found and fixed in
-  v1.2.0.
+  v1.2.0. The fresh-process manual check (it used fresh weights) was fixed in v1.2.0 too. The
+  silent start-weights dependency on process state was removed in v1.3.0 (explicit, recorded
+  start mode).
+* v1.3.0 error paths not triggered on the emulator: Continue with no valid checkpoint, Continue
+  with a vocabulary-lock mismatch; the Hardware screen was not opened on the v1.3.0 build after
+  the Engine wrapper change.

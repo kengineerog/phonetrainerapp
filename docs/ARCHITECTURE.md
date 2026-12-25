@@ -65,9 +65,16 @@ permissions. Notification permission is requested on API 33+.
 
 ### Engine (Core.kt)
 
-`Engine` is a singleton controller for one native session (`Native.create()`):
+`Engine` is a singleton controller for one native session pointer (`Native.create()`), guarded by a
+`ReentrantReadWriteLock`: short JNI calls take the read lock through `withSession { }`, and
+`resetSession()` builds a new session off the lock, swaps the pointer under the write lock, then
+destroys the old session. Training start takes the write lock to set `training` and read the
+pointer, so a reset and a training start never interleave. `refreshStatus()` uses `tryLock()`: if a
+swap is in progress it returns the last saved status instead of waiting.
 
 * `refreshStatus()` / `setConfig()` / `configJson()` call JNI.
+* `resetSession()` gives the session fresh deterministic weights (used by the prototype "fresh
+  weights" start). `schedulerJson()` and `benchCpu(rows, cols, iters)` serve the Hardware screen.
 * `startTraining(tokenFile, ...)` and `startTrainingUri(uri, ...)` open the token stream (plain file
   or SAF `ParcelFileDescriptor`), then run `Native.trainSession(...)` on a background thread.
   `training` is true while that thread runs; `statusJson` and `phase` hold the last native result;
@@ -88,19 +95,26 @@ The one-tap pipeline lives in `AutoPrototype`:
 2. **Vocabulary**: reuse the loaded vocabulary file `filesDir/vocab/ima_256k.imavocab`, else train
    one from the raw source with `TokNative.nativeTrainer*` (sample budget 32 MB).
 3. **Tokenize**: stream raw → `auto_<date>_<time>.tokens` on the active storage target.
-4. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram with
+4. **Starting weights**: `start(ctx, maxChunks, continueFromCheckpoint)` records the mode.
+   Fresh (default): `Engine.resetSession()` replaces the session with fresh deterministic weights.
+   Continue: the latest valid checkpoint (`CheckpointStore.list().firstOrNull { it.valid }`) is
+   loaded with `Engine.loadCheckpoint`; if no valid checkpoint exists or its `vocab.lock` differs
+   from the loaded vocabulary hash, the run fails with a clear error. The result stores
+   `startWeights` (`fresh` / `checkpoint`) and, for a continued run, `resumedFrom` and
+   `resumedTokens` (the model's `modelProcessedTokens` after the load).
+5. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram with
    n-gram and associative memory, MTP, ACL, binary KV), run `Engine.startTraining` with chunk 16
-   and the selected budget (Quick 32 / Standard 128 / Long 512 chunks), checkpoint only at the end
-   as `proto_<date>_<time>`.
-5. **Sample**: three prompts (`"The "`, `"First Citizen:\n"`, `"All:\n"`), each generated through
+   and the selected budget (Quick 32 / Standard 128 / Long 512 chunks) from the start of the token
+   stream, checkpoint only at the end as `proto_<date>_<time>` (with `start_resume_tokens = 0`).
+6. **Sample**: three prompts (`"The "`, `"First Citizen:\n"`, `"All:\n"`), each generated through
    `maskedCompletion(promptIds, 24, 16, vocabSize)` so every picked id is in the built vocabulary.
    The helper calls `Engine.generate`, cleans the text (control bytes become `·`, newlines become
    spaces), counts readable characters (letters and digits) and computes `inMask` (all returned ids
    inside `[maskMin, maskMax)`). The three candidates are sorted best first (readable characters,
    then text length). The manual check and the Training-tab probe call the same helper.
-6. **Checks**: `buildChecks` records measured checks: data, vocabulary, training, checkpoint, mask
+7. **Checks**: `buildChecks` records measured checks: data, vocabulary, training, checkpoint, mask
    and samples. See "Automatic checks" below.
-7. **Save**: `filesDir/experiments/prototype.json` holds the result (including per-chunk loss
+8. **Save**: `filesDir/experiments/prototype.json` holds the result (including per-chunk loss
    curves, candidates, checks and the key numbers of the previous finished run).
 
 `start()` captures the key numbers of the last finished `ready` run in `prevSummary`; the new result

@@ -5,6 +5,91 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.3.0: explicit start mode for the automatic prototype (fresh weights / continue from latest checkpoint)
+
+### 1. What problem or opportunity was identified
+
+* The starting weights of an automatic run depended silently on the app process: a new process
+  started from fresh weights, but a second run in the same process, or a run after a manual check
+  had loaded the latest checkpoint, continued from the loaded weights without saying so in the
+  result. Two runs with the same budget could therefore start from different weights.
+* Continuing from a checkpoint was an open priority (`docs/PROJECT_STATUS.md` priority 5) and there
+  was no way to train more steps from a saved checkpoint in the one-tap flow.
+
+### 2. What was investigated
+
+* `AutoPrototype.run()` trained with `resumeTokens = 0` on the session that was loaded in memory.
+* `Engine` held one native session pointer (`Native.create()`); there was no way to reset it. The
+  native `Model` is built with a fixed seed (`0x494D4131`), so a new session always has the same
+  fresh weights. `Native.destroy(ptr)` deletes the session. `Native.loadCheckpoint` restores the
+  weights and optimizer and sets `modelProcessedTokens`.
+* `CheckpointStore.list(ctx)` returns valid checkpoints newest first (names, `state.json` with
+  `processedTokens`, `vocab.lock`). The Hardware screen called `Native.schedulerJson(Engine.ensure())`
+  and `Native.benchCpu(Engine.ensure(), ...)` directly.
+
+### 3. What changes were implemented
+
+* **Dashboard** (`ScreensA.kt`): second spinner `Start: fresh weights` (default) / `Start: continue
+  from latest checkpoint`, with a hint that names the checkpoint Continue will load and its trained
+  token count (`processedTokens` from its `state.json`).
+* **AutoPrototype** (`Auto.kt`): `start(ctx, maxChunks, continueFromCheckpoint = false)`;
+  - fresh: `Engine.resetSession()` then training, `startWeights = "fresh"`;
+  - continue: latest valid checkpoint loaded with `Engine.loadCheckpoint`, refused with a clear
+    error when none exists or when its `vocab.lock` differs from the loaded vocabulary hash;
+    records `startWeights = "checkpoint"`, `resumedFrom`, `resumedTokens` (model's
+    `modelProcessedTokens` after the load);
+  - `startLine()` adds `start: ...` to the Dashboard detail for ready and stopped runs; older
+    saved results without the field show no start line.
+* **Engine** (`Core.kt`): `ReentrantReadWriteLock` guards the session pointer. Short JNI calls go
+  through `withSession { }` (read lock). `resetSession()` builds the new session off the lock
+  (`Native.create()`, scheduler profile re-applied), swaps the pointer under the write lock and
+  destroys the old session afterwards. Training start takes the write lock to set `training` and
+  read the pointer, so a reset and a training start cannot interleave. `refreshStatus()` uses
+  `tryLock()` and returns the last saved status during a swap, so the UI ticker never waits.
+  New `schedulerJson()` and `benchCpu()` wrappers; `ScreensB.kt` uses them.
+* Version 1.3.0, versionCode 9.
+
+### 4. Files and components affected
+
+`app/src/main/java/com/iqmax/ima/Auto.kt`, `Core.kt`, `ScreensA.kt`, `ScreensB.kt`,
+`app/build.gradle.kts`, `README.md`, `docs/*`. No native source or library changes.
+
+### 5. Why the implementation was appropriate
+
+* The start is explicit, reproducible and recorded in the result, instead of an implicit side effect
+  of the process state.
+* Resetting by building a new session off the lock keeps the UI ticker responsive; the read/write
+  lock prevents a destroyed pointer from being used while another thread holds it.
+* Using the existing `Engine.loadCheckpoint` and `resetSession` keeps the native engine and the
+  checkpoint format unchanged.
+
+### 6. What tests or checks were performed
+
+* `gradle --no-daemon assembleRelease`: BUILD SUCCESSFUL in 3m 24s. APK 11,582,736 bytes, SHA-256
+  `a4f15686bd85cc445cf2ff1e0c2f5df9119a91c89cf53f8e41bd9817036c24fb`, versionCode 9, versionName
+  1.3.0, `arm64-v8a` + `x86_64`, same certificate `ee3194a2…`.
+* Installed over the v1.2.0 data on the API 37 emulator and ran three Quick runs in one process
+  (details in `docs/TESTING.md`):
+  1. Quick, fresh: `start: fresh weights`; loss EMA 18.529, next-token 12.012, top-1 1.6% — equal to
+     the v1.1.0 fresh-process Quick baseline; 6/6 checks.
+  2. Quick, continue: `start: continued from proto_1224_225802 (512 tokens trained before this run)`;
+     loss EMA 18.757, next-token 12.069, top-1 1.4%, Engram hit 43.8%; checkpoint
+     `proto_1224_230135`; the hint then showed 1,024 trained tokens (512 + 512); 6/6 checks.
+  3. Quick, fresh again after the trained session: identical values to run 1 (EMA 18.529, next-token
+     12.012, top-1 1.6%, 3.53 cycles, confidence 0.499); 6/6 checks. This shows the reset replaces a
+     trained session with the same fresh weights.
+
+### 7. What remains unresolved
+
+* Continue with no valid checkpoint and Continue with a vocabulary-lock mismatch are error paths in
+  code but were not triggered on the emulator (no checkpoint was deleted to test them).
+* Continue trains the selected budget again from the start of the same token stream; it is not a
+  data-offset resume and did not lower the loss in the one check above.
+* Continuing from a chosen checkpoint (not only the latest) and a run history list remain future
+  work (`docs/PROJECT_STATUS.md` priorities).
+
+---
+
 ## 2026-12-25 — v1.2.0: Standard run comparison, three samples best first, automatic checks, manual check, docs
 
 ### 1. What problem or opportunity was identified

@@ -61,6 +61,9 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private lateinit var kStorage: TextView
     private lateinit var kExperiments: TextView
     private lateinit var autoSpinner: Spinner
+    private lateinit var autoStartSpinner: Spinner
+    private lateinit var autoStartHint: TextView
+    private var startHintSig = ""
     private lateinit var autoBadge: TextView
     private lateinit var autoDetail: TextView
     private lateinit var autoProgress: ProgressBar
@@ -88,6 +91,10 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
         autoSpinner = act.darkSpinner(AutoPrototype.BUDGETS.map { it.first })
         auto.addV(autoSpinner)
+        autoStartSpinner = act.darkSpinner(listOf("Start: fresh weights", "Start: continue from latest checkpoint"))
+        auto.addV(autoStartSpinner)
+        autoStartHint = act.label("", 10.5f, Palette.dim)
+        auto.addV(autoStartHint)
         auto.addRow(
             act.button("Start", primary = true) { startAuto() },
             act.button("Stop") {
@@ -296,6 +303,12 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 }
             }
         }
+        val latest = CheckpointStore.list(act).firstOrNull { it.valid }
+        val hint = if (latest == null)
+            "Fresh: reset the session to the same deterministic weights before training. Continue: no valid checkpoint yet, so run once with fresh weights first."
+        else
+            "Fresh: reset the session to the same deterministic weights before training. Continue: load ${latest.name} (${latest.summary.optString("processedTokens", "?")} tokens trained) first, then train the selected budget again from the start of the token stream."
+        if (hint != startHintSig) { startHintSig = hint; autoStartHint.text = hint }
         val sSig = cs.samples.joinToString("|") { "${it.best}:${it.prompt}:${it.text}:${it.meta}" }
         if (cs.samples.isEmpty()) {
             autoSampleBox.visibility = View.GONE
@@ -366,7 +379,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         if (AutoPrototype.running) { act.toast("Automatic run already active"); return }
         if (Engine.training) { act.toast("A training run is already active. Stop it first."); return }
         val chunks = AutoPrototype.BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, AutoPrototype.BUDGETS.size - 1)].second
-        AutoPrototype.start(act, chunks)
+        val cont = autoStartSpinner.selectedItemPosition == 1
+        AutoPrototype.start(act, chunks, cont)
         refreshAuto()
     }
 }

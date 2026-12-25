@@ -39,14 +39,21 @@ object Engine {
     @Volatile var phase: String = "idle"
     private val main = Handler(Looper.getMainLooper())
     var onTrainingEnd: ((String) -> Unit)? = null
+    /** Guards the native session pointer: short calls take the read lock; resetSession takes the write lock for the swap. */
+    private val sessionLock = java.util.concurrent.locks.ReentrantReadWriteLock()
+
+    private inline fun <T> withSession(block: (Long) -> T): T {
+        val r = sessionLock.readLock(); r.lock()
+        try { return block(ensure()) } finally { r.unlock() }
+    }
 
     fun init(ctx: Context) {
         app = ctx.applicationContext
         ensure()
         val p = Storage.prefs(app)
-        Native.setSchedulerProfile(ptr, p.getInt("sched_profile", 1))
+        withSession { Native.setSchedulerProfile(it, p.getInt("sched_profile", 1)) }
         val ex = p.getInt("excluded_core", -1)
-        if (ex != -1) Native.schedulerRefresh(ptr, ex)
+        if (ex != -1) withSession { Native.schedulerRefresh(it, ex) }
     }
 
     @Synchronized
@@ -55,13 +62,45 @@ object Engine {
         return ptr
     }
 
-    fun refreshStatus(): JSONObject {
-        return try { JSONObject(Native.statusJson(ensure())) } catch (e: Exception) { JSONObject().put("state", "idle") }
+    /**
+     * Replaces the native session with a new one that has fresh deterministic weights (the same
+     * seed as a new app process). The new session is built off the lock and the pointer swap is
+     * brief. Returns false while training is active or when the new session cannot be created.
+     * Blocking: call off the UI thread.
+     */
+    fun resetSession(): Boolean {
+        if (training) return false
+        val fresh = try { Native.create() } catch (e: Throwable) { 0L }
+        if (fresh == 0L) return false
+        runCatching {
+            val p = Storage.prefs(app)
+            Native.setSchedulerProfile(fresh, p.getInt("sched_profile", 1))
+            val ex = p.getInt("excluded_core", -1)
+            if (ex != -1) Native.schedulerRefresh(fresh, ex)
+        }
+        var old = 0L
+        var busy = false
+        val wl = sessionLock.writeLock(); wl.lock()
+        try {
+            if (training) busy = true else { old = ptr; ptr = fresh }
+        } finally { wl.unlock() }
+        if (busy) { runCatching { Native.destroy(fresh) }; return false }
+        if (old != 0L) runCatching { Native.destroy(old) }
+        return true
     }
 
-    fun setConfig(json: String): Boolean = Native.setConfig(ensure(), json)
+    /** Fresh status from the native session. It never waits on a session swap: during one it returns the last saved status. */
+    fun refreshStatus(): JSONObject {
+        return try {
+            val rl = sessionLock.readLock()
+            if (!rl.tryLock()) return JSONObject(statusJson).put("state", phase)
+            try { JSONObject(Native.statusJson(ensure())) } finally { rl.unlock() }
+        } catch (e: Exception) { JSONObject().put("state", "idle") }
+    }
 
-    fun configJson(): JSONObject = try { JSONObject(Native.configJson(ensure())) } catch (e: Exception) { JSONObject() }
+    fun setConfig(json: String): Boolean = withSession { Native.setConfig(it, json) }
+
+    fun configJson(): JSONObject = try { withSession { JSONObject(Native.configJson(it)) } } catch (e: Exception) { JSONObject() }
 
     fun checkpointsDir(): File = File(app.filesDir, "checkpoints").apply { mkdirs() }
     fun checkpointRunDir(name: String): File = File(checkpointsDir(), name).apply { mkdirs() }
@@ -78,23 +117,31 @@ object Engine {
 
     fun saveCheckpoint(name: String): JSONObject {
         val dir = checkpointRunDir(name)
-        val r = JSONObject(Native.saveCheckpoint(ensure(), dir.absolutePath, name))
+        val r = withSession { JSONObject(Native.saveCheckpoint(it, dir.absolutePath, name)) }
         if (r.optBoolean("ok")) writeVocabLock(dir)
         return r
     }
 
-    fun loadCheckpoint(dir: String): JSONObject = JSONObject(Native.loadCheckpoint(ensure(), dir))
+    fun loadCheckpoint(dir: String): JSONObject = withSession { JSONObject(Native.loadCheckpoint(it, dir)) }
 
     /** Greedy generation. [vocabMin]..[vocabMax] masks picks to ids that decode with the built vocabulary (0/0 = all 256K ids). */
     fun generate(prompt: IntArray, maxTokens: Int, scope: Int, domain: Int, vocabMin: Int = 0, vocabMax: Int = 0): JSONObject =
-        JSONObject(Native.generate(ensure(), prompt, maxTokens, scope, 0, domain, vocabMin, vocabMax))
+        withSession { JSONObject(Native.generate(it, prompt, maxTokens, scope, 0, domain, vocabMin, vocabMax)) }
 
     fun applyScheduler(profile: Int, excludedCore: Int) {
         Storage.prefs(app).edit().putInt("sched_profile", profile).putInt("excluded_core", excludedCore).apply()
-        Native.setSchedulerProfile(ensure(), profile)
-        Native.schedulerRefresh(ensure(), excludedCore)
-        Native.setSchedulerProfile(ensure(), profile)
+        withSession {
+            Native.setSchedulerProfile(it, profile)
+            Native.schedulerRefresh(it, excludedCore)
+            Native.setSchedulerProfile(it, profile)
+        }
     }
+
+    /** CPU scheduler topology JSON (for the Hardware screen). */
+    fun schedulerJson(): JSONObject = withSession { JSONObject(Native.schedulerJson(it)) }
+
+    /** CPU binary-matvec micro-benchmark (for the Hardware screen). Holds the read lock while it runs. */
+    fun benchCpu(rows: Int, cols: Int, iters: Int): JSONObject = withSession { JSONObject(Native.benchCpu(it, rows, cols, iters)) }
 
     fun startTraining(tokenFile: File, maxChunks: Int, chunkTokens: Int, ckptEvery: Int,
                       resumeTokens: Long, name: String, onDone: (JSONObject) -> Unit) =
@@ -113,9 +160,14 @@ object Engine {
                                     name: String, onDone: (JSONObject) -> Unit,
                                     open: () -> ParcelFileDescriptor) {
         if (training) return
-        training = true
-        phase = "starting"
-        val p = ensure()
+        var p = 0L
+        val wl = sessionLock.writeLock(); wl.lock()
+        try {
+            if (training) return
+            training = true
+            phase = "starting"
+            p = ensure()
+        } finally { wl.unlock() }
         val ckptDir = checkpointRunDir(name).absolutePath
         Thread {
             var result = "{}"
@@ -139,8 +191,8 @@ object Engine {
         }.start()
     }
 
-    fun pause(pause: Boolean) { Native.requestPause(ensure(), pause) }
-    fun stop() { Native.requestStop(ensure()) }
+    fun pause(pause: Boolean) { withSession { Native.requestPause(it, pause) } }
+    fun stop() { withSession { Native.requestStop(it) } }
 }
 
 /** Storage budgets, SAF root and settings. */

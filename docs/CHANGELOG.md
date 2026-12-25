@@ -1,7 +1,45 @@
 # IMA Trainer — Changelog
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
-history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0 work).
+history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0 and v1.3.0 work).
+
+## v1.3.0 — 2026-12-25
+
+**Changed**
+- Automatic prototype start mode: a second spinner on the Dashboard card chooses "Start: fresh
+  weights" (default) or "Start: continue from latest checkpoint".
+  - Fresh: the engine session is replaced by a new native session with fresh deterministic weights
+    before training (same seed as a new app process), so every fresh run starts from the same
+    weights, even after a manual-check load, a checkpoint load or an earlier run in the same
+    process.
+  - Continue: the latest valid checkpoint is loaded first; training then runs the selected budget
+    again on the same token stream from its start. Refused with a clear error when no valid
+    checkpoint exists or when the latest valid checkpoint was saved with a different vocabulary
+    lock.
+  - Each result records `startWeights`; a continued run also records `resumedFrom` and
+    `resumedTokens`. The Dashboard detail shows `start: ...` for ready and stopped runs; older
+    saved results without the field show no start line.
+  - The hint under the spinner names the checkpoint that Continue will load and its trained token
+    count.
+- Engine session control: short native calls take a shared read lock (`withSession`);
+  `Engine.resetSession()` builds the new session off the lock and swaps the pointer under the write
+  lock, then destroys the old session; training start and session reset are serialized on that
+  write lock. `refreshStatus()` never waits on a swap (it returns the last saved status during
+  one). New `Engine.schedulerJson()` and `Engine.benchCpu()` replace direct session calls in the
+  Hardware screen.
+- Version 1.3.0, versionCode 9.
+
+**Why**
+- The start weights of an automatic run used to depend silently on the process state (fresh in a
+  new process; continued after a same-process run or a manual-check checkpoint load). The explicit
+  mode makes runs reproducible, records the real start, and lets training continue from a
+  checkpoint.
+
+**Affected files**: `app/src/main/java/com/iqmax/ima/Auto.kt`, `Core.kt`, `ScreensA.kt`, `ScreensB.kt`,
+`app/build.gradle.kts`, `docs/*`, `README.md`.
+
+**Compatibility**: no native library changes; checkpoint format unchanged; old saved results and
+checkpoints still load.
 
 ## v1.2.0 — 2026-12-25
 

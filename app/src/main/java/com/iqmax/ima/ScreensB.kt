@@ -77,7 +77,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
 
     private fun loadScheduler() {
         runCatching {
-            val sj = JSONObject(Native.schedulerJson(Engine.ensure()))
+            val sj = Engine.schedulerJson()
             val topo = sj.optJSONObject("topology") ?: return@runCatching
             profiles = topo.optJSONArray("profiles")
             val labels = ArrayList<String>()
@@ -147,7 +147,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
     private fun runBench() {
         benchText.text = "Running…"
         thread {
-            val r = runCatching { JSONObject(Native.benchCpu(Engine.ensure(), 16384, 768, 40)) }.getOrElse { JSONObject().put("ok", false) }
+            val r = runCatching { Engine.benchCpu(16384, 768, 40) }.getOrElse { JSONObject().put("ok", false) }
             val st = Engine.refreshStatus()
             main.post {
                 benchText.text = if (r.optBoolean("ok"))

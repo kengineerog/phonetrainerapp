@@ -43,10 +43,11 @@ or has limited scope), **Partial** (some parts missing or not wired), **Planned*
 | Feature | Status | Notes |
 |---|---|---|
 | Dashboard with live session metrics | Implemented | State, chunks, tokens, losses, accuracies, depth, flip rate, memory, storage, spec |
-| One-tap automatic prototype (Quick / Standard / Long) | Implemented | Data → vocabulary → tokenize → train → checkpoint → 3 samples → automatic checks → saved result |
+| One-tap automatic prototype (Quick / Standard / Long) | Implemented | Data → vocabulary → tokenize → set starting weights → train → checkpoint → 3 samples → automatic checks → saved result |
+| Prototype start mode (fresh weights / continue from checkpoint) | Implemented | Fresh: session reset to the same deterministic weights every run; Continue: latest valid checkpoint loaded first, then the budget trains again from the start of the token stream; vocabulary-lock mismatch refused; recorded as `start:` in the result |
 | Automatic checks (data, vocabulary, training, checkpoint, mask, samples) | Implemented | Real value/file checks; shown with ✓/✗ and a passed count; "training" accepts EOS-truncated chunks |
 | Three sample completions, best first | Implemented | Prompt, text, token count, mask range, all-ids-inside flag, readable chars, boundary stop; best = most letters/digits, then longest text |
-| Manual check (typed prompt, masked completion) | Implemented | Dashboard → Manual check; uses the current session; saved to `logs/manual_check.json`; refused during training; does not change the automatic result |
+| Manual check (typed prompt, masked completion) | Implemented | Dashboard → Manual check; uses the current session (loads the latest valid checkpoint when the session has no trained tokens); saved to `logs/manual_check.json`; refused during training; does not change the automatic result |
 | "vs previous run" comparison line | Implemented | Next-token loss, loss EMA, top-1 accuracy and speed deltas against the last finished ready run |
 | Result saved across restarts, old-result compatibility | Implemented | `logs/prototype.json`; v1.1.0 results render with longest-text ranking and a "mask not re-checked" note |
 | Training tab live metrics, ETA, loss EMA chart, next-token chart, depth/scope histograms | Implemented | Plus causal-training and masked-generation explanation card |

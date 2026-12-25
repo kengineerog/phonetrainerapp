@@ -154,9 +154,45 @@ tokens, shows the session used and all returned ids; one shared `maskedCompletio
   on real storage, scheduler affinity on real big.LITTLE cores.
 * `tools/device_probe.sh` output for the phone (topology, thermal zones, storage, GPU loaders).
 
+### v1.3.0 prototype start mode (emulator API 37, x86_64, final build)
+
+Installed the final build (`versionCode 9`, `versionName 1.3.0`) over the v1.2.0 app data (saved
+Standard result and `proto_1224_221711`). Fresh app process.
+
+* Saved v1.2.0 result: rendered READY with `AUTOMATIC CHECKS 6 / 6 passed` and no `start:` line (the
+  result predates the field). The new start-mode spinner showed `Start: fresh weights`; the hint
+  named `load proto_1224_221711 (2004 tokens trained)`.
+* Quick, fresh (default; name time 22:58:02, READY at 23:00:57, checkpoint `proto_1224_225802`):
+  `start: fresh weights (same deterministic start every run)`; 32 chunks · 512 tokens of max 512 ·
+  3.24 tok/s · 4999 ms/chunk; loss EMA 18.529 (next-token 12.012, MTP 8.406, ACL scope 5.957,
+  boundary 5.244, halt 1.155, ponder 0.788); top-1 1.6% · MTP 0.0% · scope 1.0% · boundary 1.0% ·
+  Engram hit 10.0%; 3.53 cycles · flip rate 1.11e-03 · Engram confidence 0.499;
+  `vs previous Standard run (128 chunks): next-token loss +0.081 · loss EMA −0.309 · top-1 accuracy
+  −0.2% · speed +0.07 tok/s`; 6/6 checks. Loss and accuracy equal the fresh-process v1.1.0 Quick
+  baseline (same seed, same stream), so the fresh reset gives the same starting weights.
+* Quick, continue from latest checkpoint (name time 23:01:35, READY at 23:04:15, checkpoint
+  `proto_1224_230135`): `start: continued from proto_1224_225802 (512 tokens trained before this
+  run)`; 32 chunks · 512 tokens of max 512 · 3.32 tok/s · 4878 ms/chunk; loss EMA 18.757 (next-token
+  12.069, MTP 8.403, scope 6.286, boundary 5.873, halt 0.889, ponder 0.566); top-1 1.4% · scope 0.6%
+  · boundary 0.0% · Engram hit 43.8%; 2.31 cycles · flip rate 1.12e-03 · Engram confidence 0.557;
+  `vs previous Quick run (32 chunks): next-token loss +0.056 · loss EMA +0.229 · top-1 accuracy
+  −0.2% · speed +0.08 tok/s`; 6/6 checks. The hint then named `proto_1224_230135 (1024 tokens
+  trained)`, so the model counted 512 + 512 processed tokens. In this check, more steps on the same
+  512-token slice did not lower the loss.
+* Quick, fresh again after the trained session (READY at 23:08:07, checkpoint `proto_1224_230457`):
+  `start: fresh weights`; 32 chunks · 512 tokens of max 512 · 3.29 tok/s · 4901 ms/chunk; loss EMA
+  18.529 / next-token 12.012 / MTP 8.406 / scope 5.957 / boundary 5.244 / halt 1.155 / ponder 0.788;
+  top-1 1.6% · MTP 0.0% · scope 1.0% · boundary 1.0% · Engram hit 10.0%; 3.53 cycles · flip rate
+  1.11e-03 · Engram confidence 0.499 — identical to the first fresh run, so the reset replaces a
+  trained session with the same fresh weights; `vs previous Quick run (32 chunks): next-token loss
+  −0.056 · loss EMA −0.229 · top-1 accuracy +0.2% · speed −0.03 tok/s`; 6/6 checks.
+* Not exercised in this round: Continue with no valid checkpoint, Continue with a vocabulary-lock
+  mismatch (both are code paths that return a clear error), and the Hardware benchmark after the
+  Engine wrapper change (the Hardware screen was not opened on this build).
+
 ## Known failures
 
-* None in the final v1.2.0 build. Two failures were found and fixed during v1.2.0: (1) the first
+* None in the final v1.3.0 build. Two failures were found and fixed during v1.2.0: (1) the first
   Standard run reported the `training` check as failed because the rule required exactly
   `chunks × 16` tokens (chunks stop at EOS); (2) the audit found that a manual check on a fresh
   process used fresh random weights while the card showed the READY trained samples. Both fixes

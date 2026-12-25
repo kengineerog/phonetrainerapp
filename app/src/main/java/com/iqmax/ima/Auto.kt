@@ -14,10 +14,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * One-tap prototype pipeline: get data -> build vocabulary -> tokenize -> train with the loaded
- * model session (a new app process starts from fresh deterministic weights; a second run in the
- * same process continues from the loaded model) -> save a checkpoint -> generate sample completions
- * masked to the built vocabulary, so the picked ids always decode to text bytes.
+ * One-tap prototype pipeline: get data -> build vocabulary -> tokenize -> set the starting weights
+ * (fresh deterministic weights, or continue from the latest valid checkpoint) -> train -> save a
+ * checkpoint -> generate sample completions masked to the built vocabulary, so the picked ids
+ * always decode to text bytes. The start mode is recorded in the result (startWeights).
  * Every step acts on real files and reports real counts and measurements; nothing is pre-filled.
  */
 object AutoPrototype {
@@ -88,7 +88,12 @@ object AutoPrototype {
         runCatching { stateFile(ctx).writeText(jo.toString(1)) }
     }
 
-    fun start(context: Context, maxChunks: Int) {
+    /**
+     * Starts one automatic run. [continueFromCheckpoint] false (default): the session is reset to
+     * fresh deterministic weights first, so every fresh run starts from the same weights.
+     * true: the latest valid checkpoint is loaded first and training continues from it.
+     */
+    fun start(context: Context, maxChunks: Int, continueFromCheckpoint: Boolean = false) {
         if (running) return
         val ctx = context.applicationContext
         // Keep the key numbers of the last finished run, so the new result can show a comparison line.
@@ -101,10 +106,11 @@ object AutoPrototype {
             .put("top1Acc", old.optDouble("top1Acc", -1.0)).put("time", old.optLong("time", 0))
         else null
         running = true; cancelRequested = false; step = "start"; progress = "Preparing…"; progressPm = 0
-        persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks).put("time", System.currentTimeMillis()))
+        persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks)
+            .put("continueFromCheckpoint", continueFromCheckpoint).put("time", System.currentTimeMillis()))
         Thread {
             val out = try {
-                run(ctx, maxChunks)
+                run(ctx, maxChunks, continueFromCheckpoint)
             } catch (e: Cancelled) {
                 JSONObject().put("status", "stopped").put("time", System.currentTimeMillis()).put("budgetChunks", maxChunks)
                     .put("note", "Stopped by user at step: $step")
@@ -122,7 +128,7 @@ object AutoPrototype {
 
     private fun setStep(what: String, text: String) { step = what; progress = text }
 
-    private fun run(ctx: Context, maxChunks: Int): JSONObject {
+    private fun run(ctx: Context, maxChunks: Int, continueFromCheckpoint: Boolean): JSONObject {
         if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
         if (Storage.safTree(ctx) != null && !Storage.target(ctx).ok) {
             throw RuntimeException("The microSD folder permission is missing. Pick the folder again in Settings.")
@@ -184,7 +190,30 @@ object AutoPrototype {
         res.put("streamTokens", streamBytes / 4)
         checkCancel()
 
-        // 4. Train with the loaded session (fresh in a new process); wait for the end of the run.
+        // 4. Starting weights, always recorded in the result:
+        //    fresh     = reset the session to fresh deterministic weights (same start every run);
+        //    checkpoint = load the latest valid checkpoint and continue training from it.
+        if (continueFromCheckpoint) {
+            val latest = CheckpointStore.list(ctx).firstOrNull { it.valid }
+                ?: throw RuntimeException("Continue from checkpoint was selected, but no valid checkpoint exists yet. Use fresh weights for the first run.")
+            val vhash = vinfo.optString("hash")
+            if (latest.vocabLock.isNotEmpty() && vhash.isNotEmpty() && latest.vocabLock != vhash)
+                throw RuntimeException("The latest valid checkpoint (${latest.name}) was saved with a different vocabulary. Use fresh weights or delete that checkpoint.")
+            setStep("start", "Loading checkpoint ${latest.name}…")
+            checkCancel()
+            val lr = Engine.loadCheckpoint(latest.dir.absolutePath)
+            if (!lr.optBoolean("ok")) throw RuntimeException("Could not load checkpoint ${latest.name}: ${lr.optString("error").ifEmpty { "unknown error" }}")
+            res.put("startWeights", "checkpoint").put("resumedFrom", latest.name)
+                .put("resumedTokens", Engine.refreshStatus().optLong("modelProcessedTokens", 0))
+        } else {
+            setStep("start", "Resetting the session to fresh deterministic weights…")
+            checkCancel()
+            if (!Engine.resetSession()) throw RuntimeException("Could not reset the session to fresh weights (the engine is busy). Stop any training run first.")
+            res.put("startWeights", "fresh")
+        }
+        checkCancel()
+
+        // 5. Train with the chosen starting weights; wait for the end of the run.
         if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
         val ckptName = "proto_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
         setStep("train", "Training: 0 / $maxChunks chunks")
@@ -221,7 +250,7 @@ object AutoPrototype {
             .put("lossNextSeries", st.optJSONArray("lossNextSeries") ?: JSONArray())
         checkCancel()
 
-        // 5. Sample completions masked to the built vocabulary (byte tokens + merges), so every pick decodes.
+        // 6. Sample completions masked to the built vocabulary (byte tokens + merges), so every pick decodes.
         val vocabSize = vinfo.optInt("vocabSize")
         setStep("sample", "Making sample completions masked to $vocabSize vocabulary ids…")
         val s = sample(ctx, vocabSize)
@@ -714,10 +743,20 @@ object AutoPrototype {
         return "vs previous " + (if (n.isEmpty()) "run" else "$n run") + " ($chunks chunks): " + parts.joinToString(" · ")
     }
 
+    /** How the run started: fresh deterministic weights or a continued checkpoint. Empty for older saved results. */
+    private fun startLine(r: JSONObject): String = when (r.optString("startWeights")) {
+        "fresh" -> "fresh weights (same deterministic start every run)"
+        "checkpoint" -> "continued from ${r.optString("resumedFrom")} (" +
+            String.format(Locale.US, "%,d", r.optLong("resumedTokens")) + " tokens trained before this run)"
+        else -> ""
+    }
+
     private fun readyDetail(r: JSONObject): String {
         val ds = r.optString("dataset")
         val sb = StringBuilder()
         sb.append("budget: ").append(budgetLabel(r.optInt("budgetChunks", 0))).append("\n")
+        val start = startLine(r)
+        if (start.isNotEmpty()) sb.append("start: ").append(start).append("\n")
         sb.append("data: ").append(r.optString("dataSource").ifEmpty { "token stream" }).append(if (ds.isNotEmpty()) " ($ds)" else "").append("\n")
         sb.append("vocabulary: ").append(String.format(Locale.US, "%,d", r.optInt("vocabSize"))).append(" tokens")
         if (r.optBoolean("vocabReused")) sb.append(" (reused existing)")
@@ -755,7 +794,10 @@ object AutoPrototype {
 
     private fun stoppedDetail(r: JSONObject): String {
         if (!r.has("lossNext")) return ""
-        val sb = StringBuilder("\nprogress: ").append(r.optLong("chunksDone")).append(" chunks · ")
+        val sb = StringBuilder()
+        val start = startLine(r)
+        if (start.isNotEmpty()) sb.append("\nstart: ").append(start)
+        sb.append("\nprogress: ").append(r.optLong("chunksDone")).append(" chunks · ")
             .append(String.format(Locale.US, "%,d", r.optLong("trainedTokens"))).append(" tokens · loss EMA ")
             .append(f3(r.optDouble("loss", -1.0))).append(" · next-token ").append(f3(r.optDouble("lossNext", -1.0)))
         if (r.has("lossMtp")) sb.append("\n      MTP ").append(f3(r.optDouble("lossMtp", -1.0))).append(" · ACL scope ")
