@@ -770,6 +770,15 @@ verified build): 11,625,772 bytes, SHA-256
   covered by the host test; the saved check from earlier builds still shows), the report of an
   `error` or `interrupted` result, the report dialog button labels, and anything on a physical
   phone.
+* Release record: published as GitHub release `v1.16.1` (id 497822905, tag and `main` at commit
+  `97ca626`). GitHub API `/releases/latest` returned tag `v1.16.1`, draft false, prerelease false,
+  asset `IMA-Trainer-1.16.1.apk` 11,699,112 bytes, digest
+  `sha256:4aa05d9717ac8572a80daef0487df3b37aaa39bf141d9a2766bfece9781999f7`, state `uploaded`; the
+  tag ref points to `97ca626`; the README on `main` (contents API) holds the v1.16.1 row, the
+  v1.16.0 row and `All twenty-six`.
+* In-app updater after the v1.16.1 release was published: Settings → Check now reported
+  `Installed: v1.16.1 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.16.1
+  (latest release: v1.16.1).`, `Last check: 2026-12-25 15:21:57`.
 
 ### v1.16.0 one-way prototype result layer and host text tests (emulator API 37, x86_64)
 

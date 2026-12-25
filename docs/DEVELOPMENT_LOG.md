@@ -77,6 +77,10 @@ files, why, checks, results, and what remains open.
   bits/token), `vs previous Quick run` with negative deltas `−0.029 · −0.191 · −0.6% · −0.391 ·
   −0.16 tok/s`, 7/7 checks, history `#1 12-25 15:18 · Quick 32 chunks · fresh weights …`; no app
   FATAL EXCEPTION.
+* Release record: published as GitHub release `v1.16.1` (id 497822905, tag and `main` at commit
+  `97ca626`); `/releases/latest` returned the asset `IMA-Trainer-1.16.1.apk` 11,699,112 bytes with
+  digest `sha256:4aa05d97…`; the in-app updater then reported `Up to date: v1.16.1 (latest release:
+  v1.16.1).` (`Last check: 2026-12-25 15:21:57`).
 * Not exercised: a manual check on the emulator (host test only), the report of `error` /
   `interrupted` results, the report dialog button labels, physical phone.
 

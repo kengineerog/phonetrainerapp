@@ -43,9 +43,12 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
   run (263 s) ended `READY` with `start: fresh weights …`, checkpoint `proto_1225_151401`, 2.13
   tok/s, unseen NLL 11.953, negative deltas `−0.029 / −0.191 / −0.6% / −0.391 / −0.16 tok/s`,
   checks 7/7 and history `#1 12-25 15:18 · Quick 32 chunks · fresh weights … proto_1225_151401`;
-  no app FATAL EXCEPTION. Not exercised: a manual check on the emulator (`saveManualCheck` covered
-  by the host test), the report of an `error` or `interrupted` result, the report dialog button
-  labels, physical phone. See `docs/TESTING.md` §v1.16.1.
+  no app FATAL EXCEPTION. Release record: GitHub release `v1.16.1` (id 497822905, tag and `main`
+  at `97ca626`, asset 11,699,112 bytes, digest `sha256:4aa05d97…`); the in-app updater then
+  reported `Up to date: v1.16.1 (latest release: v1.16.1).` (`Last check: 2026-12-25 15:21:57`).
+  Not exercised: a manual check on the emulator (`saveManualCheck` covered by the host test), the
+  report of an `error` or `interrupted` result, the report dialog button labels, physical phone.
+  See `docs/TESTING.md` §v1.16.1.
 
 ## v1.16.0 — 2026-12-25
 
