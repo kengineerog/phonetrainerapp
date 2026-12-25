@@ -365,6 +365,13 @@ v1.3.1 data (saved continue result and 5-run history).
   the Quick fresh run (#3), the Long run (#4) and two older runs. Samples: 3 prompts, 3/3 readable
   (best: 3 tokens, readable chars 12, boundary stop true). App process stayed alive; logcat showed
   no `FATAL EXCEPTION`.
+* In-app updater after the v1.4.0 release was published: Settings → Check now reported
+  `Installed: v1.4.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.4.0 (latest
+  release: v1.4.0).`, `Last check: 2026-12-25 01:50:04`. (A check made before the release was
+  published had shown `Up to date: v1.4.0 (latest release: v1.3.1).` because the installed build
+  was newer than the latest release at that time.) The GitHub API `/releases/latest` returned tag
+  `v1.4.0`, release id 497173013, asset `IMA-Trainer-1.4.0.apk` 11,591,716 bytes with digest
+  `sha256:06c076e0…`; the raw README on main holds the same hash.
 
 Final v1.4.0 APK: 11,591,716 bytes, SHA-256
 `06c076e0af3691ada8100e2d8e336c9d152a7a459507a778fb4f7cfee0765b77`, versionCode 11, versionName
