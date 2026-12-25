@@ -732,6 +732,14 @@ verified build): 11,625,772 bytes, SHA-256
   dead condition in `findTokenStream`, a SAF-path check; SAF is not available on this emulator
   data); the report dialog button labels; the build 464 "not exercised" list stays open.
 
+* Release record: published as GitHub release `v1.15.1` (id 497787574, tag and `main` at
+  `62a79f8`, asset `IMA-Trainer-1.15.1.apk` 11,695,652 bytes, digest
+  `sha256:44ef772ff4f91f3ddaa40ca7192e4472225741fe366154ac6b29fe9b87e64dc3`, state `uploaded`);
+  the README on `main` (contents API) holds the same size and hash.
+* In-app updater after the v1.15.1 release was published: Settings → Check now reported
+  `Installed: v1.15.1 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.15.1
+  (latest release: v1.15.1).`, `Last check: 2026-12-25 14:31:41`.
+
 ### v1.15.0 PrototypeReport split (emulator API 37, x86_64)
 
 * Build 463: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD FAILED in 2m 6s:

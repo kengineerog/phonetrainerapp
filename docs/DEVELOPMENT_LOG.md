@@ -86,6 +86,10 @@ files, why, checks, results, and what remains open.
   11,695,652 bytes, SHA-256 `44ef772f…`.
 * The v1.15.0 documentation now records the one warning truthfully; the README measured table
   holds the v1.15.0 and v1.15.1 rows.
+* Release record: GitHub release `v1.15.1` (id 497787574, tag and `main` at `62a79f8`), asset
+  `IMA-Trainer-1.15.1.apk` 11,695,652 bytes, digest `sha256:44ef772f…`, state `uploaded`; the
+  README on `main` holds the same size and hash. Settings → Check now after publication:
+  `Up to date: v1.15.1 (latest release: v1.15.1).`, `Last check: 2026-12-25 14:31:41`.
 
 ### 8. What remains unresolved
 
