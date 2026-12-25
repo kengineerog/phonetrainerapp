@@ -206,7 +206,26 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 Both are signed with the same key (certificate SHA-256
 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), so newer releases install as
 updates over older ones and keep app data. Future releases must use the same key; Android rejects
-an update signed with a different key.
+an update signed with a different key. Version 1.0.0 has no updater, so a phone on 1.0.0 must
+install 1.0.1 once by hand; later releases arrive in the app.
+
+### Releasing a new version
+
+Every update goes to GitHub as a Release with the APK asset, because the in-app updater reads the
+latest Release. For a new version (for example 1.0.2):
+
+1. Bump `versionCode` (increase it) and `versionName` in `app/build.gradle.kts`.
+2. Build the signed release with `./gradlew assembleRelease` and copy
+   `app/build/outputs/apk/release/app-release.apk` to `dist/IMA-Trainer-<version>.apk`. Remove the
+   previous APK from `dist/` (it stays on its own Release).
+3. Update the Releases table above with the version, size and `sha256sum` of the APK.
+4. Commit and push `main` to `github.com/kengineerog/phonetrainerapp`.
+5. Create a GitHub Release tagged `v<version>` on `main` and upload the APK as the asset, for
+   example `gh release create v<version> dist/IMA-Trainer-<version>.apk --title "IMA Trainer <version>" --notes-file notes.md`.
+   GitHub shows the asset's `sha256:` digest; the app verifies it during download.
+6. Keep `keystore/ima-release.jks` and `keystore.properties` private and unchanged: an APK signed
+   with another key is rejected as an update.
+7. Check the release on a phone: Settings → App updates → Check now must offer the new version.
 
 Desktop harness: `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`
 or `cmake -S engine -B build/host -DIMA_BUILD_HOST=ON && cmake --build build/host`.
