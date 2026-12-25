@@ -41,10 +41,26 @@ object Engine {
     var onTrainingEnd: ((String) -> Unit)? = null
     /** Guards the native session pointer: short calls take the read lock; resetSession takes the write lock for the swap. */
     private val sessionLock = java.util.concurrent.locks.ReentrantReadWriteLock()
+    private const val TRAINING_BUSY = "A training run is active. Wait for it to end or stop it first."
 
     private inline fun <T> withSession(block: (Long) -> T): T {
         val r = sessionLock.readLock(); r.lock()
         try { return block(ensure()) } finally { r.unlock() }
+    }
+
+    /**
+     * Runs [block] with the session under the read lock, only when no training is active. Returns null
+     * when training is active. A training start needs the write lock, so it cannot begin while [block]
+     * runs; a model-changing call (checkpoint load/save, generation) can therefore never touch the
+     * model in the middle of a training run.
+     */
+    private inline fun <T> withModelIfIdle(block: (Long) -> T): T? {
+        if (training) return null
+        val r = sessionLock.readLock(); r.lock()
+        try {
+            if (training) return null
+            return block(ensure())
+        } finally { r.unlock() }
     }
 
     fun init(ctx: Context) {
@@ -65,13 +81,14 @@ object Engine {
     /**
      * Replaces the native session with a new one that has fresh deterministic weights (the same
      * seed as a new app process). The new session is built off the lock and the pointer swap is
-     * brief. Returns false while training is active or when the new session cannot be created.
+     * brief. Returns null on success, or a short reason on failure: training is active, or the new
+     * session could not be created (the current session is kept then).
      * Blocking: call off the UI thread.
      */
-    fun resetSession(): Boolean {
-        if (training) return false
+    fun resetSession(): String? {
+        if (training) return "a training run is active"
         val fresh = try { Native.create() } catch (e: Throwable) { 0L }
-        if (fresh == 0L) return false
+        if (fresh == 0L) return "the new session could not be created (not enough memory); the current session is unchanged"
         runCatching {
             val p = Storage.prefs(app)
             Native.setSchedulerProfile(fresh, p.getInt("sched_profile", 1))
@@ -84,9 +101,9 @@ object Engine {
         try {
             if (training) busy = true else { old = ptr; ptr = fresh }
         } finally { wl.unlock() }
-        if (busy) { runCatching { Native.destroy(fresh) }; return false }
+        if (busy) { runCatching { Native.destroy(fresh) }; return "a training run is active" }
         if (old != 0L) runCatching { Native.destroy(old) }
-        return true
+        return null
     }
 
     /** Fresh status from the native session. It never waits on a session swap: during one it returns the last saved status. */
@@ -115,18 +132,24 @@ object Engine {
         }
     }
 
+    /** Writes a checkpoint. Refused with a JSON error while training is active (it would race the training thread). */
     fun saveCheckpoint(name: String): JSONObject {
         val dir = checkpointRunDir(name)
-        val r = withSession { JSONObject(Native.saveCheckpoint(it, dir.absolutePath, name)) }
+        val r = withModelIfIdle { JSONObject(Native.saveCheckpoint(it, dir.absolutePath, name)) }
+            ?: return JSONObject().put("ok", false).put("error", TRAINING_BUSY)
         if (r.optBoolean("ok")) writeVocabLock(dir)
         return r
     }
 
-    fun loadCheckpoint(dir: String): JSONObject = withSession { JSONObject(Native.loadCheckpoint(it, dir)) }
+    /** Loads and verifies a checkpoint. Refused with a JSON error while training is active. */
+    fun loadCheckpoint(dir: String): JSONObject =
+        withModelIfIdle { JSONObject(Native.loadCheckpoint(it, dir)) }
+            ?: JSONObject().put("ok", false).put("error", TRAINING_BUSY)
 
-    /** Greedy generation. [vocabMin]..[vocabMax] masks picks to ids that decode with the built vocabulary (0/0 = all 256K ids). */
+    /** Greedy generation. [vocabMin]..[vocabMax] masks picks to ids that decode with the built vocabulary (0/0 = all 256K ids). Refused with an error while training is active. */
     fun generate(prompt: IntArray, maxTokens: Int, scope: Int, domain: Int, vocabMin: Int = 0, vocabMax: Int = 0): JSONObject =
-        withSession { JSONObject(Native.generate(it, prompt, maxTokens, scope, 0, domain, vocabMin, vocabMax)) }
+        withModelIfIdle { JSONObject(Native.generate(it, prompt, maxTokens, scope, 0, domain, vocabMin, vocabMax)) }
+            ?: JSONObject().put("error", TRAINING_BUSY).put("tokens", JSONArray())
 
     fun applyScheduler(profile: Int, excludedCore: Int) {
         Storage.prefs(app).edit().putInt("sched_profile", profile).putInt("excluded_core", excludedCore).apply()

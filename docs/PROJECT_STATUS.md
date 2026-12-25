@@ -11,7 +11,7 @@ Updated: 2026-12-25 (v1.3.0).
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
 | Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0 or v1.3.0) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Standard budget run, checks, samples, manual check, probe, fresh and continued prototype starts verified (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Standard budget run, checks, samples, manual check, probe, fresh and continued prototype starts and the Save-checkpoint-during-training guard verified (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -97,6 +97,9 @@ latest valid checkpoint, recorded in the result).
   v1.2.0. The fresh-process manual check (it used fresh weights) was fixed in v1.2.0 too. The
   silent start-weights dependency on process state was removed in v1.3.0 (explicit, recorded
   start mode).
-* v1.3.0 error paths not triggered on the emulator: Continue with no valid checkpoint, Continue
-  with a vocabulary-lock mismatch; the Hardware screen was not opened on the v1.3.0 build after
-  the Engine wrapper change.
+* v1.3.0 paths not triggered on the emulator: Continue with no valid checkpoint, Continue with a
+  vocabulary-lock mismatch, and the Hardware benchmark wrapper on the final build (the scheduler
+  section loads through `Engine.schedulerJson()` on the first v1.3.0 build; the benchmark button
+  was not pressed).
+* `continueFromCheckpoint` cases and audit fixes are recorded in `docs/DEVELOPMENT_LOG.md`
+  (v1.3.0 entry, sections 7 and 8).

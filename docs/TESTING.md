@@ -186,9 +186,47 @@ Standard result and `proto_1224_221711`). Fresh app process.
   1.11e-03 · Engram confidence 0.499 — identical to the first fresh run, so the reset replaces a
   trained session with the same fresh weights; `vs previous Quick run (32 chunks): next-token loss
   −0.056 · loss EMA −0.229 · top-1 accuracy +0.2% · speed −0.03 tok/s`; 6/6 checks.
+* Hardware screen on the first v1.3.0 build: the scheduler section loaded through the new
+  `Engine.schedulerJson()` wrapper (topology and `active profile: balanced …` rendered, no
+  exception); the benchmark button (`Engine.benchCpu`) was not pressed.
 * Not exercised in this round: Continue with no valid checkpoint, Continue with a vocabulary-lock
-  mismatch (both are code paths that return a clear error), and the Hardware benchmark after the
-  Engine wrapper change (the Hardware screen was not opened on this build).
+  mismatch (both are code paths that return a clear error).
+
+### v1.3.0 final build after the audit fixes (emulator API 37, x86_64)
+
+The audit pass on the first build found that the Continue path loaded a checkpoint before checking
+`Engine.training` (a race with a manual training run), and the Dashboard Save checkpoint button had
+no guard. Fixes: `Engine.loadCheckpoint`, `saveCheckpoint` and `generate` run only when no training
+is active (error JSON otherwise) and hold the session read lock for the call; `resetSession()`
+returns a reason on failure; `AutoPrototype.latestValidCheckpoint` is shared; the Dashboard hint is
+cached (no per-tick checkpoint scan). Final APK rebuilt (`gradle --no-daemon assembleRelease` →
+BUILD SUCCESSFUL in 2m 53s; 11,583,648 bytes, SHA-256
+`26a7ec0e654220716b71b9a52f930c487986e3e829b37deb49f0cd0171743b87`, versionCode 9, same key).
+
+* Installed over the earlier v1.3.0 data; saved Quick result rendered READY and the hint named
+  `load proto_1224_230457 (512 tokens trained)`.
+* Quick, fresh (default; checkpoint-name time 23:23:48, READY at 23:26:55, `proto_1224_232348`):
+  `start: fresh weights (same deterministic start every run)`; 32 chunks · 512 tokens of max 512 ·
+  3.14 tok/s · 5144 ms/chunk; loss EMA 18.529 (next-token 12.012, MTP 8.406, ACL scope 5.957,
+  boundary 5.244, halt 1.155, ponder 0.788); top-1 1.6% · MTP 0.0% · scope 1.0% · boundary 1.0% ·
+  Engram hit 10.0%; 3.53 cycles · flip rate 1.11e-03 · Engram confidence 0.499;
+  `vs previous Quick run (32 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy
+  +0.0% · speed −0.15 tok/s`; 6/6 checks (same deterministic values as before).
+* Quick, continue (checkpoint-name time 23:27:12, READY at 23:30:18, `proto_1224_232712`):
+  `start: continued from proto_1224_232348 (512 tokens trained before this run)`; 32 chunks ·
+  512 tokens of max 512 · 3.34 tok/s · 4869 ms/chunk; loss EMA 18.757 (next-token 12.069, MTP
+  8.403, scope 6.286, boundary 5.873, halt 0.889, ponder 0.566); top-1 1.4% · scope 0.6% · boundary
+  0.0% · Engram hit 43.8%; 2.31 cycles · confidence 0.557; `vs previous Quick run (32 chunks):
+  next-token loss +0.056 · loss EMA +0.229 · top-1 accuracy −0.2% · speed +0.20 tok/s`; 6/6 checks;
+  the hint then showed `proto_1224_232712 (1024 tokens trained)`.
+* Training guard: started a manual Training-tab run (max chunks 40); at `State: running`, 3 / 40
+  chunks (model 1078 tokens), pressed Dashboard → Save checkpoint. The toast showed
+  `Save failed: A training run is active. Wait for it to end or stop it first.`, the app process
+  stayed alive and the run continued. The manual run was then stopped from the Training tab; the
+  foreground service ended.
+* Not exercised on the final build: Continue with no valid checkpoint, Continue with a vocabulary-lock
+  mismatch, the Hardware screen (including the benchmark wrapper), and the Continue-refused-while-
+  training path (the Save checkpoint guard above exercises the same `withModelIfIdle` check).
 
 ## Known failures
 

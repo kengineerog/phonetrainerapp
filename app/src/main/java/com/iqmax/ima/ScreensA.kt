@@ -63,7 +63,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private lateinit var autoSpinner: Spinner
     private lateinit var autoStartSpinner: Spinner
     private lateinit var autoStartHint: TextView
-    private var startHintSig = ""
+    private var startHintKey = ""
     private lateinit var autoBadge: TextView
     private lateinit var autoDetail: TextView
     private lateinit var autoProgress: ProgressBar
@@ -303,12 +303,18 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 }
             }
         }
-        val latest = CheckpointStore.list(act).firstOrNull { it.valid }
-        val hint = if (latest == null)
-            "Fresh: reset the session to the same deterministic weights before training. Continue: no valid checkpoint yet, so run once with fresh weights first."
-        else
-            "Fresh: reset the session to the same deterministic weights before training. Continue: load ${latest.name} (${latest.summary.optString("processedTokens", "?")} tokens trained) first, then train the selected budget again from the start of the token stream."
-        if (hint != startHintSig) { startHintSig = hint; autoStartHint.text = hint }
+        // The hint only changes when a run changes state or a checkpoint directory appears/disappears, so the
+        // checkpoint scan is skipped on most ticks (no per-tick walk over every checkpoint file).
+        val hintKey = cs.state + "|" + Engine.checkpointsDir().lastModified() +
+            "|" + (if (cs.state == "running") "" else cs.detail.hashCode())
+        if (hintKey != startHintKey) {
+            startHintKey = hintKey
+            val latest = AutoPrototype.latestValidCheckpoint(act)
+            autoStartHint.text = if (latest == null)
+                "Fresh: reset the session to the same deterministic weights before training. Continue: no valid checkpoint yet, so run once with fresh weights first."
+            else
+                "Fresh: reset the session to the same deterministic weights before training. Continue: load ${latest.name} (${latest.summary.optString("processedTokens", "?")} tokens trained) first, then train the selected budget again from the start of the token stream."
+        }
         val sSig = cs.samples.joinToString("|") { "${it.best}:${it.prompt}:${it.text}:${it.meta}" }
         if (cs.samples.isEmpty()) {
             autoSampleBox.visibility = View.GONE

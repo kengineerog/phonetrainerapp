@@ -27,6 +27,20 @@ history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0 and v1.3.0 work
   write lock. `refreshStatus()` never waits on a swap (it returns the last saved status during
   one). New `Engine.schedulerJson()` and `Engine.benchCpu()` replace direct session calls in the
   Hardware screen.
+- Engine guards: `loadCheckpoint`, `saveCheckpoint` and `generate` run only when no training is
+  active and hold the session read lock for the call; otherwise they return a JSON error
+  (`ok:false` with "A training run is active…", or empty `tokens` for generation). Because a
+  training start needs the write lock, a checkpoint load/save or generation can never touch the
+  model in the middle of a manual training run (this closed a race in the Continue path, which
+  loaded a checkpoint before checking `Engine.training`, and the Dashboard Save checkpoint button).
+  `AutoPrototype.run()` also checks `Engine.training` before choosing the starting weights.
+- `resetSession()` returns null on success or a short reason (training active; or the new session
+  could not be created, for example low memory — the current session is kept); the run error shows
+  the reason.
+- `AutoPrototype.latestValidCheckpoint(ctx)` is shared by Continue, the manual check and the
+  Dashboard hint. The hint is recomputed only when the run state or the checkpoint directory
+  changes (no per-tick walk over every checkpoint file). The unused `continueFromCheckpoint` field
+  is no longer written to the running result.
 - Version 1.3.0, versionCode 9.
 
 **Why**

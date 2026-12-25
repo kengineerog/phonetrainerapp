@@ -106,8 +106,7 @@ object AutoPrototype {
             .put("top1Acc", old.optDouble("top1Acc", -1.0)).put("time", old.optLong("time", 0))
         else null
         running = true; cancelRequested = false; step = "start"; progress = "Preparing…"; progressPm = 0
-        persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks)
-            .put("continueFromCheckpoint", continueFromCheckpoint).put("time", System.currentTimeMillis()))
+        persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks).put("time", System.currentTimeMillis()))
         Thread {
             val out = try {
                 run(ctx, maxChunks, continueFromCheckpoint)
@@ -193,8 +192,9 @@ object AutoPrototype {
         // 4. Starting weights, always recorded in the result:
         //    fresh     = reset the session to fresh deterministic weights (same start every run);
         //    checkpoint = load the latest valid checkpoint and continue training from it.
+        if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
         if (continueFromCheckpoint) {
-            val latest = CheckpointStore.list(ctx).firstOrNull { it.valid }
+            val latest = latestValidCheckpoint(ctx)
                 ?: throw RuntimeException("Continue from checkpoint was selected, but no valid checkpoint exists yet. Use fresh weights for the first run.")
             val vhash = vinfo.optString("hash")
             if (latest.vocabLock.isNotEmpty() && vhash.isNotEmpty() && latest.vocabLock != vhash)
@@ -208,7 +208,7 @@ object AutoPrototype {
         } else {
             setStep("start", "Resetting the session to fresh deterministic weights…")
             checkCancel()
-            if (!Engine.resetSession()) throw RuntimeException("Could not reset the session to fresh weights (the engine is busy). Stop any training run first.")
+            Engine.resetSession()?.let { throw RuntimeException("Could not reset the session to fresh weights: $it.") }
             res.put("startWeights", "fresh")
         }
         checkCancel()
@@ -568,6 +568,9 @@ object AutoPrototype {
         return out
     }
 
+    /** The newest checkpoint with a valid layout, or null. Shared by Continue, the manual check and the Dashboard hint. */
+    fun latestValidCheckpoint(ctx: Context): CheckpointStore.Info? = CheckpointStore.list(ctx).firstOrNull { it.valid }
+
     /** File with the last manual check result. */
     fun manualCheckFile(ctx: Context): File = File(Engine.logsDir(), "manual_check.json")
 
@@ -592,7 +595,7 @@ object AutoPrototype {
         val session: String
         val st = Engine.refreshStatus()
         if (st.optLong("modelProcessedTokens", 0) <= 0) {
-            val latest = CheckpointStore.list(ctx).firstOrNull { it.valid }
+            val latest = latestValidCheckpoint(ctx)
             if (latest != null) {
                 val lr = Engine.loadCheckpoint(latest.dir.absolutePath)
                 if (!lr.optBoolean("ok")) return JSONObject().put("ok", false)

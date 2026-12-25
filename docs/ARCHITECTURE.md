@@ -74,7 +74,13 @@ swap is in progress it returns the last saved status instead of waiting.
 
 * `refreshStatus()` / `setConfig()` / `configJson()` call JNI.
 * `resetSession()` gives the session fresh deterministic weights (used by the prototype "fresh
-  weights" start). `schedulerJson()` and `benchCpu(rows, cols, iters)` serve the Hardware screen.
+  weights" start) and returns null on success or a short failure reason. `schedulerJson()` and
+  `benchCpu(rows, cols, iters)` serve the Hardware screen.
+* `loadCheckpoint`, `saveCheckpoint` and `generate` run through `withModelIfIdle`: if `training` is
+  true they return a JSON error (`ok:false` with the busy message; generation returns an empty
+  `tokens` array) and touch nothing. Otherwise they hold the read lock for the call, so a training
+  start (write lock) waits until they finish and a checkpoint load/save or generation can never
+  overlap a training run.
 * `startTraining(tokenFile, ...)` and `startTrainingUri(uri, ...)` open the token stream (plain file
   or SAF `ParcelFileDescriptor`), then run `Native.trainSession(...)` on a background thread.
   `training` is true while that thread runs; `statusJson` and `phase` hold the last native result;
@@ -97,9 +103,10 @@ The one-tap pipeline lives in `AutoPrototype`:
 3. **Tokenize**: stream raw → `auto_<date>_<time>.tokens` on the active storage target.
 4. **Starting weights**: `start(ctx, maxChunks, continueFromCheckpoint)` records the mode.
    Fresh (default): `Engine.resetSession()` replaces the session with fresh deterministic weights.
-   Continue: the latest valid checkpoint (`CheckpointStore.list().firstOrNull { it.valid }`) is
-   loaded with `Engine.loadCheckpoint`; if no valid checkpoint exists or its `vocab.lock` differs
-   from the loaded vocabulary hash, the run fails with a clear error. The result stores
+   Continue: the latest valid checkpoint (`AutoPrototype.latestValidCheckpoint(ctx)`) is loaded
+   with `Engine.loadCheckpoint`; if no valid checkpoint exists or its `vocab.lock` differs from the
+   loaded vocabulary hash, the run fails with a clear error. `Engine.training` is checked before
+   choosing the starting weights. The result stores
    `startWeights` (`fresh` / `checkpoint`) and, for a continued run, `resumedFrom` and
    `resumedTokens` (the model's `modelProcessedTokens` after the load).
 5. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram with

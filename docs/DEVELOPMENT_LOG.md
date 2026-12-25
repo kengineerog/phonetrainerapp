@@ -78,8 +78,39 @@ files, why, checks, results, and what remains open.
   3. Quick, fresh again after the trained session: identical values to run 1 (EMA 18.529, next-token
      12.012, top-1 1.6%, 3.53 cycles, confidence 0.499); 6/6 checks. This shows the reset replaces a
      trained session with the same fresh weights.
+* After the audit fixes (section 7) the final APK was rebuilt (`gradle assembleRelease` → BUILD
+  SUCCESSFUL in 2m 53s; 11,583,648 bytes, SHA-256 `26a7ec0e…743b87`) and installed over the earlier
+  data: Quick fresh and Quick continue gave the same values as above (checkpoints
+  `proto_1224_232348` and `proto_1224_232712`, 6/6 checks), and a manual run (40 chunks, running at
+  3 / 40) with Dashboard → Save checkpoint showed the toast `Save failed: A training run is active.
+  Wait for it to end or stop it first.` while the run continued. Details in `docs/TESTING.md`.
 
-### 7. What remains unresolved
+### 7. Audit findings applied before the release
+
+One audit pass on commit `331ecc9` found and these fixes were made before v1.3.0 was published:
+* **Continue could load a checkpoint while a manual training run was active.** `AutoPrototype.run()`
+  loaded the checkpoint before its `Engine.training` check, and `loadCheckpoint` ran under the
+  shared native mutex while `trainSession` calls `runChunk` outside it (a data race on the model).
+  The Dashboard Save checkpoint button had no training guard either. Fix: `Engine.loadCheckpoint`,
+  `saveCheckpoint` and `generate` now run through `withModelIfIdle` (refuse with a JSON error while
+  `training` is true; hold the read lock for the call so a training start, which needs the write
+  lock, waits). `AutoPrototype.run()` checks `Engine.training` before choosing starting weights.
+* **`resetSession()` returned only a Boolean** and Auto reported every failure as "engine is busy".
+  Fix: it returns null on success or a reason (`a training run is active`; `the new session could
+  not be created (not enough memory); the current session is unchanged`), and the run error shows it.
+* **Duplicated latest-checkpoint rule.** Fix: `AutoPrototype.latestValidCheckpoint(ctx)` is used by
+  Continue, the manual check and the Dashboard hint.
+* **Per-tick checkpoint scan on the main thread** (`CheckpointStore.list` in `refreshAuto`). Fix: the
+  hint is recomputed only when the run state, the saved detail or the checkpoint directory time
+  changes.
+* **Dead field** `continueFromCheckpoint` in the running result removed.
+* **Doc wording**: README measured row now says "name time" (checkpoint-name timestamps) like
+  TESTING; TESTING narrows the not-exercised note to the benchmark button (the Hardware screen
+  scheduler section loads through `Engine.schedulerJson()` and was seen working).
+* **Left as is** (judged not worth the churn now): splitting `Core.kt`/`ScreensA.kt`; a separate
+  owner for the Dashboard hint text.
+
+### 8. What remains unresolved
 
 * Continue with no valid checkpoint and Continue with a vocabulary-lock mismatch are error paths in
   code but were not triggered on the emulator (no checkpoint was deleted to test them).
