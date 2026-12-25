@@ -164,7 +164,8 @@ object AutoPrototype {
         val tk = tok
         res.put("tokenStream", tk.name).put("tokenStreamStorage", if (tk.uri != null) "saf" else "app")
         val streamBytes = tk.file?.length() ?: Storage.safTokenDocs(ctx).firstOrNull { it.uri == tk.uri }?.length() ?: 0L
-        res.put("streamTokens", streamBytes / 4)
+        val streamTokens = streamBytes / 4
+        res.put("streamTokens", streamTokens)
         checkCancel()
 
         // 4. Starting weights, always recorded in the result:
@@ -172,6 +173,9 @@ object AutoPrototype {
         //    checkpoint = load a valid checkpoint and continue training from it: the latest valid
         //                 one (fromCheckpoint null) or the chosen valid checkpoint by name.
         if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
+        // Stream token index where training reads: 0 for fresh weights, the model's processed-token
+        // count for a continued run, so a continued run trains the next part of the stream.
+        var streamOffset = 0L
         if (continueFromCheckpoint) {
             val valid = validCheckpoints(ctx)
             val chosen: CheckpointStore.Info = if (fromCheckpoint == null) {
@@ -188,14 +192,18 @@ object AutoPrototype {
             checkCancel()
             val lr = Engine.loadCheckpoint(chosen.dir.absolutePath)
             if (!lr.optBoolean("ok")) throw RuntimeException("Could not load checkpoint ${chosen.name}: ${lr.optString("error").ifEmpty { "unknown error" }}")
-            res.put("startWeights", "checkpoint").put("resumedFrom", chosen.name)
-                .put("resumedTokens", Engine.refreshStatus().optLong("modelProcessedTokens", 0))
+            // Continue in the data too: the stream starts at the tokens the model already processed.
+            val processed = Engine.refreshStatus().optLong("modelProcessedTokens", 0).coerceAtLeast(0)
+            PrototypeFormat.offsetError(chosen.name, processed, streamTokens, tk.name)?.let { throw RuntimeException(it) }
+            streamOffset = processed
+            res.put("startWeights", "checkpoint").put("resumedFrom", chosen.name).put("resumedTokens", processed)
         } else {
             setStep("start", "Resetting the session to fresh deterministic weights…")
             checkCancel()
             Engine.resetSession()?.let { throw RuntimeException("Could not reset the session to fresh weights: $it.") }
             res.put("startWeights", "fresh")
         }
+        res.put("streamOffset", streamOffset)
         checkCancel()
 
         // 5. Train with the chosen starting weights; wait for the end of the run.
@@ -203,7 +211,7 @@ object AutoPrototype {
         val ckptName = "proto_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
         setStep("train", "Training: 0 / $maxChunks chunks")
         progressPm = 0
-        val st = train(ctx, tk, maxChunks, ckptName)
+        val st = train(ctx, tk, maxChunks, ckptName, streamOffset)
         val state = st.optString("state", Engine.phase)
         if (state != "done") {
             res.put("chunksDone", st.optLong("chunksDone")).put("trainedTokens", st.optLong("tokensThisRun"))
@@ -246,8 +254,10 @@ object AutoPrototype {
 
         // 7. Held-out evaluation: score the trained session (forward pass only, no weight change)
         //    on the next EVAL_CHUNKS chunks of the same stream, after the tokens training consumed.
-        setStep("eval", "Scoring unseen tokens after token " + String.format(Locale.US, "%,d", res.optLong("trainedTokens")) + "…")
-        val ev = evaluateUnseen(tk, res.optLong("trainedTokens"))
+        // The unseen tokens start after the part this run trained: stream offset + trained tokens.
+        val evalStart = streamOffset + res.optLong("trainedTokens")
+        setStep("eval", "Scoring unseen tokens after token " + String.format(Locale.US, "%,d", evalStart) + "…")
+        val ev = evaluateUnseen(tk, evalStart)
         res.put("evalStartToken", ev.optLong("startToken")).put("evalChunks", ev.optInt("chunks", 0))
             .put("evalTokens", ev.optInt("tokens", 0)).put("evalMs", ev.optDouble("ms", 0.0))
             .put("evalUniformNll", PrototypeFormat.UNIFORM_NLL)
@@ -457,13 +467,13 @@ object AutoPrototype {
         return Src(name, f, null)
     }
 
-    /** Starts training in the engine thread, keeps the process in the foreground through TrainingService, waits for the result. */
-    private fun train(ctx: Context, token: Src, chunks: Int, name: String): JSONObject {
+    /** Starts training in the engine thread from stream token [streamOffset], keeps the process in the foreground through TrainingService, waits for the result. */
+    private fun train(ctx: Context, token: Src, chunks: Int, name: String, streamOffset: Long): JSONObject {
         val ed = Storage.prefs(ctx).edit()
             .putInt("train_max_chunks", chunks)
             .putInt("train_chunk_tokens", CHUNK_TOKENS)
             .putInt("train_ckpt_every", 0)
-            .putLong("train_resume_tokens", 0L)
+            .putLong("train_resume_tokens", streamOffset)
             .putString("train_ckpt_name", name)
         if (token.file != null) ed.putString("train_token_file", token.file.absolutePath).putString("train_token_uri", "")
         else ed.putString("train_token_file", "").putString("train_token_uri", token.uri!!.toString())
@@ -476,8 +486,8 @@ object AutoPrototype {
         val latch = CountDownLatch(1)
         val done = AtomicReference<JSONObject>()
         val cb: (JSONObject) -> Unit = { jo -> done.set(jo); latch.countDown() }
-        if (token.file != null) Engine.startTraining(token.file, chunks, CHUNK_TOKENS, 0, 0L, name, cb)
-        else Engine.startTrainingUri(token.uri!!, chunks, CHUNK_TOKENS, 0, 0L, name, cb)
+        if (token.file != null) Engine.startTraining(token.file, chunks, CHUNK_TOKENS, 0, streamOffset, name, cb)
+        else Engine.startTrainingUri(token.uri!!, chunks, CHUNK_TOKENS, 0, streamOffset, name, cb)
         if (!Engine.training) throw RuntimeException("The training session did not start")
         // The foreground service only owns the notification here: training is already active, so its start call is a no-op.
         runCatching { ctx.startForegroundService(Intent(ctx, TrainingService::class.java).setAction(TrainingService.ACTION_START)) }

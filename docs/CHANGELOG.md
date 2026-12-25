@@ -2,7 +2,55 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0 and v1.16.1 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1 and v1.17.0 work).
+
+## v1.17.0 — 2026-12-25
+
+**Continued prototype runs train the next token segment (stream offset)**
+
+* What changed: a run that continues from a checkpoint now also continues in the data. Before,
+  `AutoPrototype.train` always started the token stream at token 0, so a continued run trained
+  the same first tokens again and the unseen evaluation re-scored tokens inside that first part.
+  Now the stream token index where training reads (`streamOffset`) is the model's
+  `modelProcessedTokens` after the checkpoint load (0 for fresh weights). `Engine.startTraining`
+  already accepts that offset (it seeks the stream file to `streamOffset × 4` bytes); the
+  prototype now passes it and stores it in the `train_resume_tokens` preference too.
+  The unseen evaluation starts at `streamOffset + trainedTokens` (the first token after the part
+  this run trained). If the checkpoint's processed-token count reaches or passes the end of the
+  token stream, the run fails before training with the `PrototypeFormat.offsetError` text:
+  `The checkpoint <name> has processed … tokens, but the token stream <name> has only … tokens.
+  Pick another checkpoint or token stream, or use fresh weights.` The result stores `streamOffset`
+  and `readyDetail` appends ` · starts at token <n>` to the training line when it is above 0.
+* Files: `Auto.kt` (662 lines: `streamOffset`, `evalStart`, `train(..., streamOffset)`),
+  `PrototypeFormat.kt` (53 lines: new `offsetError`), `PrototypeReport.kt` (389 lines:
+  `starts at token`), `Engine.kt` (KDoc: `resumeTokens` is the stream token index),
+  `app/build.gradle.kts` (version 1.17.0, versionCode 27), `PrototypeTextTest.kt` (two new
+  tests), `README.md`, `docs/ARCHITECTURE.md`, `docs/FEATURES.md`, `docs/CHANGELOG.md`,
+  `docs/DEVELOPMENT_LOG.md`, `docs/TESTING.md`, `docs/PROJECT_STATUS.md`.
+* Compatibility: saved results without `streamOffset` render as before; checkpoints are
+  unchanged. Checkpoints saved before v1.17.0 can have a processed-token count larger than the
+  data they trained on (old continued runs re-read the stream from token 0); continuing from
+  them starts at that count. No native, tokenizer or saved-format change.
+* Why: this removes the documented limit that Continue was only a restart of the weights. With
+  the offset, repeated Continue runs walk through the token stream and each unseen evaluation
+  scores tokens the model has not trained on. The `training` line shows where the run started.
+* Verified (build 468): `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL
+  in 4m 27s; 0 `w:` lines; 45 tests (9 + 10 + 26), 0 failed; APK 11,699,944 bytes, SHA-256
+  `6f6b3e8cda7afa2a2e90d27b8e1cca0d3134a91b18c7ab2bd1266aa0a6b99d2f`, versionCode 27, versionName
+  1.17.0, native code `arm64-v8a` + `x86_64`, same key. Emulator API 37 x86_64, build 468
+  installed over the build 467 data: the saved fresh run restored (no `starts at token`), checks
+  7/7, report `app: 1.17.0 (versionCode 27)` and `RUN HISTORY (newest first, 12 runs)`; a
+  continued Quick run (from `proto_1225_110754`, 255 s) ended `READY` with `start: continued from
+  proto_1225_110754 (512 tokens trained before this run)`, `training: 32 chunks · 498 tokens of
+  max 512 (chunks stop at EOS) · 2.26 tok/s · 6971 ms/chunk · starts at token 512`, checkpoint
+  `proto_1225_153558`, `unseen: NLL 11.764 (16.97 bits/token) on 128 tokens after the trained
+  part · uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks): next-token
+  loss −0.252 · loss EMA +0.321 · top-1 accuracy +2.5% · unseen NLL −0.189 · speed +0.13 tok/s`,
+  checks 7/7 and history `#1 12-25 15:39 · Quick 32 chunks · from proto_1225_110754 (512 tokens
+  before) … proto_1225_153558`; no app FATAL EXCEPTION. Not exercised: the pre-training offset
+  error on the emulator (host test only), a fresh-weights run on build 468, a manual check on
+  build 468, the report of an `error` or `interrupted` result, the report dialog button labels,
+  physical phone. See `docs/TESTING.md` §v1.17.0.
 
 ## v1.16.1 — 2026-12-25
 

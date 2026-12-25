@@ -5,6 +5,103 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.17.0: continued prototype runs train the next token segment (stream offset)
+
+### 1. What problem or opportunity was identified
+
+* `docs/PROJECT_STATUS.md` named two prototype experiment limits: Continue from a checkpoint
+  trained the selected budget again from the start of the same token stream (a restart of the
+  weights, not a new data offset), and the priority "prototype sample quality / more useful
+  experiments within the small budgets".
+* `Engine.startTraining` already accepts a stream token offset (`resumeTokens`, used with
+  `Os.lseek(pfd.fileDescriptor, resumeTokens * 4L, SEEK_SET)`), and the native evaluator already
+  takes a start token. The prototype passed 0 for both, so continued runs repeated the first
+  tokens and the unseen evaluation scored tokens inside the first part instead of new tokens.
+
+### 2. What was investigated
+
+* `AutoPrototype.run`: the continue branch loaded the checkpoint and recorded
+  `resumedTokens = modelProcessedTokens`; step 5 called `train(ctx, tk, maxChunks, ckptName)`
+  which wrote `train_resume_tokens = 0` and called `Engine.startTraining(..., 0L, ...)`; step 7
+  called `evaluateUnseen(tk, trainedTokens)`.
+* `jni.cpp trainSession` trains chunk by chunk from the descriptor position with chunk stride
+  `tokens.size() − 1` and counts trained tokens as the same stride, so a run of `N` trained tokens
+  from index `S` consumes exactly `[S, S + N)` and the next unconsumed token is `S + N`.
+* Checkpoints store `processedTokens` (`modelProcessedTokens` after loading). In the new build a
+  fresh run starts at 0, so for checkpoints saved from v1.17.0 on, processed tokens equal the
+  stream offset consumed. Checkpoints from older builds can have a larger count than their data
+  (old continued runs re-read from 0); continuing from them starts at that count (documented).
+
+### 3. What changes were implemented
+
+* `Auto.kt`: `streamOffset` (0 fresh, `modelProcessedTokens` with `coerceAtLeast(0)` for a
+  continued run); `PrototypeFormat.offsetError(...)` check before training; result stores
+  `streamOffset`; `train(ctx, tk, maxChunks, name, streamOffset)` writes `train_resume_tokens =
+  streamOffset` and passes it to `Engine.startTraining` / `startTrainingUri`; the unseen
+  evaluation and its step text use `evalStart = streamOffset + trainedTokens`.
+* `PrototypeFormat.kt`: new `offsetError(checkpoint, processedTokens, streamTokens, streamName)`
+  (null when usable or unknown length; formatted error text otherwise).
+* `PrototypeReport.kt`: `readyDetail` appends ` · starts at token <n>` to the training line when
+  `streamOffset > 0`.
+* `Engine.kt`: KDoc for `startTraining` / `startTrainingUri` names `resumeTokens` as the stream
+  token index.
+* `app/build.gradle.kts`: version 1.17.0, versionCode 27.
+
+### 4. Which files and components were affected
+
+* `Auto.kt`, `PrototypeFormat.kt`, `PrototypeReport.kt`, `Engine.kt` (KDoc only),
+  `PrototypeTextTest.kt`, `app/build.gradle.kts`; docs `README.md`, `docs/ARCHITECTURE.md`,
+  `docs/FEATURES.md`, `docs/CHANGELOG.md`, `docs/DEVELOPMENT_LOG.md`, `docs/TESTING.md`,
+  `docs/PROJECT_STATUS.md`.
+* No native or tokenizer source change; `PrototypeStore.kt` unchanged.
+
+### 5. Why the chosen implementation was appropriate
+
+* The engine already supported a stream offset; passing the checkpoint's processed-token count
+  makes Continue a real continuation (weights and data) without a new native API or checkpoint
+  field.
+* Measuring the evaluation after `streamOffset + trainedTokens` fixes the overlap with already
+  trained tokens without changing fresh-run behavior (offset 0).
+* The offset rule is a pure function in `PrototypeFormat`, so the error text is host-tested; the
+  result text shows the offset so a run can be checked against the history.
+
+### 6. What tests or checks were performed
+
+* Host tests in `PrototypeTextTest`: `readyDetailShowsWhereAContinuedRunStartedInTheStream`,
+  `offsetErrorOnlyWhenTheStreamEndsAtOrBeforeTheProcessedTokens`; full suite 45 tests.
+* `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 4m 27s, 0 `w:`
+  lines, 45 tests (9 + 10 + 26), 0 skipped, 0 failed, 0 errors.
+* Emulator API 37 x86_64: build 468 installed over the build 467 data; saved result, report,
+  Settings, a continued Quick run from `proto_1225_110754` (255 s) and the history checked
+  (details in `docs/TESTING.md`).
+
+### 7. What results were obtained
+
+* Build 468: APK 11,699,944 bytes, SHA-256
+  `6f6b3e8cda7afa2a2e90d27b8e1cca0d3134a91b18c7ab2bd1266aa0a6b99d2f`, versionCode 27, versionName
+  1.17.0, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`.
+* Emulator continued run: `training: 32 chunks · 498 tokens of max 512 (chunks stop at EOS) ·
+  2.26 tok/s · 6971 ms/chunk · starts at token 512`; unseen evaluation on the 128 tokens after
+  the trained part: `NLL 11.764 (16.97 bits/token)`; top-1 accuracy 4.0%; checkpoint
+  `proto_1225_153558`; checks 7/7; history `#1 12-25 15:39 · Quick 32 chunks · from
+  proto_1225_110754 (512 tokens before) / 498 tokens · EMA 18.849 · next 11.760 · top-1 4.0% ·
+  eval 11.764 / 2.26 tok/s · proto_1225_153558`; no app FATAL EXCEPTION.
+* Not exercised: the pre-training offset error on the emulator (host test only), a fresh-weights
+  run on build 468, a manual check on build 468, the report of `error` / `interrupted` results,
+  the report dialog button labels, physical phone.
+
+### 8. What remains unresolved
+
+* Priorities 1–4 of `docs/PROJECT_STATUS.md` stay open: physical-device verification, prototype
+  sample quality (longer sample generation), the remaining fixed tensors and the
+  `docs/ARCHITECTURE.md` trim.
+* Continued runs now walk the stream, but a run that reaches the end of the stream stops the
+  same way as before (no automatic wrap to token 0); with 480,812 tokens in the default stream
+  this is far away for the prototype budgets.
+
+---
+
 ## 2026-12-25 — v1.16.1: PrototypeStore as the single writer of its files, with host store tests
 
 ### 1. What problem or opportunity was identified

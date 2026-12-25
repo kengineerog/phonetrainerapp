@@ -137,9 +137,12 @@ histogram), foreground training service with notification actions (pause/resume/
   chosen checkpoint stays selected while it exists. The budget, start mode and checkpoint choice
   are saved in the app settings, so they survive a tab switch, an activity recreation and a new
   app process (a chosen checkpoint that no longer exists falls back to `Latest valid`). Then the
-  selected budget trains again from the
-  start of the token stream; continuing is refused when no valid checkpoint exists, the chosen
-  checkpoint is not valid or gone, or its vocabulary lock differs. Each result
+  selected budget trains on the next part of the token stream: a continued run reads from the
+  token index the checkpoint has already processed (recorded as `streamOffset` and shown as
+  ` · starts at token N` in the result), and the unseen evaluation starts after that part;
+  continuing is refused when no valid checkpoint exists, the chosen checkpoint is not valid or
+  gone, its vocabulary lock differs, or the stream ends at or before the checkpoint's
+  processed-token count. Each result
   shows its start (`start: fresh weights (same deterministic start every run)` or `start: continued
   from proto_… (N tokens trained before this run)`). Steps: (1) data: reuse an existing token stream (microSD first,
   then internal), else reuse an existing raw file (plain-text-like files first, then the largest),
@@ -150,8 +153,8 @@ histogram), foreground training service with notification actions (pause/resume/
   binary KV on, chunk 16, checkpoint only at the end, named `proto_<date>_<time>`; (5) make sample
   completions for the three prompts ("The ", "First Citizen:\n", "All:\n") and show all three in
   the sample box, best first (most letters and digits, then longest text); (6) score the trained
-  session on unseen tokens: the next 8 chunks of 16 tokens of the same stream, after the tokens
-  training consumed (forward pass only, no weight or checkpoint change), giving the unseen NLL,
+  session on unseen tokens: the next 8 chunks of 16 tokens of the same stream, after the part
+  this run trained (forward pass only, no weight or checkpoint change), giving the unseen NLL,
   bits per token, token count and the uniform reference ln 256,000 = 12.453; (7) run automatic
   checks and show them with the result. Generation is masked to the built vocabulary: only ids from 16
   (first byte token; 0–15 are specials) to the vocabulary size can be picked, so every generated
@@ -323,12 +326,12 @@ cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniL
 ./gradlew testDebugUnitTest # host JVM unit tests (ConfigSplitIndexTest, PrototypeTextTest, PrototypeStoreTest)
 ```
 
-Installable build for the phone: `dist/IMA-Trainer-1.16.1.apk`
+Installable build for the phone: `dist/IMA-Trainer-1.17.0.apk`
 ([download the latest release](https://github.com/kengineerog/phonetrainerapp/releases/latest))
 (release build, signed with APK
-Signature Scheme v2, package `com.iqmax.ima`, version 1.16.1, versionCode 26, minSdk 29, native code for
+Signature Scheme v2, package `com.iqmax.ima`, version 1.17.0, versionCode 27, minSdk 29, native code for
 `arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
-or run `adb install -r dist/IMA-Trainer-1.16.1.apk`. Version 1.0.1 and later check GitHub Releases
+or run `adb install -r dist/IMA-Trainer-1.17.0.apk`. Version 1.0.1 and later check GitHub Releases
 for updates inside the app (see Releases below). A phone that still runs 1.0.0 must install 1.0.1
 (or a newer release) once by hand, because 1.0.0 has no updater. Uninstall any earlier debug IMA build first: a debug
 APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
@@ -342,6 +345,7 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 
 | Release | APK | Size | SHA-256 |
 |---|---|---:|---|
+| [v1.17.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.17.0) | `IMA-Trainer-1.17.0.apk` | 11,699,944 bytes | `6f6b3e8cda7afa2a2e90d27b8e1cca0d3134a91b18c7ab2bd1266aa0a6b99d2f` |
 | [v1.16.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.16.1) | `IMA-Trainer-1.16.1.apk` | 11,699,112 bytes | `4aa05d9717ac8572a80daef0487df3b37aaa39bf141d9a2766bfece9781999f7` |
 | [v1.16.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.16.0) | `IMA-Trainer-1.16.0.apk` | 11,697,432 bytes | `e05fc52b1b6e0286ecea97eb0455c81022c69f4cc3efd9d63febd0364d66d44a` |
 | [v1.15.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.15.1) | `IMA-Trainer-1.15.1.apk` | 11,695,652 bytes | `44ef772ff4f91f3ddaa40ca7192e4472225741fe366154ac6b29fe9b87e64dc3` |
@@ -369,7 +373,7 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 | [v1.0.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.1) | `IMA-Trainer-1.0.1.apk` | 11,485,184 bytes | `10d8ae4b58e108b11d4017e5d48b4afead3f9143f4fc3dfa0304b133c377a447` |
 | [v1.0.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.0) | `IMA-Trainer-1.0.0.apk` | 11,465,004 bytes | `d885d05564ed8aece429465c04a93e415cc0b51fcd5d5407c99d0927d120fe87` |
 
-All twenty-six are signed with the same key (certificate SHA-256
+All twenty-seven are signed with the same key (certificate SHA-256
 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), so newer releases install as
 updates over older ones and keep app data. Future releases must use the same key; Android rejects
 an update signed with a different key. Version 1.0.0 has no updater, so a phone on 1.0.0 must
@@ -441,6 +445,7 @@ or `cmake -S engine -B build/host -DIMA_BUILD_HOST=ON && cmake --build build/hos
 | Emulator, v1.15.1 release APK (build 465 `44ef772f…`, versionCode 24) | installed over the build 464 data. Dashboard: `AUTOMATIC CHECKS  7 / 7 passed` with `✓ unseen: NLL 12.344 …`, `✓ mask: …`, `✓ samples: …`, `RUN HISTORY — newest first (6 runs)` (`#1 12-25 14:04 … eval 12.344 … proto_1225_140008`). Report dialog: `app: 1.15.1 (versionCode 24) · package com.iqmax.ima`, `status: READY`, unseen line, `AUTOMATIC CHECKS (7 / 7 passed)`, `  ✓ unseen: NLL 12.344 …`, `LAST MANUAL CHECK (not part of the automatic result)`, `RUN HISTORY (newest first, 10 runs)`; closed with BACK. Settings: `Installed: v1.15.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.15.1 (latest release: v1.15.0). / Last check: 2026-12-25 14:27:11`. Build log: 0 compiler warnings (`grep -c '^w: '` = 0). Not exercised: no new Quick run (only the removed dead `d.uri != null` SAF-path condition changed in the pipeline); the report dialog button labels; the build 464 "not exercised" list stays open; no physical phone. Published as release `v1.15.1` (id 497787574, tag and `main` at `62a79f8`); GitHub API `/releases/latest` showed tag `v1.15.1`, asset 11,695,652 bytes, digest `sha256:44ef772f…`; the in-app updater then reported `Up to date: v1.15.1 (latest release: v1.15.1).` (`Last check: 2026-12-25 14:31:41`) |
 | Emulator, v1.16.0 release APK (build 466 `e05fc52b…`, versionCode 25) | installed over the build 465 data. Host tests: `PrototypeTextTest` 24 tests + `ConfigSplitIndexTest` 9 tests, 0 failed; build log: 0 compiler warnings. Dashboard restored the saved READY result (`start: continued from proto_1225_110754 (512 tokens trained before this run)`), `AUTOMATIC CHECKS  7 / 7 passed`, `RUN HISTORY — newest first (6 runs)`. Report dialog: `app: 1.16.0 (versionCode 25) · package com.iqmax.ima`, `status: READY`, the unseen line, `AUTOMATIC CHECKS (7 / 7 passed)`, `  ✓ unseen: NLL 12.344 …`, `LAST MANUAL CHECK (not part of the automatic result)`, `RUN HISTORY (newest first, 10 runs)`; closed with BACK. Quick run (continued from `proto_1225_110754`, 261 s): `READY`, `32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.29 tok/s · 7112 ms/chunk`, checkpoint `proto_1225_144823`, `vs previous Quick run (32 chunks): … speed −0.10 tok/s`, checks 7/7, history `#1  12-25 14:52 · Quick 32 chunks · from proto_1225_110754 (512 tokens before) / 512 tokens · EMA 18.719 · next 12.041 · top-1 2.1% · eval 12.344 / 2.29 tok/s · proto_1225_144823`. Settings: `Installed: v1.16.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.16.0 (latest release: v1.15.1). / Last check: 2026-12-25 14:46:38`. Not exercised: a fresh-weights run on the emulator with the new layers (the Quick run continued from a checkpoint; the fresh path calls the same store and format functions), the report of an `error` or `interrupted` result, the report dialog button labels, no physical phone. Published as release `v1.16.0` (id 497805293, tag and `main` at `487d98d`); GitHub API `/releases/latest` showed tag `v1.16.0`, asset 11,697,432 bytes, digest `sha256:e05fc52b…`; the in-app updater then reported `Up to date: v1.16.0 (latest release: v1.16.0).` (`Last check: 2026-12-25 14:56:42`) |
 | Emulator, v1.16.1 release APK (build 467 `4aa05d97…`, versionCode 26) | installed over the build 466 data. Host tests: `ConfigSplitIndexTest` 9 + `PrototypeTextTest` 24 + `PrototypeStoreTest` 10 = 43 tests, 0 failed; build log: 0 compiler warnings. Dashboard restored the saved READY result (`start: continued from proto_1225_110754 (512 tokens trained before this run)`, checkpoint `proto_1225_144823`), checks 7/7, `RUN HISTORY — newest first (6 runs)`; report dialog `app: 1.16.1 (versionCode 26)`, `status: READY`, unseen line, checks 7/7, `LAST MANUAL CHECK`, `RUN HISTORY (newest first, 11 runs)`. Fresh-weights Quick run (spinner switched to `Start: fresh weights`, 263 s): `READY`, `start: fresh weights (same deterministic start every run)`, `32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.13 tok/s · 7605 ms/chunk`, `loss: EMA 18.529 · next-token 12.012 · MTP 8.406`, `accuracy: top-1 1.6%`, `depth: 3.53 cycles`, checkpoint `proto_1225_151401`, `unseen: NLL 11.953 (17.24 bits/token) …`, `vs previous Quick run (32 chunks): next-token loss −0.029 · loss EMA −0.191 · top-1 accuracy −0.6% · unseen NLL −0.391 · speed −0.16 tok/s`, checks 7/7, history `#1  12-25 15:18 · Quick 32 chunks · fresh weights / 512 tokens · EMA 18.529 · next 12.012 · top-1 1.6% · eval 11.953 / 2.13 tok/s · proto_1225_151401`; no app FATAL EXCEPTION. Settings: `Installed: v1.16.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.16.1 (latest release: v1.16.0). / Last check: 2026-12-25 15:13:35`. Not exercised: a manual check on build 467 (`saveManualCheck` covered by the host test only), the report of an `error` or `interrupted` result, the report dialog button labels, no physical phone. Published as release `v1.16.1` (id 497822905, tag and `main` at `97ca626`); GitHub API `/releases/latest` showed tag `v1.16.1`, asset 11,699,112 bytes, digest `sha256:4aa05d97…`; the in-app updater then reported `Up to date: v1.16.1 (latest release: v1.16.1).` (`Last check: 2026-12-25 15:21:57`) |
+| Emulator, v1.17.0 release APK (build 468 `6f6b3e8c…`, versionCode 27) | installed over the build 467 data. Host tests: `ConfigSplitIndexTest` 9 + `PrototypeStoreTest` 10 + `PrototypeTextTest` 26 = 45 tests, 0 failed; build log: 0 compiler warnings. Dashboard restored the build 467 fresh run (`start: fresh weights (same deterministic start every run)`, checkpoint `proto_1225_151401`), checks 7/7, `RUN HISTORY — newest first (6 runs)`; report dialog `app: 1.17.0 (versionCode 27)`, `status: READY`, `RUN HISTORY (newest first, 12 runs)`. Continued Quick run (spinner switched to `Start: continue from a checkpoint`, chosen `proto_1225_110754 · 512 tokens`, 255 s): `READY`, `start: continued from proto_1225_110754 (512 tokens trained before this run)`, `training: 32 chunks · 498 tokens of max 512 (chunks stop at EOS) · 2.26 tok/s · 6971 ms/chunk · starts at token 512`, `loss: EMA 18.849 · next-token 11.760 · MTP 8.473`, `accuracy: top-1 4.0% · MTP top-1 0.0%`, checkpoint `proto_1225_153558`, `unseen: NLL 11.764 (16.97 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks): next-token loss −0.252 · loss EMA +0.321 · top-1 accuracy +2.5% · unseen NLL −0.189 · speed +0.13 tok/s`, checks 7/7, history `#1  12-25 15:39 · Quick 32 chunks · from proto_1225_110754 (512 tokens before) / 498 tokens · EMA 18.849 · next 11.760 · top-1 4.0% · eval 11.764 / 2.26 tok/s · proto_1225_153558`; no app FATAL EXCEPTION. Settings: `Installed: v1.17.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.17.0 (latest release: v1.16.1). / Last check: 2026-12-25 15:34:02`. Not exercised: the pre-training offset error on the emulator (host test only), a fresh-weights run on build 468 (the fresh path keeps offset 0; it was run on build 467), a manual check on build 468, the report of an `error` or `interrupted` result, the report dialog button labels, no physical phone |
 
 No physical Redmi Note 7 Pro was connected during this build. Run `bash tools/device_probe.sh` with
 the phone attached (USB debugging) to capture its real topology, thermal zones, storage and GPU

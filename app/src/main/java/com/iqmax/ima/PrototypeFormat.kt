@@ -6,9 +6,9 @@ import java.util.Locale
 
 /**
  * Pure text helpers of the automatic prototype, shared by the pipeline ([AutoPrototype]) and
- * the result text ([PrototypeReport]): the uniform reference NLL, the `unseen:` summary and the
- * number formatters. They take JSON values and return strings; no files, no state, no Android
- * calls, so host JVM tests can call them.
+ * the result text ([PrototypeReport]): the uniform reference NLL, the `unseen:` summary, the
+ * number formatters and the continued-run offset rule. They take JSON values and return strings;
+ * no files, no state, no Android calls, so host JVM tests can call them.
  */
 object PrototypeFormat {
     /** Uniform-guess cross-entropy over the 256,000 output ids: ln(256,000). */
@@ -38,4 +38,16 @@ object PrototypeFormat {
     /** Values of a JSON number array as floats; empty for null or empty input. */
     fun floats(a: JSONArray?): List<Float> =
         if (a == null || a.length() == 0) emptyList() else List(a.length()) { a.optDouble(it, 0.0).toFloat() }
+
+    /**
+     * Error text when a continued run cannot start at the stream token index [processedTokens]
+     * because the token stream ends there or earlier; null when the offset is usable or the
+     * stream length is unknown (0). Called by [AutoPrototype] before training starts.
+     */
+    internal fun offsetError(checkpoint: String, processedTokens: Long, streamTokens: Long, streamName: String): String? {
+        if (streamTokens <= 0 || processedTokens < streamTokens) return null
+        return "The checkpoint $checkpoint has processed " + String.format(Locale.US, "%,d", processedTokens) +
+            " tokens, but the token stream $streamName has only " + String.format(Locale.US, "%,d", streamTokens) +
+            " tokens. Pick another checkpoint or token stream, or use fresh weights."
+    }
 }

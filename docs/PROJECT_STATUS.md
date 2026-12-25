@@ -36,7 +36,11 @@ Updated: 2026-12-25 (v1.16.1).
   every run) or continue from a checkpoint: the latest valid one or a chosen valid checkpoint
   picked from a spinner (`Latest valid: <name>` plus `<name> · <n> tokens` per valid checkpoint;
   refused when the chosen checkpoint is not valid or gone, or on a vocabulary-lock mismatch); the
-  result records the start it used. After the samples, the run scores the trained session on the
+  result records the start it used. A continued run also continues in the data: training reads
+  the token stream from the checkpoint's processed-token count (a clear error when the stream
+  ends there), the result records `streamOffset` and the detail line shows `starts at token N`,
+  and the unseen evaluation starts after the part the run trained (`streamOffset + trained
+  tokens`). After the samples, the run scores the trained session on the
   next 8 chunks × 16 tokens of the same stream after the tokens training consumed (forward pass
   only: no weight, optimizer or checkpoint change); the detail line `unseen: NLL 12.344 (17.81
   bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)` shows
@@ -85,11 +89,14 @@ Updated: 2026-12-25 (v1.16.1).
   v1.14.0 have no unseen line or `unseen` check and show `eval –` in the history.
 * A chunk stops at EOS, so trained tokens can be fewer than `chunks × chunkTokens` (2,004 of 2,048
   in the measured Standard run); the UI and checks report the real count.
-* Continue from checkpoint trains the selected budget again from the start of the same token
-  stream (a restart of training weights, not a new data offset). The budget, start mode and chosen
-  Continue checkpoint are saved in the app settings (since v1.12.0); a tab switch, an activity
-  recreation and a new app process keep them. A chosen checkpoint that no longer exists falls
-  back to `Latest valid`.
+* Continue from checkpoint trains the selected budget from the stream token index equal to the
+  checkpoint's processed-token count (since v1.17.0), so repeated Continue runs walk through the
+  token stream and the unseen evaluation scores the tokens after the trained part. Checkpoints
+  saved before v1.17.0 can have a processed-token count larger than the data they trained on (the
+  old continued runs re-read the stream from token 0); continuing from them starts at that count.
+  The budget, start mode and chosen Continue checkpoint are saved in the app settings (since
+  v1.12.0); a tab switch, an activity recreation and a new app process keep them. A chosen
+  checkpoint that no longer exists falls back to `Latest valid`.
 * Several declared tensors are fixed (not trained): about 3.6M parameters (`ctrl.w_value`,
   `ctrl.b_value`, `mem.*` projections, ACL adapter routers, summary slots, head gate, attention
   sink, cycle/scope/domain/boundary embeddings, byte embeddings, char-class projection).
@@ -154,15 +161,21 @@ Updated: 2026-12-25 (v1.16.1).
 2. Improve prototype sample quality within the small budgets (for example, longer sample generation
    or more stage reports) without hiding the real loss values. The Long run repeated `Wherein` and
    stopped at the ACL boundary; the loss stays near the uniform-guess value. The held-out
-   evaluation added in v1.14.0 reports a real unseen-token NLL next to the uniform reference;
-   longer sample generation is still open.
+   evaluation added in v1.14.0 reports a real unseen-token NLL next to the uniform reference, and
+   continued runs since v1.17.0 train on the next token segment; longer sample generation is
+   still open.
 3. Train the remaining declared tensors or remove them from the learned count with a documented
    decision (spec change must be explicit).
 4. Trim `docs/ARCHITECTURE.md` where it repeats the README. The large Kotlin files were split
    in v1.13.0 (`Core.kt`, `ScreensA.kt`, `ScreensB.kt` removed); `Auto.kt` was split in
-   v1.15.0 and v1.16.1 (`AutoPrototype` 652 lines, `PrototypeReport` 386 lines, `PrototypeStore`
-   137 lines, `PrototypeFormat` 41 lines).
+   v1.15.0 and v1.17.0 (`AutoPrototype` 662 lines, `PrototypeReport` 389 lines, `PrototypeStore`
+   137 lines, `PrototypeFormat` 53 lines).
 
+Done in v1.17.0: continued prototype runs train the next part of the token stream — the stream
+offset is the checkpoint's processed-token count, recorded as `streamOffset` and shown as
+` · starts at token N`, with a clear error when the stream ends there; the unseen evaluation
+starts at `streamOffset + trained tokens` (fixing the overlap with already trained tokens that
+continued runs had before). Verified on build 468.
 Done in v1.16.1 (v1.16.0 audit next pass): `PrototypeStore` is the only writer of `prototype.json`,
 `prototype_history.json` and `manual_check.json` — `saveManualCheck` and `historyBeforeRun` (the
 single first-use seeding rule) replace the direct file writes in `Auto.kt`, the result cache is

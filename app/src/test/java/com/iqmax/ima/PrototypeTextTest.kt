@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -219,6 +220,30 @@ class PrototypeTextTest {
         val lines = PrototypeReport.readyDetail(r).split("\n")
         assertEquals("budget: Quick (32 chunks)", lines[0])
         assertEquals("start: continued from proto_1225_110754 (512 tokens trained before this run)", lines[1])
+    }
+
+    @Test fun readyDetailShowsWhereAContinuedRunStartedInTheStream() {
+        val r = readyResult()
+            .put("startWeights", "checkpoint").put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512)
+            .put("streamOffset", 512).put("tokensPerSec", 2.13).put("sessionMs", 243200.0)
+        val lines = PrototypeReport.readyDetail(r).split("\n")
+        assertEquals("start: continued from proto_1225_110754 (512 tokens trained before this run)", lines[1])
+        assertEquals("training: 32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.13 tok/s · 7600 ms/chunk · starts at token 512", lines[5])
+        // A fresh run (offset 0) and results saved before v1.17.0 (no streamOffset field) show no offset.
+        assertFalse(PrototypeReport.readyDetail(readyResult()).contains("starts at token"))
+        assertFalse(PrototypeReport.readyDetail(readyResult().put("streamOffset", 0)).contains("starts at token"))
+    }
+
+    @Test fun offsetErrorOnlyWhenTheStreamEndsAtOrBeforeTheProcessedTokens() {
+        assertNull(PrototypeFormat.offsetError("proto_a", 512, 480812, "input.txt_82186.tokens"))
+        assertNull(PrototypeFormat.offsetError("proto_a", 480811, 480812, "s.tokens"))
+        assertNull(PrototypeFormat.offsetError("proto_a", 500, 0, "s.tokens"))
+        assertEquals("The checkpoint proto_a has processed 480,812 tokens, but the token stream s.tokens has only " +
+            "480,812 tokens. Pick another checkpoint or token stream, or use fresh weights.",
+            PrototypeFormat.offsetError("proto_a", 480812, 480812, "s.tokens"))
+        assertEquals("The checkpoint proto_a has processed 1,024 tokens, but the token stream s.tokens has only " +
+            "512 tokens. Pick another checkpoint or token stream, or use fresh weights.",
+            PrototypeFormat.offsetError("proto_a", 1024, 512, "s.tokens"))
     }
 
     // ---- PrototypeReport: checks and samples ----

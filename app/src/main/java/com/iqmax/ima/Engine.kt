@@ -179,13 +179,14 @@ object Engine {
     /** CPU binary-matvec micro-benchmark (for the Hardware screen). Holds the read lock while it runs. */
     fun benchCpu(rows: Int, cols: Int, iters: Int): JSONObject = withSession { JSONObject(Native.benchCpu(it, rows, cols, iters)) }
 
+    /** Starts training on [tokenFile]; [resumeTokens] is the token index in the stream where reading starts (0 = start of the stream). */
     fun startTraining(tokenFile: File, maxChunks: Int, chunkTokens: Int, ckptEvery: Int,
                       resumeTokens: Long, name: String, onDone: (JSONObject) -> Unit) =
         startTrainingSource(maxChunks, chunkTokens, ckptEvery, resumeTokens, name, onDone) {
             ParcelFileDescriptor.open(tokenFile, ParcelFileDescriptor.MODE_READ_ONLY)
         }
 
-    /** Tokenized stream opened through the Storage Access Framework (microSD or any SAF tree). */
+    /** [startTraining] for a tokenized stream opened through the Storage Access Framework (microSD or any SAF tree). */
     fun startTrainingUri(uri: Uri, maxChunks: Int, chunkTokens: Int, ckptEvery: Int,
                          resumeTokens: Long, name: String, onDone: (JSONObject) -> Unit) =
         startTrainingSource(maxChunks, chunkTokens, ckptEvery, resumeTokens, name, onDone) {

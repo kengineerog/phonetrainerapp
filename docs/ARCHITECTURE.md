@@ -166,8 +166,10 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   invented. The internal `File` overloads take the directory directly, so the file rules run in
   host JVM tests (`PrototypeStoreTest`, 10 tests in a temporary directory).
 * `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
-  `UNIFORM_NLL` (ln 256,000), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`. Shared by the
-  pipeline (`unseen` check text, train progress numbers, `evalUniformNll`) and the report text.
+  `UNIFORM_NLL` (ln 256,000), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats` and the
+  continued-run offset rule `offsetError` (error text when the processed-token count reaches or
+  passes the stream end). Shared by the pipeline (`unseen` check text, train progress numbers,
+  `evalUniformNll`, the stream offset check) and the report text.
 * `PrototypeReport` (`PrototypeReport.kt`): the Dashboard card state (`cardState` with its cache,
   `CardState`, `SampleRow`, `CheckRow`), the plain-text report (`report`), `specSummary`, the
   detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `previousLine`,
@@ -192,8 +194,14 @@ The pipeline steps of `AutoPrototype`:
    is null, else the valid checkpoint with that name. If no valid checkpoint exists, the chosen
    name is not valid or no longer exists, or its `vocab.lock` differs from the loaded vocabulary
    hash, the run fails with a clear error. `Engine.training` is checked before choosing the
-   starting weights. The result stores `startWeights` (`fresh` / `checkpoint`) and, for a continued
-   run, `resumedFrom` and `resumedTokens` (the model's `modelProcessedTokens` after the load).
+   starting weights. The result stores `startWeights` (`fresh` / `checkpoint`), `streamOffset` (0
+   for fresh weights; for a continued run the model's `modelProcessedTokens` after the load, the
+   stream token index where training reads) and, for a continued run, `resumedFrom` and
+   `resumedTokens` (the same processed-token count). A continued run that cannot read at that
+   index because the token stream ends there or earlier fails before training with the
+   `PrototypeFormat.offsetError` text (`The checkpoint <name> has processed … tokens, but the
+   token stream <name> has only … tokens. Pick another checkpoint or token stream, or use fresh
+   weights.`).
    On the Dashboard the start-mode spinner chooses fresh weights or Continue; while Continue is
    selected, a second spinner lists `Latest valid: <name>` plus one line per valid checkpoint
    (`<name> · <n> tokens`, `AutoPrototype.checkpointChoiceLabel`). The list is rebuilt only when the
@@ -208,17 +216,20 @@ The pipeline steps of `AutoPrototype`:
    spinners names the checkpoint Continue will load.
 5. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram with
    n-gram and associative memory, MTP, ACL, binary KV), run `Engine.startTraining` with chunk 16
-   and the selected budget (Quick 32 / Standard 128 / Long 512 chunks) from the start of the token
-   stream, checkpoint only at the end as `proto_<date>_<time>` (with `start_resume_tokens = 0`).
+   and the selected budget (Quick 32 / Standard 128 / Long 512 chunks) from stream token
+   `streamOffset` (0 for fresh weights, the model's processed-token count for a continued run):
+   `Engine.startTraining` seeks the stream file to `streamOffset × 4` bytes and the preference
+   `train_resume_tokens` holds the same value. Checkpoint only at the end as `proto_<date>_<time>`.
 6. **Sample**: three prompts (`"The "`, `"First Citizen:\n"`, `"All:\n"`), each generated through
    `maskedCompletion(promptIds, 24, 16, vocabSize)` so every picked id is in the built vocabulary.
    The helper calls `Engine.generate`, cleans the text (control bytes become `·`, newlines become
    spaces), counts readable characters (letters and digits) and computes `inMask` (all returned ids
    inside `[maskMin, maskMax)`). The three candidates are sorted best first (readable characters,
    then text length). The manual check and the Training-tab probe call the same helper.
-7. **Unseen evaluation**: `evaluateUnseen(tk, trainedTokens)` calls `Engine.evaluateFile` (internal
-   stream) or `Engine.evaluateUri` (SAF stream) with `startToken = trainedTokens` (the stream
-   offset training consumed), `EVAL_CHUNKS = 8` chunks of `CHUNK_TOKENS = 16` tokens. The result
+7. **Unseen evaluation**: `evaluateUnseen(tk, evalStart)` calls `Engine.evaluateFile` (internal
+   stream) or `Engine.evaluateUri` (SAF stream) with `startToken = streamOffset + trainedTokens`
+   (the first stream token after the part this run trained), `EVAL_CHUNKS = 8` chunks of
+   `CHUNK_TOKENS = 16` tokens. The result
    stores `evalNll`, `evalTokens`, `evalChunks`, `evalStartToken`, `evalMs` and `evalUniformNll`
    (ln 256,000 = 12.453, the uniform-guess cross-entropy over the 256,000 output ids), or
    `evalError` (with `evalTokens` 0) when the evaluator returns no tokens (the stream ends at the
@@ -468,9 +479,9 @@ and `-ln p(next token)` is averaged over the chunk's `tokens.size() − 1` targe
 and changes no weight, optimizer state or checkpoint; the sequence is reset at the end of each
 chunk. The result is `{"ok":true,"nll":…,"tokens":…,"chunks":…}` with `nll` weighted by the token
 count of each chunk. The evaluator does not cut chunks at EOS and closes the descriptor. The app
-seeks the stream to `trainedTokens × 4` bytes (the tokens training consumed) and evaluates the next
-`EVAL_CHUNKS = 8` chunks of 16 tokens as a held-out sample; the uniform reference is
-ln(256,000) = 12.453.
+seeks the stream to `(streamOffset + trainedTokens) × 4` bytes (the first token after the part the
+run trained; `streamOffset` is 0 for fresh weights) and evaluates the next `EVAL_CHUNKS = 8`
+chunks of 16 tokens as a held-out sample; the uniform reference is ln(256,000) = 12.453.
 
 ### Checkpoints
 

@@ -712,6 +712,60 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.17.0 continued runs train the next token segment (emulator API 37, x86_64)
+
+* Host JVM tests: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  4m 27s; 0 `w:` lines; `ConfigSplitIndexTest` 9 tests, `PrototypeStoreTest` 10 tests,
+  `PrototypeTextTest` 26 tests (two new) → 45 tests, 0 skipped, 0 failed, 0 errors. New in
+  `PrototypeTextTest`: `readyDetailShowsWhereAContinuedRunStartedInTheStream` (continued result
+  with `streamOffset` 512 → the training line ends `· starts at token 512`; a fresh result and a
+  result with `streamOffset` 0 show no offset) and
+  `offsetErrorOnlyWhenTheStreamEndsAtOrBeforeTheProcessedTokens` (null for 512 of 480,812, null
+  for 480,811 of 480,812, null when the stream length is unknown 0; the exact error text when the
+  processed tokens equal 480,812 or exceed 512).
+* Release build: APK 11,699,944 bytes, SHA-256
+  `6f6b3e8cda7afa2a2e90d27b8e1cca0d3134a91b18c7ab2bd1266aa0a6b99d2f`, versionCode 27, versionName
+  1.17.0, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same key (cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`). No native or tokenizer
+  source changed.
+* Emulator (API 37, `x86_64`), build 468 installed over the build 467 data (`adb install -r` →
+  `Success`, `versionName=1.17.0`):
+  * Dashboard: the build 467 fresh run restored (`start: fresh weights (same deterministic start
+    every run)`, `2.13 tok/s · 7605 ms/chunk`, checkpoint `proto_1225_151401`, no
+    `starts at token`), `AUTOMATIC CHECKS  7 / 7 passed`, `RUN HISTORY — newest first (6 runs)`
+    (`#1  12-25 15:18 · Quick 32 chunks · fresh weights … proto_1225_151401`). Report dialog:
+    `app: 1.17.0 (versionCode 27) · package com.iqmax.ima`, `status: READY`, `unseen: NLL 11.953
+    …`, `AUTOMATIC CHECKS (7 / 7 passed)`, `LAST MANUAL CHECK (not part of the automatic
+    result)`, `RUN HISTORY (newest first, 12 runs)`; closed with BACK. Settings: `Installed:
+    v1.17.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.17.0 (latest
+    release: v1.16.1). / Last check: 2026-12-25 15:34:02`.
+  * Continued Quick run: start-mode spinner tapped (options `Start: fresh weights`,
+    `Start: continue from a checkpoint`), continue chosen; Dashboard showed `Start: continue from
+    a checkpoint`, `proto_1225_110754 · 512 tokens`; Start; READY after 255 s:
+    * `start: continued from proto_1225_110754 (512 tokens trained before this run)`
+    * `training: 32 chunks · 498 tokens of max 512 (chunks stop at EOS) · 2.26 tok/s · 6971
+      ms/chunk · starts at token 512`
+    * `loss: EMA 18.849 · next-token 11.760 · MTP 8.473`; `accuracy: top-1 4.0% · MTP top-1
+      0.0%`; `depth: 2.42 cycles · flip rate 1.11e-03 · engram confidence 0.629`
+    * `checkpoint: proto_1225_153558 (see Checkpoints)`
+    * `unseen: NLL 11.764 (16.97 bits/token) on 128 tokens after the trained part · uniform
+      reference 12.453 (ln 256,000)` (start token 512 + 498 = 1010)
+    * `vs previous Quick run (32 chunks): next-token loss −0.252 · loss EMA +0.321 · top-1
+      accuracy +2.5% · unseen NLL −0.189 · speed +0.13 tok/s`
+    * `AUTOMATIC CHECKS  7 / 7 passed` (`✓ training: 32 / 32 chunks · 498 tokens of max 512
+      (chunks stop at EOS)`, `✓ checkpoint: proto_1225_153558 · 64.1 MB · weights 32,000,000 B +
+      manifest ok`, `✓ unseen: NLL 11.764 …`, `✓ mask: 3 / 3 prompts …`, `✓ samples: 3 / 3
+      prompts …`)
+    * `RUN HISTORY — newest first (6 runs)`: `#1  12-25 15:39 · Quick 32 chunks · from
+      proto_1225_110754 (512 tokens before) / 498 tokens · EMA 18.849 · next 11.760 · top-1 4.0%
+      · eval 11.764 / 2.26 tok/s · proto_1225_153558`; `#2` the 15:18 fresh run.
+  * No app FATAL EXCEPTION (`logcat -b crash` has no `FATAL` line); `/sdcard/ui.xml` removed.
+* Not exercised in v1.17.0: the pre-training offset error on the emulator (it needs a checkpoint
+  whose processed-token count reaches the stream end; the host test covers `offsetError` and the
+  call site is one line in `AutoPrototype.run`), a fresh-weights run on build 468 (fresh keeps
+  offset 0 and was run on build 467), a manual check on build 468, the report of an `error` or
+  `interrupted` result, the report dialog button labels, and anything on a physical phone.
+
 ### v1.16.1 single-writer PrototypeStore and host store tests (emulator API 37, x86_64)
 
 * Host JVM tests, first pass: `gradle --no-daemon testDebugUnitTest` → BUILD FAILED in 2m 14s,
