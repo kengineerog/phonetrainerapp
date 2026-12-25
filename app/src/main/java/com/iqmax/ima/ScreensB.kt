@@ -164,8 +164,8 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
         loadScheduler()
         val u = Storage.usage(act)
         val s = StringBuilder()
-        s.append("raw storage: " + (if (u.optString("saf").isNotEmpty()) "SAF tree ${u.optString("saf").take(60)}" else "app external files dir") + "\n")
-        s.append("free ${fmtBytes(u.optLong("freeBytes"))} of ${fmtBytes(u.optLong("totalBytes"))}\n")
+        s.append("raw storage: ${u.optString("targetLabel")}" + (if (u.optString("saf").isNotEmpty()) " · SAF ${u.optString("saf").take(40)}" else "") + "\n")
+        s.append((if (u.optBoolean("freeKnown", true)) "free ${fmtBytes(u.optLong("freeBytes"))} of ${fmtBytes(u.optLong("totalBytes"))}" else "free space on target: unknown") + "\n")
         for ((name, budget) in Storage.BUDGETS) {
             val used = when {
                 name.startsWith("Training") -> u.optLong("datasetsBytes")
@@ -176,7 +176,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
             }
             s.append(String.format("%-30s %9s / %6.0f GB (%5.2f%%)\n", name, fmtBytes(used), budget / Storage.GB.toDouble(), used * 100.0 / budget))
         }
-        if (u.optLong("freeBytes") < 5L * Storage.GB) s.append("⚠ Free space is below 5 GB: free storage before starting new downloads or training.\n")
+        if (u.optBoolean("freeKnown", true) && u.optLong("freeBytes") < 5L * Storage.GB) s.append("⚠ Free space is below 5 GB: free storage before starting new downloads or training.\n")
         storageText.text = s.toString()
         if (!teleBusy) {
             teleBusy = true
@@ -471,12 +471,19 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     override fun build(): View {
         val c = act.vbox()
-        val stor = act.card("Raw storage (microSD via SAF)", "Android 10 does not expose removable storage as a fixed filesystem path. IMA uses the Storage Access Framework with persistent URI permission for dataset downloads on the card.")
+        val stor = act.card("Dataset storage (microSD via SAF)", "Android 10 does not expose the microSD card as a fixed filesystem path. Datasets, raw files and tokenized streams go to the SAF folder you choose here (normally a folder on the microSD card). Without a folder they stay in internal app storage.")
         safText = act.label("", 12f, Palette.text, mono = true)
         stor.addV(safText)
         stor.addRow(
-            act.button("Choose storage folder", primary = true) { act.pickTree { uri -> if (uri != null) { Storage.setSafTree(act, uri); act.toast("SAF root saved") ; show() } } },
-            act.button("Clear (use app dir)") { Storage.setSafTree(act, null); show() }
+            act.button("Choose storage folder", primary = true) { act.pickTree { uri ->
+                if (uri != null) {
+                    Storage.setSafTree(act, uri)
+                    val t = Storage.target(act)
+                    act.toast("Storage folder saved: " + t.label + (if (t.removable) "" else " (not removable storage)"))
+                    show()
+                }
+            } },
+            act.button("Use internal storage") { Storage.setSafTree(act, null); show(); act.toast("Datasets now go to internal app storage") }
         )
         c.addView(stor)
 
@@ -523,8 +530,21 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun show() {
+        val t = Storage.target(act)
         val tree = Storage.safTree(act)
-        safText.text = if (tree != null) "SAF root: $tree\nDownloads and raw datasets go under ima/raw_<dataset>/ on this tree." else "SAF root: not set — app external files dir is used."
+        val free = if (t.freeKnown) " · free ${fmtBytes(t.freeBytes)} of ${fmtBytes(t.totalBytes)}" else ""
+        safText.text = if (tree != null) {
+            "Storage target: ${t.label}$free\n" +
+                "SAF root: $tree\n" +
+                "Layout: ima/raw_<dataset>/ (raw files) · ima/tokenized/ (token streams)" +
+                (if (!t.ok) "\n⚠ Permission is missing: tap Choose storage folder and pick the microSD folder again."
+                else if (!t.removable) "\n⚠ This folder is not on removable storage. Pick the microSD card folder to keep datasets off internal storage."
+                else "\n✓ Datasets and tokenized streams are written to microSD.")
+        } else {
+            "Storage target: ${t.label}$free\n" +
+                "No microSD folder selected: datasets, raw files and tokenized streams stay in internal storage.\n" +
+                "Tap Choose storage folder, open the microSD card, and pick a folder (or its root on Android 10)."
+        }
     }
 
     override fun refresh() {

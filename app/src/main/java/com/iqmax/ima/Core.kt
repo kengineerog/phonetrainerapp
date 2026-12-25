@@ -6,6 +6,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
+import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
+import android.provider.DocumentsContract
 import android.system.Os
 import android.system.OsConstants
 import androidx.documentfile.provider.DocumentFile
@@ -92,7 +95,21 @@ object Engine {
     }
 
     fun startTraining(tokenFile: File, maxChunks: Int, chunkTokens: Int, ckptEvery: Int,
-                      resumeTokens: Long, name: String, onDone: (JSONObject) -> Unit) {
+                      resumeTokens: Long, name: String, onDone: (JSONObject) -> Unit) =
+        startTrainingSource(maxChunks, chunkTokens, ckptEvery, resumeTokens, name, onDone) {
+            ParcelFileDescriptor.open(tokenFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+
+    /** Tokenized stream opened through the Storage Access Framework (microSD or any SAF tree). */
+    fun startTrainingUri(uri: Uri, maxChunks: Int, chunkTokens: Int, ckptEvery: Int,
+                         resumeTokens: Long, name: String, onDone: (JSONObject) -> Unit) =
+        startTrainingSource(maxChunks, chunkTokens, ckptEvery, resumeTokens, name, onDone) {
+            app.contentResolver.openFileDescriptor(uri, "r") ?: throw RuntimeException("cannot open tokenized file")
+        }
+
+    private fun startTrainingSource(maxChunks: Int, chunkTokens: Int, ckptEvery: Int, resumeTokens: Long,
+                                    name: String, onDone: (JSONObject) -> Unit,
+                                    open: () -> ParcelFileDescriptor) {
         if (training) return
         training = true
         phase = "starting"
@@ -101,7 +118,7 @@ object Engine {
         Thread {
             var result = "{}"
             try {
-                val pfd = ParcelFileDescriptor.open(tokenFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                val pfd = open()
                 if (resumeTokens > 0) Os.lseek(pfd.fileDescriptor, resumeTokens * 4L, OsConstants.SEEK_SET)
                 val fd = pfd.detachFd()
                 result = Native.trainSession(p, fd, maxChunks, chunkTokens, ckptEvery, ckptDir, name)
@@ -145,6 +162,87 @@ object Storage {
         }.apply()
     }
 
+    /** Where raw datasets and tokenized streams go: the user's SAF tree (normally microSD) or internal app storage. */
+    data class Target(val saf: Boolean, val ok: Boolean, val removable: Boolean, val label: String,
+                      val freeBytes: Long, val totalBytes: Long, val freeKnown: Boolean)
+
+    private fun statvfs(path: String): Pair<Long, Long>? = try {
+        val st = Os.statvfs(path)
+        Pair(st.f_bavail * st.f_frsize, st.f_blocks * st.f_frsize)
+    } catch (e: Exception) { null }
+
+    private fun treeVolume(ctx: Context, tree: Uri): StorageVolume? = try {
+        val prefix = DocumentsContract.getTreeDocumentId(tree).substringBefore(':', "")
+        if (prefix.isEmpty() || prefix.equals("primary", true)) null
+        else {
+            val sm = ctx.getSystemService(Context.STORAGE_SERVICE) as StorageManager
+            sm.storageVolumes.firstOrNull { it.uuid != null && it.uuid.equals(prefix, true) }
+        }
+    } catch (e: Exception) { null }
+
+    fun target(ctx: Context): Target {
+        val tree = safTree(ctx)
+        if (tree == null) {
+            val (free, total) = freeBytes(ctx)
+            return Target(false, true, false, "internal app storage", free, total, true)
+        }
+        val granted = ctx.contentResolver.persistedUriPermissions.any {
+            it.uri.toString() == tree.toString() && it.isReadPermission && it.isWritePermission
+        }
+        val vol = treeVolume(ctx, tree)
+        val removable = vol?.isRemovable ?: false
+        val vlabel = runCatching { vol?.getDescription(ctx) }.getOrNull()?.takeIf { it.isNotBlank() } ?: vol?.uuid ?: ""
+        val label = when {
+            !granted -> "SAF folder (permission lost — choose the folder again)"
+            removable -> "microSD ($vlabel)"
+            vol != null -> "internal storage SAF folder"
+            else -> "SAF folder"
+        }
+        val stat = if (granted && removable && vol?.uuid != null) statvfs("/storage/${vol.uuid}") else null
+        val (ifree, itotal) = freeBytes(ctx)
+        return Target(true, granted, removable, label,
+            stat?.first ?: if (removable) 0L else ifree,
+            stat?.second ?: if (removable) 0L else itotal,
+            if (removable) stat != null else true)
+    }
+
+    /** Root "ima" folder inside the chosen SAF tree; created when [create] is true. */
+    fun safIma(ctx: Context, create: Boolean): DocumentFile? {
+        val tree = safTree(ctx) ?: return null
+        if (!ctx.contentResolver.persistedUriPermissions.any { it.uri.toString() == tree.toString() && it.isWritePermission }) return null
+        val root = runCatching { DocumentFile.fromTreeUri(ctx, tree) }.getOrNull() ?: return null
+        if (!root.exists()) return null
+        return root.findFile("ima") ?: if (create) root.createDirectory("ima") else null
+    }
+
+    /** Raw dataset files under ima/raw_<dataset>/ on the SAF tree (document, dataset folder suffix). */
+    fun safRawDocs(ctx: Context): List<Pair<DocumentFile, String>> {
+        val out = ArrayList<Pair<DocumentFile, String>>()
+        val ima = safIma(ctx, false) ?: return out
+        val dirs = runCatching { ima.listFiles() }.getOrNull() ?: return out
+        for (d in dirs) {
+            val name = d.name ?: continue
+            if (!d.isDirectory || !name.startsWith("raw_")) continue
+            for (f in runCatching { d.listFiles() }.getOrNull() ?: emptyArray()) {
+                if (f.isFile && f.length() > 0 && !(f.name ?: "").endsWith(".part")) out.add(Pair(f, name.removePrefix("raw_")))
+            }
+        }
+        return out
+    }
+
+    /** Tokenized streams (.tokens) under ima/tokenized/ on the SAF tree. */
+    fun safTokenDocs(ctx: Context): List<DocumentFile> {
+        val ima = safIma(ctx, false) ?: return emptyList()
+        val dir = ima.findFile("tokenized") ?: return emptyList()
+        if (!dir.isDirectory) return emptyList()
+        return (runCatching { dir.listFiles() }.getOrNull() ?: emptyArray()).filter { it.isFile && (it.name ?: "").endsWith(".tokens") }
+    }
+
+    fun safTokenDir(ctx: Context, create: Boolean): DocumentFile? {
+        val ima = safIma(ctx, create) ?: return null
+        return ima.findFile("tokenized") ?: if (create) ima.createDirectory("tokenized") else null
+    }
+
     fun hfToken(ctx: Context): String = prefs(ctx).getString("hf_token", "") ?: ""
 
     fun appRawDir(ctx: Context, datasetId: String): File =
@@ -159,7 +257,7 @@ object Storage {
     }
 
     fun usage(ctx: Context): JSONObject {
-        val (free, total) = freeBytes(ctx)
+        val t = target(ctx)
         val m = Datasets.loadManifest(ctx)
         var dsBytes = 0L
         val files = m.optJSONArray("files") ?: JSONArray()
@@ -171,7 +269,9 @@ object Storage {
         val prepBytes = Engine.tokenizedDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
         val logBytes = Engine.logsDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
         return JSONObject()
-            .put("freeBytes", free).put("totalBytes", total)
+            .put("freeBytes", t.freeBytes).put("totalBytes", t.totalBytes)
+            .put("freeKnown", t.freeKnown).put("targetLabel", t.label)
+            .put("targetSaf", t.saf).put("targetRemovable", t.removable)
             .put("datasetsBytes", dsBytes).put("checkpointsBytes", ckptBytes)
             .put("prepBytes", prepBytes).put("logsBytes", logBytes)
             .put("saf", Storage.safTree(ctx)?.toString() ?: "")
@@ -528,6 +628,53 @@ object Tokenizer {
         buf.write(v and 0xFF); buf.write((v ushr 8) and 0xFF); buf.write((v ushr 16) and 0xFF); buf.write((v ushr 24) and 0xFF)
     }
 
+    private fun encodeTo(input: InputStream, out: OutputStream, vocab: Long, codeDomain: Boolean,
+                         onProgress: (Long, Long) -> Unit): Pair<Long, Long> {
+        var bytesRead = 0L
+        var emitted = 0L
+        var sinceEos = 0
+        val pending = ByteArrayOutputStream()
+        fun emitIds(ids: IntArray, o: OutputStream) {
+            val b = ByteArrayOutputStream(ids.size * 4)
+            for (id in ids) {
+                writeLe(b, id)
+                emitted++
+                sinceEos++
+                if (sinceEos >= 512) { writeLe(b, 2); sinceEos = 0 }
+            }
+            o.write(b.toByteArray())
+        }
+        fun special(id: Int, o: OutputStream) { val b = ByteArrayOutputStream(); writeLe(b, id); o.write(b.toByteArray()) }
+        special(1, out) // <bos>
+        if (codeDomain) special(7, out) // <|code|>
+        val chunk = ByteArray(1 shl 18)
+        while (true) {
+            val n = input.read(chunk)
+            if (n <= 0) break
+            bytesRead += n
+            pending.write(chunk, 0, n)
+            if (pending.size() >= (1 shl 19)) {
+                val arr = pending.toByteArray()
+                var cut = arr.size - 1
+                while (cut > 0 && !arr[cut].toInt().toChar().isWhitespace()) cut--
+                if (cut <= 0) cut = arr.size
+                val ids = TokNative.nativeEncode(vocab, arr.copyOfRange(0, cut)) ?: IntArray(0)
+                emitIds(ids, out)
+                pending.reset()
+                pending.write(arr, cut, arr.size - cut)
+                onProgress(bytesRead, emitted)
+            }
+        }
+        if (pending.size() > 0) {
+            val ids = TokNative.nativeEncode(vocab, pending.toByteArray()) ?: IntArray(0)
+            emitIds(ids, out)
+        }
+        if (codeDomain) special(8, out) // <|/code|>
+        special(2, out) // <eos>
+        out.flush()
+        return Pair(bytesRead, emitted)
+    }
+
     /**
      * Streaming tokenization: 256 KiB bounded read buffer, split at whitespace,
      * emits int32 LE token ids with <bos> and periodic <eos> boundaries so the
@@ -536,53 +683,33 @@ object Tokenizer {
     fun tokenizeStream(input: InputStream, outFile: File, vocab: Long, codeDomain: Boolean,
                        onProgress: (Long, Long) -> Unit): JSONObject {
         val tmp = File(outFile.absolutePath + ".tmp")
-        var bytesRead = 0L
-        var emitted = 0L
-        var sinceEos = 0
-        val pending = ByteArrayOutputStream()
-        fun emitIds(ids: IntArray, out: BufferedOutputStream) {
-            val b = ByteArrayOutputStream(ids.size * 4)
-            for (id in ids) {
-                writeLe(b, id)
-                emitted++
-                sinceEos++
-                if (sinceEos >= 512) { writeLe(b, 2); sinceEos = 0 }
+        return try {
+            val (bytes, tokens) = FileOutputStream(tmp).use { fos ->
+                encodeTo(input, BufferedOutputStream(fos, 1 shl 17), vocab, codeDomain, onProgress)
             }
-            out.write(b.toByteArray())
+            if (outFile.exists()) outFile.delete()
+            if (!tmp.renameTo(outFile)) {
+                tmp.delete()
+                JSONObject().put("ok", false).put("error", "rename failed")
+            } else JSONObject().put("ok", true).put("bytes", bytes).put("tokens", tokens).put("file", outFile.absolutePath)
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            JSONObject().put("ok", false).put("error", t.message ?: t.toString())
         }
-        BufferedOutputStream(FileOutputStream(tmp), 1 shl 17).use { out ->
-            fun special(id: Int) { val b = ByteArrayOutputStream(); writeLe(b, id); out.write(b.toByteArray()) }
-            special(1) // <bos>
-            if (codeDomain) special(7) // <|code|>
-            val chunk = ByteArray(1 shl 18)
-            while (true) {
-                val n = input.read(chunk)
-                if (n <= 0) break
-                bytesRead += n
-                pending.write(chunk, 0, n)
-                if (pending.size() >= (1 shl 19)) {
-                    val arr = pending.toByteArray()
-                    var cut = arr.size - 1
-                    while (cut > 0 && !arr[cut].toInt().toChar().isWhitespace()) cut--
-                    if (cut <= 0) cut = arr.size
-                    val ids = TokNative.nativeEncode(vocab, arr.copyOfRange(0, cut)) ?: IntArray(0)
-                    emitIds(ids, out)
-                    pending.reset()
-                    pending.write(arr, cut, arr.size - cut)
-                    onProgress(bytesRead, emitted)
-                }
+    }
+
+    /** Same streaming tokenization, but the caller opens the output (for example a SAF document on microSD). */
+    fun tokenizeStreamTo(input: InputStream, openOut: () -> OutputStream?, vocab: Long, codeDomain: Boolean,
+                         onProgress: (Long, Long) -> Unit): JSONObject {
+        return try {
+            val os = openOut() ?: return JSONObject().put("ok", false).put("error", "cannot open tokenized output")
+            val (bytes, tokens) = BufferedOutputStream(os, 1 shl 17).use { out ->
+                encodeTo(input, out, vocab, codeDomain, onProgress)
             }
-            if (pending.size() > 0) {
-                val ids = TokNative.nativeEncode(vocab, pending.toByteArray()) ?: IntArray(0)
-                emitIds(ids, out)
-            }
-            if (codeDomain) special(8) // <|/code|>
-            special(2) // <eos>
-            out.flush()
+            JSONObject().put("ok", true).put("bytes", bytes).put("tokens", tokens)
+        } catch (t: Throwable) {
+            JSONObject().put("ok", false).put("error", t.message ?: t.toString())
         }
-        if (outFile.exists()) outFile.delete()
-        tmp.renameTo(outFile)
-        return JSONObject().put("ok", true).put("bytes", bytesRead).put("tokens", emitted).put("file", outFile.absolutePath)
     }
 }
 

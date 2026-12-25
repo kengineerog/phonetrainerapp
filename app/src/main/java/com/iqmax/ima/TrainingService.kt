@@ -95,6 +95,7 @@ class TrainingService : Service() {
                 startForeground(NOTIF_ID, buildNotification("Starting binary training session…", false))
                 val p = Storage.prefs(this)
                 val tokenPath = p.getString("train_token_file", "") ?: ""
+                val tokenUriStr = p.getString("train_token_uri", "") ?: ""
                 val tokenFile = File(tokenPath)
                 val maxChunks = p.getInt("train_max_chunks", 4)
                 val chunkTokens = p.getInt("train_chunk_tokens", 16)
@@ -102,7 +103,13 @@ class TrainingService : Service() {
                 val resumeTokens = p.getLong("train_resume_tokens", 0L)
                 val name = p.getString("train_ckpt_name", "run") ?: "run"
                 starting = false
-                if (!tokenFile.exists()) {
+                if (tokenUriStr.isNotEmpty()) {
+                    // Tokenized stream on the SAF tree (microSD): the native reader uses its file descriptor.
+                    Engine.startTrainingUri(android.net.Uri.parse(tokenUriStr), maxChunks, chunkTokens, ckptEvery, resumeTokens, name) { st ->
+                        updateNotification(st)
+                        handler.postDelayed(ticker, 900)
+                    }
+                } else if (!tokenFile.exists()) {
                     updateNotification(JSONObject().put("state", "error: token file missing"))
                 } else {
                     Engine.startTraining(tokenFile, maxChunks, chunkTokens, ckptEvery, resumeTokens, name) { st ->

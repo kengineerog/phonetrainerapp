@@ -15,6 +15,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
+import androidx.documentfile.provider.DocumentFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -141,9 +142,9 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         kCkpt.set("${st.optInt("checkpointCount", 0)} · last: ${st.optString("lastCheckpoint", "–").substringAfterLast('/')}")
         kRam.set(fmtBytes(st.optLong("ramBytes", 0)) + " (params 32 MB + optimizer 32 MB + KV " + fmtBytes(st.optLong("kvBytes", 0).toLong()) + ")")
         val u = Storage.usage(act)
-        kStorage.text = "free ${fmtBytes(u.optLong("freeBytes"))} of ${fmtBytes(u.optLong("totalBytes"))}\n" +
-            "datasets ${fmtBytes(u.optLong("datasetsBytes"))} · checkpoints ${fmtBytes(u.optLong("checkpointsBytes"))} · tokenized ${fmtBytes(u.optLong("prepBytes"))} · logs ${fmtBytes(u.optLong("logsBytes"))}\n" +
-            "raw storage: " + (if (u.optString("saf").isNotEmpty()) "SAF tree (removable)" else "app external files dir")
+        kStorage.text = (if (u.optBoolean("freeKnown", true)) "free ${fmtBytes(u.optLong("freeBytes"))} of ${fmtBytes(u.optLong("totalBytes"))}" else "free space on target: unknown") + "\n" +
+            "datasets ${fmtBytes(u.optLong("datasetsBytes"))} · checkpoints ${fmtBytes(u.optLong("checkpointsBytes"))} · tokenized (internal) ${fmtBytes(u.optLong("prepBytes"))} · logs ${fmtBytes(u.optLong("logsBytes"))}\n" +
+            "raw storage: ${u.optString("targetLabel")}" + (if (u.optBoolean("targetSaf")) " (SAF)" else " (internal)")
         val results = Experiments.loadResults(act)
         kExperiments.text = "Experiment results recorded: ${results.length()} · tokenizer: " + (if (Tokenizer.info(act).optBoolean("loaded")) "loaded" else "not built yet")
     }
@@ -232,7 +233,9 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
             if (f.optString("dedup").startsWith("duplicate:")) dup++
             if (lines.length < 600) lines.append("· ${f.optString("id")}/${f.optString("path")} — ${fmtBytes(f.optLong("size"))} — ${f.optString("status")} — ${f.optString("dedup")}\n")
         }
-        manifestText.text = "SAF root: " + (Storage.safTree(act)?.toString() ?: "not set (using app external files dir)") +
+        val t = Storage.target(act)
+        manifestText.text = "Target: " + t.label + (if (t.freeKnown) " · free ${fmtBytes(t.freeBytes)} of ${fmtBytes(t.totalBytes)}" else "") + "\n" +
+            "SAF root: " + (Storage.safTree(act)?.toString() ?: "not set (using internal app storage)") +
             "\nmanifest: $verified verified files · ${fmtBytes(bytes)} · $dup duplicates\n$lines"
     }
 
@@ -348,6 +351,29 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun startDownload() {
+        if (selected.isEmpty()) { act.toast("Select at least one file"); return }
+        if (Storage.safTree(act) == null) {
+            android.app.AlertDialog.Builder(act)
+                .setTitle("Save datasets to microSD?")
+                .setMessage("No microSD folder is selected. Datasets will be saved to internal storage unless you pick a folder on the microSD card now. You can also change this later in Settings.")
+                .setPositiveButton("Choose microSD folder") { _, _ ->
+                    act.pickTree { uri ->
+                        if (uri != null) {
+                            Storage.setSafTree(act, uri)
+                            act.toast("Storage folder set: " + Storage.target(act).label)
+                            updateManifestText()
+                            startDownload()
+                        }
+                    }
+                }
+                .setNegativeButton("Use internal storage") { _, _ -> beginDownload() }
+                .show()
+            return
+        }
+        beginDownload()
+    }
+
+    private fun beginDownload() {
         val meta = currentMeta ?: return
         val arr = currentFiles ?: return
         if (selected.isEmpty()) { act.toast("Select at least one file"); return }
@@ -356,9 +382,10 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
             val f = arr.getJSONObject(i)
             if (selected.contains(f.optString("path"))) files.add(f)
         }
-        val (free, _) = Storage.freeBytes(act)
+        val target = Storage.target(act)
+        if (!target.ok) { act.toast("Storage folder permission is missing: choose the microSD folder again"); return }
         val need = files.sumOf { it.optLong("size") }
-        if (need > free) { act.toast("Not enough free space: need ${fmtBytes(need)}, free ${fmtBytes(free)}"); return }
+        if (target.freeKnown && need > target.freeBytes) { act.toast("Not enough free space on ${target.label}: need ${fmtBytes(need)}, free ${fmtBytes(target.freeBytes)}"); return }
         if (need > 180L * Storage.GB) { act.toast("A single acquisition above 180 GB is not allowed"); return }
         val rev = meta.optString("sha")
         val lic = meta.optString("license")
@@ -367,19 +394,19 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
             var okCount = 0
             for ((idx, f) in files.withIndex()) {
                 val path = f.optString("path")
-                main.post { statusText.text = "Downloading ${idx + 1}/${files.size}: $path\n0 B / ${fmtBytes(f.optLong("size"))}" }
+                main.post { statusText.text = "Downloading ${idx + 1}/${files.size} → ${target.label}: $path\n0 B / ${fmtBytes(f.optLong("size"))}" }
                 var lastPost = 0L
                 val r = Datasets.download(act, id, rev, path, f.optLong("size"), f.optString("sha256"), categoryOf(id), lic) { have, total ->
                     val now = System.currentTimeMillis()
                     if (now - lastPost > 120 || have == total) {
                         lastPost = now
-                        main.post { statusText.text = "Downloading ${idx + 1}/${files.size}: $path\n${fmtBytes(have)} / ${fmtBytes(total)}" }
+                        main.post { statusText.text = "Downloading ${idx + 1}/${files.size} → ${target.label}: $path\n${fmtBytes(have)} / ${fmtBytes(total)}" }
                     }
                 }
                 if (r.optBoolean("ok")) okCount++ else main.post { statusText.text = "Failed $path: ${r.optString("error")}" }
             }
             main.post {
-                statusText.text = "Download finished: $okCount/${files.size} files verified."
+                statusText.text = "Download finished: $okCount/${files.size} files verified → ${target.label}."
                 updateManifestText()
             }
         }
@@ -405,7 +432,8 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
     private lateinit var buildBtn: android.widget.Button
     private lateinit var testInput: EditText
     private lateinit var testOut: TextView
-    private var sources: List<File> = emptyList()
+    private data class RawSource(val label: String, val size: Long, val name: String, val file: File?, val uri: Uri?, val datasetId: String)
+    private var sources: List<RawSource> = emptyList()
     private var trainerHandle = 0L
     @Volatile private var building = false
     @Volatile private var cancelBuild = false
@@ -438,8 +466,9 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         build.addV(progressBar)
         progressText = act.label("Idle.", 11f, Palette.text, mono = true)
         build.addV(progressText)
+        buildBtn = act.button("Build vocabulary", primary = true) { startBuild() }
         build.addRow(
-            act.button("Build vocabulary", primary = true) { startBuild() },
+            buildBtn,
             act.button("Cancel") { cancelBuild = true; progressText.text = "Cancelling…" }
         )
         val warn = act.label("Note: a 256K vocabulary needs a large, diverse corpus. With a small sample the trainer stops when no pair occurs twice and reports that the target was not reached. It never pretends the vocabulary is 256K when it is not.", 11f, Palette.warn)
@@ -467,14 +496,37 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun refreshSources() {
-        val list = ArrayList<File>()
+        val list = ArrayList<RawSource>()
+        val man = Datasets.loadManifest(act)
+        val arr = man.optJSONArray("files") ?: JSONArray()
+        fun datasetOf(path: String, uri: String): String {
+            for (i in 0 until arr.length()) {
+                val f = arr.getJSONObject(i)
+                if ((path.isNotEmpty() && f.optString("file") == path) || (uri.isNotEmpty() && f.optString("uri") == uri)) return f.optString("id")
+            }
+            return ""
+        }
         val root = act.getExternalFilesDir(null) ?: act.filesDir
         val raw = File(root, "raw")
-        if (raw.exists()) raw.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") && it.length() > 0 && it.length() < 900L * 1024 * 1024 }.forEach { list.add(it) }
+        if (raw.exists()) raw.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") && it.length() > 0 && it.length() < 900L * 1024 * 1024 }.forEach {
+            list.add(RawSource("[internal] ${it.name} (${fmtBytes(it.length())})", it.length(), it.name, it, null, datasetOf(it.absolutePath, "")))
+        }
         val imported = File(act.filesDir, "imported").apply { mkdirs() }
-        imported.listFiles()?.filter { it.isFile }?.forEach { list.add(it) }
-        sources = list.sortedByDescending { it.length() }.take(80)
-        val names = if (sources.isEmpty()) listOf("(no raw text files found)") else sources.map { "${it.name} (${fmtBytes(it.length())})" }
+        imported.listFiles()?.filter { it.isFile }?.forEach {
+            list.add(RawSource("[imported] ${it.name} (${fmtBytes(it.length())})", it.length(), it.name, it, null, ""))
+        }
+        val t = Storage.target(act)
+        val tag = if (t.removable) "[microSD]" else "[SAF]"
+        if (t.saf && t.ok) {
+            for ((doc, _) in Storage.safRawDocs(act)) {
+                val name = doc.name ?: continue
+                val size = doc.length()
+                if (size <= 0) continue
+                list.add(RawSource("$tag $name (${fmtBytes(size)})", size, name, null, doc.uri, datasetOf("", doc.uri.toString())))
+            }
+        }
+        sources = list.sortedByDescending { it.size }.take(80)
+        val names = if (sources.isEmpty()) listOf("(no raw text files found)") else sources.map { it.label }
         sourceSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also {
             it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
@@ -490,7 +542,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
                     main.post {
                         act.toast("Copied ${fmtBytes(dst.length())} into app storage")
                         refreshSources()
-                        val idx = sources.indexOfFirst { it.absolutePath == dst.absolutePath }
+                        val idx = sources.indexOfFirst { it.file?.absolutePath == dst.absolutePath }
                         if (idx >= 0) sourceSpinner.select(idx)
                     }
                 } catch (t: Throwable) { main.post { act.toast("Import failed: ${t.message}") } }
@@ -508,8 +560,32 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         buildBtn?.isEnabled = true
         val out = Tokenizer.vocabFile(act)
         thread {
+            var tmpSrc: File? = null
             try {
-                val h = TokNative.nativeTrainerCreate(src.absolutePath, 256000, budgetBytes)
+                val srcPath: String
+                if (src.file != null) srcPath = src.file.absolutePath
+                else {
+                    // The native trainer reads a file path. For a microSD (SAF) source, copy at most the
+                    // sample budget into a temporary file; the trainer never reads more than maxBytes.
+                    main.post { progressText.text = "Copying up to ${fmtBytes(budgetBytes)} from ${src.name} (SAF)…" }
+                    val tmpDir = File(act.cacheDir, "tok_src").apply { mkdirs() }
+                    tmpDir.listFiles()?.forEach { it.delete() }
+                    val f = File(tmpDir, "sample.bin")
+                    val ins = act.contentResolver.openInputStream(src.uri!!) ?: throw RuntimeException("cannot open SAF source ${src.name}")
+                    ins.use { i -> FileOutputStream(f).use { o ->
+                        val buf = ByteArray(1 shl 16)
+                        var left = budgetBytes
+                        while (left > 0) {
+                            val n = i.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                            if (n <= 0) break
+                            o.write(buf, 0, n)
+                            left -= n
+                        }
+                    } }
+                    tmpSrc = f
+                    srcPath = f.absolutePath
+                }
+                val h = TokNative.nativeTrainerCreate(srcPath, 256000, budgetBytes)
                 trainerHandle = h
                 if (h == 0L) { main.post { progressText.text = "Trainer allocation failed" }; building = false; return@thread }
                 var last = JSONObject()
@@ -545,6 +621,9 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
             } catch (t: Throwable) {
                 building = false
                 main.post { progressText.text = "Build error: ${t.message}" }
+            } finally {
+                tmpSrc?.delete()
+                tmpSrc?.parentFile?.delete()
             }
         }
     }
@@ -606,7 +685,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private lateinit var genMax: EditText
     private lateinit var genPrompt: EditText
     private lateinit var genOut: TextView
-    private var tokenFiles: List<File> = emptyList()
+    private data class TokenPick(val label: String, val name: String, val size: Long, val file: File?, val uri: Uri?)
+    private var tokenFiles: List<TokenPick> = emptyList()
 
     override fun build(): View {
         val c = act.vbox()
@@ -694,10 +774,19 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun refreshTokens() {
+        val picks = ArrayList<TokenPick>()
         val files = Engine.tokenizedDir().listFiles()?.filter { it.name.endsWith(".tokens") }?.sortedByDescending { it.lastModified() } ?: emptyList()
-        tokenFiles = files
-        val names = if (files.isEmpty()) listOf("(no tokenized files yet)")
-        else files.map { "${it.name} (${fmtBytes(it.length())} · ~${it.length() / 4} tokens)" }
+        for (f in files) picks.add(TokenPick("[internal] ${f.name} (${fmtBytes(f.length())} · ~${f.length() / 4} tokens)", f.name, f.length(), f, null))
+        val t = Storage.target(act)
+        val tag = if (t.removable) "[microSD]" else "[SAF]"
+        if (t.saf && t.ok) {
+            for (d in Storage.safTokenDocs(act).sortedByDescending { it.lastModified() }) {
+                val name = d.name ?: continue
+                picks.add(TokenPick("$tag $name (${fmtBytes(d.length())} · ~${d.length() / 4} tokens)", name, d.length(), null, d.uri))
+            }
+        }
+        tokenFiles = picks
+        val names = if (picks.isEmpty()) listOf("(no tokenized files yet)") else picks.map { it.label }
         val prev = tokenSpinner.selectedItemPosition
         tokenSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
         tokenSpinner.select(prev)
@@ -719,34 +808,66 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private fun tokenizeRaw() {
         if (Tokenizer.handle == 0L && !Tokenizer.load(act)) { act.toast("Build / load a vocabulary first (Vocabulary tab)"); return }
         val root = (act.getExternalFilesDir(null) ?: act.filesDir)
-        val raws = File(root, "raw").walkTopDown().filter { it.isFile && !it.name.endsWith(".part") && it.length() > 0 }.take(40).toList()
-        if (raws.isEmpty()) { act.toast("No raw dataset files: download one in Datasets"); return }
-        val names = raws.map { "${it.name} (${fmtBytes(it.length())})" }
+        val picks = ArrayList<Pair<String, Any>>()
+        File(root, "raw").walkTopDown().filter { it.isFile && !it.name.endsWith(".part") && it.length() > 0 }.take(40).forEach {
+            picks.add(Pair("[internal] ${it.name} (${fmtBytes(it.length())})", it))
+        }
+        val t = Storage.target(act)
+        val tag = if (t.removable) "[microSD]" else "[SAF]"
+        if (t.saf && t.ok) {
+            for ((doc, _) in Storage.safRawDocs(act).take(40)) picks.add(Pair("$tag ${doc.name} (${fmtBytes(doc.length())})", doc))
+        }
+        if (picks.isEmpty()) { act.toast("No raw dataset files: download one in Datasets"); return }
+        val names = picks.map { it.first }
         val dlg = android.app.AlertDialog.Builder(act).setTitle("Tokenize raw file").setItems(names.toTypedArray()) { _, which ->
-            val src = raws[which]
+            val obj = picks[which].second
+            val srcFile: File? = obj as? File
+            val srcDoc: DocumentFile? = obj as? DocumentFile
+            val srcName = srcFile?.name ?: srcDoc?.name ?: "raw"
             val manifest = Datasets.loadManifest(act)
             val arr = manifest.optJSONArray("files") ?: JSONArray()
+            fun matchEntry(f: JSONObject): Boolean =
+                (srcFile != null && f.optString("file") == srcFile.absolutePath) || (srcDoc != null && f.optString("uri") == srcDoc.uri.toString())
             var datasetId = ""
             for (i in 0 until arr.length()) {
                 val f = arr.getJSONObject(i)
-                if (f.optString("file") == src.absolutePath) datasetId = f.optString("id")
+                if (matchEntry(f)) datasetId = f.optString("id")
             }
             // Code domain only for datasets/files whose id or name says so; everything else is treated as text.
-            val codeDomain = Regex("(?i)code|commit|github|python|jupyter|program|math|search-net").containsMatchIn("$datasetId ${src.name}")
+            val codeDomain = Regex("(?i)code|commit|github|python|jupyter|program|math|search-net").containsMatchIn("$datasetId $srcName")
             thread {
                 try {
-                    val outName = src.name.take(28).replace(Regex("[^A-Za-z0-9_.-]"), "_") + "_" + System.currentTimeMillis() % 100000 + ".tokens"
-                    val out = File(Engine.tokenizedDir(), outName)
-                    val res = FileInputStream(src).use { ins -> Tokenizer.tokenizeStream(ins, out, Tokenizer.handle, codeDomain) { r, t ->
-                        act.runOnUiThread { stateText.text = "Tokenizing ${src.name}: ${fmtBytes(r)} → $t tokens" }
-                    } }
-                    // Record token count in manifest for this file (by absolute path match).
+                    val outName = srcName.take(28).replace(Regex("[^A-Za-z0-9_.-]"), "_") + "_" + System.currentTimeMillis() % 100000 + ".tokens"
+                    val safTarget = Storage.target(act)
+                    val progress = { r: Long, tk: Long -> act.runOnUiThread { stateText.text = "Tokenizing $srcName: ${fmtBytes(r)} → $tk tokens" } }
+                    val outFile: File?
+                    val outDoc: DocumentFile?
+                    val res: JSONObject
+                    if (safTarget.saf) {
+                        val dir = Storage.safTokenDir(act, true) ?: throw RuntimeException("cannot create ima/tokenized on the storage folder")
+                        outDoc = dir.createFile("application/octet-stream", outName) ?: throw RuntimeException("cannot create $outName on the storage folder")
+                        outFile = null
+                        val ins = if (srcDoc != null) act.contentResolver.openInputStream(srcDoc.uri) else FileInputStream(srcFile!!)
+                        res = ins!!.use { i -> Tokenizer.tokenizeStreamTo(i, { act.contentResolver.openOutputStream(outDoc.uri) }, Tokenizer.handle, codeDomain, progress) }
+                        if (!res.optBoolean("ok")) { outDoc.delete(); throw RuntimeException(res.optString("error")) }
+                    } else {
+                        outFile = File(Engine.tokenizedDir(), outName)
+                        outDoc = null
+                        val ins = if (srcDoc != null) act.contentResolver.openInputStream(srcDoc.uri) else FileInputStream(srcFile!!)
+                        res = ins!!.use { i -> Tokenizer.tokenizeStream(i, outFile, Tokenizer.handle, codeDomain, progress) }
+                        if (!res.optBoolean("ok")) throw RuntimeException(res.optString("error"))
+                    }
+                    // Record token count and tokenized file location in the manifest for this raw file.
                     for (i in 0 until arr.length()) {
                         val f = arr.getJSONObject(i)
-                        if (f.optString("file") == src.absolutePath) { f.put("tokens", res.optLong("tokens")); f.put("tokenFile", out.absolutePath) }
+                        if (matchEntry(f)) {
+                            f.put("tokens", res.optLong("tokens")).put("tokenName", outName)
+                            if (outFile != null) f.put("tokenStorage", "app").put("tokenFile", outFile.absolutePath).put("tokenUri", "")
+                            else f.put("tokenStorage", "saf").put("tokenFile", "saf:ima/tokenized/$outName").put("tokenUri", outDoc!!.uri.toString())
+                        }
                     }
                     Datasets.saveManifest(act, manifest)
-                    act.runOnUiThread { act.toast("Tokenized: ${res.optLong("tokens")} tokens → $outName"); refreshTokens(); stateText.text = "State: idle · tokenized ${res.optLong("tokens")} tokens" }
+                    act.runOnUiThread { act.toast("Tokenized: ${res.optLong("tokens")} tokens → $outName" + (if (outDoc != null) " on " + safTarget.label else "")); refreshTokens(); stateText.text = "State: idle · tokenized ${res.optLong("tokens")} tokens" }
                 } catch (t: Throwable) { act.runOnUiThread { act.toast("Tokenization failed: ${t.message}") } }
             }
         }.setNegativeButton("Cancel", null)
@@ -773,7 +894,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
 
     private fun startTraining() {
         if (Engine.training) { act.toast("Training is already running"); return }
-        refreshTokens()
+        if (tokenFiles.isEmpty() || tokenSpinner.selectedItemPosition >= tokenFiles.size) refreshTokens()
         if (tokenFiles.isEmpty() || tokenSpinner.selectedItemPosition >= tokenFiles.size) { act.toast("No tokenized file: tokenize a raw dataset first"); return }
         val tf = tokenFiles[tokenSpinner.selectedItemPosition]
         val maxChunks = maxChunksEdit.text.toString().toIntOrNull() ?: 4
@@ -784,14 +905,15 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         Engine.setConfig(buildConfigJson())
         val name = "run_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
         // Resume from previous checkpoint if one was loaded: store offset 0 (loaded checkpoint already has weights).
-        Storage.prefs(act).edit()
-            .putString("train_token_file", tf.absolutePath)
+        val ed = Storage.prefs(act).edit()
             .putInt("train_max_chunks", maxChunks)
             .putInt("train_chunk_tokens", chunk)
             .putInt("train_ckpt_every", ckptEvery)
             .putLong("train_resume_tokens", 0L)
             .putString("train_ckpt_name", name)
-            .apply()
+        if (tf.file != null) ed.putString("train_token_file", tf.file.absolutePath).putString("train_token_uri", "")
+        else ed.putString("train_token_file", "").putString("train_token_uri", tf.uri?.toString() ?: "")
+        ed.apply()
         val i = Intent(act, TrainingService::class.java).setAction(TrainingService.ACTION_START)
         act.startForegroundService(i)
         act.toast("Training started in foreground service")
