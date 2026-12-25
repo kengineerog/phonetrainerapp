@@ -134,6 +134,12 @@ files, why, checks, results, and what remains open.
     manual check or history sections. The Quick run made after that completed (checkpoint
     `proto_1225_034336`, 6/6 checks) and its READY report showed 2 runs.
   * No new `FATAL EXCEPTION` in logcat; app process alive.
+* In-app updater after the v1.5.0 release was published: Settings → Check now reported
+  `Installed: v1.5.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.5.0 (latest
+  release: v1.5.0).`, `Last check: 2026-12-25 03:52:24`. GitHub API `/releases/latest`: tag
+  `v1.5.0`, release id 497272548, asset `IMA-Trainer-1.5.0.apk` 11,603,532 bytes, digest
+  `sha256:9fb69099db256af4375298225b79111ebcc2bb7c1e1b946de779aa2a8de6dd74`; the raw README on main
+  holds the same hash.
 * Not exercised: report of an `error` or `interrupted` result, and a history with more than 6 saved
   runs.
 

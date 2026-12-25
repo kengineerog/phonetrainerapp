@@ -527,6 +527,12 @@ unless marked.
   text the card shows for those states), and a report with more than 6 saved runs (the report now
   formats every entry from the loaded history array; the emulator had 2 runs).
 
+* In-app updater after the v1.5.0 release was published: Settings → Check now reported
+  `Installed: v1.5.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.5.0 (latest
+  release: v1.5.0).`, `Last check: 2026-12-25 03:52:24`. The GitHub API `/releases/latest` returned
+  tag `v1.5.0`, release id 497272548, asset `IMA-Trainer-1.5.0.apk` 11,603,532 bytes with digest
+  `sha256:9fb69099…`; the raw README on main holds the same hash and size.
+
 Final v1.5.0 APK (build 31): 11,603,532 bytes, SHA-256
 `9fb69099db256af4375298225b79111ebcc2bb7c1e1b946de779aa2a8de6dd74`, versionCode 13, versionName
 1.5.0, same key (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump
