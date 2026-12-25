@@ -8,19 +8,26 @@ v1.5.0, v1.6.0 and v1.7.0 work).
 
 **Added**
 - **Checkpoint import from a zip archive**: the Checkpoints Actions card has an `Import .zip…`
-  button (row: `Refresh` / `Save checkpoint now` / `Import .zip…`). It opens Android's document
+  button (row: `Refresh` / `Save checkpoint` / `Import .zip…`; the save button label was `Save
+  checkpoint now` before this release and is shortened so the three buttons stay on one line).
+  It opens Android's document
   picker filtered to `application/zip`, streams the chosen archive on a worker thread into a
-  hidden temporary folder `.import` inside the checkpoints directory, checks it, and renames the
+  hidden temporary folder `.import_<millis>` inside the checkpoints directory, checks it, and renames the
   folder to the checkpoint name.
   * `CheckpointStore.importZip(openIn, onProgress)` (Core.kt): accepts only entries named
     `<name>/<file>` (one top folder, plain names `[A-Za-z0-9][A-Za-z0-9._-]*`, no leading `/`,
-    no `..`, no backslash, no nested paths, no duplicates), at most 32 files and 256 MB; the
-    extracted folder must hold `weights.bin` exactly 32,000,000 bytes and `manifest.sha256`;
-    every `<sha256>  <file>` line of the manifest must match the extracted file (SHA-256 through
-    `MessageDigest`), and the manifest must list `weights.bin`. An existing checkpoint with the
-    same name is refused (`a checkpoint named <name> already exists — delete it first`). On any
-    error the temporary folder is deleted. Returns `ok`, `name`, `files`, `bytes` (extracted file
-    bytes), `ms`; or `ok=false` and `error`.
+    no `..`, no backslash, no nested paths, no duplicates), at most 32 files and 256 MB, and a
+    `manifest.sha256` of at most 64 KB. The extracted folder must hold the six files the engine
+    loads and pass `verifyManifest`, which follows `Model::loadCheckpoint` in
+    `engine/src/checkpoint.cpp`: manifest lines must be exactly `<64 lowercase hex>  <name>` (the
+    engine reads `line[0..63]` and `line[66..]`), no duplicate entries, every listed file must
+    exist and match its SHA-256, `weights.bin` (32,000,000), `optimizer.bin` (32,000,000),
+    `kv.bin` (3,096,576), `engram_index.bin` (125,008, magic `IMAEIDX1`) and `optimizer_meta.bin`
+    (768) must be listed with exactly those sizes, and `state.json` must be listed and non-empty.
+    An existing checkpoint with the same name is refused (`a checkpoint named <name> already
+    exists — delete it first`) as soon as the top folder name is read. The temporary folder
+    `.import_<millis>` is deleted on any error. Returns `ok`, `name`, `files`, `bytes`
+    (extracted file bytes), `ms`; or `ok=false` and `error`.
   * `CheckpointStore.list` ignores directories whose names start with `.` (temporary folders).
   * `CheckpointsScreen`: `importCheckpoint()` refuses a second import while one runs, sets
     `importProgress` (`reading archive…`, then `reading archive: <bytes>` every ~350 ms) and
@@ -36,6 +43,27 @@ v1.5.0, v1.6.0 and v1.7.0 work).
 - v1.6.0 added `Export .zip…` but there was no way back: a checkpoint archive could not be
   restored or moved to another phone. Import completes the round trip (export → delete or another
   device → import → verify → load) with an integrity check before the checkpoint becomes visible.
+
+**Review pass (after build 36)**: import accepted archives that the engine itself refuses to
+load. A `partial_ckpt` archive with only `weights.bin` and a one-line manifest imported as
+`VALID LAYOUT`, then failed `Verify` with `manifest incomplete`; manifest parsing was looser than
+the engine's (any whitespace, any hash case); `manifest.sha256` had no size cap; a duplicate name
+was detected only after the full extraction; the fixed temporary folder `.import` was not
+unique; and the three-button Actions row wrapped `Save checkpoint now` onto two lines. Fixed in
+build 37 (the final APK): `verifyManifest` enforces the engine's contract (exact
+`<64 lowercase hex>  <name>` lines, the five binary blobs with their exact sizes,
+`engram_index.bin` magic, non-empty `state.json`, no duplicate manifest entries);
+`manifest.sha256` is capped at 64 KB while extracting; the existing-name refusal happens as soon
+as the top folder is read (7 s instead of ~15 s in the duplicate test); the temporary folder is
+`.import_<millis>`; the button label is `Save checkpoint`. Verified on build 37:
+`import_partial.zip` → `failed — manifest does not list optimizer.bin`; `import_badfmt.zip` →
+`failed — bad manifest line: 9823348b…`; `import_short.zip` → `failed — weights.bin is 31999999
+bytes, expected 32000000`; `import_bad.zip` → `failed — manifest mismatch: state.json`;
+`import_dup.zip` → `failed — a checkpoint named proto_1225_034336 already exists — delete it
+first`; `import_new.zip` → `import: imp_test_1225 · 64.1 MB · 8 files · 15958 ms`, then `Verify`
+loaded it (512 steps / 512 tokens), then it was deleted. Left open: export and import share the
+same UI worker pattern without a common runner, and `pendingOpen`/`pendingCreate` stay Activity
+fields (an activity recreated while a picker is open loses the callback).
 
 **Affected files**: `app/src/main/java/com/iqmax/ima/Core.kt` (`CheckpointStore.importZip`,
 `verifyManifest`, `BadArchive`, `NAME_RE`, `list`), `app/src/main/java/com/iqmax/ima/ScreensB.kt`

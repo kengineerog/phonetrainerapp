@@ -439,7 +439,7 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
         val top = act.card("Actions")
         top.addRow(
             act.button("Refresh") { refresh() },
-            act.button("Save checkpoint now", primary = true) {
+            act.button("Save checkpoint", primary = true) {
                 if (Engine.training) { act.toast("Training is running: wait until it ends or stop it before saving"); return@button }
                 val name = "manual_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
                 thread {

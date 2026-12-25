@@ -626,10 +626,14 @@ verified build): 11,613,736 bytes, SHA-256
 
 Build 35 (`gradle --no-daemon assembleRelease`) failed to compile: `importZip` had a `try` block
 without `return` (`Missing return statement`); fixed to `return try {`. Build 36 (`gradle
---no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 41s) is the first verified build; the checks
-below are from build 36, installed over the v1.6.0 state (checkpoint `proto_1225_034336`, 2-run
-history). Test archives were made on the host from the exported `proto_1225_034336` archive and
-pushed to `/storage/0000-0000/Download/`.
+--no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 41s) was the first verified build. A review
+pass then changed the code (import enforces the engine's manifest format and blob sizes,
+`manifest.sha256` capped at 64 KB, an existing name refused as soon as the top folder is read,
+unique temp folder `.import_<millis>`, `Save checkpoint` label); build 37 (`gradle --no-daemon
+assembleRelease` → BUILD SUCCESSFUL in 3m 38s) is the final APK. The checks below are from build
+36 unless marked build 37; both were installed over the v1.6.0 state (checkpoint
+`proto_1225_034336`, 2-run history). Test archives were made on the host from the exported
+`proto_1225_034336` archive and pushed to `/storage/0000-0000/Download/`.
 
 * Actions card: `Refresh` / `Save checkpoint now` / `Import .zip…` (button bounds (698, 986, 997,
   1091)); `Import .zip…` opened DocumentsUI filtered to `application/zip`, and the Download folder
@@ -653,16 +657,43 @@ pushed to `/storage/0000-0000/Download/`.
   showed `PROTO_1225_034336 · VALID LAYOUT` only.
 * No `FATAL EXCEPTION` in logcat; app process alive. Test archives were removed from the SD card
   (Download empty, 504 MB free).
-* Not exercised: path traversal (`..`), duplicate entries, a truncated archive, `weights.bin` of
-  the wrong size, a picker cancel, and a non-zip file chosen. The intermediate `import: reading
-  archive…` progress text was not captured in the UI dumps (the dumps landed before or after the
-  read; the import took 17 s for 64.1 MB).
+* Not exercised on build 36: path traversal (`..`), duplicate entries, a truncated archive, a
+  picker cancel, and a non-zip file chosen. The intermediate `import: reading archive…` progress
+  text was not captured in the UI dumps (the dumps landed before or after the read; the import
+  took 17 s for 64.1 MB).
+* Build 37 (review-pass fixes). On the emulator the system showed a "Process system isn't
+  responding" dialog once after installing build 37 and pushing the test archives; `Wait` was
+  tapped and the app ran normally (same app process, no `FATAL EXCEPTION`).
+  * Actions row: `Refresh` (66–365), `Save checkpoint` (382–681), `Import .zip…` (698–997) at
+    y 965–1070; the primary `Save checkpoint` button had bounds (382, 956, 681, 1080) — one line
+    (on build 36, `Save checkpoint now` wrapped to two lines, 166 px tall).
+  * `import_partial.zip` (only `weights.bin`, one-line manifest): `import: failed — manifest
+    does not list optimizer.bin`; cards unchanged (`PROTO_1225_034336 · VALID LAYOUT`).
+  * `import_badfmt.zip` (manifest lines with one space): `import: failed — bad manifest line:
+    9823348bd6f19322c66408e3a0c52d8ef474bb55818656de1381c9b3cba6`; cards unchanged.
+  * `import_short.zip` (`weights.bin` 31,999,999 bytes, hashes matching): `import: failed —
+    weights.bin is 31999999 bytes, expected 32000000`; cards unchanged.
+  * `import_bad.zip` (`state.json` + one byte): `import: failed — manifest mismatch: state.json`.
+  * `import_dup.zip` (top folder already exists): `import: failed — a checkpoint named
+    proto_1225_034336 already exists — delete it first` at t≈7 s (refused as soon as the top
+    folder was read; on build 36 the same archive failed only after the full extraction, t≈15 s).
+  * `import_new.zip`: `import: imp_test_1225 · 64.1 MB · 8 files · 15958 ms`; cards
+    `IMP_TEST_1225 · VALID LAYOUT`, `PROTO_1225_034336 · VALID LAYOUT`.
+  * `Verify` on the imported card: `verify: imp_test_1225: manifest + blobs verified, loaded`,
+    status ended `engine: current session has 512 steps / 512 tokens`; the card was then deleted
+    (`PROTO_1225_034336 · VALID LAYOUT`). Test archives were removed (Download empty, 504 MB
+    free); no new `FATAL EXCEPTION`.
+  * Not exercised: path traversal (`..`), duplicate archive entries, a truncated archive, a
+    non-zip file, a picker cancel, an `engram_index.bin` magic mismatch, and a manifest over
+    64 KB. The intermediate `import: reading archive…` progress text was not captured in the UI
+    dumps.
 
-Final v1.7.0 APK (build 36): 11,625,772 bytes, SHA-256
-`d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`, versionCode 15, versionName
+Final v1.7.0 APK (build 37): 11,627,428 bytes, SHA-256
+`47622621d4aff842abab8819f4724e2fe4ed03182927a58711b466941e074d6c`, versionCode 15, versionName
 1.7.0, same key (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump
-badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build 35 (first
-build): compile failed.
+badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build 36 (first
+verified build): 11,625,772 bytes, SHA-256
+`d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
 ## Known failures
 

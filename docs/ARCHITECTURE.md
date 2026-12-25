@@ -248,15 +248,19 @@ the partial document and appends whether that succeeded. Export ticks call
 calling `Engine.refreshStatus()`.
 
 `importZip(openIn, onProgress)` reads a checkpoint archive (as written by `exportZip`) from an
-`InputStream`: it streams entries into the hidden folder `<checkpoints>/.import`, accepts only
-`<name>/<file>` entries with plain names (no leading `/`, `..`, backslash, nested paths or
-duplicates; at most 32 files and 256 MB), requires `weights.bin` of exactly 32,000,000 bytes and
-`manifest.sha256`, verifies every manifest line's SHA-256 against the extracted file
-(`verifyManifest`, `MessageDigest`), refuses a name that already exists, and renames `.import` to
-`<name>`; on any error `.import` is deleted. `CheckpointStore.list` skips directories that start
-with `.`. `CheckpointsScreen.importCheckpoint` calls it from the document picker on a worker
-thread, shows `import: reading archive…` / `import: reading archive: <size>` and the result in
-the status line, and refreshes the card list on success.
+`InputStream`: it streams entries into the hidden folder `<checkpoints>/.import_<millis>`, accepts
+only `<name>/<file>` entries with plain names (no leading `/`, `..`, backslash, nested paths or
+duplicates; at most 32 files and 256 MB; `manifest.sha256` at most 64 KB), refuses an existing
+checkpoint name as soon as the top folder is read, and requires the six files the engine loads.
+`verifyManifest` mirrors `Model::loadCheckpoint` (engine/src/checkpoint.cpp): exact
+`<64 lowercase hex>  <name>` lines (the engine reads `line[0..63]` and `line[66..]`), no duplicate
+entries, SHA-256 of every listed file, the blobs `weights.bin` 32,000,000, `optimizer.bin`
+32,000,000, `kv.bin` 3,096,576, `engram_index.bin` 125,008 (magic `IMAEIDX1`) and
+`optimizer_meta.bin` 768 with those exact sizes, and a listed non-empty `state.json`. On success
+the temp folder is renamed to `<name>`; on any error it is deleted. `CheckpointStore.list` skips
+directories that start with `.`. `CheckpointsScreen.importCheckpoint` calls it from the document
+picker on a worker thread, shows `import: reading archive…` / `import: reading archive: <size>`
+and the result in the status line, and refreshes the card list on success.
 
 ### TrainingService and Update
 

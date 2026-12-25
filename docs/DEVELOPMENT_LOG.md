@@ -35,24 +35,30 @@ files, why, checks, results, and what remains open.
 
 * `Core.kt`:
   * `CheckpointStore.importZip(openIn, onProgress = {}): JSONObject`: opens the stream and
-    streams `ZipInputStream` entries into the hidden folder `<checkpoints>/.import` (deleted
-    first). Every entry name is checked: no leading `/`, no `\`, no `..`; folder entries must be
-    one plain top folder; file entries must be exactly `<top>/<file>` with `NAME_RE`
+    streams `ZipInputStream` entries into a hidden folder `<checkpoints>/.import_<millis>`. Every
+    entry name is checked: no leading `/`, no `\`, no `..`; folder entries must be one plain top
+    folder; file entries must be exactly `<top>/<file>` with `NAME_RE`
     (`[A-Za-z0-9][A-Za-z0-9._-]*`) for both parts, one top folder only, no duplicates, at most
-    32 files, at most 256 MB extracted. Each file is written in 64 KB blocks; if the zip header
-    lists a size, the written size must equal it. After the stream: `weights.bin` must be exactly
-    32,000,000 bytes and `manifest.sha256` must exist; `verifyManifest` checks every
-    `<sha256>  <file>` line (64 hex characters, plain file name, file exists, SHA-256 through
-    `MessageDigest` matches) and requires `weights.bin` to be listed. The target folder must not
-    exist (`a checkpoint named <name> already exists — delete it first`); `.import` is renamed
-    to `<name>`. Any error deletes `.import` and returns `ok=false` with the message. Returns
-    `ok`, `name`, `files`, `bytes`, `ms`.
+    32 files, at most 256 MB extracted. As soon as the top folder name is known, an existing
+    `checkpoints/<name>` is refused (`a checkpoint named <name> already exists — delete it
+    first`). Each file is written in 64 KB blocks; `manifest.sha256` is capped at 64 KB while
+    writing; if the zip header lists a size, the written size must equal it. After the stream,
+    `weights.bin` and `manifest.sha256` must exist and `verifyManifest` must pass: it follows
+    `Model::loadCheckpoint` (engine/src/checkpoint.cpp) — every non-empty manifest line must be
+    exactly `<64 lowercase hex>  <name>` (`line[64]`/`line[65]` spaces, since the engine reads
+    `line[0..63]` and `line[66..]`), no duplicate names, each listed file exists and its SHA-256
+    matches, the five binary blobs are listed with their exact sizes (`weights.bin` 32,000,000,
+    `optimizer.bin` 32,000,000, `kv.bin` 3,096,576, `engram_index.bin` 125,008,
+    `optimizer_meta.bin` 768), `engram_index.bin` starts with `IMAEIDX1`, and `state.json` is
+    listed and non-empty. The temp folder is renamed to `<name>`; any error deletes it and
+    returns `ok=false` with the message. Returns `ok`, `name`, `files`, `bytes`, `ms`.
   * `CheckpointStore.list` ignores directories whose name starts with `.` so the temporary
     folder never appears as a checkpoint card.
 * `MainActivity.kt`: `pickOpenFile(mime = "*/*", onUri)` sets the intent type; existing callers
   keep `*/*`.
-* `ScreensB.kt` (`CheckpointsScreen`): Actions row is `Refresh` / `Save checkpoint now` /
-  `Import .zip…`; `importCheckpoint()` refuses while `importing`, opens
+* `ScreensB.kt` (`CheckpointsScreen`): Actions row is `Refresh` / `Save checkpoint` (label
+  shortened from `Save checkpoint now` so the three buttons fit on one line) / `Import .zip…`;
+  `importCheckpoint()` refuses while `importing`, opens
   `pickOpenFile("application/zip")`, and on a worker thread calls `CheckpointStore.importZip`
   with `contentResolver.openInputStream(uri)`, updating `importProgress` (throttled to ~350 ms)
   and `importResult` (`<name> · <size> · <files> files · <ms> ms` or `failed — <error>`). Their
@@ -99,29 +105,75 @@ files, why, checks, results, and what remains open.
     engine line `current session has 512 steps / 512 tokens`.
   * The imported card was deleted again through its Delete dialog; test archives were removed
     from the SD card; no new `FATAL EXCEPTION` in logcat.
-* Final APK (build 36): 11,625,772 bytes, SHA-256
-  `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`.
+* Build 37 (review-pass fixes, section 9): `gradle --no-daemon assembleRelease` → BUILD
+  SUCCESSFUL in 3m 38s. On the emulator: `import_partial.zip` → `failed — manifest does not list
+  optimizer.bin`; `import_badfmt.zip` → `failed — bad manifest line: 9823348b…`;
+  `import_short.zip` → `failed — weights.bin is 31999999 bytes, expected 32000000`;
+  `import_bad.zip` → `failed — manifest mismatch: state.json`; `import_dup.zip` → `failed — a
+  checkpoint named proto_1225_034336 already exists — delete it first` at t≈7 s (before, only
+  after the full extraction); `import_new.zip` → `import: imp_test_1225 · 64.1 MB · 8 files ·
+  15958 ms`; `Verify` → `manifest + blobs verified, loaded`, `512 steps / 512 tokens`; imported
+  card deleted; Actions buttons `Refresh` / `Save checkpoint` / `Import .zip…` on one row
+  (primary bounds 124 px tall, one line; was 166 px, two lines); test archives removed; no new
+  `FATAL EXCEPTION`.
+* Final APK (build 37): 11,627,428 bytes, SHA-256
+  `47622621d4aff842abab8819f4724e2fe4ed03182927a58711b466941e074d6c`.
 
 ### 7. What results were observed
 
-* All four test archives gave the expected result; the imported archive was accepted by the
-  engine's own manifest check and loaded with 512 steps / 512 tokens.
-* A 64.1 MB deflated archive (32.3 MB on the SD card) imported in 17,098 ms including extraction
-  and SHA-256 checks. The intermediate `import: reading archive…` progress text was not captured
-  in the UI dumps (they landed before or after the read).
-* Failure messages are specific and the card list did not change after a failed import.
+* All test archives gave the expected result; the imported archive was accepted by the engine's
+  own manifest check and loaded with 512 steps / 512 tokens.
+* A 64.1 MB deflated archive (32.3 MB on the SD card) imported in 17,098 ms (build 36) and 15,958
+  ms (build 37) including extraction and SHA-256 checks. The intermediate `import: reading
+  archive…` progress text was not captured in the UI dumps (they landed before or after the
+  read).
+* Failure messages are specific and the card list did not change after a failed import; the
+  duplicate-name refusal now happens as soon as the top folder is read (t≈7 s with the picker
+  delay instead of t≈15 s after full extraction).
+* On build 37 the stricter import refused a partial archive, a one-space manifest and a
+  one-byte-short `weights.bin` that build 36 had accepted (the partial one had shown as `VALID
+  LAYOUT` and then failed `Verify`).
 
 ### 8. What remains unresolved
 
 * Priorities in `docs/PROJECT_STATUS.md` remain: physical phone verification, prototype sample
   quality, declared fixed tensors, dataset manifest config/split and parallel tokenizer in the UI,
   splitting large Kotlin files.
-* Not exercised on the emulator: path traversal (`..`) and duplicate-entry guards, a truncated
-  archive, wrong-size `weights.bin`, picker cancel, a non-zip file, and a cloud-provider source.
+* Not exercised on the emulator: path traversal (`..`), duplicate archive entries, a truncated
+  archive, a non-zip file, picker cancel, an `engram_index.bin` magic mismatch, a manifest over
+  64 KB, and a cloud-provider source.
 * Import refuses an existing name (no overwrite, no rename on import); `state.json` keeps its
   original `tag` when the archive's top folder was renamed outside the app. There is no zip
   archive including anything other than one checkpoint, and no automatic pruning of old
   checkpoints.
+
+### 9. Review pass on build 36 (before the release)
+
+* Findings from the review and fixes in build 37 (the final APK):
+  1. Import accepted archives the engine itself refuses to load: a `partial_ckpt` archive with
+     only `weights.bin` and a one-line manifest imported as `VALID LAYOUT` and then failed
+     `Verify` (`manifest incomplete`). Fixed: `verifyManifest` enforces the engine's contract
+     (six files, exact blob sizes, `engram_index.bin` magic, non-empty `state.json`).
+  2. Manifest parsing was looser than the engine's (`Regex("\\s+")` split, case-insensitive
+     hash); an archive with single-space lines or wrong-case hashes would import and then fail
+     `Verify`. Fixed: exact `<64 lowercase hex>  <name>` lines as `Model::loadCheckpoint` reads
+     them; exact hash comparison; duplicate manifest entries rejected.
+  3. `manifest.sha256` was read without a size cap (an archive entry could be up to 256 MB).
+     Fixed: capped at 64 KB while extracting and checked again before reading.
+  4. A duplicate checkpoint name was detected only after the full extraction and hashing.
+     Fixed: refused as soon as the top folder name is known (7 s instead of ~15 s in the test).
+  5. The fixed temp folder `.import` was not unique (two screen instances after an activity
+     recreate could collide). Fixed: `.import_<millis>`.
+  6. The three-button Actions row wrapped `Save checkpoint now` onto two lines (166 px tall).
+     Fixed: the label is `Save checkpoint` (one line, 124 px).
+  7. Small cleanups: `HEX64_RE`/`BLOB_SIZES`/`MANIFEST_MAX_BYTES` constants, no final progress
+     tick before the result.
+* Verified after the fixes on build 37: `import_partial.zip`, `import_badfmt.zip`,
+  `import_short.zip`, `import_bad.zip`, `import_dup.zip`, `import_new.zip`, Verify and Delete (see
+  `docs/TESTING.md`).
+* Left open: export and import still share the same UI worker pattern (guard flag, SAF picker,
+  worker thread, throttled `main.post`) without a common runner; `pendingOpen`/`pendingCreate`
+  stay Activity fields, so an activity recreated while a picker is open loses the callback.
 
 ---
 

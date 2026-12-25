@@ -1040,19 +1040,40 @@ object CheckpointStore {
 
     /** Plain checkpoint name or file name: letters, digits, dot, dash, underscore; no path parts. */
     private val NAME_RE = Regex("[A-Za-z0-9][A-Za-z0-9._-]*")
+    private val HEX64_RE = Regex("[0-9a-f]{64}")
 
-    /** Checks every `<sha256>  <file>` line of a checkpoint manifest against the files in [dir]. */
+    /** Size cap for manifest.sha256 (engine manifests are about 480 bytes). */
+    private const val MANIFEST_MAX_BYTES = 64L * 1024
+
+    /** Blobs `Model::loadCheckpoint` reads on load, with the exact byte sizes it requires. */
+    private val BLOB_SIZES = linkedMapOf(
+        "weights.bin" to 32_000_000L,
+        "optimizer.bin" to 32_000_000L,
+        "kv.bin" to 3_096_576L,
+        "engram_index.bin" to 125_008L,
+        "optimizer_meta.bin" to 768L
+    )
+
+    /**
+     * Checks a checkpoint manifest against the files in [dir] with the same rules the engine's
+     * `Model::loadCheckpoint` (engine/src/checkpoint.cpp) applies on load: each line must be
+     * exactly `"<64 lowercase hex>  <name>"` (the engine reads `line[0..63]` and `line[66..]`),
+     * every listed file must exist with that SHA-256, the five binary blobs must be listed with
+     * their exact sizes, `engram_index.bin` must start with `IMAEIDX1`, and `state.json` must be
+     * listed and non-empty.
+     */
     private fun verifyManifest(dir: File, manifest: File) {
+        if (manifest.length() > MANIFEST_MAX_BYTES) throw BadArchive("manifest.sha256 is too large")
         val md = java.security.MessageDigest.getInstance("SHA-256")
-        val lines = manifest.readText().split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        val lines = manifest.readText().split('\n').map { it.trimEnd('\r') }.filter { it.isNotEmpty() }
         if (lines.isEmpty()) throw BadArchive("manifest.sha256 is empty")
-        var weightsListed = false
+        val seen = HashSet<String>()
         for (line in lines) {
-            val parts = line.split(Regex("\\s+"), limit = 2)
-            val hex = parts.getOrNull(0) ?: ""
-            val name = parts.getOrNull(1)?.trim() ?: ""
-            if (!Regex("[0-9a-fA-F]{64}").matches(hex) || !NAME_RE.matches(name)) throw BadArchive("bad manifest line: ${line.take(60)}")
-            if (name == "weights.bin") weightsListed = true
+            if (line.length < 68 || line[64] != ' ' || line[65] != ' ') throw BadArchive("bad manifest line: ${line.take(60)}")
+            val hex = line.substring(0, 64)
+            val name = line.substring(66)
+            if (!HEX64_RE.matches(hex) || !NAME_RE.matches(name)) throw BadArchive("bad manifest line: ${line.take(60)}")
+            if (!seen.add(name)) throw BadArchive("duplicate manifest entry: $name")
             val f = File(dir, name)
             if (!f.isFile) throw BadArchive("manifest lists a missing file: $name")
             md.reset()
@@ -1061,25 +1082,35 @@ object CheckpointStore {
                 while (true) { val n = ins.read(buf); if (n <= 0) break; md.update(buf, 0, n) }
             }
             val got = md.digest().joinToString("") { "%02x".format(it) }
-            if (!got.equals(hex, ignoreCase = true)) throw BadArchive("manifest mismatch: $name")
+            if (got != hex) throw BadArchive("manifest mismatch: $name")
         }
-        if (!weightsListed) throw BadArchive("manifest does not list weights.bin")
+        for ((name, size) in BLOB_SIZES) {
+            if (name !in seen) throw BadArchive("manifest does not list $name")
+            val len = File(dir, name).length()
+            if (len != size) throw BadArchive("$name is $len bytes, expected $size")
+        }
+        if ("state.json" !in seen) throw BadArchive("manifest does not list state.json")
+        if (File(dir, "state.json").length() == 0L) throw BadArchive("state.json is empty")
+        val magic = ByteArray(8)
+        FileInputStream(File(dir, "engram_index.bin")).use { ins -> if (ins.read(magic) != 8) throw BadArchive("engram_index.bin is too short") }
+        if (String(magic, Charsets.US_ASCII) != "IMAEIDX1") throw BadArchive("engram_index.bin magic mismatch")
     }
 
     /**
      * Imports a checkpoint zip archive (as written by [exportZip]) from [openIn]. The archive is
      * streamed into a temporary hidden folder inside the checkpoints directory; only entries
      * named `<name>/<file>` are accepted (one top folder, plain file names, no nested paths, no
-     * duplicates), at most 32 files and 256 MB. The extracted folder must hold `weights.bin`
-     * (32,000,000 bytes) and `manifest.sha256`, and every file listed in the manifest must match
-     * its SHA-256. The temporary folder is then renamed to `<name>`; an existing checkpoint with
-     * that name is refused. Blocking: call off the UI thread. Returns ok, name, files, bytes
-     * (extracted file bytes), ms; or ok=false and error.
+     * duplicates), at most 32 files and 256 MB, and the manifest may be at most 64 KB. The
+     * extracted folder must hold the six files the engine loads and pass [verifyManifest], so a
+     * checkpoint that imports also passes `Engine.loadCheckpoint`. The temporary folder is then
+     * renamed to `<name>`; an existing checkpoint with that name is refused before extraction
+     * continues. Blocking: call off the UI thread. Returns ok, name, files, bytes (extracted file
+     * bytes), ms; or ok=false and error.
      */
     fun importZip(openIn: () -> InputStream?, onProgress: (Long) -> Unit = {}): JSONObject {
         val t0 = System.currentTimeMillis()
         val root = Engine.checkpointsDir()
-        val tmp = File(root, ".import")
+        val tmp = File(root, ".import_" + System.currentTimeMillis())
         return try {
             val ins = openIn() ?: return JSONObject().put("ok", false).put("error", "cannot open the archive")
             tmp.deleteRecursively()
@@ -1098,21 +1129,28 @@ object CheckpointStore {
                     val parts = (if (isDir) raw.dropLast(1) else raw).split('/')
                     if (isDir) {
                         if (parts.size != 1 || !NAME_RE.matches(parts[0])) throw BadArchive("unexpected archive folder: ${raw.take(60)}")
-                        if (topName.isEmpty()) topName = parts[0]
-                        else if (topName != parts[0]) throw BadArchive("archive has more than one top folder")
+                        if (topName.isEmpty()) {
+                            topName = parts[0]
+                            if (File(root, topName).exists()) throw BadArchive("a checkpoint named $topName already exists — delete it first")
+                        } else if (topName != parts[0]) throw BadArchive("archive has more than one top folder")
                         zis.closeEntry()
                         continue
                     }
                     if (parts.size != 2 || !NAME_RE.matches(parts[0]) || !NAME_RE.matches(parts[1])) throw BadArchive("unexpected archive entry: ${raw.take(60)}")
-                    if (topName.isEmpty()) topName = parts[0]
-                    else if (topName != parts[0]) throw BadArchive("archive has more than one top folder")
+                    if (topName.isEmpty()) {
+                        topName = parts[0]
+                        if (File(root, topName).exists()) throw BadArchive("a checkpoint named $topName already exists — delete it first")
+                    } else if (topName != parts[0]) throw BadArchive("archive has more than one top folder")
                     if (++files > 32) throw BadArchive("archive has more than 32 files")
                     val out = File(tmp, parts[1])
                     if (out.exists()) throw BadArchive("duplicate archive entry: ${raw.take(60)}")
+                    var entryBytes = 0L
                     FileOutputStream(out).use { fos ->
                         while (true) {
                             val n = zis.read(buf)
                             if (n <= 0) break
+                            entryBytes += n
+                            if (parts[1] == "manifest.sha256" && entryBytes > MANIFEST_MAX_BYTES) throw BadArchive("manifest.sha256 is too large")
                             done += n
                             if (done > 256L * 1024 * 1024) throw BadArchive("archive is larger than 256 MB")
                             fos.write(buf, 0, n)
@@ -1128,12 +1166,10 @@ object CheckpointStore {
             val weights = File(tmp, "weights.bin")
             val manifest = File(tmp, "manifest.sha256")
             if (!weights.isFile || !manifest.isFile) throw BadArchive("not a checkpoint archive (needs weights.bin and manifest.sha256)")
-            if (weights.length() != 32_000_000L) throw BadArchive("weights.bin is ${weights.length()} bytes, expected 32,000,000")
             verifyManifest(tmp, manifest)
             val dest = File(root, topName)
             if (dest.exists()) throw BadArchive("a checkpoint named $topName already exists — delete it first")
             if (!tmp.renameTo(dest)) throw BadArchive("cannot move the imported checkpoint into place")
-            onProgress(done)
             JSONObject().put("ok", true).put("name", topName).put("files", files).put("bytes", done)
                 .put("ms", System.currentTimeMillis() - t0)
         } catch (t: Throwable) {

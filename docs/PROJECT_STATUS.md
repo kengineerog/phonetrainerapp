@@ -97,13 +97,16 @@ Updated: 2026-12-25 (v1.7.0).
   write failure (partial document deletion and failure text), and a checkpoint changed during
   the export (the listing re-check).
 * Checkpoint import accepts only archives with one top folder and plain `<name>/<file>` entries
-  (at most 32 files, 256 MB), requires a 32,000,000-byte `weights.bin` and a matching
-  `manifest.sha256`, and refuses a checkpoint name that already exists (delete the old one
-  first; there is no overwrite or rename on import). Verified on the emulator: duplicate-name
-  refusal, a junk archive, a manifest mismatch, a valid deflated archive under a new name
-  (imported in 17,098 ms, then verified and loaded by the engine: 512 steps / 512 tokens). Not
-  exercised: path traversal and duplicate entries, a truncated archive, wrong-size `weights.bin`,
-  picker cancel, and a non-zip file.
+  (at most 32 files, 256 MB; manifest at most 64 KB), enforces the engine's load contract (exact
+  `<64 lowercase hex>  <name>` manifest lines, SHA-256 of every listed file, blob sizes
+  32,000,000 / 32,000,000 / 3,096,576 / 125,008 with magic `IMAEIDX1` / 768, non-empty
+  `state.json`), and refuses a checkpoint name that already exists as soon as the top folder is
+  read (delete the old one first; there is no overwrite or rename on import). Verified on the
+  emulator: duplicate-name refusal, a junk archive, a manifest mismatch, a one-space manifest, a
+  partial archive missing the other blobs, a 31,999,999-byte `weights.bin`, a valid deflated
+  archive under a new name (imported in 15,958 ms, then verified and loaded by the engine: 512
+  steps / 512 tokens). Not exercised: path traversal, duplicate or truncated archive entries, a
+  non-zip file, picker cancel, a magic mismatch, and a manifest over 64 KB.
 * App updates are checked at app start and on "Check now" only.
 * microSD SAF storage was verified on the emulator with a virtual SD card, not on a physical phone;
   the permission-lost path and the stats-failure path were not exercised on a device.
@@ -159,11 +162,12 @@ archive (document picker, manifest and size checks, existing name refused).
   in under 2 s, too fast to switch tabs into). The empty Checkpoints message after a rebuild, the
   Training token list during an active run and the Checkpoints redraw after a new checkpoint were
   verified on the final build (see `docs/TESTING.md`).
-* v1.7.0 paths not triggered on the emulator: path traversal and duplicate entries, a truncated
-  archive, wrong-size `weights.bin`, picker cancel, and a non-zip file chosen. Duplicate-name
-  refusal, a junk archive, a manifest mismatch, a valid archive under a new name (imported,
-  verified and loaded by the engine) and the resulting card list were verified on the final
-  build (see `docs/TESTING.md`).
+* v1.7.0 paths not triggered on the emulator: path traversal and duplicate archive entries, a
+  truncated archive, a non-zip file, picker cancel, an `engram_index.bin` magic mismatch, and a
+  manifest larger than 64 KB. Verified on the final build (see `docs/TESTING.md`): duplicate-name
+  refusal (7 s), a junk archive, a manifest mismatch, a one-space manifest, a partial archive
+  missing the other blobs, a 31,999,999-byte `weights.bin`, a valid archive under a new name
+  (imported, verified and loaded by the engine) and the resulting card list.
 * v1.6.0 paths not triggered on the emulator: export of an incomplete checkpoint (the button
   refuses before opening the picker), a write failure (partial document deletion and failure
   text), and a checkpoint changed during the export (the listing re-check; deleting a checkpoint
