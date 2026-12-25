@@ -55,12 +55,32 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private lateinit var kRam: KV
     private lateinit var kStorage: TextView
     private lateinit var kExperiments: TextView
+    private lateinit var autoSpinner: Spinner
+    private lateinit var autoStatus: TextView
     private var specLoaded = false
 
     override fun build(): View {
         val c = act.vbox()
         val head = act.card("IMA — Iq-Max-Autocomplete", "RE-256 recurrent-depth binary transformer · 256,000,000 parameters · 1-bit weights, optimizer state and KV cache")
         c.addView(head)
+
+        val auto = act.card("Automatic prototype (one tap)",
+            "Press Start: get data, build the vocabulary, tokenize, train, save a checkpoint and make a sample completion with the trained model. " +
+                "It uses an existing token stream or raw file first; if none exist it downloads Trelis/tiny-shakespeare/input.txt (1.1 MB, public) from Hugging Face. " +
+                "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
+        autoSpinner = act.darkSpinner(AutoPrototype.BUDGETS.map { it.first })
+        auto.addV(autoSpinner)
+        auto.addRow(
+            act.button("Start", primary = true) { startAuto() },
+            act.button("Stop") {
+                AutoPrototype.cancelRequested = true
+                if (Engine.training) Engine.stop()
+                act.toast("Stop requested")
+            }
+        )
+        autoStatus = act.label(AutoPrototype.statusText(act), 11f, Palette.text, mono = true)
+        auto.addV(autoStatus)
+        c.addView(auto)
 
         val spec = act.card("Model specification (validated natively)")
         kParams = KV(act, "Parameters", "–"); kParams.addTo(spec)
@@ -147,6 +167,15 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             "raw storage: ${u.optString("targetLabel")}" + (if (u.optBoolean("targetSaf")) " (SAF)" else " (internal)")
         val results = Experiments.loadResults(act)
         kExperiments.text = "Experiment results recorded: ${results.length()} · tokenizer: " + (if (Tokenizer.info(act).optBoolean("loaded")) "loaded" else "not built yet")
+        if (::autoStatus.isInitialized) autoStatus.text = AutoPrototype.statusText(act)
+    }
+
+    private fun startAuto() {
+        if (AutoPrototype.running) { act.toast("Automatic run already active"); return }
+        if (Engine.training) { act.toast("A training run is already active. Stop it first."); return }
+        val chunks = AutoPrototype.BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, AutoPrototype.BUDGETS.size - 1)].second
+        AutoPrototype.start(act, chunks)
+        autoStatus.text = AutoPrototype.statusText(act)
     }
 }
 

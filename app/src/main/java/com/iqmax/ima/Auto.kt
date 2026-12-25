@@ -1,0 +1,438 @@
+package com.iqmax.ima
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * One-tap prototype pipeline: get data -> build vocabulary -> tokenize -> train from a fresh
+ * deterministic model -> save a checkpoint -> generate a sample completion with the trained model.
+ * Every step acts on real files and reports real counts and measurements; nothing is pre-filled.
+ */
+object AutoPrototype {
+    const val DATASET_ID = "Trelis/tiny-shakespeare"
+    const val DATASET_FILE = "input.txt"
+    const val CHUNK_TOKENS = 16
+    const val SAMPLE_TOKENS = 24
+    private val PROMPTS = listOf("The ", "First Citizen:\n", "All:\n")
+    private const val SAMPLE_BUDGET = 32L * 1024 * 1024
+    private const val DATASET_LICENSE = "MIT (LICENSE file in the dataset repository; not in cardData)"
+
+    /** Selectable training budgets: label to max chunks. */
+    val BUDGETS: List<Pair<String, Int>> = listOf(
+        "Quick: 32 chunks × 16 tokens (512 tokens)" to 32,
+        "Standard: 128 chunks × 16 tokens (2,048 tokens)" to 128,
+        "Long: 512 chunks × 16 tokens (8,192 tokens)" to 512
+    )
+
+    private class Cancelled : RuntimeException("Stopped by user")
+    private data class Src(val name: String, val file: File?, val uri: Uri?)
+
+    @Volatile var running = false
+    @Volatile var cancelRequested = false
+    @Volatile var step = ""
+    @Volatile var progress = ""
+    @Volatile private var result: JSONObject? = null
+
+    fun stateFile(ctx: Context): File = File(Engine.logsDir(), "prototype.json")
+
+    /** Last finished run (ready / error / stopped / interrupted), or null when none exists. */
+    @Synchronized
+    fun load(ctx: Context): JSONObject? {
+        result?.let { return it }
+        val f = stateFile(ctx)
+        if (!f.exists()) return null
+        val r = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return null
+        // A run marked "running" can only be left over from a process that was closed (or cut off).
+        val fixed = if (r.optString("status") == "running") JSONObject().put("status", "interrupted") else r
+        result = fixed
+        return fixed
+    }
+
+    @Synchronized
+    private fun persist(ctx: Context, jo: JSONObject) {
+        result = jo
+        runCatching { stateFile(ctx).writeText(jo.toString(1)) }
+    }
+
+    fun start(context: Context, maxChunks: Int) {
+        if (running) return
+        val ctx = context.applicationContext
+        running = true; cancelRequested = false; step = "start"; progress = "Preparing…"
+        persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks).put("time", System.currentTimeMillis()))
+        Thread {
+            val out = try {
+                run(ctx, maxChunks)
+            } catch (e: Cancelled) {
+                JSONObject().put("status", "stopped").put("time", System.currentTimeMillis()).put("budgetChunks", maxChunks)
+                    .put("note", "Stopped by user at step: $step")
+            } catch (t: Throwable) {
+                JSONObject().put("status", "error").put("time", System.currentTimeMillis()).put("budgetChunks", maxChunks)
+                    .put("error", t.message ?: t.toString())
+            }
+            persist(ctx, out)
+            step = ""; progress = ""
+            running = false
+        }.start()
+    }
+
+    private fun checkCancel() { if (cancelRequested) throw Cancelled() }
+
+    private fun setStep(what: String, text: String) { step = what; progress = text }
+
+    private fun run(ctx: Context, maxChunks: Int): JSONObject {
+        if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
+        if (Storage.safTree(ctx) != null && !Storage.target(ctx).ok) {
+            throw RuntimeException("The microSD folder permission is missing. Pick the folder again in Settings.")
+        }
+        val res = JSONObject().put("time", System.currentTimeMillis()).put("budgetChunks", maxChunks)
+
+        // 1. Data: reuse an existing token stream (when a vocabulary already exists), else an existing
+        //    raw file, else download the small public default dataset.
+        var hasVocab = Tokenizer.load(ctx)
+        var token: Src? = if (hasVocab) findTokenStream(ctx) else null
+        var raw: Src? = null
+        if (token != null) {
+            res.put("tokenReused", true).put("dataNote", "existing token stream").put("dataSource", token.name)
+            setStep("data", "Using existing token stream ${token.name}")
+        } else {
+            checkCancel()
+            raw = findRaw(ctx)
+            if (raw != null) {
+                res.put("dataNote", "existing raw file").put("dataSource", raw.name)
+                setStep("data", "Using existing raw file ${raw.name}")
+            } else {
+                setStep("data", "No data yet: downloading $DATASET_ID/$DATASET_FILE from Hugging Face…")
+                val src = downloadDefault(ctx) { have, total ->
+                    progress = "Downloading $DATASET_ID/$DATASET_FILE: ${fmtBytes(have)} / ${fmtBytes(total)}"
+                }
+                raw = src
+                res.put("dataNote", "downloaded").put("dataSource", src.name)
+            }
+            res.put("dataset", DATASET_ID)
+        }
+        checkCancel()
+
+        // 2. Vocabulary: reuse the frozen vocabulary file if one is loaded; otherwise build it from the raw file.
+        if (!hasVocab) {
+            val r = raw ?: throw RuntimeException("No raw data file to build a vocabulary from.")
+            setStep("vocab", "Building vocabulary from ${r.name}…")
+            val fin = buildVocab(ctx, r) { text -> progress = text }
+            res.put("vocabReused", false).put("vocabTargetReached", fin.optBoolean("targetReached"))
+            hasVocab = Tokenizer.load(ctx)
+            if (!hasVocab) throw RuntimeException("Vocabulary file could not be loaded after the build")
+        } else {
+            res.put("vocabReused", true)
+        }
+        val vinfo = Tokenizer.info(ctx)
+        if (!vinfo.optBoolean("loaded")) throw RuntimeException("Vocabulary file could not be loaded")
+        res.put("vocabSize", vinfo.optInt("vocabSize")).put("vocabHash", vinfo.optString("hash"))
+        checkCancel()
+
+        // 3. Tokenize the raw file into a token stream (internal storage, or ima/tokenized/ on the microSD card).
+        var tok = token
+        if (tok == null) {
+            val r = raw ?: throw RuntimeException("No raw data file to tokenize")
+            setStep("tokenize", "Tokenizing ${r.name}…")
+            tok = tokenize(ctx, r) { text -> progress = text }
+            res.put("tokenReused", false)
+        }
+        val tk = tok
+        res.put("tokenStream", tk.name).put("tokenStreamStorage", if (tk.uri != null) "saf" else "app")
+        val streamBytes = tk.file?.length() ?: Storage.safTokenDocs(ctx).firstOrNull { it.uri == tk.uri }?.length() ?: 0L
+        res.put("streamTokens", streamBytes / 4)
+        checkCancel()
+
+        // 4. Train from a fresh deterministic session; wait for the end of the run.
+        if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
+        val ckptName = "proto_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
+        setStep("train", "Training: 0 / $maxChunks chunks")
+        val st = train(ctx, tk, maxChunks, ckptName)
+        val state = st.optString("state", Engine.phase)
+        if (state != "done") {
+            return res.put("status", "stopped").put("note", "Training ended with state '$state'" +
+                (if (st.optString("error").isNotEmpty()) ": ${st.optString("error")}" else ""))
+        }
+        res.put("checkpoint", ckptName).put("chunks", maxChunks).put("chunkTokens", CHUNK_TOKENS)
+            .put("trainedTokens", st.optLong("tokensThisRun")).put("chunksDone", st.optLong("chunksDone"))
+            .put("loss", st.optDouble("loss", -1.0)).put("lossNext", st.optDouble("lossNext", -1.0))
+            .put("tokensPerSec", st.optDouble("tokensPerSec", 0.0))
+        checkCancel()
+
+        // 5. Sample completions from the trained session; keep the best printable one.
+        setStep("sample", "Making sample completions with the trained model…")
+        val s = sample(ctx)
+        res.put("prompt", s.optString("prompt")).put("sample", s.optString("text")).put("sampleTokens", s.optInt("tokens"))
+            .put("sampleIds", s.optString("ids")).put("sampleStoppedByBoundary", s.optBoolean("stoppedByBoundary", false))
+            .put("sampleCandidates", s.optJSONArray("candidates") ?: JSONArray())
+        res.put("status", "ready")
+        return res
+    }
+
+    /** Existing tokenized stream, microSD preferred when newer; only positive-length streams count. */
+    private fun findTokenStream(ctx: Context): Src? {
+        val internal = Engine.tokenizedDir().listFiles()
+            ?.filter { it.name.endsWith(".tokens") && it.length() > 0 }?.maxByOrNull { it.lastModified() }
+        val t = Storage.target(ctx)
+        if (t.saf && t.ok) {
+            val d = Storage.safTokenDocs(ctx).filter { it.length() > 0 }.maxByOrNull { it.lastModified() }
+            if (d != null && d.uri != null && d.lastModified() >= (internal?.lastModified() ?: 0L)) {
+                return Src(d.name ?: "tokens", null, d.uri)
+            }
+        }
+        return internal?.let { Src(it.name, it, null) }
+    }
+
+    /** Existing raw file: plain-text-like files first, then the largest; internal and microSD (SAF). */
+    private fun findRaw(ctx: Context): Src? {
+        val list = ArrayList<Pair<Src, Long>>()
+        val textish = Regex("(?i)\\.(txt|text|jsonl|json|csv|tsv|md|py)$")
+        val root = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+        for (dir in listOf(File(root, "raw"), File(ctx.filesDir, "imported"))) {
+            dir.listFiles()?.forEach { f ->
+                if (f.isFile && f.length() in 1..(900L * 1024 * 1024) && !f.name.endsWith(".part")) {
+                    list.add(Pair(Src(f.name, f, null), f.length()))
+                }
+            }
+        }
+        val t = Storage.target(ctx)
+        if (t.saf && t.ok) {
+            for ((doc, _) in Storage.safRawDocs(ctx)) {
+                val name = doc.name ?: continue
+                val len = doc.length()
+                if (len > 0) list.add(Pair(Src(name, null, doc.uri), len))
+            }
+        }
+        if (list.isEmpty()) return null
+        list.sortWith(compareByDescending<Pair<Src, Long>> { textish.containsMatchIn(it.first.name) }.thenByDescending { it.second })
+        return list.first().first
+    }
+
+    /** Downloads the small public default text file into the current storage target and verifies it. */
+    private fun downloadDefault(ctx: Context, onProg: (Long, Long) -> Unit): Src {
+        val meta = Datasets.fetchMeta(ctx, DATASET_ID)
+        if (!meta.optBoolean("ok")) throw RuntimeException("$DATASET_ID: ${meta.optString("error")}")
+        val rev = meta.optString("sha").ifEmpty { "main" }
+        val (arr, err) = Datasets.fetchTree(ctx, DATASET_ID, rev)
+        if (err != null) throw RuntimeException("Hugging Face file list error: $err")
+        var size = 0L; var sha = ""
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("path") == DATASET_FILE) { size = o.optLong("size", 0); sha = o.optString("sha256", "") }
+        }
+        if (size <= 0) throw RuntimeException("$DATASET_ID has no $DATASET_FILE in its file list")
+        val r = Datasets.download(ctx, DATASET_ID, rev, DATASET_FILE, size, sha, "Language", DATASET_LICENSE, onProg)
+        if (!r.optBoolean("ok")) throw RuntimeException("download failed: ${r.optString("error")}")
+        val m = Datasets.loadManifest(ctx)
+        val files = m.optJSONArray("files") ?: JSONArray()
+        for (i in 0 until files.length()) {
+            val f = files.getJSONObject(i)
+            if (f.optString("id") == DATASET_ID && f.optString("path") == DATASET_FILE && f.optString("status") == "verified") {
+                val path = f.optString("file")
+                if (path.isNotEmpty() && File(path).exists()) return Src(File(path).name, File(path), null)
+                val uri = f.optString("uri")
+                if (uri.isNotEmpty()) return Src(DATASET_FILE.replace('/', '_'), null, Uri.parse(uri))
+            }
+        }
+        throw RuntimeException("downloaded file not found in the dataset manifest")
+    }
+
+    /** Trains the vocabulary incrementally from the raw source (copies at most the sample budget for SAF sources). */
+    private fun buildVocab(ctx: Context, src: Src, onProg: (String) -> Unit): JSONObject {
+        val out = Tokenizer.vocabFile(ctx)
+        var tmp: File? = null
+        try {
+            val path: String
+            if (src.file != null) path = src.file.absolutePath
+            else {
+                val dir = File(ctx.cacheDir, "tok_src").apply { mkdirs() }
+                dir.listFiles()?.forEach { it.delete() }
+                val f = File(dir, "auto_sample.bin"); tmp = f
+                val ins = ctx.contentResolver.openInputStream(src.uri!!)
+                    ?: throw RuntimeException("cannot open SAF source ${src.name}")
+                ins.use { i -> FileOutputStream(f).use { o ->
+                    val buf = ByteArray(1 shl 16)
+                    var left = SAMPLE_BUDGET
+                    while (left > 0) {
+                        val n = i.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                        if (n <= 0) break
+                        o.write(buf, 0, n)
+                        left -= n
+                    }
+                } }
+                path = f.absolutePath
+            }
+            val h = TokNative.nativeTrainerCreate(path, 256000, SAMPLE_BUDGET)
+            if (h == 0L) throw RuntimeException("tokenizer trainer allocation failed")
+            try {
+                while (true) {
+                    checkCancel()
+                    val p = JSONObject(TokNative.nativeTrainerStep(h, 2000))
+                    onProg("vocabulary merges ${p.optInt("merges")} · vocab ${p.optInt("vocabSize")} · unique words ${p.optInt("uniqueWords")} · read ${fmtBytes(p.optLong("bytesRead"))}")
+                    if (p.optBoolean("done")) break
+                }
+                val fin = JSONObject(TokNative.nativeTrainerFinish(h, out.absolutePath))
+                if (!fin.optBoolean("ok")) throw RuntimeException("vocabulary save failed: ${fin.optString("error")}")
+                return fin
+            } finally {
+                TokNative.nativeTrainerFree(h)
+            }
+        } finally {
+            runCatching { tmp?.delete() }
+            runCatching { tmp?.parentFile?.delete() }
+        }
+    }
+
+    /** Streams the raw file into a .tokens stream: ima/tokenized/ on the storage target (microSD) or internal. */
+    private fun tokenize(ctx: Context, src: Src, onProg: (String) -> Unit): Src {
+        if (Tokenizer.handle == 0L && !Tokenizer.load(ctx)) throw RuntimeException("tokenizer not loaded")
+        val name = "auto_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString() + ".tokens"
+        val t = Storage.target(ctx)
+        fun openInput() = (if (src.file != null) FileInputStream(src.file) else ctx.contentResolver.openInputStream(src.uri!!))
+            ?: throw RuntimeException("cannot open ${src.name}")
+        if (t.saf) {
+            if (!t.ok) throw RuntimeException("microSD folder permission is missing")
+            val dir = Storage.safTokenDir(ctx, true) ?: throw RuntimeException("cannot create ima/tokenized on the storage folder")
+            val doc = dir.createFile("application/octet-stream", name) ?: throw RuntimeException("cannot create $name on the storage folder")
+            try {
+                val r = openInput().use { i ->
+                    Tokenizer.tokenizeStreamTo(i, { ctx.contentResolver.openOutputStream(doc.uri) }, Tokenizer.handle, false,
+                        { b, tk -> onProg("${fmtBytes(b)} → $tk tokens") })
+                }
+                if (!r.optBoolean("ok")) throw RuntimeException(r.optString("error"))
+                return Src(name, null, doc.uri)
+            } catch (e: Throwable) {
+                runCatching { doc.delete() }
+                throw e
+            }
+        }
+        val f = File(Engine.tokenizedDir(), name)
+        val r = openInput().use { i ->
+            Tokenizer.tokenizeStream(i, f, Tokenizer.handle, false, { b, tk -> onProg("${fmtBytes(b)} → $tk tokens") })
+        }
+        if (!r.optBoolean("ok")) throw RuntimeException(r.optString("error"))
+        return Src(name, f, null)
+    }
+
+    /** Starts training in the engine thread, keeps the process in the foreground through TrainingService, waits for the result. */
+    private fun train(ctx: Context, token: Src, chunks: Int, name: String): JSONObject {
+        val ed = Storage.prefs(ctx).edit()
+            .putInt("train_max_chunks", chunks)
+            .putInt("train_chunk_tokens", CHUNK_TOKENS)
+            .putInt("train_ckpt_every", 0)
+            .putLong("train_resume_tokens", 0L)
+            .putString("train_ckpt_name", name)
+        if (token.file != null) ed.putString("train_token_file", token.file.absolutePath).putString("train_token_uri", "")
+        else ed.putString("train_token_file", "").putString("train_token_uri", token.uri!!.toString())
+        ed.apply()
+        Engine.setConfig(JSONObject()
+            .put("optimizer", "diode").put("recurrentEnabled", true).put("adaptiveDepth", true)
+            .put("fixedCycles", 2).put("maxCycles", 4).put("engramEnabled", true)
+            .put("engramNgramEnabled", true).put("engramAssocEnabled", true)
+            .put("mtpEnabled", true).put("aclEnabled", true).put("binaryKvCache", true).toString())
+        val latch = CountDownLatch(1)
+        val done = AtomicReference<JSONObject>()
+        val cb: (JSONObject) -> Unit = { jo -> done.set(jo); latch.countDown() }
+        if (token.file != null) Engine.startTraining(token.file, chunks, CHUNK_TOKENS, 0, 0L, name, cb)
+        else Engine.startTrainingUri(token.uri!!, chunks, CHUNK_TOKENS, 0, 0L, name, cb)
+        if (!Engine.training) throw RuntimeException("The training session did not start")
+        // The foreground service only owns the notification here: training is already active, so its start call is a no-op.
+        runCatching { ctx.startForegroundService(Intent(ctx, TrainingService::class.java).setAction(TrainingService.ACTION_START)) }
+        while (!latch.await(1, TimeUnit.SECONDS)) {
+            if (cancelRequested) Engine.stop()
+            val st = Engine.refreshStatus()
+            val loss = st.optDouble("loss", -1.0)
+            progress = "chunks ${st.optLong("chunksDone")} / ${st.optLong("chunksTarget")} · ${st.optLong("tokensThisRun")} tokens · " +
+                String.format(Locale.US, "%.2f", st.optDouble("tokensPerSec", 0.0)) + " tok/s · loss " +
+                (if (loss > 0) String.format(Locale.US, "%.3f", loss) else "–")
+        }
+        return done.get() ?: Engine.refreshStatus()
+    }
+
+    /**
+     * Generates short completions for a few prompts with the trained session and decodes them with the
+     * vocabulary. Returns the candidate with the longest printable text (with its token ids).
+     */
+    private fun sample(ctx: Context): JSONObject {
+        if (Tokenizer.handle == 0L) Tokenizer.load(ctx)
+        if (Tokenizer.handle == 0L) throw RuntimeException("tokenizer not loaded")
+        var best: JSONObject? = null
+        val all = JSONArray()
+        for (p in PROMPTS) {
+            checkCancel()
+            val ids = intArrayOf(1) + Tokenizer.encode(p)
+            val r = Engine.generate(ids, SAMPLE_TOKENS, 0, 0)
+            val arr = r.optJSONArray("tokens") ?: JSONArray()
+            val out = IntArray(arr.length()) { arr.optInt(it) }
+            val sb = StringBuilder()
+            for (c in Tokenizer.decode(out)) {
+                when {
+                    c == '\n' || c == '\r' || c == '\t' -> sb.append(' ')
+                    c.code < 32 || c.code == 127 -> sb.append('·')
+                    else -> sb.append(c)
+                }
+                if (sb.length >= 300) break
+            }
+            val idText = out.take(12).joinToString(" ")
+            val cand = JSONObject().put("prompt", p).put("text", sb.toString().trim()).put("tokens", out.size)
+                .put("ids", idText).put("stoppedByBoundary", r.optBoolean("stoppedByBoundary", false))
+            all.put(cand)
+            if (best == null || cand.optString("text").length > best.optString("text").length) best = cand
+        }
+        val b = best ?: JSONObject()
+        return JSONObject().put("text", b.optString("text")).put("prompt", b.optString("prompt"))
+            .put("tokens", b.optInt("tokens")).put("ids", b.optString("ids"))
+            .put("stoppedByBoundary", b.optBoolean("stoppedByBoundary", false)).put("candidates", all)
+    }
+
+    /** Text for the Dashboard card: live step while running, last result otherwise. */
+    fun statusText(ctx: Context): String {
+        if (running) return "RUNNING — step: $step\n$progress"
+        val r = load(ctx) ?: return "No prototype run yet. Press Start."
+        return when (r.optString("status")) {
+            "ready" -> {
+                val ds = r.optString("dataset")
+                val sb = StringBuilder("PROTOTYPE READY ✓\n")
+                sb.append("data: ").append(r.optString("dataSource").ifEmpty { "token stream" }).append(if (ds.isNotEmpty()) " ($ds)" else "").append("\n")
+                sb.append("vocabulary: ").append(String.format(Locale.US, "%,d", r.optInt("vocabSize"))).append(" tokens")
+                if (r.optBoolean("vocabReused")) sb.append(" (reused existing)")
+                else if (!r.optBoolean("vocabTargetReached", true)) sb.append(" (target 256,000 not reached: corpus exhausted)")
+                sb.append("\ntoken stream: ").append(r.optString("tokenStream")).append(" (")
+                    .append(String.format(Locale.US, "%,d", r.optLong("streamTokens"))).append(" tokens, ")
+                    .append(if (r.optString("tokenStreamStorage") == "saf") "microSD" else "internal").append(")\n")
+                sb.append("training: ").append(r.optInt("chunksDone")).append(" chunks × ").append(r.optInt("chunkTokens", CHUNK_TOKENS))
+                    .append(" = ").append(String.format(Locale.US, "%,d", r.optLong("trainedTokens"))).append(" tokens · ")
+                    .append(String.format(Locale.US, "%.2f", r.optDouble("tokensPerSec", 0.0))).append(" tok/s · loss EMA ")
+                    .append(String.format(Locale.US, "%.3f", r.optDouble("loss", -1.0))).append(" (next-token ")
+                    .append(String.format(Locale.US, "%.3f", r.optDouble("lossNext", -1.0))).append(")\n")
+                sb.append("checkpoint: ").append(r.optString("checkpoint")).append(" (see Checkpoints)\n")
+                sb.append("sample (\"").append(r.optString("prompt").replace("\n", "\\n")).append("\"): ")
+                val stxt = r.optString("sample")
+                if (stxt.isEmpty()) {
+                    sb.append("(no printable text: ").append(r.optInt("sampleTokens")).append(" tokens generated, ids [")
+                        .append(r.optString("sampleIds")).append("], stopped by boundary: ").append(r.optBoolean("sampleStoppedByBoundary")).append(")\n")
+                    sb.append("note: at this small budget the model can predict token ids above the built vocabulary (")
+                        .append(String.format(Locale.US, "%,d", r.optInt("vocabSize"))).append(" of 256,000 ids), so no text decodes. ")
+                        .append("Pick Standard or Long, or train longer, for a stronger prototype.")
+                } else {
+                    sb.append("\"").append(stxt).append("\" (").append(r.optInt("sampleTokens")).append(" tokens, stopped by boundary: ")
+                        .append(r.optBoolean("sampleStoppedByBoundary")).append(")")
+                }
+                sb.toString()
+            }
+            "error" -> "Last automatic run failed: ${r.optString("error")}\nPress Start to try again."
+            "stopped" -> "Last automatic run stopped: ${r.optString("note").ifEmpty { "stopped by user" }}\nPress Start to run again."
+            "interrupted" -> "The last automatic run was interrupted (the app closed during the run).\nPress Start to run again."
+            else -> "No prototype run yet. Press Start."
+        }
+    }
+}

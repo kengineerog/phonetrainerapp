@@ -301,6 +301,7 @@ object Datasets {
         Entry("lmsys/lmsys-chat-1m", "Conversation", "May be gated"),
         Entry("OpenAssistant/oasst1", "Conversation", "Human + synthetic"),
         Entry("anezatra/dailydialog", "Conversation", "Daily dialogue"),
+        Entry("Trelis/tiny-shakespeare", "Language", "Tiny Shakespeare plain text (1.1 MB); default for the automatic prototype"),
         Entry("lmsys/chatbot_arena_conversations", "Conversation", "Arena conversations"),
         Entry("codeparrot/codeparrot-clean", "Code", "Python code"),
         Entry("claudios/code_search_net", "Code", "Multilingual code"),
