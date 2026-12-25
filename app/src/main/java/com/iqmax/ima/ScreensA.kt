@@ -751,6 +751,9 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
     private lateinit var testOut: TextView
     private data class RawSource(val label: String, val size: Long, val name: String, val file: File?, val uri: Uri?, val datasetId: String)
     private var sources: List<RawSource> = emptyList()
+    private var lastSourceScan = 0L
+    /** Key of the raw source chosen in the spinner; kept while that source still exists. */
+    private var selectedSourceKey: String? = null
     private var trainerHandle = 0L
     @Volatile private var building = false
     @Volatile private var cancelBuild = false
@@ -758,6 +761,9 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
     private val sampleMB = listOf(8, 32, 64, 128)
 
     override fun build(): View {
+        // build() makes new views on every tab switch: clear the scanned-source cache so the first
+        // refresh() rescans and refills the spinner instead of "(no raw text files found)".
+        sources = emptyList(); lastSourceScan = 0L
         val c = act.vbox()
         val info = act.card("Tokenizer version lock", "IAM byte-level BPE (Rust, Android NDK). Token ids are frozen after construction: any change to the vocabulary file breaks the SHA-256 trailer.")
         infoText = act.label("", 12f, Palette.text, mono = true)
@@ -771,6 +777,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         val build = act.card("Construct vocabulary (256,000 tokens)", "Target is fixed at 256,000 (16 special + 256 byte tokens + 255,728 merges). Training is incremental and bounded by the sample budget.")
         build.addV(act.label("Raw text source (from downloaded datasets or app files):", 11f, Palette.dim))
         sourceSpinner = act.darkSpinner(listOf("(no raw text files found)"))
+        sourceSpinner.onSelect { pos -> sources.getOrNull(pos)?.let { selectedSourceKey = sourceKey(it) } }
         build.addV(sourceSpinner)
         build.addRow(
             act.button("Rescan sources") { refreshSources() },
@@ -802,7 +809,11 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         return act.screenScroll(c)
     }
 
-    override fun refresh() { showInfo() }
+    override fun refresh() {
+        if (!::infoText.isInitialized) return
+        showInfo()
+        if (sources.isEmpty() && !building && (lastSourceScan == 0L || android.os.SystemClock.elapsedRealtime() - lastSourceScan > 5000)) refreshSources()
+    }
 
     private fun showInfo() {
         val info = Tokenizer.info(act)
@@ -812,7 +823,11 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         } else "loaded: false — no vocabulary file yet at ${Tokenizer.vocabFile(act).absolutePath}"
     }
 
+    private fun sourceKey(s: RawSource) = s.file?.absolutePath ?: s.uri?.toString() ?: s.name
+
     private fun refreshSources() {
+        val prevKey = selectedSourceKey ?: sources.getOrNull(sourceSpinner.selectedItemPosition)?.let { sourceKey(it) }
+        val prevPos = sourceSpinner.selectedItemPosition
         val list = ArrayList<RawSource>()
         val man = Datasets.loadManifest(act)
         val arr = man.optJSONArray("files") ?: JSONArray()
@@ -843,10 +858,19 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
             }
         }
         sources = list.sortedByDescending { it.size }.take(80)
+        lastSourceScan = android.os.SystemClock.elapsedRealtime()
         val names = if (sources.isEmpty()) listOf("(no raw text files found)") else sources.map { it.label }
         sourceSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also {
             it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
+        val byKey = sources.indexOfFirst { sourceKey(it) == prevKey }
+        val idx = when {
+            sources.isEmpty() -> 0
+            byKey >= 0 -> byKey
+            else -> prevPos.coerceIn(0, sources.size - 1)
+        }
+        sourceSpinner.select(idx)
+        selectedSourceKey = sources.getOrNull(idx)?.let { sourceKey(it) }
     }
 
     private fun importText() {
@@ -860,7 +884,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
                         act.toast("Copied ${fmtBytes(dst.length())} into app storage")
                         refreshSources()
                         val idx = sources.indexOfFirst { it.file?.absolutePath == dst.absolutePath }
-                        if (idx >= 0) sourceSpinner.select(idx)
+                        if (idx >= 0) { sourceSpinner.select(idx); selectedSourceKey = sourceKey(sources[idx]) }
                     }
                 } catch (t: Throwable) { main.post { act.toast("Import failed: ${t.message}") } }
             }
@@ -1005,14 +1029,20 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private data class TokenPick(val label: String, val name: String, val size: Long, val file: File?, val uri: Uri?)
     private var tokenFiles: List<TokenPick> = emptyList()
     private var lastTokenScan = 0L
+    /** Name of the token stream chosen in the spinner; kept while that file still exists. */
+    private var selectedTokenName: String? = null
 
     override fun build(): View {
+        // build() makes new views on every tab switch: clear the token-file cache so the first
+        // refresh() rescans and refills the spinner instead of "(no tokenized files yet)".
+        tokenFiles = emptyList(); lastTokenScan = 0L
         val c = act.vbox()
         c.addView(act.card("Training engine", "Pure 1-bit native engine (C++/JNI). Each step updates binary weights + binary momentum through the selected optimizer; checkpoints are written atomically with SHA-256 manifests."))
 
         val data = act.card("Token stream")
         data.addV(act.label("Tokenized file (.tokens, int32 LE):", 11f, Palette.dim))
         tokenSpinner = act.darkSpinner(listOf("(no tokenized files yet)"))
+        tokenSpinner.onSelect { pos -> tokenFiles.getOrNull(pos)?.let { selectedTokenName = it.name } }
         data.addV(tokenSpinner)
         data.addRow(act.button("Rescan files") { refreshTokens() }, act.button("Go to Vocabulary") { act.selectTab(2) })
         data.addRow(act.button("Import .tokens via SAF") { importTokens() }, act.button("Tokenize raw file…") { tokenizeRaw() })
@@ -1100,6 +1130,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun refreshTokens() {
+        val prevKey = selectedTokenName ?: tokenFiles.getOrNull(tokenSpinner.selectedItemPosition)?.name
+        val prevPos = tokenSpinner.selectedItemPosition
         val picks = ArrayList<TokenPick>()
         val files = Engine.tokenizedDir().listFiles()?.filter { it.name.endsWith(".tokens") }?.sortedByDescending { it.lastModified() } ?: emptyList()
         for (f in files) picks.add(TokenPick("[internal] ${f.name} (${fmtBytes(f.length())} · ~${f.length() / 4} tokens)", f.name, f.length(), f, null))
@@ -1114,9 +1146,15 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         tokenFiles = picks
         lastTokenScan = android.os.SystemClock.elapsedRealtime()
         val names = if (picks.isEmpty()) listOf("(no tokenized files yet)") else picks.map { it.label }
-        val prev = tokenSpinner.selectedItemPosition
         tokenSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-        tokenSpinner.select(prev)
+        val byKey = picks.indexOfFirst { it.name == prevKey }
+        val idx = when {
+            picks.isEmpty() -> 0
+            byKey >= 0 -> byKey
+            else -> prevPos.coerceIn(0, picks.size - 1)
+        }
+        tokenSpinner.select(idx)
+        selectedTokenName = picks.getOrNull(idx)?.name
     }
 
     private fun importTokens() {
@@ -1319,7 +1357,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
 
     override fun refresh() {
         if (!::stateText.isInitialized) return
-        if (tokenFiles.isEmpty() && !Engine.training && android.os.SystemClock.elapsedRealtime() - lastTokenScan > 5000) refreshTokens()
+        if (tokenFiles.isEmpty() && !Engine.training && (lastTokenScan == 0L || android.os.SystemClock.elapsedRealtime() - lastTokenScan > 5000)) refreshTokens()
         val st = Engine.refreshStatus()
         val state = st.optString("state", "idle")
         stateText.text = "State: $state" + (if (st.optBoolean("paused")) " (paused)" else "") + (if (st.optString("error").isNotEmpty()) "\nerror: ${st.optString("error")}" else "")

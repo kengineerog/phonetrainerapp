@@ -27,12 +27,18 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
     private lateinit var benchText: TextView
     private lateinit var storageText: TextView
     private var hw: JSONObject? = null
+    /** The GPU text view that already shows the cached hardware probe; null when a rebuild needs a redraw. */
+    private var hwShownOn: TextView? = null
+    private var benchLast = "Not measured yet."
     private var profiles: JSONArray? = null
     private var eCores: List<Int> = emptyList()
     @Volatile private var teleBusy = false
     private val main = Handler(Looper.getMainLooper())
 
     override fun build(): View {
+        // build() makes new views on every tab switch: the cached probe is redrawn onto the new
+        // gpuText by the first refresh() instead of staying at "Probing…".
+        hwShownOn = null
         val c = act.vbox()
         c.addView(act.card("Hardware discovery", "All topology, GPU and telemetry values are read on this device at runtime. Nothing about the Snapdragon 675 is hard-coded."))
 
@@ -53,7 +59,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
         val bench = act.card("CPU benchmark (binary matvec, 8192 × 768 packed bits)")
         bench.addV(act.label("Measures the packed 1-bit dot-product kernel used by every forward pass. On this engine weights are 1 bit, so a MAC is a popcount-based XNOR.", 11f, Palette.dim))
         bench.addV(act.button("Run CPU benchmark", primary = true) { runBench() })
-        benchText = act.label("Not measured yet.", 12f, Palette.text, mono = true)
+        benchText = act.label(benchLast, 12f, Palette.text, mono = true)
         bench.addV(benchText)
         c.addView(bench)
 
@@ -128,6 +134,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun renderHw() {
+        if (!::gpuText.isInitialized) return
         val j = hw ?: return
         val g = j.optJSONObject("gpu") ?: JSONObject()
         val oc = g.optJSONObject("opencl") ?: JSONObject()
@@ -142,6 +149,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
         s.append("Vulkan compute backend: ${vk.optBoolean("computeBackend")} (probe only in v1)\n")
         s.append("note: ${g.optString("note")}")
         gpuText.text = s.toString()
+        hwShownOn = gpuText
     }
 
     private fun runBench() {
@@ -150,17 +158,18 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
             val r = runCatching { Engine.benchCpu(16384, 768, 40) }.getOrElse { JSONObject().put("ok", false) }
             val st = Engine.refreshStatus()
             main.post {
-                benchText.text = if (r.optBoolean("ok"))
+                benchLast = if (r.optBoolean("ok"))
                     String.format("rows %d × cols %d × %d iters: %.2f ms → %.2f Gbit-ops/s\nkernel acc=%d\nlast measured training throughput: %.4f tok/s",
                         r.optInt("rows"), r.optInt("cols"), r.optInt("iters"), r.optDouble("ms"), r.optDouble("gops"), r.optInt("acc"), st.optDouble("tokensPerSec", 0.0))
                 else "benchmark failed"
+                benchText.text = benchLast
             }
         }
     }
 
     override fun refresh() {
         if (!::cpuText.isInitialized) return
-        if (hw == null) loadHardware()
+        if (hw == null) loadHardware() else if (hwShownOn !== gpuText) renderHw()
         loadScheduler()
         val u = Storage.usage(act)
         val s = StringBuilder()
@@ -215,10 +224,16 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
     private var tokenPicks: List<TokenSrc> = emptyList()
     private var tokenNames: List<String> = emptyList()
     private var lastFileScan = 0L
+    /** Keys of the token files chosen for A and B; kept while those files still exist. */
+    private var selectedAKey: String? = null
+    private var selectedBKey: String? = null
     @Volatile private var running = false
     private val main = Handler(Looper.getMainLooper())
 
     override fun build(): View {
+        // build() makes new views on every tab switch: clear the cached token list so the first
+        // refresh() rescans and refills the file selectors and the experiment description.
+        tokenPicks = emptyList(); tokenNames = emptyList(); lastFileScan = 0L
         val c = act.vbox()
         c.addView(act.card("Controlled experiments", "Each arm starts from a fresh deterministic model (same seed). Budget = chunks × chunk tokens. Results are stored in experiments/results.json and are real measurements from this device."))
 
@@ -232,6 +247,8 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         setup.addV(fileASpinner)
         setup.addV(act.label("Token file B (for language/code and multi-line comparisons)", 11f, Palette.dim))
         fileBSpinner = act.darkSpinner(listOf("(none)"))
+        fileASpinner.onSelect { pos -> tokenPicks.getOrNull(pos)?.let { selectedAKey = tokenKey(it) } }
+        fileBSpinner.onSelect { pos -> tokenPicks.getOrNull(pos)?.let { selectedBKey = tokenKey(it) } }
         setup.addV(fileBSpinner)
         chunksEdit = act.edit("4", "4 chunks", numeric = true)
         chunkSpinner = act.darkSpinner(listOf("8", "16", "24", "32"), 1)
@@ -243,6 +260,7 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         progressText = act.label("Idle.", 11f, Palette.text, mono = true)
         setup.addV(progressText)
         expSpinner.onSelect { pos -> describe(pos) }
+        describe(expSpinner.selectedItemPosition)
         c.addView(setup)
 
         val res = act.card("Latest result curves (loss next-token per chunk)")
@@ -270,8 +288,14 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         descText.text = sb.toString()
     }
 
+    private fun tokenKey(t: TokenSrc) = t.file?.absolutePath ?: t.uri?.toString() ?: t.name
+
     private fun refreshFiles() {
         lastFileScan = android.os.SystemClock.elapsedRealtime()
+        val prevA = selectedAKey ?: tokenPicks.getOrNull(fileASpinner.selectedItemPosition)?.let { tokenKey(it) }
+        val prevB = selectedBKey ?: tokenPicks.getOrNull(fileBSpinner.selectedItemPosition)?.let { tokenKey(it) }
+        val prevPosA = fileASpinner.selectedItemPosition
+        val prevPosB = fileBSpinner.selectedItemPosition
         val picks = ArrayList<TokenSrc>()
         val labels = ArrayList<String>()
         val files = Engine.tokenizedDir().listFiles()?.filter { it.name.endsWith(".tokens") }?.sortedByDescending { it.lastModified() } ?: emptyList()
@@ -286,12 +310,21 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         }
         tokenPicks = picks
         tokenNames = if (labels.isEmpty()) listOf("(no tokenized files yet)") else labels
-        fun upd(sp: Spinner) {
-            val prev = sp.selectedItemPosition
+        fun upd(sp: Spinner, prevKey: String?, prevPos: Int): Int {
             sp.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, tokenNames).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-            sp.select(prev.coerceIn(0, tokenNames.size - 1))
+            val byKey = picks.indexOfFirst { tokenKey(it) == prevKey }
+            val idx = when {
+                picks.isEmpty() -> 0
+                byKey >= 0 -> byKey
+                else -> prevPos.coerceIn(0, picks.size - 1)
+            }
+            sp.select(idx)
+            return idx
         }
-        upd(fileASpinner); upd(fileBSpinner)
+        val ia = upd(fileASpinner, prevA, prevPosA)
+        val ib = upd(fileBSpinner, prevB, prevPosB)
+        selectedAKey = picks.getOrNull(ia)?.let { tokenKey(it) }
+        selectedBKey = picks.getOrNull(ib)?.let { tokenKey(it) }
     }
 
     private fun runExp() {
@@ -373,7 +406,7 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
 
     override fun refresh() {
         if (!::resultsBox.isInitialized) return
-        if (tokenPicks.isEmpty() && android.os.SystemClock.elapsedRealtime() - lastFileScan > 5000) { refreshFiles(); describe(expSpinner.selectedItemPosition) }
+        if (tokenPicks.isEmpty() && (lastFileScan == 0L || android.os.SystemClock.elapsedRealtime() - lastFileScan > 5000)) { refreshFiles(); describe(expSpinner.selectedItemPosition) }
         if (!running) showResults()
     }
 }
@@ -392,6 +425,8 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
     private lateinit var statusText: TextView
     private val main = Handler(Looper.getMainLooper())
     private var verifyResult = ""
+    /** Signature of the checkpoint cards currently in listBox; the cards are rebuilt only when it changes. */
+    private var listSig = ""
 
     override fun build(): View {
         val c = act.vbox()
@@ -410,6 +445,7 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
         )
         statusText = act.label("", 11f, Palette.dim, mono = true)
         top.addV(statusText)
+        listSig = ""
         c.addView(top)
         listBox = act.vbox()
         c.addView(listBox)
@@ -418,49 +454,55 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
 
     override fun refresh() {
         if (!::listBox.isInitialized) return
-        listBox.removeAllViews()
         val list = CheckpointStore.list(act)
-        if (list.isEmpty()) {
-            listBox.addView(act.label("No checkpoints yet. Start a training run; checkpoints are written every N chunks and at the end.", 12f, Palette.dim))
-        }
-        for (info in list) {
-            val card = act.card(info.name + (if (info.valid) " · valid layout" else " · INCOMPLETE"), CheckpointStore.fmtTime(info.modified) + " · " + fmtBytes(info.bytes))
-            val s = info.summary
-            val nll = s.optDouble("lastNll", 0.0)
-            val lock = if (info.vocabLock.isEmpty()) "not recorded" else info.vocabLock.take(16) + "…"
-            card.addV(act.label(
-                "optimizer: ${s.optString("optimizer", "?")} · tokens: ${s.optString("processedTokens", "?")} · steps: ${s.optString("steps", "?")}\n" +
-                    "last NLL: ${if (nll > 0.0) String.format("%.4f", nll) else "n/a"} · cycles(last): ${s.optString("lastCycles", "n/a")} · flips: ${s.optString("flipsTotal", "?")}\n" +
-                    "vocab lock: $lock",
-                11f, Palette.text, mono = true))
-            card.addRow(
-                act.button("Load", primary = true) {
-                    if (Engine.training) { act.toast("Training is running: wait until it ends or stop it before loading"); return@button }
-                    thread {
-                        val r = Engine.loadCheckpoint(info.dir.absolutePath)
-                        main.post { act.toast(if (r.optBoolean("ok")) "Loaded ${info.name}" else "Load failed: ${r.optString("error")}") }
-                    }
-                },
-                act.button("Verify") {
-                    if (Engine.training) { act.toast("Training is running: wait until it ends or stop it before verifying"); return@button }
-                    thread {
-                        val r = Engine.loadCheckpoint(info.dir.absolutePath)
-                        val msg = if (r.optBoolean("ok")) "${info.name}: manifest + blobs verified, loaded" else "${info.name}: verification failed — ${r.optString("error")}"
-                        main.post {
-                            verifyResult = msg
-                            val st = Engine.refreshStatus()
-                            statusText.text = "verify: $msg\ndirectory: ${Engine.checkpointsDir().absolutePath}\nengine: current session has ${st.optInt("modelSteps", 0)} steps / ${st.optLong("modelProcessedTokens", 0)} tokens"
-                            act.toast(msg)
+        val sig = list.joinToString("|") { "${it.name}:${it.modified}:${it.bytes}:${it.valid}" }
+        // refresh() runs every 1.5 s. Replacing the cards on every tick would steal taps from the
+        // Load/Verify/Delete buttons, so the list is redrawn only when a checkpoint changed.
+        if (sig != listSig) {
+            listSig = sig
+            listBox.removeAllViews()
+            if (list.isEmpty()) {
+                listBox.addView(act.label("No checkpoints yet. Start a training run; checkpoints are written every N chunks and at the end.", 12f, Palette.dim))
+            }
+            for (info in list) {
+                val card = act.card(info.name + (if (info.valid) " · valid layout" else " · INCOMPLETE"), CheckpointStore.fmtTime(info.modified) + " · " + fmtBytes(info.bytes))
+                val s = info.summary
+                val nll = s.optDouble("lastNll", 0.0)
+                val lock = if (info.vocabLock.isEmpty()) "not recorded" else info.vocabLock.take(16) + "…"
+                card.addV(act.label(
+                    "optimizer: ${s.optString("optimizer", "?")} · tokens: ${s.optString("processedTokens", "?")} · steps: ${s.optString("steps", "?")}\n" +
+                        "last NLL: ${if (nll > 0.0) String.format("%.4f", nll) else "n/a"} · cycles(last): ${s.optString("lastCycles", "n/a")} · flips: ${s.optString("flipsTotal", "?")}\n" +
+                        "vocab lock: $lock",
+                    11f, Palette.text, mono = true))
+                card.addRow(
+                    act.button("Load", primary = true) {
+                        if (Engine.training) { act.toast("Training is running: wait until it ends or stop it before loading"); return@button }
+                        thread {
+                            val r = Engine.loadCheckpoint(info.dir.absolutePath)
+                            main.post { act.toast(if (r.optBoolean("ok")) "Loaded ${info.name}" else "Load failed: ${r.optString("error")}") }
                         }
+                    },
+                    act.button("Verify") {
+                        if (Engine.training) { act.toast("Training is running: wait until it ends or stop it before verifying"); return@button }
+                        thread {
+                            val r = Engine.loadCheckpoint(info.dir.absolutePath)
+                            val msg = if (r.optBoolean("ok")) "${info.name}: manifest + blobs verified, loaded" else "${info.name}: verification failed — ${r.optString("error")}"
+                            main.post {
+                                verifyResult = msg
+                                val st = Engine.refreshStatus()
+                                statusText.text = "verify: $msg\ndirectory: ${Engine.checkpointsDir().absolutePath}\nengine: current session has ${st.optInt("modelSteps", 0)} steps / ${st.optLong("modelProcessedTokens", 0)} tokens"
+                                act.toast(msg)
+                            }
+                        }
+                    },
+                    act.button("Delete") {
+                        android.app.AlertDialog.Builder(act).setTitle("Delete ${info.name}?").setMessage("This removes the checkpoint directory permanently.")
+                            .setPositiveButton("Delete") { _, _ -> info.dir.deleteRecursively(); refresh() }
+                            .setNegativeButton("Cancel", null).show()
                     }
-                },
-                act.button("Delete") {
-                    android.app.AlertDialog.Builder(act).setTitle("Delete ${info.name}?").setMessage("This removes the checkpoint directory permanently.")
-                        .setPositiveButton("Delete") { _, _ -> info.dir.deleteRecursively(); refresh() }
-                        .setNegativeButton("Cancel", null).show()
-                }
-            )
-            listBox.addView(card)
+                )
+                listBox.addView(card)
+            }
         }
         val st = Engine.refreshStatus()
         statusText.text = (if (verifyResult.isNotEmpty()) "verify: $verifyResult\n" else "") +

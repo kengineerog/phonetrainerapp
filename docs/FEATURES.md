@@ -64,6 +64,7 @@ or has limited scope), **Partial** (some parts missing or not wired), **Planned*
 | Settings | Implemented | Storage folder (SAF), Hugging Face token, scheduler, storage budgets, app updates |
 | In-app updates from GitHub Releases | Implemented | Check on start / Check now; auto-download; size + SHA-256 digest verification; installer flow |
 | App theme and reusable UI components | Implemented | Dark theme, mint accents, chips, progress bar, line charts with grid, bar histograms |
+| Screen data restored after tab switches | Implemented | A tab switch rebuilds a screen; Training token streams, Vocabulary raw sources, Experiments file pickers and description, Hardware GPU probe and last benchmark refill from disk or the screen cache; chosen files stay selected while they exist; Checkpoints cards redraw only when a checkpoint changed |
 | Background update checks while app is closed | Planned | Only at app start or manual check |
 | Manifest config/split names | Planned | Manifest records id, path, revision, size, sha256, status, dedup; config/split not recorded |
 | Physical Redmi Note 7 Pro verification | Unavailable here | No phone attached; emulator API 37 x86_64 used; arm64 libs are built from the same source but not run |

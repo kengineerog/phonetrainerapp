@@ -379,9 +379,54 @@ Final v1.4.0 APK: 11,591,716 bytes, SHA-256
 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump badging`:
 native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
 
+### v1.4.1 screen data after a tab switch (emulator API 37, x86_64)
+
+Build 28 (`gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 44s), installed over the
+v1.4.0 data (16 checkpoints, raw `input.txt`, token stream `auto_1224_195847.tokens`); fresh app
+process. The defects were reproduced on the v1.4.0 release build before the fix.
+
+* Training (tab open, and after Dashboard → Training): spinner showed `[internal]
+  auto_1224_195847.tokens (1.8 MB · ~480812 tokens)` without tapping Rescan. On v1.4.0 the same
+  states showed `(no tokenized files yet)` (Rescan listed the file; a further tab switch showed the
+  placeholder again).
+* Vocabulary (tab open, and after Dashboard → Vocabulary): spinner showed `[internal] input.txt
+  (1.1 MB)`. On v1.4.0 it showed `(no raw text files found)` until "Rescan sources" was tapped.
+* Experiments (tab open, and after Dashboard → Experiments): token file A and B both showed
+  `[internal] auto_1224_195847.tokens (480812 tokens)` and the description `Q: Does shared
+  recurrent depth improve loss per token? Arms: …`. On v1.4.0 after a tab switch both spinners
+  showed `(none)` and the description was empty.
+* Hardware (after scrolling, and after Dashboard → Hardware → scroll): GPU card showed `selected
+  backend: cpu / OpenCL loader: false · device: false / kernel build: false · ran: false ·
+  correct: false · matvec: -1.00 ms / Vulkan loader: true · devices: 1 Goldfish GFXStream
+  (SwiftShader Device (LLVM 10.0.0)) / Vulkan compute backend: false (probe only in v1) / note: …`.
+  On v1.4.0 after a tab switch the card showed `Probing…` and stayed there.
+* Training → "Tokenize raw file…" → `[internal] input.txt (1.1 MB)`: created `[internal]
+  input.txt_10615.tokens (1.8 MB · ~480812 tokens)`; the earlier selection
+  (`auto_1224_195847.tokens`) stayed selected. Opened the spinner and chose the new stream; after
+  Dashboard → Training the spinner still showed `input.txt_10615.tokens` (selection kept by name).
+* Checkpoints: cards rendered (`PROTO_1225_011424 · VALID LAYOUT`, `PROTO_1225_005343 · VALID
+  LAYOUT`, `PROTO_1224_235410 · VALID LAYOUT` … with Load / Verify / Delete). Tapped Verify on the
+  `proto_1225_011424` card: status showed `verify: proto_1225_011424: manifest + blobs verified,
+  loaded / directory: /data/user/0/com.iqmax.ima/files/checkpoints / engine: current session has
+  1024 steps / 1024 tokens`.
+* Dashboard after the tab switches showed the saved result READY (`Latest valid:
+  proto_1225_014305`, `Start: fresh weights`); app process alive; logcat showed no `FATAL
+  EXCEPTION`.
+* Not exercised: fallback when a selected token stream / raw source / experiment file is deleted
+  before the next scan; the Checkpoints redraw path after a new checkpoint appears; the 5 s rescan
+  for an empty list.
+
+Final v1.4.1 APK: 11,595,536 bytes, SHA-256
+`1bbbe0c0c7c0f5963f75039ad252a1fbb7a691efe482fe156ff440a0f0a4186b`, versionCode 12, versionName
+1.4.1, same key (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump
+badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
+
 ## Known failures
 
-* None in the final v1.4.0 build (versionCode 11). On the first v1.3.1 build the history header
+* None in the final v1.4.1 build (versionCode 12). Four pre-existing tab-switch defects were
+  reproduced on the v1.4.0 release build and fixed in v1.4.1 (Training token stream spinner,
+  Vocabulary source spinner, Experiments file pickers and description, Hardware GPU probe text).
+  On the first v1.3.1 build the history header
   read `RUN HISTORY — newest first (last 1 runs)`; fixed to `(1 run)` and rebuilt. Two failures were
   found and fixed during v1.2.0: (1) the first
   Standard run reported the `training` check as failed because the rule required exactly

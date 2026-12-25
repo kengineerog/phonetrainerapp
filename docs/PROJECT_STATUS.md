@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-25 (v1.4.0).
+Updated: 2026-12-25 (v1.4.1).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.4.0 (versionCode 11) |
+| Current version | 1.4.1 (versionCode 12) |
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0, v1.3.1 or v1.4.0) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0, v1.3.1, v1.4.0 or v1.4.1) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard and the Dashboard run history verified (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history and the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints) verified (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -43,6 +43,10 @@ Updated: 2026-12-25 (v1.4.0).
   (metrics, charts, histograms, causal/mask explanation, probe), Hardware (CPU topology,
   scheduler, benchmark, GPU probe, telemetry), Experiments (12 definitions; 11 runnable), Checkpoints
   (list, verify, load, delete), Settings (SAF storage folder, HF token, scheduler, storage, updates).
+  A tab switch rebuilds a screen; lists and descriptions refill from disk or the screen cache
+  (Training token streams, Vocabulary raw sources, Experiments file pickers and description,
+  Hardware GPU probe and last benchmark) and the chosen files stay selected while they exist. The
+  Checkpoints card list redraws only when a checkpoint changed.
 * **Updates**: in-app GitHub Releases check, background download, size + SHA-256 verification,
   installer intent.
 * **Documentation**: README plus `docs/` (architecture, features, status, changelog, development
@@ -71,6 +75,9 @@ Updated: 2026-12-25 (v1.4.0).
   floating-point reference.
 * Parallel tokenizer encoding (`nativeEncodeFile`) is not called by the UI.
 * Dataset manifest does not record config/split names.
+* The token stream, raw source and experiment file selections kept across tab switches live in
+  memory only; a new app process starts from the first item. If a selected file disappears, the
+  selector falls back to the previous position (clamped).
 * App updates are checked at app start and on "Check now" only.
 * microSD SAF storage was verified on the emulator with a virtual SD card, not on a physical phone;
   the permission-lost path and the stats-failure path were not exercised on a device.
@@ -96,10 +103,15 @@ latest valid checkpoint, recorded in the result). Done in v1.3.1: Dashboard run 
 runs saved, last 6 shown) and the Long budget measured on the emulator (fresh weights: 512 chunks,
 7,968 tokens, 6/6 checks; budget comparison table in `docs/DEVELOPMENT_LOG.md`). Done in v1.4.0:
 choose the checkpoint for Continue (latest valid or a chosen valid checkpoint from a spinner).
+Done in v1.4.1: loaded screen data restored after a tab switch (Training token list, Vocabulary
+source list, Experiments file pickers and description, Hardware GPU probe and benchmark), and the
+Checkpoints list no longer redraws on every 1.5 s tick.
 
 ## Important outstanding issues
 
-* None known in the v1.4.0 scope. The v1.1.0-era display bug for old saved results (candidates
+* None known in the v1.4.1 scope. The four tab-switch defects (Training token stream spinner,
+  Vocabulary source spinner, Experiments file pickers and description, Hardware GPU probe) were
+  reproduced on the v1.4.0 release build and fixed in v1.4.1. The v1.1.0-era display bug for old saved results (candidates
   showing "ids outside" / "readable 0") and the wrong training-check rule were found and fixed in
   v1.2.0. The fresh-process manual check (it used fresh weights) was fixed in v1.2.0 too. The
   silent start-weights dependency on process state was removed in v1.3.0 (explicit, recorded
@@ -112,3 +124,7 @@ choose the checkpoint for Continue (latest valid or a chosen valid checkpoint fr
   (v1.3.0 entry, sections 7 and 8).
 * v1.4.0 paths not triggered on the emulator: a chosen checkpoint that becomes invalid or is
   deleted before Start, and the vocabulary-lock mismatch error for a chosen checkpoint.
+* v1.4.1 paths not triggered on the emulator: a selected token stream / raw source / experiment
+  file that is deleted before the next scan (fallback to the clamped previous position) and the
+  Checkpoints redraw path after a new checkpoint appears (signature change; Delete and Save call
+  `refresh()` directly).

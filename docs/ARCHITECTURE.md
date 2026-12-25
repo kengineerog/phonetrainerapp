@@ -61,7 +61,16 @@ Training, Hardware, Experiments, Checkpoints, Settings) and a content `FrameLayo
 `Screen` subclass with `build()` and `refresh()`. `selectTab(i)` rebuilds the screen and starts a
 1.5 s ticker (`Handler`) that calls `refresh()` on the current tab; `onPause` stops the ticker and
 `onResume` restarts it. SAF folder/file pickers use `startActivityForResult` with persistable URI
-permissions. Notification permission is requested on API 33+.
+  permissions. Notification permission is requested on API 33+.
+
+`build()` runs again on every tab switch and creates new views, so per-view caches are reset at the
+start of `build()` (or the view is redrawn from a long-lived field) and the next `refresh()` refills
+it: Dashboard (signature caches, Continue selector), Vocabulary (raw source list; chosen source kept
+by path/URI, `lastSourceScan` 5 s throttle, not while building), Training (token stream list; chosen
+stream kept by file name), Experiments (token file A/B and the definition description; chosen files
+kept by path/URI), Hardware (GPU probe text redrawn when `hwShownOn !== gpuText`; last benchmark in
+`benchLast`), Checkpoints (list signature over name/modified/bytes/valid; cards rebuilt only when it
+changes). Datasets detail view and generated text are transient and not restored.
 
 ### Engine (Core.kt)
 
