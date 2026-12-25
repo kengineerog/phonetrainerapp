@@ -590,6 +590,11 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         rootScroll.post { rootScroll.smoothScrollTo(0, detailBox.top) }
     }
 
+    /** First `max` names, then a count of the rest (a dataset can have hundreds of configs). */
+    private fun namesPreview(names: List<String>, max: Int = 4): String =
+        if (names.size <= max) names.joinToString(", ")
+        else names.take(max).joinToString(", ") + " … (+" + (names.size - max) + " more)"
+
     override fun refresh() { updateManifestText() }
 
     private fun updateManifestText() {
@@ -602,7 +607,9 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
             val f = arr.getJSONObject(i)
             if (f.optString("status") == "verified") { verified++; bytes += f.optLong("size") }
             if (f.optString("dedup").startsWith("duplicate:")) dup++
-            if (lines.length < 600) lines.append("· ${f.optString("id")}/${f.optString("path")} — ${fmtBytes(f.optLong("size"))} — ${f.optString("status")} — ${f.optString("dedup")}\n")
+            val cfg = f.optString("config"); val spl = f.optString("split")
+            val cs = ConfigSplitIndex.label(cfg, spl)
+            if (lines.length < 600) lines.append("· ${f.optString("id")}/${f.optString("path")} [$cs] — ${fmtBytes(f.optLong("size"))} — ${f.optString("status")} — ${f.optString("dedup")}\n")
         }
         val t = Storage.target(act)
         manifestText.text = "Target: " + t.label + (if (t.freeKnown) " · free ${fmtBytes(t.freeBytes)} of ${fmtBytes(t.totalBytes)}" else "") + "\n" +
@@ -649,7 +656,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                 }
                 currentMeta = meta
                 renderMeta(meta)
-                loadTree(id, meta.optString("sha"))
+                loadTree(id, meta)
             }
         }
     }
@@ -659,7 +666,11 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         val card = act.card("Dataset: $currentId", "Inspection only; choose files below.")
         val lic = meta.optString("license")
         val gated = meta.optString("gated", "false")
-        card.addV(act.label("Revision: ${meta.optString("sha")}\nLicense: $lic\nGated: $gated\nLast modified: ${meta.optString("lastModified")}", 12f, Palette.text, mono = true))
+        val cs = Datasets.configSplitIndex(meta)
+        val cfgLine = if (cs.configs.isEmpty()) "Configs: not reported by Hugging Face metadata" else "Configs (${cs.configs.size}): " + namesPreview(cs.configs)
+        val splLine = if (cs.splits.isEmpty()) "Splits: not reported by Hugging Face metadata" else "Splits (${cs.splits.size}): " + namesPreview(cs.splits)
+        card.addV(act.label("Revision: ${meta.optString("sha")}\nLicense: $lic\nGated: $gated\nLast modified: ${meta.optString("lastModified")}\n$cfgLine\n$splLine", 12f, Palette.text, mono = true))
+        card.addV(act.label("File rows show the config/split when the metadata identifies it; downloads store it in the manifest.", 11f, Palette.dim))
         if (lic.contains("not declared") || lic.isEmpty()) {
             card.addV(act.label("⚠ License not declared in cardData. Check the dataset page before using it in training.", 11f, Palette.warn))
         }
@@ -670,14 +681,16 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         scrollToDetail()
     }
 
-    private fun loadTree(id: String, rev: String) {
+    private fun loadTree(id: String, meta: JSONObject) {
+        val rev = meta.optString("sha")
         statusText.text = "Listing files of $id @ ${rev.take(10)} …"
         thread {
             val (arr, err) = Datasets.fetchTree(act, id, rev)
+            val cs = Datasets.configSplitIndex(meta)
             main.post {
                 if (err != null) { statusText.text = "Tree error for $id: $err"; return@post }
                 currentFiles = arr
-                val card = act.card("Files (${arr.length()})", "Real sizes from the HF tree API. Select individual shards; total is computed from selected files.")
+                val card = act.card("Files (${arr.length()})", "Real sizes from the HF tree API. Select individual shards; total is computed from selected files. Config/split comes from the dataset card patterns and served splits when known.")
                 val sorted = ArrayList<JSONObject>()
                 for (i in 0 until arr.length()) sorted.add(arr.getJSONObject(i))
                 sorted.sortBy { it.optLong("size") }
@@ -687,8 +700,10 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                 for (i in 0 until limit) {
                     val f = sorted[i]
                     val path = f.optString("path")
+                    val (cfg, spl) = cs.resolve(path)
+                    val csTag = ConfigSplitIndex.tag(cfg, spl)
                     val cb = android.widget.CheckBox(act).apply {
-                        text = "$path  ${fmtBytes(f.optLong("size"))}" + (if (f.optBoolean("lfs")) "  [LFS sha256]" else "  [git]")
+                        text = "$path  ${fmtBytes(f.optLong("size"))}" + (if (f.optBoolean("lfs")) "  [LFS sha256]" else "  [git]") + csTag
                         textSize = 11f
                         setTextColor(Palette.text)
                         typeface = android.graphics.Typeface.MONOSPACE
@@ -703,7 +718,8 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                     act.button("Download selected", primary = true) { startDownload() },
                     act.button("Clear") { selected.clear(); for ((_, cb) in checks) cb.isChecked = false; updateSel(total) }
                 )
-                if (detailBox.childCount > 0) detailBox.removeViewAt(0)
+                // Keep the dataset card above the file list: revision, license, gated flag,
+                // configs and splits stay visible while files are selected.
                 detailBox.addView(card)
                 statusText.text = "Loaded ${arr.length()} files for $id"
                 scrollToDetail()
@@ -752,13 +768,15 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         val rev = meta.optString("sha")
         val lic = meta.optString("license")
         val id = currentId
+        val cs = Datasets.configSplitIndex(meta)
         thread {
             var okCount = 0
             for ((idx, f) in files.withIndex()) {
                 val path = f.optString("path")
+                val (cfg, spl) = cs.resolve(path)
                 main.post { statusText.text = "Downloading ${idx + 1}/${files.size} → ${target.label}: $path\n0 B / ${fmtBytes(f.optLong("size"))}" }
                 var lastPost = 0L
-                val r = Datasets.download(act, id, rev, path, f.optLong("size"), f.optString("sha256"), categoryOf(id), lic) { have, total ->
+                val r = Datasets.download(act, id, rev, path, f.optLong("size"), f.optString("sha256"), categoryOf(id), lic, cfg, spl) { have, total ->
                     val now = System.currentTimeMillis()
                     if (now - lastPost > 120 || have == total) {
                         lastPost = now

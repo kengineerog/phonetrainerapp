@@ -222,10 +222,26 @@ tokenized streams and logs.
 ### Datasets (Core.kt)
 
 `Datasets` talks to the public Hugging Face API: `search`, `fetchMeta` (revision, license, gated
-flag, last modified), `fetchTree` (real file sizes, LFS sha256, pagination via Link header),
+flag, last modified, plus `configs`, `splits` and `configFiles` from the card's
+`configs[].data_files` globs and the datasets-server `splits?dataset=<id>` list),
+`fetchTree` (real file sizes, LFS sha256, pagination via Link header),
 resumable `download` (HTTP Range, `.part` file, size check, SHA-256 verification when an LFS oid is
 present), manifest in `filesDir/datasets/manifest.json` with cross-dataset dedup by SHA-256, and the
-catalogue of 23 curated datasets.
+catalogue of 23 curated datasets. Each manifest entry records `id`, `revision`, `path`, `size`,
+`expectedSha256`, `sha256`, `category`, `license`, `config`, `split`, `storage`, `file`/`uri`,
+`status`, `downloadedAt`, `dedup` and `tokens` (both storage paths share the `manifestEntry` and
+`recordEntry` helpers). `Datasets.configSplitIndex(meta)` builds a `ConfigSplitIndex`
+(ConfigSplit.kt, a pure Kotlin class with JVM unit tests in `app/src/test/.../ConfigSplitIndexTest.kt`);
+`resolve(path)` gives the config/split of a repository file: the most specific `configFiles` glob
+wins; else, for a data-file name (known data extension, optional `.gz`/`.zst`/`.zip`/`.tar`/
+`.xz`/`.bz2` suffix), the split is the longest served split name that the file name starts with
+(`train-…`, `test.csv`) or a folder equal to a served split name, and the config is a folder equal
+to a served config name or the only config of the dataset. Scripts, markdown and files without an
+extension never give a split. A part that the rules do not identify is stored as `""` (the
+Datasets screen shows `?` and `config/split unknown` through `ConfigSplitIndex.label`/`tag`; old
+entries without the keys show the same). Globs support `*`, `**` and `?` only. The Datasets screen
+shows `Configs (N)` / `Splits (N)` on the dataset card, which now stays above the file list, and
+adds `· config/split` to each file row when known.
 
 ### Tokenizer (Core.kt)
 

@@ -376,7 +376,8 @@ object AutoPrototype {
             if (o.optString("path") == DATASET_FILE) { size = o.optLong("size", 0); sha = o.optString("sha256", "") }
         }
         if (size <= 0) throw RuntimeException("$DATASET_ID has no $DATASET_FILE in its file list")
-        val r = Datasets.download(ctx, DATASET_ID, rev, DATASET_FILE, size, sha, "Language", DATASET_LICENSE, onProg)
+        val (dsConfig, dsSplit) = Datasets.configSplitIndex(meta).resolve(DATASET_FILE)
+        val r = Datasets.download(ctx, DATASET_ID, rev, DATASET_FILE, size, sha, "Language", DATASET_LICENSE, dsConfig, dsSplit, onProg)
         if (!r.optBoolean("ok")) throw RuntimeException("download failed: ${r.optString("error")}")
         val m = Datasets.loadManifest(ctx)
         val files = m.optJSONArray("files") ?: JSONArray()

@@ -2,7 +2,85 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0 and v1.10.0 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0 and v1.11.0 work).
+
+## v1.11.0 — 2026-12-25
+
+**Changed**
+- **The dataset manifest now records the config and split of each downloaded file.** The Datasets
+  screen reads the dataset's config and split names from the Hugging Face datasets-server splits
+  list and the dataset card (`configs`, `dataset_info`), shows them on the dataset card, tags each
+  file row with the config/split it belongs to, and stores `config` and `split` in the manifest
+  entry of a download.
+  * `Core.kt`: `Datasets.fetchMeta` adds `configs`, `splits` and `configFiles` (the card's
+    `configs[].data_files` path globs with their split). The names come from
+    `datasets-server.huggingface.co/splits?dataset=<id>` (4 s connect / 8 s read timeouts through
+    the shared `get`; inspection still works when it fails) and the card; the served names come
+    first. `Datasets.configSplitIndex(meta)` builds a `ConfigSplitIndex`; `Datasets.download` takes
+    `config` and `split` and writes them into the manifest entry (internal storage and SAF path,
+    through the shared `manifestEntry` / `recordEntry` helpers). Old entries without the keys
+    stay readable and show as `config/split unknown`.
+  * `ConfigSplit.kt` (new): `ConfigSplitIndex` resolves a repository file path to
+    `(config, split)`: the most specific card glob wins; else, for a data-file name (known data
+    extension, optional compression suffix: `.parquet`, `.jsonl`, `.json`, `.jsonlines`,
+    `.ndjson`, `.csv`, `.tsv`, `.txt`, `.arrow`, `.xml`), the split is the longest served split
+    name that the file name starts with (`train-…`, `test.csv`) or a folder named like a served
+    split, and the config is a folder named like a served config or the only config of the
+    dataset. Scripts, markdown and files without an extension never give a split. A part that the
+    rules do not identify stays empty. `label` / `tag` hold the shared display text
+    (`default/test`, `default/?`, `config/split unknown`).
+  * `app/src/test/java/com/iqmax/ima/ConfigSplitIndexTest.kt` (new): 9 host JVM tests for the
+    resolver (broad vs specific glob, folder config, single-config fallback, unknown parts,
+    non-data files such as `train.py`, labels and tags, wildcards); `app/build.gradle.kts` adds
+    `testImplementation("junit:junit:4.13.2")`.
+  * `ScreensA.kt`: the dataset card shows `Configs (N): …` and `Splits (N): …` (first 4 names,
+    then the count), or `not reported by Hugging Face metadata`; file rows add `· config/split`
+    when known (`?` for the unknown half); the dataset card now stays above the file list (before,
+    the file list replaced it); the Transfer status manifest lists `[config/split]` per entry.
+  * `Auto.kt`: the Automatic prototype's default download passes the resolved config/split too.
+- `app/build.gradle.kts`: version 1.11.0, versionCode 19.
+
+**Why**
+- The manifest recorded where a file came from (id, revision, path, SHA-256) but not which dataset
+  config or split it belongs to. A dataset can have many configs with the same file pattern:
+  `wikimedia/wikipedia` has 323 language configs and `HuggingFaceFW/fineweb` 114 configs, so two
+  files can share a name pattern in different configs. The config and split make each manifest
+  entry unambiguous.
+
+**Limits**
+- Config and split come from public Hugging Face metadata: the datasets-server splits list and
+  the dataset card. For a dataset the viewer does not serve and whose card declares no configs
+  (`allenai/dolma` returns HTTP 501 from datasets-server), both are recorded as unknown.
+- A part the metadata does not identify is recorded as an empty string and shown as `?` (or
+  `config/split unknown` when both parts are empty).
+- Resolution is path based (card globs, data-file name prefix, folder names); a dataset with
+  unusual file names can get an unknown split or config. Non-data files (scripts, markdown,
+  configuration, files without an extension) record unknown config/split unless a card glob
+  matches them.
+- Globs support `*` (one path segment), `**` (any characters) and `?` (one character); character
+  classes and braces are treated literally, so a card pattern that uses them matches nothing.
+- The download path through SAF/microSD was not exercised with config/split on the emulator (the
+  entry builder is shared with the internal path); the Automatic prototype's fresh-state download
+  and file names from other datasets than the verified ones were not exercised on the emulator.
+
+**Review pass (build 453, final APK)**
+- The audit of build 452 found: the file-name prefix rule could mark non-data files such as
+  `train.py` or `test_utils.py` as `default/train` / `default/test`; the "never guessed" wording
+  overstated the rules; the datasets-server call (6 s + 12 s timeouts) duplicated `get` and could
+  delay inspect and the Automatic prototype; card globs using character classes or braces are
+  not supported and this was not listed as a limit; the new resolver sat in `Core.kt` with no
+  committed test; the manifest entry code was duplicated between the two storage paths.
+- Fixes in build 453: path-based rules apply only to data-file names (known data extension,
+  optional `.gz`/`.zst`/`.zip`/`.tar`/`.xz`/`.bz2` suffix), so scripts, markdown, configuration
+  and extensionless files record unknown config/split unless a card glob matches them; the
+  resolver moved to `ConfigSplit.kt` with `label`/`tag` helpers and 9 host JVM tests
+  (`gradle testDebugUnitTest`, 9 passed); the datasets-server call uses the shared `get` with
+  4 s connect / 8 s read timeouts; `download`/`downloadToFile` share `manifestEntry` and
+  `recordEntry`; the docs state the rules accurately and list the glob limit. Build 453:
+  `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 27s, APK
+  11,688,820 bytes, SHA-256
+  `81a5c5095591a0521c0cbe30a2d61368938b9a20f86042cdb7f64dc42b6e3453`; re-verified on the
+  emulator (tiny-shakespeare rows and download, wikipedia, dolma).
 
 ## v1.10.0 — 2026-12-25
 

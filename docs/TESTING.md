@@ -11,12 +11,14 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Host engine harness | Spec validation, micro-training, checkpoint roundtrip | `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`, then `./ima_host` (or the CMake host build) |
 | Tokenizer host CLI | BPE training, vocabulary info, encode, roundtrip | `cargo run --release --bin ima_tok -- <train/info/encode/roundtrip> ...` in `tokenizer/` |
 | Tokenizer host tests | Formatted parallel encoder stream layout, `.tmp` cleanup | `cargo test --release` in `tokenizer/` (added in v1.10.0) |
+| App JVM unit test | `ConfigSplitIndex` path/config/split resolver (`app/src/test/.../ConfigSplitIndexTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0) |
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-There are no unit-test suites inside the Android app module. The tokenizer crate has two host
-tests (`cargo test --release` in `tokenizer/`, added in v1.10.0); other verification relies on the
-build, the host harness/CLI, and emulator runs.
+The Android app module has one JVM unit-test class since v1.11.0 (`ConfigSplitIndexTest`, 9 tests,
+run with `gradle --no-daemon testDebugUnitTest`; it uses only pure Kotlin, no Android classes).
+The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
+other verification relies on the build, the host harness/CLI, and emulator runs.
 
 ## Build commands (Windows host, Git Bash)
 
@@ -702,6 +704,51 @@ Final v1.7.0 APK (build 37): 11,627,428 bytes, SHA-256
 badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build 36 (first
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
+
+### v1.11.0 dataset config/split in the manifest (emulator API 37, x86_64)
+
+* Unit test: `gradle --no-daemon testDebugUnitTest` → `ConfigSplitIndexTest`: 9 tests, 0 failed,
+  0.371 s. (First run: 9 tests, 2 failed — two test expectations were wrong: the test helper
+  returns `config + "/" + split`, so both-empty is `/`, not `""`; fixed in the test; the
+  implementation was not changed for them.)
+* Builds: build 45 failed to compile (`Unresolved reference 'it_'` in `Core.kt`), fixed; build
+  451 → BUILD SUCCESSFUL in 3m 1s (11,685,624 bytes); after keeping the dataset card above the
+  file list, build 452 → BUILD SUCCESSFUL in 2m 57s (11,685,552 bytes, `18695df7…`). After the
+  review pass (data-file rule, `ConfigSplit.kt`, unit test, shared `get`/`manifestEntry`/
+  `recordEntry`), build 453: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD
+  SUCCESSFUL in 3m 27s, APK 11,688,820 bytes, SHA-256
+  `81a5c5095591a0521c0cbe30a2d61368938b9a20f86042cdb7f64dc42b6e3453`, versionCode 19,
+  versionName 1.11.0, native-code `arm64-v8a` + `x86_64`, certificate `ee3194a2…`; installed
+  over the v1.10.0 data (checkpoint `PROTO_1225_034336`, vocabulary 11,262 tokens, old manifest
+  entry for `input.txt`).
+* Matching algorithm check on the host before the build: Python mirror of the matcher run against
+  live `/api/datasets/<id>` and datasets-server splits for tiny-shakespeare, codeparrot-clean,
+  fineweb, wikipedia and dolma; test paths resolved as expected (dolma splits HTTP 501 → unknown).
+* Emulator build 452: tiny-shakespeare card and file rows (non-data files then showed
+  `default/?` and `default/train`), `test.csv` download stored `[default/test]`, old `input.txt`
+  entry `[config/split unknown]`, wikipedia card and file tags, dolma `not reported`;
+  screenshots checked.
+* Emulator build 453 (final APK):
+  * `Trelis/tiny-shakespeare` → Inspect: `Configs (1): default`, `Splits (2): train, test`;
+    `FILES (9)` rows `.gitignore  8 B  [git]`, `download.py  401 B  [git]`, `README.md  497 B
+    [git]`, `LICENSE  1.0 KB  [git]`, `create_dataset.py  1.8 KB  [git]`, `.gitattributes  2.3 KB
+    [git]` (no tag: non-data files), `test.csv  116.4 KB  [git]  · default/test`, `input.txt  1.1
+    MB  [git]  · default/?`, `train.csv  1.2 MB  [git]  · default/train`.
+  * Selected `test.csv` (`Selected: 1 files · 116.4 KB`) → Download selected → `USE INTERNAL
+    STORAGE` → `Download finished: 1/1 files verified → internal app storage.` (the refactored
+    `manifestEntry`/`recordEntry` path); manifest text `manifest: 2 verified files · 1.2 MB · 0
+    duplicates / · Trelis/tiny-shakespeare/input.txt [config/split unknown] — 1.1 MB — verified —
+    unique / · Trelis/tiny-shakespeare/test.csv [default/test] — 116.4 KB — verified — unique`;
+    raw `test.csv` 119,222 bytes.
+  * `wikimedia/wikipedia` → Inspect: `Configs (323): 20231101.ab, 20231101.ace, 20231101.ady,
+    20231101.af … (+319 more)`, `Splits (1): train`; `FILES (557)`, rows
+    `20231101.cr/train-00000-of-00001.parquet  35.2 KB  [LFS sha256]  · 20231101.cr/train` (no
+    download).
+  * `allenai/dolma` → Inspect (datasets-server HTTP 501): `Configs: not reported by Hugging Face
+    metadata`, `Splits: not reported by Hugging Face metadata`; `FILES (11)`.
+  * No app `FATAL EXCEPTION`; test screenshots and `ui.xml` removed from `/sdcard`.
+  * Not exercised: SAF/microSD download with config/split, the Automatic prototype's fresh-state
+    download, path matching for other datasets.
 
 ### v1.10.0 parallel tokenizer in the app (emulator API 37, x86_64)
 

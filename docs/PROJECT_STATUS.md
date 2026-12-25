@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-25 (v1.10.0).
+Updated: 2026-12-25 (v1.11.0).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.10.0 (versionCode 18) |
+| Current version | 1.11.0 (versionCode 19) |
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (unchanged since v1.1.0; no engine source changes in v1.2.0–v1.10.0) and `libima_tokenizer.so` (rebuilt from `tokenizer/src` in v1.10.0: formatted parallel encoder, progress callback, host tests; no native source changes in v1.2.0–v1.9.0) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (unchanged since v1.1.0; no engine source changes in v1.2.0–v1.10.0) and `libima_tokenizer.so` (rebuilt from `tokenizer/src` in v1.10.0: formatted parallel encoder, progress callback, host tests; no native source changes in v1.2.0–v1.9.0 or v1.11.0) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256), and Checkpoints `Import .zip…` (duplicate name, junk archive, manifest mismatch, valid archive under a new name, engine Verify/load of the imported checkpoint), and activity-recreation handling of the picker flows (process killed while the picker was open: import valid archive and duplicate refusal, export, cancel, Vocabulary text import, Settings and Datasets storage-folder tree pickers, Training token import; font-scale relaunch keeps the tab) verified on v1.8.0 builds 38 and 39, and checkpoint job state across an activity relaunch on v1.9.0 builds 40 and 42 (import and export during a night-mode or font-scale relaunch: progress/result shown on the restored Checkpoints tab, a second job refused while the job runs; export archives passed `unzip -t`; Verify 512 steps / 512 tokens; build 42: tab switch kept the verify line and job results, an activity relaunch cleared only the verify line, the Export tap after the job opened the picker), and the parallel tokenizer on v1.10.0 builds 43 and 44 (internal raw `input.txt` 1.1 MB → 479,873 text tokens + 939 markers = 480,812 ids, 1.8 MB, `parallel, 4 threads, 1443 ms` on build 43 and `1311 ms` on build 44, new stream selected in the picker; build 44: 3.2 MB raw `big_shakespeare.txt` (3 × `input.txt`) → 1,439,619 text tokens + 2,813 markers = 1,442,432 ids, 5.5 MB, `parallel, 4 threads, 3344 ms`; 4-chunk training runs on the new streams saved valid checkpoints `RUN_1225_091941` (build 43) and `RUN_1225_094709` (build 44), 64 steps / 64 tokens, both deleted) (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256), and Checkpoints `Import .zip…` (duplicate name, junk archive, manifest mismatch, valid archive under a new name, engine Verify/load of the imported checkpoint), and activity-recreation handling of the picker flows (process killed while the picker was open: import valid archive and duplicate refusal, export, cancel, Vocabulary text import, Settings and Datasets storage-folder tree pickers, Training token import; font-scale relaunch keeps the tab) verified on v1.8.0 builds 38 and 39, and checkpoint job state across an activity relaunch on v1.9.0 builds 40 and 42 (import and export during a night-mode or font-scale relaunch: progress/result shown on the restored Checkpoints tab, a second job refused while the job runs; export archives passed `unzip -t`; Verify 512 steps / 512 tokens; build 42: tab switch kept the verify line and job results, an activity relaunch cleared only the verify line, the Export tap after the job opened the picker), and the parallel tokenizer on v1.10.0 builds 43 and 44 (internal raw `input.txt` 1.1 MB → 479,873 text tokens + 939 markers = 480,812 ids, 1.8 MB, `parallel, 4 threads, 1443 ms` on build 43 and `1311 ms` on build 44, new stream selected in the picker; build 44: 3.2 MB raw `big_shakespeare.txt` (3 × `input.txt`) → 1,439,619 text tokens + 2,813 markers = 1,442,432 ids, 5.5 MB, `parallel, 4 threads, 3344 ms`; 4-chunk training runs on the new streams saved valid checkpoints `RUN_1225_091941` (build 43) and `RUN_1225_094709` (build 44), 64 steps / 64 tokens, both deleted), and the dataset config/split feature on v1.11.0 builds 452 and 453 (tiny-shakespeare: card `Configs (1): default` / `Splits (2): train, test`, file rows `test.csv · default/test`, `train.csv · default/train`, `input.txt · default/?`, non-data files with no tag on build 453, `test.csv` download → manifest `[default/test]`, old `input.txt` entry `[config/split unknown]`; wikipedia: `Configs (323)`, `Splits (1): train`, file rows `20231101.xx/train-…parquet · 20231101.xx/train`; dolma: `Configs: not reported by Hugging Face metadata`, `Splits: not reported by Hugging Face metadata`) (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -46,7 +46,7 @@ Updated: 2026-12-25 (v1.10.0).
   and every saved run in the history (up to 12); Copy puts it on the clipboard and Share opens
   Android's share sheet with it as text. The spec lines use the same formatter as the Dashboard
   spec card.
-* **Screens**: Dashboard, Datasets (HF API, verified downloads, dedup), Vocabulary, Training
+* **Screens**: Dashboard, Datasets (HF API, verified downloads, dedup, manifest with config/split per entry), Vocabulary, Training
   (metrics, charts, histograms, causal/mask explanation, probe), Hardware (CPU topology,
   scheduler, benchmark, GPU probe, telemetry), Experiments (12 definitions; 11 runnable), Checkpoints
   (list, verify, load, delete, export .zip, import .zip), Settings (SAF storage folder, HF token, scheduler, storage, updates).
@@ -87,7 +87,7 @@ Updated: 2026-12-25 (v1.10.0).
 * SAF (microSD) raw inputs and microSD token outputs still use the single-thread Kotlin streaming
   encoder; tokenization has no cancel button (progress arrives once per encoded 1 MiB piece,
   after each batch of up to the thread count).
-* Dataset manifest does not record config/split names.
+* Dataset manifest config/split comes from public Hugging Face metadata (card `configs` globs and the datasets-server splits list). A dataset the viewer does not serve and whose card declares no configs (/e.g. `allenai/dolma`, datasets-server HTTP 501) records config and split as unknown; unknown parts are stored as an empty string and shown as `?` or `config/split unknown`. Resolution is path based (card globs, file-name prefix, folder names); unusual file names can give an unknown part. A download through the SAF/microSD path was not exercised with config/split on the emulator.
 * The token stream, raw source and experiment file selections kept across tab switches live in
   memory only; a new app process starts from the first item. If a selected file disappears, the
   selector falls back to the previous position (clamped).
@@ -143,8 +143,7 @@ Updated: 2026-12-25 (v1.10.0).
    `Wherein` and stopped at the ACL boundary; the loss stays near the uniform-guess value.
 3. Train the remaining declared tensors or remove them from the learned count with a documented
    decision (spec change must be explicit).
-4. Record config/split in the dataset manifest.
-5. Split the large Kotlin files (`ScreensA.kt` for four screens, `Core.kt` for six objects) when
+4. Split the large Kotlin files (`ScreensA.kt` for four screens, `Core.kt` for six objects) when
    they are next touched, and trim `docs/ARCHITECTURE.md` where it repeats the README.
 
 Done in v1.3.0: checkpoint resume for the automatic prototype (fresh weights / continue from the
@@ -166,10 +165,23 @@ job and refuses a second import or export until it ends. Done in v1.10.0: the ap
 parallel Rust file encoder (`nativeEncodeFile`, rebuilt `libima_tokenizer.so`) for internal raw
 files in Training "Tokenize raw file…" and in the Automatic prototype tokenize step, with the
 same stream layout as the Kotlin encoder; the new stream becomes the selected token stream and
-the last tokenization result stays on the Training Run control line while idle.
+the last tokenization result stays on the Training Run control line while idle. Done in v1.11.0:
+the dataset manifest records the config and split of each downloaded file (`config`, `split`
+from the dataset card globs and the served splits, resolved by `ConfigSplitIndex` in
+`ConfigSplit.kt`, built by `Datasets.configSplitIndex`, with 9 host JVM tests); the
+Datasets screen shows the config/split names on the dataset card, tags each file row, keeps the
+dataset card above the file list, and lists `[config/split]` in the Transfer status manifest;
+old entries show `config/split unknown`.
 
 ## Important outstanding issues
 
+* v1.11.0 paths not exercised on the emulator: a download through the SAF/microSD path with
+  config/split (the manifest entry builder is shared with the internal path), the Automatic
+  prototype's fresh-state download (it passes the resolved `default` / unknown for `input.txt`),
+  and path matching for datasets other than tiny-shakespeare, wikipedia and dolma. Verified on
+  build 453 (see `docs/TESTING.md`): tiny-shakespeare card and file rows (non-data files without
+  a tag), `test.csv` download stored `[default/test]`, old `input.txt` entry `[config/split
+  unknown]`, wikipedia card and file tags, dolma `not reported` state; host JVM unit tests 9/9.
 * None known in the v1.5.0 scope. The four tab-switch defects (Training token stream spinner,
   Vocabulary source spinner, Experiments file pickers and description, Hardware GPU probe) were
   reproduced on the v1.4.0 release build and fixed in v1.4.1. The v1.1.0-era display bug for old saved results (candidates

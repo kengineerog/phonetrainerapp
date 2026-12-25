@@ -225,7 +225,7 @@
         <ol class="pipeline">
           <li class="stage">
             <h3>Acquire</h3>
-            <p>Datasets talks to the Hugging Face API: search, metadata, license and revision, and a file tree with real sizes. Downloads resume from a <code>.part</code> file, are verified against size and SHA-256 (the LFS oid when present), then deduplicated by SHA-256 and recorded in a manifest.</p>
+            <p>Datasets talks to the Hugging Face API: search, metadata, license and revision, and a file tree with real sizes. Downloads resume from a <code>.part</code> file, are verified against size and SHA-256 (the LFS oid when present), then deduplicated by SHA-256 and recorded in a manifest. The dataset card shows the config and split names reported by the Hugging Face metadata, and each manifest entry stores the config and split of its file when the metadata identifies it.</p>
           </li>
           <li class="stage">
             <h3>Tokenize</h3>
@@ -314,6 +314,7 @@
               <li>Search Hugging Face and inspect metadata, license and revision before any download.</li>
               <li>Per-file tree listing with real sizes; pick individual shards and see the computed total.</li>
               <li>Resumable HTTP Range downloads (<code>.part</code>) verified against size and SHA-256 (LFS oid when present), cross-dataset deduplication by SHA-256, and a manifest in app storage.</li>
+              <li>Config and split names from the dataset card and the Hugging Face datasets-server: the dataset card lists them, each file row shows its config/split when known, and downloads store <code>config</code> and <code>split</code> in the manifest (unknown parts stay empty and show <code>?</code>).</li>
               <li>microSD through Android's SAF folder or app-internal storage; gated datasets use an optional read token stored in Settings; unknown licenses are flagged before download.</li>
             </ul>
           </article>
@@ -437,7 +438,7 @@
           <li><strong>Not GPU compute.</strong>OpenCL is a runtime probe plus a synthetic binary-matvec experiment; Vulkan is probe only. Training and inference run on the CPU backend.</li>
           <li><strong>Not every declared tensor is trained.</strong>About 3.6M of the 256M parameters are initialized and fixed: the value head, memory projections, ACL adapter routers, summary slots, head gate, attention sink, cycle/scope/domain/boundary embeddings, byte embeddings and the char-class projection. They count in the exact budget and run in the forward pass. Rows 1–3 of the 4-output recurrent policy head are not trained yet.</li>
           <li><strong>Not an in-app background updater.</strong>Updates are checked at app start and on “Check now” only, through the unauthenticated GitHub API (60 requests per hour per IP). Install always needs confirmation in Android's dialog.</li>
-          <li><strong>Not a finished interface for everything.</strong>Some items in the repository's feature inventory are marked Experimental, Partial or Planned. File choices survive a tab switch in memory only (a new app process starts from the first item), and the dataset manifest does not record config/split names yet.</li>
+          <li><strong>Not a finished interface for everything.</strong>Some items in the repository's feature inventory are marked Experimental, Partial or Planned. File choices survive a tab switch in memory only (a new app process starts from the first item). A dataset config or split that the Hugging Face metadata does not identify is recorded as unknown in the manifest.</li>
         </ol>
       </div>
     </section>

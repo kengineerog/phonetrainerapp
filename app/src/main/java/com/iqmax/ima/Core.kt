@@ -408,10 +408,27 @@ object Datasets {
         manifestFile(ctx).writeText(jo.toString(1))
     }
 
-    private fun get(ctx: Context, url: String, token: String? = null): Triple<Int, String, String?> {
+    /** Builds the config/split resolver ([ConfigSplitIndex], ConfigSplit.kt) from `fetchMeta` metadata. */
+    fun configSplitIndex(meta: JSONObject): ConfigSplitIndex {
+        val configs = ArrayList<String>()
+        val splits = ArrayList<String>()
+        val patterns = ArrayList<ConfigSplitIndex.Pattern>()
+        val ca = meta.optJSONArray("configs")
+        if (ca != null) for (i in 0 until ca.length()) ca.optString(i, "").takeIf { it.isNotEmpty() }?.let { configs.add(it) }
+        val sa = meta.optJSONArray("splits")
+        if (sa != null) for (i in 0 until sa.length()) sa.optString(i, "").takeIf { it.isNotEmpty() }?.let { splits.add(it) }
+        val pa = meta.optJSONArray("configFiles")
+        if (pa != null) for (i in 0 until pa.length()) {
+            val o = pa.optJSONObject(i) ?: continue
+            patterns.add(ConfigSplitIndex.Pattern(o.optString("path"), o.optString("config"), o.optString("split")))
+        }
+        return ConfigSplitIndex(configs, splits, patterns)
+    }
+
+    private fun get(ctx: Context, url: String, token: String? = null, connectMs: Int = 20000, readMs: Int = 40000): Triple<Int, String, String?> {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 20000
-        c.readTimeout = 40000
+        c.connectTimeout = connectMs
+        c.readTimeout = readMs
         c.instanceFollowRedirects = true
         c.setRequestProperty("User-Agent", "IMA-Trainer/1.0 (Android)")
         c.setRequestProperty("Accept", "application/json")
@@ -439,6 +456,12 @@ object Datasets {
         return out
     }
 
+    /**
+     * Dataset metadata: id, revision, license, gated flag, plus the config and split names and
+     * the card's `configs[].data_files` path patterns (`configFiles`). The names come from the
+     * datasets-server splits list and the card (`configs`, `dataset_info`); a name neither source
+     * reports is left out.
+     */
     fun fetchMeta(ctx: Context, id: String): JSONObject {
         val (code, body, _) = get(ctx, "https://huggingface.co/api/datasets/$id")
         if (code != 200) {
@@ -448,12 +471,62 @@ object Datasets {
             val o = JSONObject(body)
             val card = o.optJSONObject("cardData") ?: JSONObject()
             val license = card.optString("license", "") + (if (card.optJSONArray("license_name") != null) "" else "")
+            val cardCfg = LinkedHashSet<String>()
+            val cardSpl = LinkedHashSet<String>()
+            val cfgFiles = JSONArray()
+            // Card file patterns (config -> glob -> split) and the card's config/split names.
+            val cfgs = card.optJSONArray("configs")
+            if (cfgs != null) for (i in 0 until cfgs.length()) {
+                val c = cfgs.optJSONObject(i) ?: continue
+                val name = c.optString("config_name", c.optString("name", ""))
+                if (name.isNotEmpty()) cardCfg.add(name)
+                val dfs = c.optJSONArray("data_files")
+                if (dfs != null) for (j in 0 until dfs.length()) {
+                    val d = dfs.optJSONObject(j) ?: continue
+                    val p = d.optString("path", "")
+                    val s = d.optString("split", "")
+                    if (name.isNotEmpty() && p.isNotEmpty()) cfgFiles.put(JSONObject().put("config", name).put("split", s).put("path", p))
+                    if (s.isNotEmpty()) cardSpl.add(s)
+                }
+            }
+            val addInfo: (JSONObject) -> Unit = { di ->
+                val name = di.optString("config_name", "")
+                if (name.isNotEmpty()) cardCfg.add(name)
+                val sp = di.optJSONArray("splits")
+                if (sp != null) for (j in 0 until sp.length()) {
+                    val s = sp.optJSONObject(j)?.optString("name", "") ?: ""
+                    if (s.isNotEmpty()) cardSpl.add(s)
+                }
+            }
+            val diArr = card.optJSONArray("dataset_info")
+            if (diArr != null) for (i in 0 until diArr.length()) diArr.optJSONObject(i)?.let(addInfo)
+            card.optJSONObject("dataset_info")?.let(addInfo)
+            // Served (config, split) pairs from the datasets-server; card names fill gaps.
+            val srvCfg = LinkedHashSet<String>()
+            val srvSpl = LinkedHashSet<String>()
+            // Short timeouts: inspect and the Automatic prototype must not wait long on this service.
+            val splitsUrl = "https://datasets-server.huggingface.co/splits?dataset=" + URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+            val (scode, sbody, _) = runCatching { get(ctx, splitsUrl, connectMs = 4000, readMs = 8000) }.getOrElse { Triple(0, "", null) }
+            if (scode == 200) runCatching {
+                val arr = JSONObject(sbody).optJSONArray("splits") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val s = arr.optJSONObject(i) ?: continue
+                    val c = s.optString("config", ""); val sp = s.optString("split", "")
+                    if (c.isNotEmpty()) srvCfg.add(c)
+                    if (sp.isNotEmpty()) srvSpl.add(sp)
+                }
+            }
+            val cfgNames = LinkedHashSet<String>().apply { addAll(srvCfg); addAll(cardCfg) }
+            val splNames = LinkedHashSet<String>().apply { addAll(srvSpl); addAll(cardSpl) }
             JSONObject()
                 .put("ok", true).put("id", id).put("sha", o.optString("sha", o.optString("lastModified", "")))
                 .put("license", if (license.isEmpty()) "(not declared in cardData)" else license)
                 .put("gated", o.optString("gated", "false"))
                 .put("lastModified", o.optString("lastModified", ""))
                 .put("downloads", o.optInt("downloads", 0))
+                .put("configs", JSONArray(cfgNames))
+                .put("splits", JSONArray(splNames))
+                .put("configFiles", cfgFiles)
         }.getOrElse { JSONObject().put("ok", false).put("error", "parse error") }
     }
 
@@ -532,19 +605,44 @@ object Datasets {
         arr.put(entry)
     }
 
+    /** Manifest entry written for a verified (or sha-mismatch) download. */
+    private fun manifestEntry(id: String, rev: String, path: String, size: Long, expectedSha: String, sha: String,
+                              category: String, license: String, config: String, split: String,
+                              storage: String, uri: String, file: String): JSONObject =
+        JSONObject()
+            .put("id", id).put("revision", rev).put("path", path).put("size", size)
+            .put("expectedSha256", expectedSha).put("sha256", sha)
+            .put("category", category).put("license", license)
+            .put("config", config).put("split", split)
+            .put("storage", storage).put("uri", uri).put("file", file)
+            .put("status", if (expectedSha.isNotEmpty() && !expectedSha.equals(sha, true)) "sha-mismatch" else "verified")
+            .put("downloadedAt", System.currentTimeMillis())
+
+    /** Dedup tag, manifest upsert + save, and the JSON result both download paths return. */
+    private fun recordEntry(ctx: Context, manifest: JSONObject, entry: JSONObject): JSONObject {
+        val dup = findDuplicate(manifest, entry.optString("sha256"), entry.optString("path"), entry.optString("id"))
+        entry.put("dedup", dup?.let { "duplicate:$it" } ?: "unique")
+        entry.put("tokens", 0)
+        upsertEntry(manifest, entry)
+        saveManifest(ctx, manifest)
+        val ok = entry.optString("status") == "verified"
+        return JSONObject().put("ok", ok).put("sha256", entry.optString("sha256")).put("dedup", entry.optString("dedup"))
+            .put("error", if (ok) "" else "SHA-256 mismatch against LFS oid")
+    }
+
     /**
      * Resumable download with size + SHA-256 verification. Uses the SAF tree when
      * configured (microSD), otherwise the app's external files directory.
      */
     fun download(ctx: Context, id: String, rev: String, path: String, expectedSize: Long, expectedSha: String,
-                 category: String, license: String, onProgress: (Long, Long) -> Unit): JSONObject {
+                 category: String, license: String, config: String, split: String, onProgress: (Long, Long) -> Unit): JSONObject {
         val token = Storage.hfToken(ctx)
         val encPath = path.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
         val url = "https://huggingface.co/datasets/$id/resolve/$rev/$encPath"
         val safeName = path.replace('/', '_')
         val tree = Storage.safTree(ctx)
         if (tree == null) {
-            return downloadToFile(ctx, url, token, id, rev, path, expectedSize, expectedSha, category, license, onProgress)
+            return downloadToFile(ctx, url, token, id, rev, path, expectedSize, expectedSha, category, license, config, split, onProgress)
         }
         return runCatching {
             val root = DocumentFile.fromTreeUri(ctx, tree) ?: return JSONObject().put("ok", false).put("error", "SAF tree unavailable")
@@ -613,27 +711,15 @@ object Datasets {
                 }
             }
             val manifest = loadManifest(ctx)
-            val entry = JSONObject()
-                .put("id", id).put("revision", rev).put("path", path).put("size", have)
-                .put("expectedSha256", expectedSha).put("sha256", sha)
-                .put("category", category).put("license", license)
-                .put("storage", "saf").put("uri", finalDoc?.uri?.toString() ?: part.uri.toString())
-                .put("file", "saf:ima/raw_${id.replace('/', '_')}/$safeName")
-                .put("status", if (expectedSha.isNotEmpty() && !expectedSha.equals(sha, true)) "sha-mismatch" else "verified")
-                .put("downloadedAt", System.currentTimeMillis())
-            val dup = findDuplicate(manifest, sha, path, id)
-            entry.put("dedup", dup?.let { "duplicate:$it" } ?: "unique")
-            entry.put("tokens", 0)
-            upsertEntry(manifest, entry)
-            saveManifest(ctx, manifest)
-            JSONObject().put("ok", entry.optString("status") == "verified").put("sha256", sha).put("dedup", entry.optString("dedup"))
-                .put("error", if (entry.optString("status") == "verified") "" else "SHA-256 mismatch against LFS oid")
+            val entry = manifestEntry(id, rev, path, have, expectedSha, sha, category, license, config, split, "saf",
+                finalDoc?.uri?.toString() ?: part.uri.toString(), "saf:ima/raw_${id.replace('/', '_')}/$safeName")
+            return recordEntry(ctx, manifest, entry)
         }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: it.toString()) }
     }
 
     private fun downloadToFile(ctx: Context, url: String, token: String, id: String, rev: String, path: String,
                                expectedSize: Long, expectedSha: String, category: String, license: String,
-                               onProgress: (Long, Long) -> Unit): JSONObject {
+                               config: String, split: String, onProgress: (Long, Long) -> Unit): JSONObject {
         return runCatching {
             val dir = Storage.appRawDir(ctx, id)
             val safeName = path.replace('/', '_')
@@ -669,21 +755,8 @@ object Datasets {
             if (finalF.exists()) finalF.delete()
             if (!part.renameTo(finalF)) return JSONObject().put("ok", false).put("error", "rename failed")
             val manifest = loadManifest(ctx)
-            val entry = JSONObject()
-                .put("id", id).put("revision", rev).put("path", path).put("size", have)
-                .put("expectedSha256", expectedSha).put("sha256", sha)
-                .put("category", category).put("license", license)
-                .put("storage", "app").put("uri", "")
-                .put("file", finalF.absolutePath)
-                .put("status", if (expectedSha.isNotEmpty() && !expectedSha.equals(sha, true)) "sha-mismatch" else "verified")
-                .put("downloadedAt", System.currentTimeMillis())
-            val dup = findDuplicate(manifest, sha, path, id)
-            entry.put("dedup", dup?.let { "duplicate:$it" } ?: "unique")
-            entry.put("tokens", 0)
-            upsertEntry(manifest, entry)
-            saveManifest(ctx, manifest)
-            JSONObject().put("ok", entry.optString("status") == "verified").put("sha256", sha).put("dedup", entry.optString("dedup"))
-                .put("error", if (entry.optString("status") == "verified") "" else "SHA-256 mismatch against LFS oid")
+            val entry = manifestEntry(id, rev, path, have, expectedSha, sha, category, license, config, split, "app", "", finalF.absolutePath)
+            return recordEntry(ctx, manifest, entry)
         }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: it.toString()) }
     }
 }

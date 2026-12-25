@@ -5,6 +5,194 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.11.0: dataset manifest records config and split
+
+### 1. What problem or opportunity was identified
+
+* Priority 4 in `docs/PROJECT_STATUS.md` was open: "Record config/split in the dataset manifest."
+  The manifest entry stored id, revision, path, size, SHA-256, category, license, storage, status
+  and dedup, but not the dataset config or split of the file.
+* Many Hugging Face datasets have several configs whose files share a name pattern:
+  `wikimedia/wikipedia` has 323 language configs (`20231101.<lang>/train-…`) and
+  `HuggingFaceFW/fineweb` 114 (`data/<crawl>/…`, `sample/10BT/…`). Without the config and split
+  in the manifest, two entries can look alike and cannot be traced to their source config/split.
+
+### 2. What was investigated
+
+* `Core.kt` `Datasets.fetchMeta` read `/api/datasets/<id>` (sha, cardData.license, gated,
+  lastModified, downloads). The card often holds `configs` (`config_name`, `data_files` with
+  `split` and a path glob per config) and `dataset_info` (config_name, splits names).
+  `Trelis/tiny-shakespeare` and `codeparrot/codeparrot-clean` have no card configs; their splits
+  come from the datasets-server.
+* `https://datasets-server.huggingface.co/splits?dataset=<url-encoded id>` returns the served
+  `(config, split)` pairs for the datasets the viewer serves (tiny-shakespeare: default/train,
+  default/test; fineweb: 114 configs × train; wikipedia: 323 configs × train). `allenai/dolma`
+  returns HTTP 501, so it has no served list.
+* In the Datasets screen downloads go through `Datasets.download`, which writes the manifest
+  entry in two places (SAF and internal storage). `Auto.downloadDefault` also calls `download`.
+* The emulator manifest already held an old entry (input.txt from earlier rounds) without any
+  config/split keys, so old entries must stay readable.
+
+### 3. What changes were implemented
+
+* `Datasets.fetchMeta` (Core.kt) now also returns `configs`, `splits` and `configFiles`:
+  * served `(config, split)` pairs from `datasets-server.huggingface.co/splits?dataset=<id>`
+    through the shared `Datasets.get` (4 s connect, 8 s read; errors are ignored);
+  * card `configs[].config_name` / `data_files[].split` / `data_files[].path` (glob per config
+    and split), card `dataset_info` (array or object: config_name and splits[].name); names come
+    from the served list first, card names fill gaps.
+* New `Datasets.configSplitIndex(meta)` builds a `ConfigSplitIndex` (new file `ConfigSplit.kt`, pure
+  Kotlin) that compiles the card globs (`*` = one path segment, `**` = any, `?` = one character)
+  and resolves a repository file path to `(config, split)`:
+  1. the matching card glob with the most literal characters wins (so `data/CC-MAIN-2013-20/*`
+     beats `data/*/*`);
+  2. else, only for a data-file name (known data extension, optional `.gz`/`.zst`/`.zip`/`.tar`/
+     `.xz`/`.bz2` suffix), the split is the longest served split name that the file name starts
+     with (`train-…`, `test.csv`, `val_…`), or a folder equal to a split name;
+  3. the config is a folder equal to a served config name, or the only config of the dataset when
+     it has exactly one.
+  A part the rules do not identify stays `""`. `ConfigSplitIndex.label`/`tag` hold the shared
+  display text (`default/test`, `default/?`, `config/split unknown`).
+* `Datasets.download(..., config, split, onProgress)` writes `config` and `split` into the entry
+  in both the SAF and the internal path; `downloadToFile` takes the same two values; both paths use
+  the new shared helpers `manifestEntry` and `recordEntry`.
+* `ScreensA.kt` DatasetsScreen: the dataset card shows `Configs (N): first 4 names … (+K more)` and
+  `Splits (N): …`, or `not reported by Hugging Face metadata`; file rows add `· config/split`
+  (`?` for the unknown half); the dataset card stays above the file list (the file list used to
+  replace it); the Transfer status manifest lists `[config/split]` per entry, with
+  `config/split unknown` for old entries.
+* `Auto.kt` `downloadDefault` resolves config/split from the metadata and passes them to `download`.
+* `app/src/test/java/com/iqmax/ima/ConfigSplitIndexTest.kt` (new): 9 JVM tests for the resolver;
+  `app/build.gradle.kts` adds `testImplementation("junit:junit:4.13.2")`.
+* `app/build.gradle.kts`: version 1.11.0, versionCode 19.
+
+### 4. Files and components affected
+
+* `app/src/main/java/com/iqmax/ima/Core.kt` (Datasets: get timeouts, fetchMeta, configSplitIndex,
+  manifestEntry, recordEntry, download, downloadToFile).
+* `app/src/main/java/com/iqmax/ima/ConfigSplit.kt` (new: ConfigSplitIndex, Pattern, label, tag).
+* `app/src/main/java/com/iqmax/ima/ScreensA.kt` (DatasetsScreen: namesPreview, manifest text,
+  renderMeta, loadTree, download).
+* `app/src/main/java/com/iqmax/ima/Auto.kt` (downloadDefault).
+* `app/src/test/java/com/iqmax/ima/ConfigSplitIndexTest.kt` (new).
+* `app/build.gradle.kts` (version, test dependency).
+* No native code change and no format break: the manifest gets two new keys; vocabulary, token
+  stream and checkpoint formats are unchanged.
+
+### 5. Why the chosen implementation is appropriate
+
+* The metadata sources are the public Hugging Face ones the app already uses; the datasets-server
+  call goes through the shared `get` with short timeouts (4 s connect, 8 s read) and never blocks
+  inspection or a download when it fails.
+* The card globs are the declaration of which files belong to which config/split; taking the most
+  specific match handles overlapping patterns (`data/*/*` vs `data/CC-MAIN-…/*`) without a
+  dataset-specific table. The matcher supports `*`, `**` and `?`; character classes and braces
+  are treated literally (a documented limit).
+* Empty values for unknown parts keep the manifest honest: the UI shows `?` / `unknown` instead of
+  filling in a value. Path rules apply only to data files, so scripts and markdown never get a
+  split. Old entries need no migration.
+* The resolver is a pure Kotlin class in its own file, so it runs as a host JVM unit test without
+  an emulator; the display text lives in `label`/`tag` so the screen does not repeat the rules.
+
+### 6. What tests or checks were performed
+
+* Before the build, the matching algorithm was mirrored in a short Python script and run against
+  live Hugging Face metadata (`/api/datasets/<id>` + datasets-server splits) for tiny-shakespeare,
+  codeparrot-clean, fineweb, wikipedia and dolma: all test paths resolved as expected (for example
+  `20231101.en/train-00000-of-00001.parquet` → `20231101.en/train`,
+  `data/CC-MAIN-2013-20/000_00000.parquet` → `CC-MAIN-2013-20/train`,
+  `sample/10BT/000_00000.parquet` → `sample-10BT/train`, `test.csv` → `default/test`, dolma splits
+  HTTP 501 → `("", "")`).
+* Build 45 failed to compile (`Core.kt:454:132 Unresolved reference 'it_'`: `"$it_"` in a string
+  template is read as identifier `it_`); fixed to `"${it}_"` (and `"${it}-"`, `"${it}."`).
+* Build 451: `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 1s (11,685,624 bytes).
+  After a UI review of the build 451 code the dataset card was kept above the file list (it used
+  to be removed when the file list loaded); build 452: BUILD SUCCESSFUL in 2m 57s, APK 11,685,552
+  bytes, SHA-256 `18695df7cb98b43b656b47c3a3381ee032b7c7e054c08841aa5e57ddf182ae89`.
+* Emulator build 452 (before the review pass): tiny-shakespeare card and file rows (non-data files
+  then showed `default/?` and `default/train`), `test.csv` download stored `[default/test]`, old
+  `input.txt` entry `[config/split unknown]`, wikipedia card and file tags, dolma `not reported`;
+  screenshots of the cards checked.
+* Review pass on build 452 (section 9): moves and fixes; then `gradle --no-daemon
+  testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 27s, APK 11,688,820 bytes, SHA-256
+  `81a5c5095591a0521c0cbe30a2d61368938b9a20f86042cdb7f64dc42b6e3453` (build 453), versionCode 19,
+  versionName 1.11.0, native-code arm64-v8a + x86_64, certificate SHA-256 `ee3194a2…`.
+* Unit test `gradle --no-daemon testDebugUnitTest` → `ConfigSplitIndexTest`: 9 tests, 0 failed,
+  0.371 s. First run: 9 tests, 2 failed — both were wrong expectations in the test (the helper
+  `r()` returns `config + "/" + split`, so both-empty is `/`, not `""`); fixed in the test, no
+  implementation change.
+* Emulator API 37 x86_64, build 453 installed over the v1.10.0 data (checkpoint
+  `PROTO_1225_034336`, vocabulary 11,262 tokens, old manifest entry for `input.txt`):
+  * `Trelis/tiny-shakespeare` → Inspect: dataset card `Configs (1): default`, `Splits (2): train,
+    test`; `FILES (9)` rows `.gitignore  8 B  [git]`, `download.py  401 B  [git]`, `README.md  497
+    B  [git]`, `LICENSE  1.0 KB  [git]`, `create_dataset.py  1.8 KB  [git]`, `.gitattributes  2.3 KB
+    [git]` (no tag: non-data files), `test.csv  116.4 KB  [git]  · default/test`, `input.txt  1.1
+    MB  [git]  · default/?`, `train.csv  1.2 MB  [git]  · default/train`. Selected `test.csv`
+    (`Selected: 1 files · 116.4 KB`) → Download selected → `USE INTERNAL STORAGE` → `Download
+    finished: 1/1 files verified → internal app storage.` (the refactored `manifestEntry`/`recordEntry`
+    path); manifest text `· Trelis/tiny-shakespeare/input.txt [config/split unknown] — 1.1 MB —
+    verified — unique` (old entry) and `· Trelis/tiny-shakespeare/test.csv [default/test] — 116.4
+    KB — verified — unique`; `/sdcard/Android/data/com.iqmax.ima/files/raw/Trelis_tiny-shakespeare/`
+    held `input.txt` and `test.csv` (119,222 bytes).
+  * `wikimedia/wikipedia` → Inspect: `Configs (323): 20231101.ab, 20231101.ace, 20231101.ady,
+    20231101.af … (+319 more)`, `Splits (1): train`; `FILES (557)` rows such as
+    `20231101.cr/train-00000-of-00001.parquet  35.2 KB  [LFS sha256]  · 20231101.cr/train` (no
+    download).
+  * `allenai/dolma` → Inspect (datasets-server returns HTTP 501): `Configs: not reported by
+    Hugging Face metadata`, `Splits: not reported by Hugging Face metadata`; `FILES (11)`.
+  * No `FATAL EXCEPTION` from the app; test screenshots and `ui.xml` removed from `/sdcard`.
+
+### 7. Results
+
+* A download now records the dataset config and split (`config`, `split`) next to the existing
+  manifest fields; the Datasets screen shows the available config/split names, the config/split
+  of each file row when the metadata identifies it, and the stored values in the manifest text.
+  Old entries keep working and show `config/split unknown`. The resolver rules are covered by 9
+  host JVM tests. Final release build 453 (11,688,820 bytes, SHA-256 `81a5c509…`).
+
+### 8. What remains unresolved
+
+* SAF/microSD download with config/split was not exercised on the emulator; neither was the
+  Automatic prototype's fresh-state download (it passes the resolved values for
+  `Trelis/tiny-shakespeare/input.txt`: config `default`, split unknown).
+* Datasets whose metadata the viewer does not serve and whose card declares no configs record
+  unknown config/split; unusual file names can also give an unknown part. Card globs with
+  character classes or braces are not supported.
+* Priorities in `docs/PROJECT_STATUS.md` remain: physical phone verification, prototype sample
+  quality, declared fixed tensors, splitting large Kotlin files (the resolver moved to
+  `ConfigSplit.kt`; `Core.kt` and `ScreensA.kt` are still large).
+
+### 9. Review pass on build 452 (before the release)
+
+* An independent audit of the build 452 change (scores: spec 8, design 5, correctness 6, quality 5)
+  found these gaps:
+  * the file-name prefix rule could mark non-data files as a split (`train.py` → `default/train`,
+    `test_utils.py` → `default/test`), which the emulator output of build 452 showed as
+    `· default/?` / `· default/train` on `.gitignore` and `README.md`;
+  * the "never guessed" wording overstated the rules (path rules are still a heuristic);
+  * the datasets-server call (6 s + 12 s timeouts) duplicated `Datasets.get` and could slow
+    inspect and the Automatic prototype;
+  * card globs with character classes or braces are not matched, and this limit was not listed;
+  * the resolver was added to the already large `Core.kt` and had no committed test;
+  * the manifest entry code was duplicated between the internal and SAF download paths.
+* Fixes applied (all in the working tree before the release):
+  * path rules apply only to data-file names (`ConfigSplitIndex.isDataName`: known data
+    extension, optional compression suffix), so scripts, markdown, configuration and
+    extensionless files record unknown config/split unless a card glob matches them;
+  * the resolver moved to `ConfigSplit.kt` (`ConfigSplitIndex`, `Pattern`, `isDataName`, `glob`,
+    `label`, `tag`) with `Datasets.configSplitIndex(meta)` as the factory; `ScreensA.kt` and
+    `Auto.kt` use the factory and the shared `label`/`tag` helpers;
+  * the datasets-server call uses `get(ctx, url, connectMs = 4000, readMs = 8000)` and the old
+    duplicate `getSplits` was removed;
+  * `manifestEntry` and `recordEntry` in `Core.kt` are shared by `download` and `downloadToFile`;
+  * `ConfigSplitIndexTest.kt` (JUnit 4, `testImplementation("junit:junit:4.13.2")`) covers the
+    rules; docs state the rules accurately ("a part that the rules do not identify stays
+    empty") and list the glob limit.
+* Re-check: unit tests 9/9 passed; build 453 succeeded; the emulator run on build 453 showed the
+  non-data files without a tag, the same `test.csv` download result and manifest text, wikipedia
+  tags and dolma `not reported` (details in section 6 and `docs/TESTING.md`). The design gap
+  (large Kotlin files) is only partly addressed.
+
 ## 2026-12-25 — v1.10.0: the app calls the parallel Rust file encoder
 
 ### 1. What problem or opportunity was identified
