@@ -110,8 +110,11 @@ object AutoPrototype {
             .put("top1Acc", old.optDouble("top1Acc", -1.0)).put("time", old.optLong("time", 0))
         else null
         // History before this run (seeded from the previous saved ready result on first use), captured
-        // before the "running" state replaces result.
+        // before the "running" state replaces result. On first use the seeded entries are written to
+        // disk right away, so a run that ends stopped or with an error cannot drop the last ready
+        // run from the history.
         val before = try { loadHistory(ctx) } catch (t: Throwable) { JSONArray() }
+        if (!historyFile(ctx).exists() && before.length() > 0) saveHistory(ctx, before)
         running = true; cancelRequested = false; step = "start"; progress = "Preparing…"; progressPm = 0
         persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks).put("time", System.currentTimeMillis()))
         Thread {
@@ -686,7 +689,7 @@ object AutoPrototype {
         .put("budgetChunks", r.optInt("budgetChunks", 0))
         .put("startWeights", r.optString("startWeights")).put("resumedFrom", r.optString("resumedFrom"))
         .put("resumedTokens", r.optLong("resumedTokens", 0))
-        .put("chunksDone", r.optInt("chunksDone", 0)).put("trainedTokens", r.optLong("trainedTokens", 0))
+        .put("trainedTokens", r.optLong("trainedTokens", 0))
         .put("loss", r.optDouble("loss", -1.0)).put("lossNext", r.optDouble("lossNext", -1.0))
         .put("top1Acc", r.optDouble("top1Acc", -1.0)).put("tokensPerSec", r.optDouble("tokensPerSec", 0.0))
         .put("checkpoint", r.optString("checkpoint"))
@@ -706,13 +709,16 @@ object AutoPrototype {
     }
 
     @Synchronized
+    private fun saveHistory(ctx: Context, arr: JSONArray) {
+        runCatching { historyFile(ctx).writeText(arr.toString(1)) }
+    }
+
+    @Synchronized
     private fun appendHistory(ctx: Context, old: JSONArray, r: JSONObject) {
-        runCatching {
-            val out = JSONArray()
-            out.put(historyEntry(r, r.optLong("finishedAt", System.currentTimeMillis())))
-            for (i in 0 until minOf(old.length(), HISTORY_MAX - 1)) out.put(old.get(i))
-            historyFile(ctx).writeText(out.toString(1))
-        }
+        val out = JSONArray()
+        out.put(historyEntry(r, r.optLong("finishedAt", System.currentTimeMillis())))
+        for (i in 0 until minOf(old.length(), HISTORY_MAX - 1)) out.put(old.get(i))
+        saveHistory(ctx, out)
     }
 
     /** History lines for the Dashboard card: the newest [HISTORY_SHOWN] runs, three short lines each. */

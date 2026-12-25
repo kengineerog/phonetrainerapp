@@ -129,7 +129,10 @@ The one-tap pipeline lives in `AutoPrototype`:
    `loadHistory(ctx)` returns the file, or on first use a single entry seeded from the saved ready
    result (`finishedAt`, else `time`); nothing is invented. `cardState` adds up to
    `HISTORY_SHOWN = 6` formatted entries (`historyLines`) to `CardState.history`; the Dashboard
-   shows them in the `RUN HISTORY — newest first` list.
+   shows them in the `RUN HISTORY — newest first` list. Entry time is `finishedAt`; a seeded entry
+   from a result saved before 1.3.1 uses `time` (start). On first use `start()` writes the seeded
+   entries with `saveHistory` before the running state replaces the result, so a stopped/error run
+   cannot drop the last ready run; `appendHistory` uses the same write helper.
 
 `start()` captures the key numbers of the last finished `ready` run in `prevSummary`; the new result
 stores them as `previous`, and the Dashboard builds the "vs previous run" line from them.

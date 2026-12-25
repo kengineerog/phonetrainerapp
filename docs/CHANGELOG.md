@@ -12,8 +12,11 @@ history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0 and v1.
   before), trained tokens, loss EMA, next-token loss, top-1 accuracy, speed and checkpoint. The
   card shows `RUN HISTORY — newest first` with the last 6 runs, three short lines each.
 - On first use (no history file yet) the history is seeded from the saved finished result, so an
-  existing result is not lost; nothing is invented. Results saved before 1.3.1 have no start
-  field and show `start not recorded`.
+  existing result is not lost; nothing is invented. The seeded entries are written to disk as soon
+  as the next run starts, so a run that ends stopped or with an error cannot drop the last ready
+  run from the history. Results saved before 1.3.1 have no start field and show `start not
+  recorded`; their entries (and a seed taken from them) show the run start time, because
+  `finishedAt` is also new in 1.3.1.
 - Each result now records `finishedAt` (finish time; `time` is the run start time).
 - Version 1.3.1, versionCode 10.
 

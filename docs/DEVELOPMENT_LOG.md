@@ -30,8 +30,10 @@ files, why, checks, results, and what remains open.
   tokens, loss EMA, next-token loss, top-1 accuracy, tok/s, checkpoint); `loadHistory` (reads the
   file, or on first use seeds one entry from the saved ready result — nothing is invented);
   `appendHistory` (newest first, `HISTORY_MAX = 12`, called before `persist` so a card built for the
-  new result already includes the run); `historyLines` (up to `HISTORY_SHOWN = 6` runs, three short
-  lines each, `#1` newest); `CardState.history`; `run()` records `finishedAt`.
+  new result already includes the run);   `historyLines` (up to `HISTORY_SHOWN = 6` runs, three short lines each, `#1` newest); `saveHistory`
+  (shared write helper; seeded entries are written to disk at the start of the next run so a
+  stopped/error run cannot drop the last ready run); `CardState.history`; `run()` records
+  `finishedAt`.
 * **ScreensA.kt**: `RUN HISTORY — newest first (N runs)` block between the automatic checks and the
   loss chart; rebuilt only when the history lines change; `(1 run)` singular handled.
 * **README**: history sentence added; the outdated sentence "a second run in the same process
@@ -73,25 +75,64 @@ files, why, checks, results, and what remains open.
   [16, 11262), all stopped by the ACL boundary. The samples repeat one word; the loss stays near
   the uniform-guess value. `RUN HISTORY — newest first (3 runs)` then listed the Long run (#1), the
   Quick fresh run (#2) and the seeded Quick continue run (#3).
+* Audit fixes (build 25, 3m 31s) installed over the app data: history reloaded as 3 runs. Quick,
+  fresh again on this final build (checkpoint-name time 00:53:43, READY read at 00:57:24, checkpoint
+  `proto_1225_005343`): 32 chunks · 512 tokens of max 512 · 2.80 tok/s · 5815 ms/chunk; the same
+  deterministic values as the earlier fresh Quick runs (loss EMA 18.529, next-token 12.012, MTP
+  8.406, ACL scope 5.957, boundary 5.244, halt 1.155, ponder 0.788; top-1 1.6% · MTP 0.0% · scope
+  1.0% · boundary 1.0% · Engram hit 10.0%; 3.53 cycles; flip rate 1.11e-03; Engram confidence
+  0.499); `vs previous Long run (512 chunks): next-token loss +0.013 · loss EMA −0.230 · top-1
+  accuracy −0.2% · speed −0.22 tok/s`; 6/6 checks. Samples best first: `mantlebegaccusationAEdiles`
+  (4 tokens, readable 26, boundary stop true), `accusationAEdiles` (2 tokens, readable 17, boundary
+  stop true), `AEdiles` (1 token, readable 7, boundary stop true); all ids inside mask [16, 11262).
+  `RUN HISTORY — newest first (4 runs)` showed the new Quick run (#1), the Long run (#2), the
+  earlier Quick fresh run (#3) and the Quick continue run (#4). The seed-persist change (history
+  file missing, next run stopped/error) was not exercised: `adb root` is refused on this production
+  build and the history file cannot be removed without wiping app data; the normal append path was
+  re-checked with this run.
 
 Budget comparison of fresh-weights runs on the same token stream (Tiny Shakespeare, 11,262-token
 vocabulary, emulator API 37 x86_64):
 
-| Budget | Chunks · tokens | Speed | Loss EMA | Next-token | Top-1 | Engram hit | Best sample |
-|---|---|---|---|---|---|---|---|
-| Quick | 32 · 512 | 3.28 tok/s | 18.529 | 12.012 | 1.6% | 10.0% | `esarfold         unless` (v1.2.0 build) |
-| Standard | 128 · 2,004 | 3.17 tok/s | 18.837 | 11.932 | 1.8% | 13.1% | `esarfold         unless` (v1.2.0 build) |
-| Long | 512 · 7,968 | 3.01 tok/s | 18.759 | 11.999 | 1.7% | 16.8% | `Wherein` ×15 |
+| Budget | Build | Chunks · tokens | Speed | Loss EMA | Next-token | Top-1 | Engram hit | Best sample |
+|---|---|---|---|---|---|---|---|---|
+| Quick | v1.3.1 | 32 · 512 | 3.28 tok/s (3.28–2.80 tok/s) | 18.529 | 12.012 | 1.6% | 10.0% | `mantlebegaccusationAEdiles` (4 tokens, readable 26) |
+| Standard | v1.2.0 | 128 · 2,004 | 3.17 tok/s | 18.837 | 11.932 | 1.8% | 13.1% | `esarfold         unless` (24 tokens, readable 14) |
+| Long | v1.3.1 | 512 · 7,968 | 3.01 tok/s | 18.759 | 11.999 | 1.7% | 16.8% | `Wherein` ×15 (15 tokens, readable 105) |
 
 Uniform-guess next-token loss over 256,000 ids is ln(256,000) ≈ 12.45. More tokens lower the loss
 only slightly: Quick → Standard → Long next-token loss is 12.012 → 11.932 → 11.999, all near the
-uniform value. Long samples repeat one word and stop at the ACL boundary.
+uniform value. All samples stop at the ACL boundary; the Long samples repeat one word. The Standard
+row was measured with the v1.2.0 build (the v1.2.0 audit-fix build); Quick and Long were measured
+with v1.3.1.
 
-### 7. What remains unresolved
+### 7. Audit findings applied before the release
+
+One audit pass on commit `3d791dc` found these items; fixes were made before v1.3.1 was published:
+* **Wrong sample cell in the comparison table** (the Quick row showed the Standard run's sample).
+  Fixed: the table names the build per row, the Quick run on the final build was repeated to
+  capture its samples, and the Quick cell now holds the measured v1.3.1 sample
+  `mantlebegaccusationAEdiles` (4 tokens, readable 26), which matches the v1.1.0 fresh Quick sample.
+* **Seeded baseline could be lost if the next run did not finish `ready`.** With no history file, a
+  stopped/error run wrote nothing and replaced the saved result, so the earlier ready run dropped
+  out of the history. Fix: when the history file does not exist and the loaded history has seeded
+  entries, `start()` writes them to disk (`saveHistory`) before the running state replaces the
+  result. Not exercised on the emulator (no root to remove the history file without wiping app
+  data); the normal append path was re-checked with a new run.
+* **History time wording**: README/CHANGELOG now say that entries recorded before v1.3.1 (and a
+  seeded entry from such a result) show the run start time, because `finishedAt` is new.
+* Removed the unused `chunksDone` field from history entries; `saveHistory` is shared by the append
+  and seed paths.
+* Left as is (judged not worth the churn now): a separate `PrototypeHistory` owner and one shared
+  start-label helper across the history lines, the `start:` detail and the Dashboard hint.
+
+### 8. What remains unresolved
 
 * Continue still always uses the latest valid checkpoint; choosing a specific checkpoint remains
   future work.
 * The history keeps the last 12 runs and shows 6; there is no per-run detail view or export.
+* The seed-persist path (history file missing, next run stopped/error) was not exercised on the
+  emulator; see section 7.
 * No physical Redmi Note 7 Pro (arm64 not run).
 
 ---

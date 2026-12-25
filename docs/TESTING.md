@@ -268,10 +268,32 @@ Final build (`versionCode 10`, `versionName 1.3.1`) installed over the v1.3.0 da
   fresh weights` / `7,968 tokens · EMA 18.759 · next 11.999 · top-1 1.7%` / `3.01 tok/s ·
   proto_1224_235410`; #2 the Quick fresh run (`proto_1224_235013`); #3 the seeded Quick continue
   run (`proto_1224_232712`).
+* Audit fixes then rebuilt the APK (build 25, 3m 31s; the final release APK) and installed it over
+  the app data: history reloaded as 3 runs. Quick, fresh again (checkpoint-name time 00:53:43,
+  READY read at 00:57:24, checkpoint `proto_1225_005343`): 32 chunks · 512 tokens of max 512 ·
+  2.80 tok/s · 5815 ms/chunk; the same deterministic values as the earlier fresh Quick runs (loss
+  EMA 18.529, next-token 12.012, MTP 8.406, ACL scope 5.957, boundary 5.244, halt 1.155, ponder
+  0.788; top-1 1.6% · MTP 0.0% · scope 1.0% · boundary 1.0% · Engram hit 10.0%; 3.53 cycles; flip
+  rate 1.11e-03; Engram confidence 0.499); `vs previous Long run (512 chunks): next-token loss
+  +0.013 · loss EMA −0.230 · top-1 accuracy −0.2% · speed −0.22 tok/s`; 6/6 checks. Samples best
+  first: `mantlebegaccusationAEdiles` (4 tokens, readable 26, boundary stop true), `accusationAEdiles`
+  (2 tokens, readable 17, boundary stop true), `AEdiles` (1 token, readable 7, boundary stop true);
+  all ids inside mask [16, 11262). `RUN HISTORY — newest first (4 runs)` showed the new Quick run
+  (#1), the Long run (#2), the earlier Quick fresh run (#3) and the Quick continue run (#4).
+* Not exercised: the seed-persist change (history file missing, then a stopped/error run); `adb
+  root` is refused on this production build, so the history file cannot be removed without wiping
+  app data. A stopped or error run appending nothing was not re-triggered on this build.
+
+Final v1.3.1 APK after the audit fixes: 11,588,184 bytes, SHA-256
+`5d62bef80b707a613bc8f0b11f35b000ce8bd925aaf1e1f67241e674c541f938`, versionCode 10, versionName
+1.3.1, same key (`apksigner verify --print-certs`: `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`);
+`aapt2 dump badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
 
 ## Known failures
 
-* None in the final v1.3.0 build. Two failures were found and fixed during v1.2.0: (1) the first
+* None in the final v1.3.1 build (versionCode 10). On the first v1.3.1 build the history header read
+  `RUN HISTORY — newest first (last 1 runs)`; fixed to `(1 run)` and rebuilt. Two failures were
+  found and fixed during v1.2.0: (1) the first
   Standard run reported the `training` check as failed because the rule required exactly
   `chunks × 16` tokens (chunks stop at EOS); (2) the audit found that a manual check on a fresh
   process used fresh random weights while the card showed the READY trained samples. Both fixes
