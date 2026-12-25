@@ -764,6 +764,15 @@ verified build): 11,625,772 bytes, SHA-256
   cover), the report of an `error` or `interrupted` result, the report dialog button labels
   (Copy/Share/Close were not found in `uiautomator` dumps in earlier rounds), and anything on a
   physical phone.
+* Release record: published as GitHub release `v1.16.0` (id 497805293, tag and `main` at commit
+  `487d98d`). GitHub API `/releases/latest` returned tag `v1.16.0`, draft false, prerelease false,
+  asset `IMA-Trainer-1.16.0.apk` 11,697,432 bytes, digest
+  `sha256:e05fc52b1b6e0286ecea97eb0455c81022c69f4cc3efd9d63febd0364d66d44a`, state `uploaded`;
+  the tag ref points to `487d98d`; the README on `main` (contents API) holds the v1.16.0 row and
+  `All twenty-five`.
+* In-app updater after the v1.16.0 release was published: Settings → Check now reported
+  `Installed: v1.16.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.16.0
+  (latest release: v1.16.0).`, `Last check: 2026-12-25 14:56:42`.
 
 ### v1.15.1 warning-free rebuild and documentation corrections (emulator API 37, x86_64)
 

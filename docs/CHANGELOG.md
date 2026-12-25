@@ -50,8 +50,11 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
   from proto_1225_110754 (512 tokens trained before this run)`), checks 7/7, 6 history runs
   (report: 10 runs); report dialog `app: 1.16.0 (versionCode 25)`; a continued Quick run (261 s)
   ended `READY` with checkpoint `proto_1225_144823`, 2.29 tok/s, 7/7 checks and history `#1
-  12-25 14:52 … proto_1225_144823`; no app FATAL EXCEPTION. Not exercised: a fresh-weights run on
-  the emulator with the new layers, the report of an `error` or `interrupted` result, the report
+  12-25 14:52 … proto_1225_144823`; no app FATAL EXCEPTION. Release record: GitHub release
+  `v1.16.0` (id 497805293, tag and `main` at `487d98d`, asset 11,697,432 bytes, digest
+  `sha256:e05fc52b…`); the in-app updater then reported `Up to date: v1.16.0 (latest release:
+  v1.16.0).` (`Last check: 2026-12-25 14:56:42`). Not exercised: a fresh-weights run on the
+  emulator with the new layers, the report of an `error` or `interrupted` result, the report
   dialog button labels, physical phone. See `docs/TESTING.md` §v1.16.0.
 
 ## v1.15.1 — 2026-12-25

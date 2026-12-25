@@ -83,6 +83,10 @@ files, why, checks, results, and what remains open.
   dialog shows `app: 1.16.0 (versionCode 25)`; the continued Quick run (261 s) ended `READY`,
   checkpoint `proto_1225_144823`, 7/7 checks, history entry `#1 12-25 14:52 … 2.29 tok/s ·
   proto_1225_144823`; no app FATAL EXCEPTION.
+* Release record: published as GitHub release `v1.16.0` (id 497805293, tag and `main` at commit
+  `487d98d`); `/releases/latest` returned the asset `IMA-Trainer-1.16.0.apk` 11,697,432 bytes with
+  digest `sha256:e05fc52b…`; the in-app updater then reported `Up to date: v1.16.0 (latest release:
+  v1.16.0).` (`Last check: 2026-12-25 14:56:42`).
 * Not exercised: a fresh-weights run on the emulator with the new layers, the report of `error` /
   `interrupted` results, the report dialog button labels, physical phone.
 
