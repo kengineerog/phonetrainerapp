@@ -1,0 +1,209 @@
+# IMA Trainer — Development Log
+
+Each entry records one completed development task: problem or opportunity, investigation, changes,
+files, why, checks, results, and what remains open.
+
+---
+
+## 2026-12-25 — v1.2.0: Standard run comparison, three samples best first, automatic checks, manual check, docs
+
+### 1. What problem or opportunity was identified
+
+The user asked for:
+* one Standard-budget run (128 chunks) on the emulator with the automatic prototype, compared with
+  the Quick run (sample text, mask, training details);
+* all three prompt samples shown in the sample box, best one first;
+* manual checking, while the automatic run stays hands-off;
+* app improvements and an answer on whether future text is masked;
+* "let it cook" (a full Standard run on the emulator).
+
+The repository also had no `docs/` directory, so the development history lived only in the README.
+
+### 2. What was investigated
+
+* `Auto.kt` stored three sample candidates in prompt order and kept only the best (longest text) in
+  the top-level fields; the Dashboard showed only that one.
+* `prototype.json` v1.1.0 candidates had no mask/readability fields. Rendering them with the new
+  code first showed a false "ids outside · readable chars: 0"; this was found on the emulator and
+  fixed with an old-format branch (rank by text length, count readable chars from the text, note
+  that the mask was not re-checked).
+* `jni.cpp trainSession` reads up to `chunk+1` tokens, truncates a chunk at the first EOS (chunk
+  never trains across documents) and advances by `toks.size()-1`. A Standard run (2,048-token span)
+  crosses three EOS markers inserted every 512 tokens, so the run trained 2,004 tokens, not 2,048.
+  The first version of the new training check expected exactly `chunks × chunkTokens` and failed
+  (5/6 checks) — the Standard run exposed this.
+* Causality: `Model::forwardBlock` attends to `startPos .. curPos` (`pos_-L .. pos_-1`), the 256
+  summary slots come from learned parameters, `runChunk` calls `forwardToken(tokens[i])` and trains
+  the next-token target `tokens[i+1]`; MTP targets `tokens[i+2..i+4]` are future tokens by design.
+  Generation picks are masked to `[16, vocabSize)` and the MTP draft check uses the same mask.
+
+### 3. What changes were implemented
+
+* `Auto.kt`
+  * `sample()` cleans each of the 3 candidates, counts readable letters/digits, records `inMask`
+    (all ids inside `[maskMin, maskMax)`), sorts best first and saves `sampleCandidates` in that
+    order; the top-level `sample`/`prompt` fields stay the best candidate for compatibility.
+  * `buildChecks()` records 6 measured checks (data, vocabulary, training, checkpoint, mask,
+    samples). The training check accepts EOS-truncated chunks: `tokens > 0 && tokens <= chunks ×
+    chunkTokens`; the detail shows the real count and the maximum.
+  * `start()` keeps the key numbers of the last finished `ready` run in `prevSummary`; the result
+    stores them as `previous`.
+  * `cardState()` returns `SampleRow`s (with `best` flag), `sampleSummary`, `CheckRow`s and a
+    detail text that includes the budget, the real training-token count ("of max N, chunks stop at
+    EOS") and the "vs previous run" line (next-token loss, loss EMA, top-1 accuracy, speed). Old
+    v1.1.0 results use a compatibility path.
+  * New `manualCheck(ctx, prompt, maxTokens=24)`: one masked completion with the current session,
+    saved to `logs/manual_check.json`; returns prompt, text, tokens, ids, mask bounds, in-mask flag,
+    readable count, boundary flag, ms and draft stats; refused while `AutoPrototype.running` or
+    `Engine.training`.
+* `ScreensA.kt`
+  * Dashboard auto card: checks section (✓/✗ rows and "n / m passed"), sample box with all three
+    rows (BEST / #2 / #3 chips, prompt, text, meta), sample summary line, manual check box
+    (prompt field, "Check now" button, output text). Rebuilds rows only when their content changes.
+  * Training tab: new "Causal training and masked generation" card; the generation probe now shows
+    "all ids inside mask".
+* Version bump to 1.2.0 (versionCode 8). No native source changes, so the prebuilt `.so` files from
+  v1.1.0 stay valid.
+
+### 4. Files and components affected
+
+`app/src/main/java/com/iqmax/ima/Auto.kt`, `app/src/main/java/com/iqmax/ima/ScreensA.kt`,
+`app/build.gradle.kts`, `README.md`, `docs/*` (new).
+
+### 5. Why this implementation is appropriate
+
+* Sorting candidates at save time keeps the JSON self-describing and lets the Dashboard stay a pure
+  renderer.
+* Storing `inMask` and `readable` per candidate makes the sample box evidence-based instead of
+  inferring from truncated id lists.
+* Checks are computed once at the end of a run from real files/values (checkpoint validity via
+  `CheckpointStore`, token stream size, vocabulary hash, candidate ids) and saved with the result,
+  so they survive restarts.
+* The manual check reuses the same `Engine.generate` mask path as the automatic samples, so it
+  cannot take a different code path. Refusing it during training avoids touching the model while
+  `trainSession` holds it.
+* The training check accepts EOS-truncated chunks because that is the native rule; requiring
+  `chunks × chunkTokens` would report a correct run as failed.
+
+### 6. Checks performed and results
+
+* Build: `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (three builds; last two 2m46s and
+  2m47s). Installed on the API 37 `x86_64` emulator (versionCode 8, versionName 1.2.0) over the
+  v1.1.0 data.
+* Old saved Quick result (v1.1.0) rendered with the fallback: BEST "First Citizen:\n"
+  `mantlebegaccusationAEdiles` (4 tokens, mask [16, 11262), readable 26, boundary stop), #2 "The "
+  `accusationAEdiles` (2 tokens, 17), #3 "All:\n" `AEdiles` (1 token, 7), note "saved by v1.1.0,
+  mask not re-checked".
+* Standard run (fresh process, 21:53:49–22:05:12): 128 chunks · 2,004 tokens of max 2,048 (chunks
+  stop at EOS) · 3.05 tok/s · 5156 ms/chunk; loss EMA 18.837 (next-token 11.932, MTP 8.450, ACL
+  scope 7.425, boundary 5.697, halt 0.892, ponder 0.602); top-1 1.8%, MTP top-1 0.0%, scope 1.0%,
+  boundary 0.3%, Engram hit 13.1%; 2.70 cycles, flip rate 1.11e-03, Engram confidence 0.449;
+  checkpoint `proto_1224_215348`. Comparison line: "vs previous Quick run (32 chunks): next-token
+  loss −0.081 · loss EMA +0.309 · top-1 accuracy +0.2% · speed −0.42 tok/s".
+* Quick baseline (v1.1.0, same native libs, config, seed): 32 chunks · 512 tokens · 3.47 tok/s ·
+  4656 ms/chunk; loss EMA 18.529 (next 12.012, MTP 8.406, scope 5.957, boundary 5.244, halt 1.155,
+  ponder 0.788); top-1 1.6%, scope 1.0%, boundary 1.0%, Engram 10.0%; 3.53 cycles, confidence
+  0.499.
+* Standard samples: BEST "All:\n" → `esarfold         unless` (24 tokens, mask [16, 11262), all ids
+  inside, readable 14, boundary false); #2 "The " → `abhor Mercutio` (24 tokens, readable 13);
+  #3 "First Citizen:\n" → `Mercutio` (24 tokens, readable 8). 3/3 prompts inside the mask, 3/3 with
+  readable text.
+* Checks: first Standard run 5/6 (training check failed, 2,004 vs expected 2,048 — bug found). After
+  the fix and rebuild, a second Standard run (fresh process 22:17:11–22:28:14) reported 6/6 passed
+  with the same deterministic loss/accuracy values: 128 chunks · 2,004 tokens of max 2,048 (chunks
+  stop at EOS) · 3.17 tok/s · 4954 ms/chunk; loss EMA 18.837 (next-token 11.932, MTP 8.450, scope
+  7.425, boundary 5.697, halt 0.892, ponder 0.602); top-1 1.8%, scope 1.0%, boundary 0.3%, Engram
+  hit 13.1%, 2.70 cycles, Engram confidence 0.449; checkpoint `proto_1224_221711`; detail line
+  `training: 128 chunks · 2,004 tokens of max 2,048 (chunks stop at EOS)`; comparison line `vs
+  previous Standard run (128 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy
+  +0.0% · speed +0.12 tok/s`; same samples text as run 1 (BEST `esarfold         unless`, #2
+  `abhor Mercutio`, #3 `Mercutio`; all 24 tokens, all ids inside mask, boundary false).
+* Manual check: while training: "Error: A training run is active. Wait for it to end, then check."
+  On the READY Standard session with prompt "The ": completion `abhor Mercutio` (same as automatic
+  sample #2 — greedy decoding is deterministic), 24 tokens,   first 16 ids all 48 (space byte token,
+  followed by merge tokens), mask [16, 11262), all ids inside true, readable 13, boundary false,
+  1300 ms, draft checks 24 accepted 0 (1280 ms on the final build after the check fix).
+* Training tab: causal card visible; probe with "The quick brown fox": completion 8 spaces (ids
+  48 × 8), vocab mask [16, 11262) (byte tokens + merges), all ids inside mask true, scope phrase,
+  boundary paragraph, cycles 1, draft checks 8 accepted 0, stopped by boundary false, 1269 ms.
+* Not checked: physical Redmi Note 7 Pro / arm64 runtime, Long budget, offline (no data) path.
+
+### 7. What remains unresolved
+
+* Physical-device checks (Redmi Note 7 Pro, arm64) and the Long budget remain open (listed in
+  `docs/PROJECT_STATUS.md`).
+* The in-app "vs previous run" line compares with the immediately previous finished run; after the
+  second Standard run it compared Standard with Standard. The Standard-vs-Quick comparison was
+  recorded from run 1 and is kept in `docs/TESTING.md`.
+
+---
+
+## 2026-12-24 — v1.1.0: readable prototype sample, more training details, new Dashboard
+
+* Problem: automatic samples often picked token ids above the built vocabulary (nothing decoded).
+* Investigation: generation used `argmax` over all 256,000 ids although the vocabulary built from
+  1.1 MB has 11,262 tokens; ids ≥ vocabSize are untrained/unmapped, ids 0–15 are specials.
+* Changes: native `Model::generate(prompt, hints, maxNewTokens, vocabMin, vocabMax)` with masked
+  greedy pick; JNI and `Engine.generate` pass the mask; masked MTP draft check; probe uses the mask;
+  prototype result stores all losses, accuracies, Engram stats, flip rate, ms/chunk and per-chunk
+  curves; Dashboard card with state chip, progress bar, loss chart and sample box; Training tab
+  Elapsed/ETA, total-loss EMA chart, histograms; native training errors map to `error` status.
+* Files: `engine/src/model_infer.cpp`, `model.hpp`, `jni.cpp` (rebuilt both ABIs), `Native.kt`,
+  `Core.kt`, `Auto.kt`, `ScreensA.kt`, `Ui.kt`, `TrainingService.kt`, `README.md`.
+* Verified on emulator API 37 x86_64: Quick READY (32 chunks, 512 tokens, 3.47 tok/s, loss EMA
+  18.529, next-token 12.012), sample `mantlebegaccusationAEdiles` from prompt "First Citizen:\n"
+  with `mask [16, 11262)`, probe `tokens: 48` with `vocab mask: [16, 11262)`.
+* Unresolved: arm64 not run on a phone; Standard/Long budgets not run in 1.1.0.
+
+---
+
+## 2026-12-24 — v1.0.5: raw-file reuse and Stop scoping
+
+* Problem: the automatic prototype did not find raw files in `raw/<dataset>/` subfolders; its Stop
+  button also stopped unrelated manual training runs.
+* Changes: `findRaw` walks the raw tree; dataset label only for downloaded files; Stop stops only
+  the automatic run; `AutoPrototype` records token stream and training state honestly.
+* Verified: fresh state with only `raw/Trelis_tiny-shakespeare/input.txt` reused the raw file,
+  built an 11,262-token vocabulary, trained and reported READY; with a manual run active the card
+  Stop reported "No automatic run active" and the manual run went on to done.
+
+---
+
+## 2026-12-24 — v1.0.4: one-tap automatic prototype
+
+* Opportunity: make the app useful from an empty install with one tap.
+* Changes: `Auto.kt` pipeline (data → vocabulary → tokenize → train → checkpoint → sample),
+  Dashboard card with Quick/Standard/Long spinner (32/128/512 chunks of 16 tokens), Start/Stop.
+* Verified on the emulator: downloaded `Trelis/tiny-shakespeare/input.txt` (1,115,394 bytes), built
+  an 11,262-token vocabulary, tokenized `auto_*.tokens` (480,812 tokens), trained 32 chunks,
+  saved a checkpoint, reported READY.
+
+---
+
+## 2026-12-24 — v1.0.3: microSD token streams in usage and pickers; rescan throttle
+
+* Problem: `.tokens` streams on the microSD card (SAF) were not counted in storage usage and not
+  listed in experiment/training token pickers; token rescans ran too often.
+* Changes: count SAF token streams; list them in pickers and run experiments on them; 5 s throttle.
+* Verified on the emulator with a virtual SD card: Dashboard `tokenized 1.1 MB`; experiment 1 ran
+  on the SD stream; tokenization wrote a new stream to `ima/tokenized/`.
+
+---
+
+## 2026-12-24 — v1.0.2: microSD storage via SAF; vocabulary build crash fix
+
+* Problem: internal storage is small on the target phone; Android 10+ needs SAF for microSD.
+  "Build vocabulary" crashed with `UninitializedPropertyAccessException` (`buildBtn`).
+* Changes: SAF folder picker as storage target (`ima/raw_<dataset>/`, `ima/tokenized/`), download
+  prompt, storage target display, `buildBtn` assignment.
+* Verified on the emulator with a virtual SD card: download to the card with size check; vocabulary
+  built from the card raw file; tokens written to the card; switching back to internal storage.
+
+---
+
+## 2026-12-24 — v1.0.1 and v1.0.0: first release and in-app updates
+
+* v1.0.0: initial app publish (engine, tokenizer, screens, experiments, checkpoints, spec report,
+  signed APK, README).
+* v1.0.1: GitHub Releases update check with background download, size + SHA-256 verification,
+  notification and installer flow. Verified with v1.0.0 → v1.0.1 on the emulator.

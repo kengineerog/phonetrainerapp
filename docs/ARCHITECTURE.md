@@ -1,0 +1,271 @@
+# IMA Trainer — Architecture
+
+This document describes the architecture of the actual source tree. It is kept in sync with the
+code; when a module changes, update this file in the same commit.
+
+## Layers
+
+```
+Android app (Kotlin, package com.iqmax.ima)
+  ├─ JNI ──► C++17 engine   (libima_engine.so)     model, training, inference, checkpoints, platform
+  └─ JNI ──► Rust tokenizer (libima_tokenizer.so)  byte-level BPE trainer, vocabulary, encode/decode
+```
+
+* `minSdk 29` (Android 10), `targetSdk 36`, `compileSdk 36`, JDK 17, AGP 9.5, Gradle 9.6.
+* Native libraries are prebuilt for `arm64-v8a` (primary target) and `x86_64` (emulator) and stored
+  in `app/src/main/jniLibs/<abi>/`.
+* All persistent learned state is 1 bit per parameter: model weights, optimizer momentum and KV
+  cache. Floating point exists only in transient arithmetic.
+
+## Repository layout
+
+```
+engine/                     C++17 engine + JNI bridge
+  include/ima/              spec, bitpack, rng, optimizer, model, platform, gpu
+  src/
+    spec.cpp                exact tensor table: 190 tensors, 256,000,000 bits, 32,000,000 bytes
+    optimizer.cpp           IMA-Diode, IMA-PBF, IMA-SGDAT (1-bit weights + 1-bit momentum)
+    model.cpp               forward pass: recurrent blocks, causal attention, binary KV, Engram, ACL, MTP
+    model_train.cpp         objective, sign-gradient updates, chunk loop, evaluateChunk, metrics
+    model_infer.cpp         generation with vocabulary mask, ACL boundary stop, MTP draft check
+    checkpoint.cpp          atomic checkpoints, SHA-256 manifests, verified load
+    platform.cpp            CPU topology, scheduler profiles, affinity, telemetry
+    gpu.cpp                 OpenCL/Vulkan probes + OpenCL binary-matvec experiment
+    jni.cpp                 session object, streaming training loop, JNI entry points
+  host/host_main.cpp        desktop harness (spec, micro-training, checkpoint roundtrip)
+tokenizer/                  pure-Rust byte-level BPE
+  src/lib.rs                trainer, IMAVOCAB1 format + lock hash, streaming encode, JNI
+  src/bin/ima_tok.rs        host CLI (train / info / encode / roundtrip)
+app/src/main/java/com/iqmax/ima/
+  Native.kt                 JNI declarations for engine and tokenizer
+  Core.kt                   Engine, Storage, Datasets, Tokenizer, Experiments, CheckpointStore
+  Auto.kt                   AutoPrototype: one-tap pipeline, checks, samples, manual check, card state
+  Ui.kt                     Palette, reusable views, LineChartView, BarHistView
+  MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
+  ScreensA.kt               Dashboard, Datasets, Vocabulary, Training screens
+  ScreensB.kt               Hardware, Experiments, Checkpoints, Settings screens
+  TrainingService.kt        foreground service (dataSync) with notification controls
+  Update.kt                 GitHub Releases update check, download, SHA-256 verify, installer intent
+app/src/main/AndroidManifest.xml
+tools/device_probe.sh       adb hardware/software probe (no root)
+docs/                       project documentation (this directory)
+dist/                       current release APK
+```
+
+## App layer
+
+### MainActivity and Screen
+
+`MainActivity` owns a header, an 8-cell `GridLayout` tab bar (Dashboard, Datasets, Vocabulary,
+Training, Hardware, Experiments, Checkpoints, Settings) and a content `FrameLayout`. Each tab is a
+`Screen` subclass with `build()` and `refresh()`. `selectTab(i)` rebuilds the screen and starts a
+1.5 s ticker (`Handler`) that calls `refresh()` on the current tab; `onPause` stops the ticker and
+`onResume` restarts it. SAF folder/file pickers use `startActivityForResult` with persistable URI
+permissions. Notification permission is requested on API 33+.
+
+### Engine (Core.kt)
+
+`Engine` is a singleton controller for one native session (`Native.create()`):
+
+* `refreshStatus()` / `setConfig()` / `configJson()` call JNI.
+* `startTraining(tokenFile, ...)` and `startTrainingUri(uri, ...)` open the token stream (plain file
+  or SAF `ParcelFileDescriptor`), then run `Native.trainSession(...)` on a background thread.
+  `training` is true while that thread runs; `statusJson` and `phase` hold the last native result;
+  `onDone` and `onTrainingEnd` callbacks run on the main thread.
+* `generate(prompt, maxTokens, scope, domain, vocabMin, vocabMax)` calls `Native.generate`.
+* `saveCheckpoint(name)` writes a checkpoint directory under `filesDir/checkpoints/<name>` and a
+  `vocab.lock` sidecar with the tokenizer lock hash. `loadCheckpoint(dir)` loads one.
+
+`Engine.init(ctx)` applies the saved scheduler profile and excluded core.
+
+### AutoPrototype (Auto.kt)
+
+The one-tap pipeline lives in `AutoPrototype`:
+
+1. **Data**: reuse the newest non-empty `.tokens` stream (microSD via SAF first when newer, then
+   internal), else an existing raw file (plain-text-like files first, then the largest, internal and
+   SAF), else download `Trelis/tiny-shakespeare/input.txt` through `Datasets`.
+2. **Vocabulary**: reuse the loaded vocabulary file `filesDir/vocab/ima_256k.imavocab`, else train
+   one from the raw source with `TokNative.nativeTrainer*` (sample budget 32 MB).
+3. **Tokenize**: stream raw → `auto_<date>_<time>.tokens` on the active storage target.
+4. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram with
+   n-gram and associative memory, MTP, ACL, binary KV), run `Engine.startTraining` with chunk 16
+   and the selected budget (Quick 32 / Standard 128 / Long 512 chunks), checkpoint only at the end
+   as `proto_<date>_<time>`.
+5. **Sample**: three prompts (`"The "`, `"First Citizen:\n"`, `"All:\n"`), each generated with
+   `Engine.generate(promptIds, 24, 0, 0, 16, vocabSize)` so every picked id is in the built
+   vocabulary. Text is cleaned (control bytes become `·`, newlines become spaces), readable
+   characters (letters and digits) are counted, and the three candidates are sorted best first
+   (readable characters, then text length).
+6. **Checks**: `buildChecks` records measured checks: data, vocabulary, training, checkpoint, mask
+   and samples. See "Automatic checks" below.
+7. **Save**: `filesDir/experiments/prototype.json` holds the result (including per-chunk loss
+   curves, candidates, checks and the key numbers of the previous finished run).
+
+`start()` captures the key numbers of the last finished `ready` run in `prevSummary`; the new result
+stores them as `previous`, and the Dashboard builds the "vs previous run" line from them.
+A run interrupted by process death is reported as `interrupted` on the next load.
+
+`manualCheck(ctx, prompt, maxTokens=24)` runs one masked completion with the current session and the
+typed prompt, stores it in `filesDir/experiments/manual_check.json`, and returns text, ids, mask
+bounds, in-mask flag, readable count, boundary flag and time. It refuses to run while
+`AutoPrototype.running` or `Engine.training` is true, and never changes `prototype.json`.
+
+`cardState(ctx, live)` converts the saved result (or live status while running) into a `CardState`:
+state, badge, progress, loss series, detail text, sample rows, sample summary and check rows. Saved
+results from v1.1.0 (no `inMask`/`readable` candidate fields, no `checks`) are shown with the
+v1.1.0 ranking rule (longest text first) and a note that the mask was not re-checked.
+
+### Storage (Core.kt)
+
+`Storage` keeps settings in `SharedPreferences("ima_settings")`. `safTree(ctx)` is the optional SAF
+folder chosen by the user; when set and granted, raw datasets live in `<tree>/ima/raw_<dataset>/`
+and token streams in `<tree>/ima/tokenized/`; otherwise internal app storage is used
+(`getExternalFilesDir/raw/<dataset>/`, `filesDir/tokenized/`). `target(ctx)` reports label, free
+space (statvfs for removable volumes) and permission state. `usage(ctx)` sums datasets, checkpoints,
+tokenized streams and logs.
+
+### Datasets (Core.kt)
+
+`Datasets` talks to the public Hugging Face API: `search`, `fetchMeta` (revision, license, gated
+flag, last modified), `fetchTree` (real file sizes, LFS sha256, pagination via Link header),
+resumable `download` (HTTP Range, `.part` file, size check, SHA-256 verification when an LFS oid is
+present), manifest in `filesDir/datasets/manifest.json` with cross-dataset dedup by SHA-256, and the
+catalogue of 23 curated datasets.
+
+### Tokenizer (Core.kt)
+
+`Tokenizer` loads `filesDir/vocab/ima_256k.imavocab` via `TokNative.nativeLoad` and exposes
+`encode`, `decode`, `info`. `tokenizeStream` / `tokenizeStreamTo` write int32 LE token ids: `<bos>`
+(1) first, `<eos>` (2) every 512 emitted ids, `<eos>` at the end, optional `<|code|>` (7) and
+`<|/code|>` (8) for code-domain streams. Input is processed in 256 KiB chunks, split at whitespace
+so a word is not split across chunks.
+
+### Experiments (Core.kt)
+
+`Experiments.DEFS` defines the 12 controlled experiments. `Experiments.run` creates a fresh
+`Native.create()` session for each arm (same deterministic initial weights), applies the arm
+configuration, trains on the selected token stream and appends the result to
+`filesDir/experiments/results.json`. Experiment 7 is recorded as `not-run` because it needs an
+external floating-point reference.
+
+### CheckpointStore (Core.kt)
+
+Lists checkpoint directories with validity (`manifest.sha256` present and `weights.bin` =
+32,000,000 bytes), total bytes, `state.json` summary and `vocab.lock`.
+
+### TrainingService and Update
+
+`TrainingService` is a foreground service (`dataSync`) that shows training progress (chunks, loss,
+next-token loss, ETA) in a notification with pause/resume and stop actions; training itself runs in
+the `Engine` thread, and the service stops itself when `Engine.training` becomes false.
+`Update` checks `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`, downloads a newer
+APK in the background (size + GitHub SHA-256 digest), posts a notification, and hands the APK to the
+package installer from Settings.
+
+## Native engine
+
+### Model and spec
+
+`ModelSpec` builds the tensor table (190 tensors) and validates every component total:
+256,000,000 parameters = 32,000,000 packed bytes, Engram 64,000,000, transformer 148,100,000,
+embeddings 32,768,000, memory adapters 5,500,000, MTP 2,100,000, ACL 500,000, controller 250,000,
+other 2,782,000.
+
+### Forward pass and causality
+
+`Model::forwardToken` runs the factorized embedding, Engram retrieval, 2 initial blocks, 1–4
+recurrent cycles through 3 shared blocks (learned halting controller), 2 final blocks, ACL
+scope-conditioned adapters, 4 output-mixing layers, the tied factorized output head, the boundary
+head and the MTP-1..3 heads.
+
+Attention in `Model::forwardBlock` is causal: at position `curPos = pos_ - 1`, `L = min(pos_, 2048)`
+and the loop attends to positions `startPos .. curPos` (`startPos = pos_ - L`), i.e. past and
+current tokens only. Scores use popcount XNOR similarity with ALiBi slopes. The 256 global summary
+slots are projections of learned `summary.slots` parameters, not of future tokens. KV entries are
+stored bit-packed (1 bit per element).
+
+### Objective and training loop
+
+`Model::trainStep` computes `L = L_next + α·L_MTP + β·L_halt + γ·L_ponder + δ·L_scope + ε·L_boundary`,
+where `L_next` is full-vocabulary cross-entropy against the real next token. MTP heads predict the
+next 1–3 tokens as an auxiliary objective (`mtpTargets` = tokens `i+2 .. i+4`). `runChunk(tokens)`
+calls `forwardToken(tokens[i])` and `trainStep(tokens[i+1], ...)` for `i = 0 .. size-2`, so the
+model input never contains a future token; future tokens appear only as targets.
+
+`jni.cpp trainSession` reads int32 LE tokens from the file descriptor with a sliding buffer. Each
+chunk reads up to `chunk+1` tokens (17 for chunk 16), truncates at the first `<eos>` so a chunk never
+trains across independent documents, and advances the offset by `toks.size() - 1`. Therefore a run
+can train fewer tokens than `chunks × chunkTokens` when a chunk ends at EOS (for example 2,004 of
+2,048 tokens in 128 chunks). Status JSON (chunks done/target, tokens this run, losses, EMAs,
+accuracies, histograms, per-chunk loss series, session ms, tokens/s, checkpoint info) is updated
+under the session mutex after each chunk.
+
+### Generation
+
+`Model::generate(prompt, hints, maxNewTokens, vocabMin, vocabMax)`:
+
+1. resets the sequence and forwards the prompt tokens through the causal model;
+2. restricts greedy picks to `[lo, hi)` (`lo = vocabMin`, `hi = vocabMax` when valid, else the full
+   256,000 ids) with `lo + argmax(logits[lo..hi))`;
+3. checks the ACL boundary head after the first token and stops at an end-of-scope boundary;
+4. checks the MTP draft against the same masked greedy pick;
+5. returns tokens, scope, boundary, cycles, draft checks, accepted drafts, acceptance rate,
+   `stoppedByBoundary`, `scopeConf`, `vocabMin`, `vocabMax`.
+
+The JNI `generate` clamps inputs and stores the JSON in the session.
+
+### Checkpoints
+
+`checkpoint.cpp` writes `weights.bin` (32,000,000 bytes), `optimizer.bin` (32,000,000 bytes),
+`kv.bin`, `engram_index.bin`, `optimizer_meta.bin`, `state.json`, and finally `manifest.sha256`
+(SHA-256 of every blob). Loading verifies the manifest before restoring parameters.
+
+### JNI session
+
+`Session` holds the `Model`, config, status fields, last generation/eval JSON and a mutex. JNI
+functions (see `Native.kt`): `specJson`, `hardwareJson`, `telemetryJson`, `create`, `destroy`,
+`setConfig`, `configJson`, `saveCheckpoint`, `loadCheckpoint`, `trainSession`, `evaluateFile`,
+`generate`, `layerFlipJson`, `metricsJson`, `statusJson`, `requestPause`, `requestStop`,
+`setSchedulerProfile`, `schedulerRefresh`, `schedulerJson`, `benchCpu`.
+
+## Rust tokenizer
+
+`tokenizer/src/lib.rs` implements byte-level BPE compatible with the Gigatoken design: 16 special
+tokens, 256 byte tokens, up to 255,728 merges (256,000 total). The trainer counts word frequencies
+and merges the most frequent pair in a loop, with a bounded unique-word table; it stops and reports
+when the sample is exhausted before the target. The vocabulary file (`IMAVOCAB1`) ends with a
+SHA-256 trailer, exposed as the lock hash. JNI entry points: `nativeLoad`, `nativeFree`, `nativeInfo`,
+`nativeEncode`, `nativeDecode`, `nativePinThread`, `nativeTrainerCreate`, `nativeTrainerStep`,
+`nativeTrainerFinish`, `nativeTrainerFree`, `nativeEncodeFile`.
+
+## Data flow: automatic prototype
+
+```
+raw file / HF download ──► tokenizer trainer ──► vocab file (filesDir/vocab/ima_256k.imavocab)
+raw file ──► streaming encoder ──► .tokens stream (internal or SAF ima/tokenized/)
+.tokens ──► jni trainSession ──► binary model session ──► checkpoint (filesDir/checkpoints/proto_*)
+model session ──► generate with mask [16, vocabSize) ──► 3 samples (best first)
+result + checks + per-chunk loss curves ──► filesDir/experiments/prototype.json
+Dashboard ──► AutoPrototype.cardState() ──► auto card, checks, samples, manual check
+```
+
+## Design decisions
+
+* **Vocabulary mask for generation**: output logits cover all 256,000 ids, but a vocabulary built
+  from 1.1 MB has 11,262 tokens. Ids ≥ vocabSize are untrained/unmapped and ids 0–15 are specials.
+  Masking picks to `[16, vocabSize)` guarantees that every generated id decodes to text bytes with
+  the loaded vocabulary. The MTP draft check uses the same mask. This applies to automatic samples,
+  the manual check and the Training-tab probe.
+* **Honest tiny-budget reporting**: Quick (512 token steps), Standard (~2,048) and Long (~8,192) are
+  prototype budgets; the app shows measured losses and says the sample is short gibberish, not a
+  trained model. Uniform-guess cross-entropy over 256,000 ids is 12.45; the Quick next-token loss
+  stays near it.
+* **Chunk EOS truncation**: a chunk never trains across EOS, so the trained token count can be less
+  than `chunks × chunkTokens`; the checks and detail text report the real count and the maximum.
+* **Persistent prototype state**: `prototype.json` keeps the last result across restarts; old
+  results render with a compatibility path instead of invented fields.
+* **SAF storage**: Android 10+ has no direct microSD path for apps, so raw datasets and tokenized
+  streams use a user-picked SAF tree; checkpoints stay in internal storage.
+* **No floating-point masters**: all persistent model, optimizer and KV bits are binary; the only
+  FP cache is the transient experiment-11 reference window.

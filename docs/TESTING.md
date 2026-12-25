@@ -1,0 +1,138 @@
+# IMA Trainer — Testing
+
+This file records the checks that exist and the results of completed runs. Results are copied from
+real command output or emulator UI dumps; nothing here is estimated.
+
+## Test types
+
+| Type | What it covers | How to run |
+|---|---|---|
+| Release build | Kotlin compile, resources, lint vital, signing, APK packaging | `gradle --no-daemon assembleRelease` (or `./gradlew assembleRelease`) |
+| Host engine harness | Spec validation, micro-training, checkpoint roundtrip | `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`, then `./ima_host` (or the CMake host build) |
+| Tokenizer host CLI | BPE training, vocabulary info, encode, roundtrip | `cargo run --release --bin ima_tok -- <train/info/encode/roundtrip> ...` in `tokenizer/` |
+| Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
+| Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
+
+There are no unit-test suites inside the Android app module and no `#[test]` functions in the
+tokenizer crate; verification relies on the build, the host harness/CLI, and emulator runs.
+
+## Build commands (Windows host, Git Bash)
+
+```bash
+# Release APK (signed with keystore/ima-release.jks via keystore.properties)
+gradle --no-daemon assembleRelease
+# APK: app/build/outputs/apk/release/app-release.apk
+
+# Native engine (per ABI; only needed when engine sources change)
+cmake -S engine -B build/arm64 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release
+cmake --build build/arm64
+cp build/arm64/libima_engine.so app/src/main/jniLibs/arm64-v8a/
+```
+
+## v1.2.0 checks (2026-12-25)
+
+### Build
+
+* `gradle --no-daemon assembleRelease` → **BUILD SUCCESSFUL** (three builds during the task: 7m41s,
+  2m46s, 2m47s; the middle and last ones after Kotlin-only changes).
+* No native source changes in v1.2.0: `libima_engine.so` / `libima_tokenizer.so` are the v1.1.0
+  builds for both ABIs.
+* Installed on emulator API 37 (`x86_64`): `versionCode 8`, `versionName 1.2.0`, over the v1.1.0
+  app data (raw `input.txt`, 11,262-token vocabulary, `auto_1224_195847.tokens`).
+
+### Saved-result compatibility (v1.1.0 Quick result on v1.2.0)
+
+The saved v1.1.0 Quick result (no `inMask`/`readable` candidate fields) rendered with the fallback:
+* BEST `prompt: "First Citizen:\n"` → `mantlebegaccusationAEdiles` · 4 tokens · mask [16, 11262) ·
+  readable chars: 26 · stopped by boundary: true · saved by v1.1.0, mask not re-checked
+* #2 `prompt: "The "` → `accusationAEdiles` · 2 tokens · readable chars: 17
+* #3 `prompt: "All:\n"` → `AEdiles` · 1 token · readable chars: 7
+
+### Standard run #1 (fresh process started 21:53:49, finished 22:05:12)
+
+| Item | Result |
+|---|---|
+| Data | `auto_1224_195847.tokens` (480,812 tokens, internal), vocabulary 11,262 tokens (reused) |
+| Training | 128 chunks · **2,004 tokens of max 2,048** (chunks stop at EOS) · 3.05 tok/s · 5156 ms/chunk |
+| Loss | EMA 18.837 · next-token 11.932 · MTP 8.450 · ACL scope 7.425 · boundary 5.697 · halt 0.892 · ponder 0.602 |
+| Accuracy | top-1 1.8% · MTP top-1 0.0% · scope 1.0% · boundary 0.3% · Engram hit 13.1% |
+| Depth | 2.70 cycles · flip rate 1.11e-03 · Engram confidence 0.449 |
+| Checkpoint | `proto_1224_215348` (64.1 MB · weights 32,000,000 B + manifest ok) |
+| Comparison line | `vs previous Quick run (32 chunks): next-token loss −0.081 · loss EMA +0.309 · top-1 accuracy +0.2% · speed −0.42 tok/s` |
+| Samples | BEST `"All:\n"` → `esarfold         unless` (24 tokens, readable 14); #2 `"The "` → `abhor Mercutio` (24 tokens, readable 13); #3 `"First Citizen:\n"` → `Mercutio` (24 tokens, readable 8); all 3: mask [16, 11262), all ids inside, stopped by boundary false |
+| Checks | **5 / 6 passed** — the new `training` check failed (expected exactly `chunks × 16` = 2,048, run trained 2,004). Bug in the check, not in training; fixed and verified in run #2. |
+
+Quick baseline for comparison (v1.1.0 release build, same native libraries and config, fresh
+weights): 32 chunks · 512 tokens · 3.47 tok/s · 4656 ms/chunk · loss EMA 18.529 (next-token 12.012,
+MTP 8.406, ACL scope 5.957, boundary 5.244, halt 1.155, ponder 0.788) · top-1 1.6% · MTP top-1 0.0%
+· scope 1.0% · boundary 1.0% · Engram hit 10.0% · 3.53 cycles · flip rate 1.11e-03 · Engram
+confidence 0.499.
+
+### Standard run #2 after the check fix (fresh process 22:17:11–22:28:14, build with the fixed check)
+
+| Item | Result |
+|---|---|
+| Training | 128 chunks · 2,004 tokens of max 2,048 (chunks stop at EOS) · 3.17 tok/s · 4954 ms/chunk |
+| Loss | EMA 18.837 · next-token 11.932 · MTP 8.450 · ACL scope 7.425 · boundary 5.697 · halt 0.892 · ponder 0.602 (same as run #1: fresh process, same seed, same data and config → deterministic) |
+| Accuracy | top-1 1.8% · MTP top-1 0.0% · scope 1.0% · boundary 0.3% · Engram hit 13.1% · 2.70 cycles · Engram confidence 0.449 |
+| Checkpoint | `proto_1224_221711` (64.1 MB · weights 32,000,000 B + manifest ok) |
+| Checks | **6 / 6 passed**: data, vocabulary, training (2,004 of max 2,048), checkpoint, mask (3/3 prompts inside [16, 11262)), samples (3/3 returned tokens, readable text 3/3) |
+| Comparison line | `vs previous Standard run (128 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · speed +0.12 tok/s` (run #1 comparison against Quick: next-token −0.081, loss EMA +0.309, top-1 +0.2%, speed −0.42 tok/s) |
+| Samples | same text as run #1: BEST `"All:\n"` → `esarfold         unless` (readable 14); #2 `"The "` → `abhor Mercutio` (readable 13); #3 `"First Citizen:\n"` → `Mercutio` (readable 8); all 24 tokens, all ids inside mask, stopped by boundary false |
+| Detail text | `training: 128 chunks · 2,004 tokens of max 2,048 (chunks stop at EOS) · 3.17 tok/s · 4954 ms/chunk` |
+
+### Manual check
+
+* While the Standard run was training: "Check now" showed `Error: A training run is active. Wait
+  for it to end, then check.` and training continued (75 → 78 chunks).
+* On the READY Standard session with prompt `The `: completion `abhor Mercutio` (same as automatic
+  sample #2, as expected for deterministic greedy decoding), tokens 24, ids (first 16 all 48 =
+  space byte token; merges follow), mask [16, 11262), all ids inside true, readable chars 13,
+  stopped by boundary false, 1300 ms, draft checks 24, accepted 0. Saved to
+  `logs/manual_check.json` and shown again when the Dashboard is rebuilt. On the final build
+  after the check fix, the same manual check returned the same completion in 1280 ms.
+
+### Training tab probe and causal card
+
+* "Causal training and masked generation" card visible and readable (past-tokens-only attention,
+  real next-token target, MTP next 1–3 tokens as auxiliary task, generation picks only ids in
+  [16, vocab size)).
+* Probe with prompt `The quick brown fox`: completion 8 spaces (tokens 48 × 8), `vocab mask: [16,
+  11262) (byte tokens + merges)`, `all ids inside mask: true`, scope phrase, boundary paragraph,
+  cycles 1, draft checks 8, accepted 0, stopped by boundary false, 1269 ms.
+* Metrics shown on the Training tab after the Standard run: top-1 1.80%, scope 1.00%, boundary
+  0.30%, Engram hit 13.10%, confidence 0.449, flip rate 1.115e-03 (total flips 339,069,337), avg
+  depth 2.702; depth histogram 1 cycle 637 (32%), 2 cycles 280 (14%), 3 cycles 131 (7%), 4 cycles
+  956 (48%); scope histogram word 577, phrase 513, sentence 426, paragraph 486, block 2.
+
+### Not tested in v1.2.0
+
+* Physical Redmi Note 7 Pro (`arm64-v8a` runtime), see below.
+* Long budget (512 chunks) on the emulator.
+* Offline automatic prototype (download-failure path) and the permission-lost SAF path.
+
+## Earlier checks (summary)
+
+| Version | Result |
+|---|---|
+| v1.0.0 | Host spec 256,000,000 params / 32,000,000 bytes exact; host checkpoint roundtrip byte-identical; tokenizer CLI training + roundtrip; emulator training and checkpoint verify |
+| v1.0.1 | Emulator in-app update v1.0.0 → v1.0.1: download, size + SHA-256 verified, installer, next start `Up to date` |
+| v1.0.2 | Emulator with virtual SD card: microSD SAF download, vocabulary build from card raw file, token stream on card, switch to internal storage |
+| v1.0.3 | Emulator: SD tokenized bytes counted on Dashboard (`tokenized 1.1 MB`), experiment 1 on SD stream, tokenize raw → card |
+| v1.0.4 | Emulator fresh state: download Tiny Shakespeare, build 11,262-token vocabulary, tokenize, Quick READY, checkpoint |
+| v1.0.5 | Emulator: raw-only reuse, vocabulary build, Quick READY; Stop scoping with manual run active |
+| v1.1.0 | Emulator: masked sample `mantlebegaccusationAEdiles` with mask [16, 11262), probe masked, RUNNING/STOPPED/READY states, new charts and histograms |
+
+## Tests that need physical hardware (not done)
+
+* `arm64-v8a` library runtime on a Redmi Note 7 Pro (Snapdragon 675, Adreno 612, 4 GB RAM,
+  Android 10): real tokens/s, thermal behavior, process survival in background, microSD SAF folder
+  on real storage, scheduler affinity on real big.LITTLE cores.
+* `tools/device_probe.sh` output for the phone (topology, thermal zones, storage, GPU loaders).
+
+## Known failures
+
+* None in the final v1.2.0 build. The first v1.2.0 Standard run reported the `training` check as
+  failed; the check rule was wrong (EOS-truncated chunks) and was fixed (run #2 passed 6/6 checks).

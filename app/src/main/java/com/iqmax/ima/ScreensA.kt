@@ -66,9 +66,14 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private lateinit var autoProgress: ProgressBar
     private lateinit var autoChart: LineChartView
     private lateinit var autoSampleBox: LinearLayout
-    private lateinit var autoSamplePrompt: TextView
-    private lateinit var autoSample: TextView
-    private lateinit var autoSampleMeta: TextView
+    private lateinit var autoSamplesSummary: TextView
+    private lateinit var autoSamplesHolder: LinearLayout
+    private lateinit var autoChecksHolder: LinearLayout
+    private lateinit var manualPrompt: EditText
+    private lateinit var manualBtn: android.widget.Button
+    private lateinit var manualOut: TextView
+    private var samplesSig = ""
+    private var checksSig = ""
     private var specLoaded = false
 
     override fun build(): View {
@@ -77,9 +82,10 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         c.addView(head)
 
         val auto = act.card("Automatic prototype (one tap)",
-            "Press Start: get data, build the vocabulary, tokenize, train, save a checkpoint and make a sample completion with the trained model. " +
+            "Press Start: get data, build the vocabulary, tokenize, train, save a checkpoint, run automatic checks and make 3 sample completions (best first) with the trained model. " +
                 "It uses an existing token stream or raw file first; if none exist it downloads Trelis/tiny-shakespeare/input.txt (1.1 MB, public) from Hugging Face. " +
-                "Samples are masked to the built vocabulary, so the text decodes. This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
+                "Samples are masked to the built vocabulary, so the text decodes. You can also type a prompt and press Check now for a manual check. " +
+                "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
         autoSpinner = act.darkSpinner(AutoPrototype.BUDGETS.map { it.first })
         auto.addV(autoSpinner)
         auto.addRow(
@@ -104,6 +110,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         })
         autoDetail = act.label("", 11f, Palette.text, mono = true)
         auto.addV(autoDetail)
+        autoChecksHolder = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        auto.addV(autoChecksHolder)
         autoChart = LineChartView(act).apply { title = "next-token loss per chunk"; lineColor = Palette.accent }
         autoChart.visibility = View.GONE
         auto.addV(autoChart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(96f)).apply {
@@ -119,16 +127,26 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             setPadding(act.dp(10f), act.dp(8f), act.dp(10f), act.dp(8f))
             visibility = View.GONE
         }
-        autoSampleBox.addView(act.label("SAMPLE COMPLETION", 10f, Palette.accent, bold = true).apply { letterSpacing = 0.08f })
-        autoSamplePrompt = act.label("", 11f, Palette.dim, mono = true)
-        autoSampleBox.addView(autoSamplePrompt)
-        autoSample = act.label("", 14f, Palette.text, mono = true).apply { setPadding(0, act.dp(4f), 0, act.dp(4f)) }
-        autoSampleBox.addView(autoSample)
-        autoSampleMeta = act.label("", 10.5f, Palette.dim)
-        autoSampleBox.addView(autoSampleMeta)
+        autoSampleBox.addView(act.label("SAMPLE COMPLETIONS — BEST FIRST", 10f, Palette.accent, bold = true).apply { letterSpacing = 0.08f })
+        autoSamplesSummary = act.label("", 10.5f, Palette.dim)
+        autoSampleBox.addView(autoSamplesSummary)
+        autoSamplesHolder = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        autoSampleBox.addView(autoSamplesHolder)
         auto.addV(autoSampleBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = act.dp(8f)
         })
+        val manual = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        manual.addView(act.label("MANUAL CHECK", 10f, Palette.accent, bold = true).apply {
+            letterSpacing = 0.08f; setPadding(0, act.dp(8f), 0, 0)
+        })
+        manual.addView(act.label("Type a prompt, then press Check now: the app runs one masked completion with the current model and shows the ids, the mask and the result. The automatic run already makes 3 samples by itself.", 10.5f, Palette.dim))
+        manualPrompt = act.edit("The ", "prompt for the manual check")
+        manual.addV(manualPrompt, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = act.dp(4f) })
+        manualBtn = act.button("Check now") { runManualCheck() }
+        manual.addRow(manualBtn)
+        manualOut = act.label("", 11f, Palette.text, mono = true)
+        manual.addV(manualOut)
+        auto.addV(manual)
         c.addView(auto)
 
         val spec = act.card("Model specification (validated natively)")
@@ -178,6 +196,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 "The training screen reports measured tokens/s and the real processed-token count. Experiments compare configurations on small token budgets; treat them as preliminary measurements, not architectural proof.",
             11f, Palette.dim))
         c.addView(honest)
+        runCatching { showManual(AutoPrototype.loadManualCheck(act)) }
         return act.screenScroll(c)
     }
 
@@ -259,12 +278,87 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             autoChart.series = cs.series
             autoChart.visibility = View.VISIBLE
         } else autoChart.visibility = View.GONE
-        if (cs.sample.isNotEmpty() || cs.sampleMeta.isNotEmpty()) {
+        val cSig = cs.checks.joinToString("|") { "${it.ok}:${it.name}:${it.detail}" }
+        if (cs.checks.isEmpty()) {
+            autoChecksHolder.visibility = View.GONE
+            checksSig = ""
+        } else {
+            autoChecksHolder.visibility = View.VISIBLE
+            if (cSig != checksSig) {
+                checksSig = cSig
+                autoChecksHolder.removeAllViews()
+                autoChecksHolder.addView(act.label("AUTOMATIC CHECKS  " + cs.checks.count { it.ok } + " / " + cs.checks.size + " passed", 10f, Palette.accent, bold = true).apply {
+                    letterSpacing = 0.08f; setPadding(0, act.dp(4f), 0, act.dp(2f))
+                })
+                for (c in cs.checks) {
+                    autoChecksHolder.addView(act.label((if (c.ok) "\u2713 " else "\u2717 ") + c.name + ": " + c.detail, 11f,
+                        if (c.ok) Palette.text else Palette.danger, mono = true))
+                }
+            }
+        }
+        val sSig = cs.samples.joinToString("|") { "${it.best}:${it.prompt}:${it.text}:${it.meta}" }
+        if (cs.samples.isEmpty()) {
+            autoSampleBox.visibility = View.GONE
+            samplesSig = ""
+        } else {
             autoSampleBox.visibility = View.VISIBLE
-            autoSamplePrompt.text = "prompt: \"" + cs.samplePrompt.replace("\n", "\\n") + "\""
-            autoSample.text = if (cs.sample.isEmpty()) "(no printable text)" else cs.sample
-            autoSampleMeta.text = cs.sampleMeta
-        } else autoSampleBox.visibility = View.GONE
+            if (sSig != samplesSig) {
+                samplesSig = sSig
+                autoSamplesSummary.text = cs.sampleSummary
+                autoSamplesSummary.visibility = if (cs.sampleSummary.isEmpty()) View.GONE else View.VISIBLE
+                autoSamplesHolder.removeAllViews()
+                for ((i, s) in cs.samples.withIndex()) {
+                    val head = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, act.dp(6f), 0, 0) }
+                    head.addView(act.chip(if (s.best) "BEST" else "#${i + 1}",
+                        if (s.best) Palette.accent else Palette.dim, if (s.best) Palette.accentDim else Palette.chip))
+                    head.addView(act.label(" prompt: \"" + s.prompt.replace("\n", "\\n") + "\"", 11f, Palette.dim, mono = true),
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    autoSamplesHolder.addView(head)
+                    val tv = act.label(if (s.text.isEmpty()) "(no printable text)" else s.text, 14f, Palette.text, mono = true)
+                    if (s.text.isEmpty()) tv.setTextColor(Palette.dim)
+                    tv.setPadding(0, act.dp(2f), 0, 0)
+                    autoSamplesHolder.addView(tv)
+                    autoSamplesHolder.addView(act.label(s.meta, 10.5f, Palette.dim))
+                }
+            }
+        }
+    }
+
+    private fun showManual(jo: JSONObject?) {
+        if (!::manualOut.isInitialized) return
+        if (jo == null) {
+            manualOut.text = "No manual check yet."
+            return
+        }
+        if (!jo.optBoolean("ok", false)) {
+            manualOut.text = "Error: " + jo.optString("error")
+            return
+        }
+        val text = jo.optString("text").ifEmpty { "(no printable text)" }
+        manualOut.text = "prompt: \"" + jo.optString("prompt").replace("\n", "\\n") + "\"\n" +
+            "completion: $text\n" +
+            "tokens: ${jo.optInt("tokens")} · ids: ${jo.optString("ids")}\n" +
+            "mask: [${jo.optInt("maskMin")}, ${jo.optInt("maskMax")}) · all ids inside: ${jo.optBoolean("inMask")} · readable chars: ${jo.optInt("readable")}\n" +
+            "stopped by boundary: ${jo.optBoolean("stoppedByBoundary")} · ${String.format("%.0f", jo.optDouble("ms", 0.0))} ms" +
+            " · draft checks: ${jo.optInt("draftChecks")} · accepted: ${jo.optInt("acceptedDrafts")}"
+    }
+
+    private fun runManualCheck() {
+        val prompt = manualPrompt.text.toString()
+        manualBtn.isEnabled = false
+        manualOut.text = "Checking with the current model…"
+        thread {
+            val jo = try {
+                AutoPrototype.manualCheck(act, prompt)
+            } catch (t: Throwable) {
+                JSONObject().put("ok", false).put("error", t.message ?: t.toString())
+            }
+            act.runOnUiThread {
+                if (!::manualBtn.isInitialized) return@runOnUiThread
+                manualBtn.isEnabled = true
+                showManual(jo)
+            }
+        }
     }
 
     private fun startAuto() {
@@ -889,6 +983,11 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         live.addV(scopeHist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(92f)))
         c.addView(live)
 
+        c.addView(act.card("Causal training and masked generation",
+            "Each position sees only the past tokens: attention covers previous positions only, and the next-token target is the real next token in the stream. " +
+                "The MTP heads predict the next 1–3 tokens as an auxiliary training task. After training, generation with a loaded vocabulary picks only ids in [16, vocab size): raw byte tokens and learned merges. " +
+                "Ids above the built vocabulary and special ids 0–15 are never picked."))
+
         val gen = act.card("Autocomplete / generation probe", "Runs the current session model with ACL scope control, boundary stop and MTP draft verification.")
         genPrompt = act.edit("The quick brown fox")
         gen.addV(genPrompt)
@@ -1104,10 +1203,13 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                 val ids = r.optJSONArray("tokens") ?: JSONArray()
                 val arr = IntArray(ids.length()) { ids.optInt(it) }
                 val text = if (Tokenizer.handle != 0L) Tokenizer.decode(arr) else arr.joinToString(" ")
+                val mlo = r.optInt("vocabMin"); val mhi = r.optInt("vocabMax")
+                val inMask = arr.isNotEmpty() && mhi > mlo && arr.all { it >= mlo && it < mhi }
                 act.runOnUiThread {
                     genOut.text = "completion: $text\n" +
                         "tokens: ${arr.joinToString(" ")}\n" +
-                        "vocab mask: [${r.optInt("vocabMin")}, ${r.optInt("vocabMax")}) " + (if (r.optInt("vocabMin") > 0 && r.optInt("vocabMax") > r.optInt("vocabMin")) "(byte tokens + merges)" else "(all 256,000 ids; no vocabulary loaded)") + "\n" +
+                        "vocab mask: [$mlo, $mhi) " + (if (mlo > 0 && mhi > mlo) "(byte tokens + merges)" else "(all 256,000 ids; no vocabulary loaded)") + "\n" +
+                        "all ids inside mask: $inMask\n" +
                         "scope: ${scopeName(r.optInt("scope"))} · boundary: ${boundaryName(r.optInt("boundary"))} · cycles: ${r.optInt("cycles")}\n" +
                         "draft checks: ${r.optInt("draftChecks")} · accepted: ${r.optInt("acceptedDrafts")} · acceptance: ${String.format("%.1f%%", r.optDouble("acceptanceRate", 0.0) * 100)}\n" +
                         "stopped by boundary: ${r.optBoolean("stoppedByBoundary")} · ${String.format("%.0f ms", r.optDouble("ms", 0.0))}"

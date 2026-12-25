@@ -1,0 +1,79 @@
+# IMA Trainer — Feature Inventory
+
+Status keys: **Implemented** (works and was checked), **Experimental** (works but is a research path
+or has limited scope), **Partial** (some parts missing or not wired), **Planned** (not built),
+**Unavailable** (cannot be done in this app/environment).
+
+## Model and engine
+
+| Feature | Status | Notes |
+|---|---|---|
+| Exact 256,000,000-parameter spec | Implemented | Runtime validation; 190 tensors; 32,000,000 packed bytes; shown on Dashboard |
+| 1-bit weights, optimizer momentum and KV cache | Implemented | Persistent state is 1 bit per element; FP only in transient arithmetic |
+| Recurrent-depth blocks with learned halting controller | Implemented | 2 initial + 3 shared recurrent + 2 final blocks; 1–4 cycles; halt controller row 0 trained, rows 1–3 not trained |
+| Causal local attention (2,048-token window) + 256 summary slots | Implemented | Past/current positions only; summary slots are learned parameters |
+| Engram memory (64M: hashed n-grams 48M + associative 16M) | Implemented | Two hash functions per order, collision fingerprints, associative key/value slots |
+| Multi-token prediction heads MTP-1..3 | Implemented (auxiliary) | Sampled-softmax training objective; draft check during generation |
+| ACL scope and boundary controllers | Implemented | Scope-conditioned adapters; boundary stop during generation; labels derived from token stream structure |
+| IMA-Diode / IMA-PBF / IMA-SGDAT optimizers | Implemented (experimental) | Own 1-bit algorithms; selected in Training or experiment 12; not claimed equal to published methods |
+| Training loop with pause/stop, checkpoints, live status JSON | Implemented | jni `trainSession`; chunk stops at EOS; status updated per chunk |
+| Chunk EOS truncation | Implemented | A chunk never trains across independent documents; trained tokens can be below `chunks × chunkTokens` |
+| Binary checkpoints with SHA-256 manifest and verified load | Implemented | `weights.bin` 32,000,000 bytes, `optimizer.bin`, `kv.bin`, `engram_index.bin`, `optimizer_meta.bin`, `state.json`, `manifest.sha256` |
+| Vocabulary-masked generation `[16, vocabSize)` | Implemented | Greedy pick and MTP draft check use the same mask; specials and ids above the vocabulary are never picked |
+| ACL boundary stop and MTP draft agreement in generation | Implemented | Reported as `stoppedByBoundary`, `draftChecks`, `acceptedDrafts` |
+| Transient FP KV reference (experiment 11) | Experimental | Last 128 positions, never persisted |
+| OpenCL GPU compute | Experimental | Runtime probe and synthetic binary-matvec kernel experiment; training and inference run on the CPU backend |
+| Vulkan compute | Unavailable (probe only) | Probe reports availability; no compute backend in v1 |
+| Several declared tensors trained | Partial | `ctrl.w_value`, `ctrl.b_value`, memory summary/bridge/Engram-gate projections (`mem.*`), ACL adapter routers, summary slots, head gate, attention sink, cycle/scope/domain/boundary embeddings, byte embeddings and char-class projection (~3.6M parameters) are initialized and fixed (see README limits) |
+| Full 256B-token pretraining on a phone | Unavailable | Needs far more compute; Settings computes the real time estimate from measured tok/s |
+
+## Tokenizer
+
+| Feature | Status | Notes |
+|---|---|---|
+| Byte-level BPE trainer up to 256,000 tokens | Implemented | Stops and reports when the corpus is exhausted (11,262 tokens from Tiny Shakespeare 1.1 MB) |
+| `IMAVOCAB1` vocabulary file with SHA-256 lock hash | Implemented | Hash shown in UI and stored as `vocab.lock` sidecar in checkpoints |
+| Streaming tokenization to int32 LE `.tokens` | Implemented | 256 KiB buffers, whitespace split-safe, `<bos>`, `<eos>` every 512 ids, `<|code|>`/`<|/code|>` for code domain |
+| Token count / roundtrip / fragmentation info | Implemented | Vocabulary screen |
+| MicroSD raw sources for vocabulary training | Implemented | Copies at most the sample budget to app cache, then deletes it |
+| Parallel file encoding (`nativeEncodeFile`) | Partial | Exposed in the Rust/JNI library and host CLI; the app UI does not call it |
+
+## Android app
+
+| Feature | Status | Notes |
+|---|---|---|
+| Dashboard with live session metrics | Implemented | State, chunks, tokens, losses, accuracies, depth, flip rate, memory, storage, spec |
+| One-tap automatic prototype (Quick / Standard / Long) | Implemented | Data → vocabulary → tokenize → train → checkpoint → 3 samples → automatic checks → saved result |
+| Automatic checks (data, vocabulary, training, checkpoint, mask, samples) | Implemented | Real value/file checks; shown with ✓/✗ and a passed count; "training" accepts EOS-truncated chunks |
+| Three sample completions, best first | Implemented | Prompt, text, token count, mask range, all-ids-inside flag, readable chars, boundary stop; best = most letters/digits, then longest text |
+| Manual check (typed prompt, masked completion) | Implemented | Dashboard → Manual check; uses the current session; saved to `logs/manual_check.json`; refused during training; does not change the automatic result |
+| "vs previous run" comparison line | Implemented | Next-token loss, loss EMA, top-1 accuracy and speed deltas against the last finished ready run |
+| Result saved across restarts, old-result compatibility | Implemented | `logs/prototype.json`; v1.1.0 results render with longest-text ranking and a "mask not re-checked" note |
+| Training tab live metrics, ETA, loss EMA chart, next-token chart, depth/scope histograms | Implemented | Plus causal-training and masked-generation explanation card |
+| Training-tab generation probe | Implemented | Prompt, scope/domain, max tokens; shows completion, ids, mask, all-ids-inside flag, boundary/cycles, draft stats, time |
+| Training configuration switches and manual runs | Implemented | Optimizer, chunk size, max chunks, checkpoint interval, recurrent/adaptive/Engram/MTP/ACL/binary-KV switches |
+| Foreground training service with notification actions | Implemented | Notification shows chunks, loss, next-token loss, ETA; pause/resume/stop |
+| Datasets: HF search, metadata, tree, shard download | Implemented | Inspect-only until download; size + SHA-256 verification (LFS oid), resumable `.part`, dedup, manifest |
+| microSD storage via SAF | Implemented (emulator verified) | Raw files and `.tokens` on the picked tree; internal fallback; permission-loss error path exists; not tested on a physical phone |
+| Vocabulary screen | Implemented | Build from internal or microSD raw source, progress, freeze, lock hash, roundtrip, export |
+| 12 controlled experiments | Implemented (experiments 1–6, 8–12); 7 not run in-app | Fresh deterministic session per arm; results in `logs/results.json`; small budgets |
+| Checkpoints screen | Implemented | List, size, validity, state summary, NLL, vocab lock, verify/load/delete |
+| Hardware screen | Implemented | CPU topology, scheduler profiles, matvec benchmark, GPU probe, telemetry |
+| Settings | Implemented | Storage folder (SAF), Hugging Face token, scheduler, storage budgets, app updates |
+| In-app updates from GitHub Releases | Implemented | Check on start / Check now; auto-download; size + SHA-256 digest verification; installer flow |
+| App theme and reusable UI components | Implemented | Dark theme, mint accents, chips, progress bar, line charts with grid, bar histograms |
+| Background update checks while app is closed | Planned | Only at app start or manual check |
+| Manifest config/split names | Planned | Manifest records id, path, revision, size, sha256, status, dedup; config/split not recorded |
+| Physical Redmi Note 7 Pro verification | Unavailable here | No phone attached; emulator API 37 x86_64 used; arm64 libs are built from the same source but not run |
+
+## Documentation
+
+| Document | Status |
+|---|---|
+| `README.md` (overview, spec, build, releases, measurements, limits) | Maintained |
+| `docs/ARCHITECTURE.md` | Maintained |
+| `docs/FEATURES.md` | Maintained |
+| `docs/PROJECT_STATUS.md` | Maintained |
+| `docs/CHANGELOG.md` | Maintained |
+| `docs/DEVELOPMENT_LOG.md` | Maintained |
+| `docs/TESTING.md` | Maintained |

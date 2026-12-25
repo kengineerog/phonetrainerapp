@@ -30,10 +30,16 @@ tokenizer/                  pure-Rust byte-level BPE (Android-portable Gigatoken
   src/bin/ima_tok.rs        host CLI (train / info / encode / roundtrip)
 app/                        Android application (Kotlin, AGP 9.5, built-in Kotlin, compileSdk 36, minSdk 29)
   src/main/java/com/iqmax/ima/
-    Native.kt Core.kt Ui.kt MainActivity.kt ScreensA.kt ScreensB.kt TrainingService.kt Update.kt
+    Native.kt Core.kt Auto.kt Ui.kt MainActivity.kt ScreensA.kt ScreensB.kt TrainingService.kt Update.kt
   src/main/jniLibs/         prebuilt libima_engine.so + libima_tokenizer.so (arm64-v8a, x86_64)
 tools/device_probe.sh       adb hardware/software probe for the Redmi (no root)
+docs/                       architecture, features, project status, changelog, development log, testing
 ```
+
+Project documentation is in [`docs/`](docs/):
+[ARCHITECTURE](docs/ARCHITECTURE.md), [FEATURES](docs/FEATURES.md),
+[PROJECT_STATUS](docs/PROJECT_STATUS.md), [CHANGELOG](docs/CHANGELOG.md),
+[DEVELOPMENT_LOG](docs/DEVELOPMENT_LOG.md), [TESTING](docs/TESTING.md).
 
 ## Model specification (validated at runtime)
 
@@ -124,17 +130,30 @@ histogram), foreground training service with notification actions (pause/resume/
   `auto_<date>_<time>.tokens` on the active storage target (microSD `ima/tokenized/` or internal);
   (4) train with optimizer diode, adaptive depth (fixed cycles 2, max 4), Engram, MTP, ACL and
   binary KV on, chunk 16, checkpoint only at the end, named `proto_<date>_<time>`; (5) make sample
-  completions for three prompts and show the best printable one. Generation is masked to the built
-  vocabulary: only ids from 16 (first byte token; 0–15 are specials) to the vocabulary size can be
-  picked, so every generated id decodes to text bytes (the model still has 256,000 output ids, but
-  a vocabulary built from 1.1 MB has about 11,000). The card shows a colored state chip (NOT RUN
-  YET / RUNNING / READY / STOPPED / INTERRUPTED / ERROR), a progress bar and a live per-chunk loss
-  curve while it runs, and after the run the details (data, vocabulary, token stream, chunks,
-  tokens/s, ms per chunk, loss EMA and its components next-token / MTP / ACL scope / boundary /
-  halt / ponder, top-1 / MTP / scope / boundary accuracy and Engram hit rate, recurrent depth and
-  flip rate, checkpoint), the loss curve and a separate sample box. The result (including the
-  per-chunk loss curves) is saved to `logs/prototype.json` and shown again after a restart. A new
-  app process starts from fresh weights; a second run in the same process continues from the
+  completions for the three prompts ("The ", "First Citizen:\n", "All:\n") and show all three in
+  the sample box, best first (most letters and digits, then longest text); (6) run automatic checks
+  and show them with the result. Generation is masked to the built vocabulary: only ids from 16
+  (first byte token; 0–15 are specials) to the vocabulary size can be picked, so every generated
+  id decodes to text bytes (the model still has 256,000 output ids, but a vocabulary built from
+  1.1 MB has about 11,000). The card shows a colored state chip (NOT RUN YET / RUNNING / READY /
+  STOPPED / INTERRUPTED / ERROR), a progress bar and a live per-chunk loss curve while it runs.
+  After the run it shows the details (budget, data, vocabulary, token stream, chunks, trained tokens
+  of max chunks × chunk size, tokens/s, ms per chunk, loss EMA and its components next-token / MTP /
+  ACL scope / boundary / halt / ponder, top-1 / MTP / scope / boundary accuracy and Engram hit rate,
+  recurrent depth and flip rate, checkpoint), a line that compares the run with the previous
+  finished run (next-token loss, loss EMA, top-1 accuracy, speed), the automatic checks (data,
+  vocabulary, training, checkpoint, mask, samples — each measured on real files or values, with a
+  passed count), the loss curve and the sample box with all three completions (each with prompt,
+  token count, mask range, all-ids-inside flag, readable characters and boundary stop). A chunk
+  stops at an EOS token, so a run can train fewer tokens than chunks × chunk size (for example
+  2,004 of 2,048 in the Standard run); the check and the detail line report the real count and the
+  maximum. Below the sample box is a manual check: type a prompt, press Check now, and the app
+  makes one masked completion with the current model and shows the text, ids, mask, in-mask result,
+  readable characters, boundary flag and time; it does not change the saved automatic result and
+  is refused while a training run is active. The result (including the per-chunk loss curves) is
+  saved to `logs/prototype.json` and shown again after a restart; a result saved by v1.1.0 has no
+  check fields and is shown with longest-text ranking and a note that the mask was not re-checked.
+  A new app process starts from fresh weights; a second run in the same process continues from the
   loaded model. The budget is tiny: this gives a functional prototype (valid checkpoint, real
   generation), not a trained model. With the Quick budget the next-token loss stays near the
   uniform-guess value (12.01 against 12.45 for a uniform guess over 256,000 ids), so the sample is
@@ -169,7 +188,11 @@ histogram), foreground training service with notification actions (pause/resume/
   is written to `<folder>/ima/tokenized/` on the card), foreground service, live metrics,
   checkpoint load/save, generation probe with scope/domain control. Training reads the selected
   token stream through its SAF file descriptor when it lives on the microSD card. Checkpoints stay
-  in internal app storage.
+  in internal app storage. A "Causal training and masked generation" card explains what is masked:
+  each position sees only past tokens (attention covers previous positions only), the next-token
+  target is the real next token, the MTP heads predict the next 1–3 tokens as an auxiliary
+  training task, and generation with a loaded vocabulary picks only ids in [16, vocabulary size).
+  The generation probe reports the mask and whether all returned ids are inside it.
 * **Hardware**: runtime CPU topology (online, max frequency, capacity, cluster) classified at
   runtime, P/E split, one E-core excluded from IMA affinity, three scheduler profiles (tokenizer
   priority, balanced, training priority), CPU binary-matvec Gbit-ops benchmark, OpenCL/Vulkan probe
@@ -226,12 +249,12 @@ cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniL
 ./gradlew assembleRelease   # signed with keystore/ima-release.jks (passwords in keystore.properties)
 ```
 
-Installable build for the phone: `dist/IMA-Trainer-1.1.0.apk`
+Installable build for the phone: `dist/IMA-Trainer-1.2.0.apk`
 ([download the latest release](https://github.com/kengineerog/phonetrainerapp/releases/latest))
 (release build, signed with APK
-Signature Scheme v2, package `com.iqmax.ima`, version 1.1.0, versionCode 7, minSdk 29, native code for
+Signature Scheme v2, package `com.iqmax.ima`, version 1.2.0, versionCode 8, minSdk 29, native code for
 `arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
-or run `adb install -r dist/IMA-Trainer-1.1.0.apk`. Version 1.0.1 and later check GitHub Releases
+or run `adb install -r dist/IMA-Trainer-1.2.0.apk`. Version 1.0.1 and later check GitHub Releases
 for updates inside the app (see Releases below). A phone that still runs 1.0.0 must install 1.0.1
 (or a newer release) once by hand, because 1.0.0 has no updater. Uninstall any earlier debug IMA build first: a debug
 APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
@@ -253,7 +276,7 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 | [v1.0.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.1) | `IMA-Trainer-1.0.1.apk` | 11,485,184 bytes | `10d8ae4b58e108b11d4017e5d48b4afead3f9143f4fc3dfa0304b133c377a447` |
 | [v1.0.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.0) | `IMA-Trainer-1.0.0.apk` | 11,465,004 bytes | `d885d05564ed8aece429465c04a93e415cc0b51fcd5d5407c99d0927d120fe87` |
 
-All seven are signed with the same key (certificate SHA-256
+All eight are signed with the same key (certificate SHA-256
 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), so newer releases install as
 updates over older ones and keep app data. Future releases must use the same key; Android rejects
 an update signed with a different key. Version 1.0.0 has no updater, so a phone on 1.0.0 must
@@ -262,7 +285,7 @@ install 1.0.1 once by hand; later releases arrive in the app.
 ### Releasing a new version
 
 Every update goes to GitHub as a Release with the APK asset, because the in-app updater reads the
-latest Release. For a new version (for example 1.1.1):
+latest Release. For a new version (for example 1.2.1):
 
 1. Bump `versionCode` (increase it) and `versionName` in `app/build.gradle.kts`.
 2. Build the signed release with `./gradlew assembleRelease` and copy
@@ -316,11 +339,16 @@ loader availability; the app repeats the same discovery at runtime.
   estimate from the device's own last measured throughput.
 * The automatic prototype (Dashboard → Start) needs a network connection only when no token
   stream and no raw file exist (it then downloads the 1.1 MB Tiny Shakespeare text from Hugging
-  Face). Quick (512 tokens), Standard (2,048) and Long (8,192) are tiny budgets: the checkpoint is
-  valid and generation runs, but the loss stays high and the sample text is short gibberish.
-  Generation in the app is masked to the built vocabulary (byte tokens and learned merges), so the
-  picked ids always decode to text; ids above the vocabulary are never picked. If the app is closed
-  during a run, the next start shows the state `interrupted`.
+  Face). Quick (about 512 token steps), Standard (about 2,048) and Long (about 8,192) are tiny
+  budgets: the checkpoint is valid and generation runs, but the loss stays high and the sample text
+  is short gibberish. A chunk stops at an EOS token, so the trained token count can be slightly
+  below chunks × chunk size (2,004 of 2,048 in the Standard run). Generation in the app is masked
+  to the built vocabulary (byte tokens and learned merges), so the picked ids always decode to
+  text; ids above the vocabulary and special ids 0–15 are never picked. The sample box shows all
+  three completions best first, the automatic checks verify data, vocabulary, training, checkpoint,
+  mask and samples, and the manual check in the card makes one masked completion with a typed
+  prompt (it is refused while a training run is active). If the app is closed during a run, the
+  next start shows the state `interrupted`.
 * In-app experiments use small token budgets (a few chunks); treat differences as preliminary
   measurements, not validated architectural conclusions.
 * The 256K vocabulary requires a large diverse corpus. On a small sample the trainer stops when no

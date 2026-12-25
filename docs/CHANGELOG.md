@@ -1,0 +1,119 @@
+# IMA Trainer — Changelog
+
+Chronological record of meaningful application changes. Dates are from the commit history
+(2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for 1.2.0).
+
+## v1.2.0 — 2026-12-25
+
+**Changed**
+- Automatic prototype sample box now shows all three prompt completions, best first (most readable
+  letters/digits, then longest text), each with prompt, token count, mask range, all-ids-inside
+  flag, readable character count and boundary-stop flag.
+- Automatic checks added to the prototype result and the Dashboard card: data, vocabulary,
+  training, checkpoint, mask, samples, with a passed count (6/6). The training check accepts chunks
+  truncated at EOS (real trained token count ≤ chunks × chunk size).
+- Training detail line now reports trained tokens "of max N (chunks stop at EOS)" instead of a
+  misleading "chunks × size = tokens" equation.
+- Manual check box on the Dashboard: type a prompt, press Check now; runs one masked completion with
+  the current session, shows prompt, completion, tokens, ids, mask, in-mask flag, readable count,
+  boundary flag and time. Result is saved to `logs/manual_check.json`; refused during training; does
+  not change the automatic result.
+- "vs previous run" line in the result: next-token loss, loss EMA, top-1 accuracy and speed deltas
+  against the last finished ready run.
+- Training tab: new "Causal training and masked generation" card; generation probe shows
+  "all ids inside mask".
+- Backward compatibility: a v1.1.0 saved result (no check/readability fields) is ranked by longest
+  text as v1.1.0 did and marked "saved by v1.1.0, mask not re-checked"; no false "ids outside".
+- Version 1.2.0, versionCode 8.
+
+**Why**
+- The user asked for a Standard-budget run compared with the Quick run, all three samples best
+  first, manual checking alongside the automatic run, and more app polish. The Standard run also
+  exposed the wrong training-check rule (2,004 tokens for 128 chunks because chunks stop at EOS).
+
+**Affected files**: `app/src/main/java/com/iqmax/ima/Auto.kt`, `ScreensA.kt`, `app/build.gradle.kts`,
+`docs/*`, `README.md`.
+
+**Compatibility**: no native library changes; saved results from older versions still render.
+
+## v1.1.0 — 2026-12-24
+
+**Changed**
+- Generation masked to the built vocabulary `[16, vocabSize)` in automatic samples, the
+  Training-tab probe and the MTP draft check. Samples decode with the loaded vocabulary.
+- Prototype result stores all loss components (MTP, halt, ponder, scope, boundary), accuracies
+  (top-1, MTP top-1, scope, boundary), Engram hit rate/confidence, average cycles, flip rate,
+  ms per chunk, per-chunk loss curves and the sample mask.
+- Dashboard auto card redesigned: state chip (NOT RUN YET / RUNNING / READY / STOPPED / INTERRUPTED /
+  ERROR), progress bar, live next-token loss chart with grid lines, sample box, detailed result.
+- Training tab: Elapsed and ETA rows, total-loss EMA chart, depth and scope histograms; notification
+  shows loss, next-token loss and ETA.
+- Native training errors map to result status `error` instead of `stopped`; stopped runs keep
+  partial metrics and curve.
+
+**Why**
+- v1.0.x samples often picked token ids above the built vocabulary (nothing decoded). Masking fixes
+  the sample; the user asked for a better UI and more detailed training reporting.
+
+**Affected files**: `engine/src/model_infer.cpp`, `engine/include/ima/model.hpp`, `engine/src/jni.cpp`
+(both ABIs rebuilt), `Native.kt`, `Core.kt`, `Auto.kt`, `ScreensA.kt`, `Ui.kt`, `TrainingService.kt`,
+`README.md`.
+
+## v1.0.5 — 2026-12-24
+
+**Changed**
+- Automatic prototype raw-file search walks the whole raw directory tree (downloads live in
+  `raw/<dataset>/` subfolders).
+- Dataset label shown only when the file came from a download (no misleading label for reused raw
+  files).
+- Dashboard Stop button only stops the automatic run; it reports "No automatic run active" when a
+  manual Training-tab run is active.
+
+**Why**: v1.0.4 rebuilt from a raw-file-only state did not find `raw/Trelis_tiny-shakespeare/input.txt`,
+and Stop touched unrelated training runs.
+
+## v1.0.4 — 2026-12-24
+
+**Changed**
+- One-tap Automatic prototype card on the Dashboard: budget spinner (Quick 32 chunks / Standard
+  128 / Long 512), Start/Stop, pipeline (reuse or download data → vocabulary → tokenize → train →
+  checkpoint → sample with three prompts).
+
+**Why**: make the app usable from an empty install with one tap.
+
+## v1.0.3 — 2026-12-24
+
+**Changed**
+- Dashboard counts `.tokens` streams stored on the microSD card (SAF) in storage usage.
+- Experiment and Training token-file pickers list microSD `.tokens` streams; experiments run on
+  them.
+- 5-second throttle for Training token-file rescans.
+
+**Why**: microSD streams were invisible in storage accounting and token pickers.
+
+## v1.0.2 — 2026-12-24
+
+**Changed**
+- Dataset storage and tokenized streams can use a user-picked SAF folder on the microSD card
+  (`<folder>/ima/raw_<dataset>/`, `<folder>/ima/tokenized/`); internal storage remains the fallback.
+- Download dialog asks where to save when no folder is set.
+- Fixed a crash in Vocabulary "Build vocabulary" (unassigned `buildBtn`).
+
+**Why**: internal storage is small on the target phone; Android 10+ requires SAF for microSD.
+
+## v1.0.1 — 2026-12-24
+
+**Changed**
+- In-app updates from GitHub Releases: check on start and Check now, background auto-download,
+  APK size + SHA-256 digest verification, notification, installer intent.
+
+**Why**: deliver new signed builds without manual APK copying. 1.0.0 has no updater, so a 1.0.0
+install needs one manual update.
+
+## v1.0.0 — 2026-12-24
+
+**Initial release**
+- Android app (Kotlin UI, C++ engine, Rust tokenizer, JNI): exact 256,000,000-parameter 1-bit
+  model, training with IMA-Diode/PBF/SGDAT, checkpoints, masked generation with ACL boundary and
+  MTP draft check, 256K BPE tokenizer, Hugging Face dataset manager, 12 experiments, hardware
+  screen, checkpoints, settings, signed release APK and README.

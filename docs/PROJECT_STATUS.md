@@ -1,0 +1,85 @@
+# IMA Trainer — Project Status
+
+Updated: 2026-12-25 (v1.2.0).
+
+## Build status
+
+| Item | State |
+|---|---|
+| Source | `main` on `github.com/kengineerog/phonetrainerapp` |
+| Current version | 1.2.0 (versionCode 8) |
+| Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0) |
+| APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Standard budget run, checks, samples, manual check, probe verified (see `docs/TESTING.md`) |
+| Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
+
+## Implemented functionality
+
+* **Model**: exact 256,000,000-parameter, 1-bit RE-256 recurrent-depth transformer with causal local
+  attention, 64M Engram, MTP-1..3, ACL scope/boundary controllers, binary KV cache. Spec validated
+  at runtime (190 tensors, 32,000,000 packed bytes).
+* **Training**: sign-gradient binary training with IMA-Diode / PBF / SGDAT, recurrent depth,
+  adaptive halting, ACL labels from the token stream, chunked streaming from plain files or SAF,
+  pause/stop, foreground service, per-chunk metrics and loss curves, checkpoints with SHA-256
+  manifests.
+* **Generation**: greedy decoding masked to the built vocabulary `[16, vocabSize)`, ACL boundary
+  stop, MTP draft check under the same mask.
+* **Tokenizer**: pure-Rust byte-level BPE (16 specials + 256 byte tokens + up to 255,728 merges),
+  vocabulary lock hash, streaming int32 LE token streams.
+* **Automatic prototype** (Dashboard): one tap runs data → vocabulary → tokenize → train →
+  checkpoint → 3 masked samples (best first) → automatic checks, with a state chip, progress bar,
+  live loss chart, saved result, "vs previous run" comparison, manual check box.
+* **Screens**: Dashboard, Datasets (HF API, verified downloads, dedup), Vocabulary, Training
+  (metrics, charts, histograms, causal/mask explanation, probe), Hardware (CPU topology,
+  scheduler, benchmark, GPU probe, telemetry), Experiments (12 definitions; 11 runnable), Checkpoints
+  (list, verify, load, delete), Settings (SAF storage folder, HF token, scheduler, storage, updates).
+* **Updates**: in-app GitHub Releases check, background download, size + SHA-256 verification,
+  installer intent.
+* **Documentation**: README plus `docs/` (architecture, features, status, changelog, development
+  log, testing).
+
+## Known limitations
+
+* No physical Redmi Note 7 Pro is available to this project; all device checks run on the Android
+  emulator (`x86_64`). The `arm64-v8a` engine library is built from the same source but has not
+  been run on ARM in this cycle.
+* Prototype budgets are tiny: Quick 32 chunks (about 512 token steps), Standard 128 chunks (about
+  2,048), Long 512 chunks (about 8,192). Loss stays high and sample text is short gibberish, not a
+  trained model. Full 256B-token pretraining cannot finish on a phone.
+* A chunk stops at EOS, so trained tokens can be fewer than `chunks × chunkTokens` (2,004 of 2,048
+  in the measured Standard run); the UI and checks report the real count.
+* Several declared tensors are fixed (not trained): about 3.6M parameters (`ctrl.w_value`,
+  `ctrl.b_value`, `mem.*` projections, ACL adapter routers, summary slots, head gate, attention
+  sink, cycle/scope/domain/boundary embeddings, byte embeddings, char-class projection).
+* OpenCL is a probe plus a synthetic binary-matvec experiment; training and inference use the CPU
+  backend. Vulkan is probe only.
+* Experiment 7 (binary vs higher-precision reference) is not run in-app; it needs an external
+  floating-point reference.
+* Parallel tokenizer encoding (`nativeEncodeFile`) is not called by the UI.
+* Dataset manifest does not record config/split names.
+* App updates are checked at app start and on "Check now" only.
+* microSD SAF storage was verified on the emulator with a virtual SD card, not on a physical phone;
+  the permission-lost path and the stats-failure path were not exercised on a device.
+* In-app experiments use small budgets; treat comparisons as preliminary, not proof.
+* Scheduler profiles change the reported policy and affinity target only; the training thread is
+  pinned to the primary workers.
+
+## Current development priorities
+
+1. Verify the release build on a physical Redmi Note 7 Pro (arm64): automatic prototype, SAF
+   microSD storage, foreground service, scheduler, timings.
+2. Run the Long budget on the emulator to complete the budget comparison (Quick / Standard / Long)
+   and check how the samples and checks behave.
+3. Improve prototype sample quality within the small budgets (for example, longer sample generation
+   or a small set of stage reports) without hiding the real loss values.
+4. Train the remaining declared tensors or remove them from the learned count with a documented
+   decision (spec change must be explicit).
+5. Add a checkpoint resume flow for the automatic prototype (continue from a chosen checkpoint).
+6. Record config/split in the dataset manifest and call the parallel tokenizer from the UI.
+
+## Important outstanding issues
+
+* None known in the v1.2.0 scope. The v1.1.0-era display bug for old saved results (candidates
+  showing "ids outside" / "readable 0") and the wrong training-check rule were found and fixed in
+  v1.2.0.
