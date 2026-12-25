@@ -122,6 +122,10 @@ files, why, checks, results, and what remains open.
   switch, an activity recreation and a new app process; a chosen checkpoint that disappears falls
   back to `Latest valid`, and the restored choice drives an actual continued run. Final release
   build 455 (11,691,108 bytes, SHA-256 `fae6155f…`).
+* Release record: GitHub release `v1.12.0` (id 497666836, tag and `main` at `4163fd6`), asset
+  `IMA-Trainer-1.12.0.apk` 11,691,108 bytes, digest `sha256:fae6155f…`, state `uploaded`; the
+  README on `main` holds the same size and hash. Settings → Check now after publication:
+  `Up to date: v1.12.0 (latest release: v1.12.0).`, `Last check: 2026-12-25 11:49:08`.
 
 ### 8. What remains unresolved
 

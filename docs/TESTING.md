@@ -766,6 +766,13 @@ verified build): 11,625,772 bytes, SHA-256
   * Not exercised: a fresh install on the emulator (no saved keys; the upgrade with missing keys
     showed the old defaults), a saved Continue mode with no valid checkpoint at all, checkpoint
     lists with many entries.
+* Release record: published as GitHub release `v1.12.0` (id 497666836, tag and `main` at
+  `4163fd6`, asset `IMA-Trainer-1.12.0.apk` 11,691,108 bytes, digest
+  `sha256:fae6155fba8e23b9b8256fdfb8530257a0df5be92077fc5a7433eacca231a931`, state
+  `uploaded`); the README on `main` (contents API) holds the same size and hash.
+* In-app updater after the v1.12.0 release was published: Settings → Check now reported
+  `Installed: v1.12.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.12.0
+  (latest release: v1.12.0).`, `Last check: 2026-12-25 11:49:08`.
 
 ### v1.11.0 dataset config/split in the manifest (emulator API 37, x86_64)
 
