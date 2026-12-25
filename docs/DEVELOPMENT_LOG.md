@@ -144,6 +144,10 @@ files, why, checks, results, and what remains open.
   `manualCheckFile` and `loadManualCheck`.
 * `Auto.kt`: 1,116 → 674 lines; `PrototypeReport.kt`: 460 lines.
 * Final release build: 464, 11,695,668 bytes, SHA-256 `7be2f38d…`.
+* Release record: GitHub release `v1.15.0` (id 497772435, tag and `main` at `6735a37`), asset
+  `IMA-Trainer-1.15.0.apk` 11,695,668 bytes, digest `sha256:7be2f38d…`, state `uploaded`; the
+  README on `main` holds the same size and hash. Settings → Check now after publication:
+  `Up to date: v1.15.0 (latest release: v1.15.0).`, `Last check: 2026-12-25 14:10:40`.
 
 ### 8. What remains unresolved
 

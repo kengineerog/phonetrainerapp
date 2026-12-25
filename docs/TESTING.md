@@ -757,6 +757,14 @@ verified build): 11,625,772 bytes, SHA-256
 * Not exercised: the pipeline branches this change did not touch (download, vocabulary build,
   tokenization, SAF paths) and a physical phone.
 
+* Release record: published as GitHub release `v1.15.0` (id 497772435, tag and `main` at
+  `6735a37`, asset `IMA-Trainer-1.15.0.apk` 11,695,668 bytes, digest
+  `sha256:7be2f38d0f395d1dad536c34554ce4907f393afb39717db05086fe83b11a0884`, state `uploaded`);
+  the README on `main` (contents API) holds the same size and hash.
+* In-app updater after the v1.15.0 release was published: Settings → Check now reported
+  `Installed: v1.15.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.15.0
+  (latest release: v1.15.0).`, `Last check: 2026-12-25 14:10:40`.
+
 ### v1.14.0 held-out evaluation on unseen tokens (emulator API 37, x86_64)
 
 * Build 459: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 4m 21s,
