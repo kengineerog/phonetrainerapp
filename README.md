@@ -9,7 +9,7 @@ recurrent-depth transformer built on the RE-256 architecture.
 > experimental-training device, not a machine on which that run can finish. The app reports measured
 > numbers only. Nothing in the UI fabricates progress, sizes, licenses or results.
 
-## What is in this repository
+## What's in this repository
 
 ```
 engine/                     C++17 binary engine + JNI bridge
