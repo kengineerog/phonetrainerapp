@@ -224,6 +224,9 @@ BUILD SUCCESSFUL in 2m 53s; 11,583,648 bytes, SHA-256
   `Save failed: A training run is active. Wait for it to end or stop it first.`, the app process
   stayed alive and the run continued. The manual run was then stopped from the Training tab; the
   foreground service ended.
+* In-app updater after the v1.3.0 release was published: Settings → Check now reported
+  `Up to date: v1.3.0 (latest release: v1.3.0)` (last check 2026-12-24 23:35:26 local emulator time),
+  so the app reads the new Release from `/releases/latest`.
 * Not exercised on the final build: Continue with no valid checkpoint, Continue with a vocabulary-lock
   mismatch, the Hardware screen (including the benchmark wrapper), and the Continue-refused-while-
   training path (the Save checkpoint guard above exercises the same `withModelIfIdle` check).
