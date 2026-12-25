@@ -334,7 +334,7 @@ object AutoPrototype {
         val t = Storage.target(ctx)
         if (t.saf && t.ok) {
             val d = Storage.safTokenDocs(ctx).filter { it.length() > 0 }.maxByOrNull { it.lastModified() }
-            if (d != null && d.uri != null && d.lastModified() >= (internal?.lastModified() ?: 0L)) {
+            if (d != null && d.lastModified() >= (internal?.lastModified() ?: 0L)) {
                 return Src(d.name ?: "tokens", null, d.uri)
             }
         }

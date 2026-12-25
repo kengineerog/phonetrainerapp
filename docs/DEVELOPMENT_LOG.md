@@ -5,6 +5,108 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.15.1: warning-free rebuild and v1.15.0 documentation corrections
+
+### 1. What problem or opportunity was identified
+
+* The v1.15.0 review found that the CHANGELOG, DEVELOPMENT_LOG, TESTING and PROJECT_STATUS said
+  the build had 0 compiler warnings, but the build 464 log contained
+  `w: … Auto.kt:337:30 Condition is always 'true'.` (twice: debug and release). The same warning
+  was present in builds 459–462.
+* The review also found the new v1.15.0 row in the README "Measured so far" table placed after
+  the table's closing paragraph (so it did not render as a table row), incomplete "not exercised"
+  lists for the moved code, and several lines in `docs/ARCHITECTURE.md` / `docs/PROJECT_STATUS.md`
+  that lost their line wrap in the v1.15.0 doc edits. `PrototypeReport` KDoc and two constants
+  (no external references) were named too.
+
+### 2. What was investigated
+
+* Warning source: `AutoPrototype.findTokenStream` had
+  `if (d != null && d.uri != null && d.lastModified() >= …)`; `Storage.safTokenDocs` returns
+  `List<DocumentFile>` and `DocumentFile.getUri()` is non-null, so `d.uri != null` is always true.
+* Build logs: `build464.log` line 63 and 66 (one per variant), `build459.log` lines 63 and 66;
+  `build462.log` also has the warning. No other warning in build 464.
+* `HISTORY_MAX`/`HISTORY_SHOWN`: no references outside `PrototypeReport.kt` (`grep`).
+* README table: the table ended with the `Emulator in-app update flow` row; the v1.15.0 row was
+  after the "No physical Redmi Note 7 Pro …" paragraph.
+
+### 3. What changes were implemented
+
+* `Auto.kt`: removed `d.uri != null &&` from the condition (same behavior).
+* `PrototypeReport.kt`: object KDoc names the inputs (saved files, the live run state from
+  `AutoPrototype`, `Engine.refreshStatus()` during a run, runtime spec and package data);
+  `HISTORY_MAX`/`HISTORY_SHOWN` are `private const val`; KDoc added to `saveHistory`,
+  `appendHistory`, `f3` and `fmtEta`.
+* `app/build.gradle.kts`: version 1.15.1, versionCode 24.
+* Docs: corrected the v1.15.0 warning statements in CHANGELOG, DEVELOPMENT_LOG, TESTING and
+  PROJECT_STATUS; completed the "not exercised" lists (non-ready results in
+  `otherDetail`/`report`, v1.1.0 compatibility ranking in `sampleRows`, first-use `saveHistory`
+  seeding, `historyLines` for entries without `eval`/start data, report dialog button labels);
+  moved the README v1.15.0 measured row into the table; fixed the wraps in ARCHITECTURE and
+  PROJECT_STATUS; noted the private history constants in ARCHITECTURE.
+
+### 4. Which files and components were affected
+
+* `app/src/main/java/com/iqmax/ima/Auto.kt`, `PrototypeReport.kt`, `app/build.gradle.kts`,
+  `README.md`, `docs/{CHANGELOG,DEVELOPMENT_LOG,TESTING,PROJECT_STATUS,ARCHITECTURE}.md`.
+
+### 5. Why the chosen implementation was appropriate
+
+* Deleting the always-true test is the smallest correct fix for the warning; it cannot change
+  behavior because `DocumentFile.getUri()` never returns null.
+* The documentation corrections keep the v1.15.0 record (build 464, one warning) and state the
+  fix in v1.15.1, instead of silently editing history.
+
+### 6. What tests or checks were performed
+
+* Build 465: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 30s;
+  `grep -c '^w: '` in the log: 0; APK 11,695,652 bytes, SHA-256
+  `44ef772ff4f91f3ddaa40ca7192e4472225741fe366154ac6b29fe9b87e64dc3`, versionCode 24, versionName
+  1.15.1; `aapt2`: native-code `arm64-v8a` + `x86_64`; `apksigner`: certificate SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`; `ConfigSplitIndexTest` 9
+  tests, 0 skipped, 0 failed, 0 errors.
+* Emulator (API 37, x86_64): build 465 installed with `adb install -r` over build 464:
+  * Dashboard: `AUTOMATIC CHECKS  7 / 7 passed`, `✓ unseen: NLL 12.344 (17.81 bits/token) on 128
+    tokens after the trained part · uniform reference 12.453 (ln 256,000)`, `✓ mask: 3 / 3 prompts
+    · all ids inside [16, 11262) · mask applied`, `✓ samples: 3 / 3 prompts returned tokens ·
+    readable text: 3 / 3`, `RUN HISTORY — newest first (6 runs)` (`#1 12-25 14:04 … eval 12.344 …
+    proto_1225_140008`, `#2 12-25 13:34 … proto_1225_133019`).
+  * Report dialog: `app: 1.15.1 (versionCode 24) · package com.iqmax.ima`, `status: READY`, the
+    unseen line, `AUTOMATIC CHECKS (7 / 7 passed)`, `  ✓ unseen: NLL 12.344 …`, `LAST MANUAL CHECK
+    (not part of the automatic result)`, `RUN HISTORY (newest first, 10 runs)`, `#1 12-25 14:04 …`;
+    closed with BACK.
+  * Settings: `Installed: v1.15.1 · source: github.com/kengineerog/phonetrainerapp / Up to date:
+    v1.15.1 (latest release: v1.15.0). / Last check: 2026-12-25 14:27:11`.
+  * No app FATAL EXCEPTION; `/sdcard/ui.xml` removed.
+
+### 7. Results
+
+* Build 465 has 0 compiler warnings, 9 host tests pass, and the emulator shows the same saved
+  result, checks, history, report and Settings text as build 464. Final release build: 465,
+  11,695,652 bytes, SHA-256 `44ef772f…`.
+* The v1.15.0 documentation now records the one warning truthfully; the README measured table
+  holds the v1.15.0 and v1.15.1 rows.
+
+### 8. What remains unresolved
+
+* Next pass (from the v1.15.0 review): pull the prototype file persistence (`prototype.json`,
+  `prototype_history.json`, `manual_check.json`) into one store so `AutoPrototype` and
+  `PrototypeReport` do not call each other in both directions, and add host JVM tests for the
+  JSON-to-text mapping (`unseenSummary`, `startLine`, `previousLine`, `historyLines`, checks);
+  that needs either an `org.json` test dependency or a pure-Kotlin formatting layer. The
+  `docs/ARCHITECTURE.md` trim (priority 4) is still open.
+* Not exercised on build 465: no new Quick run (pipeline code unchanged apart from the removed
+  dead condition on the SAF token-stream choice, and SAF is not available on this emulator data);
+  the report dialog button labels; the build 464 "not exercised" list (non-ready results, v1.1.0
+  ranking, history seeding, old history entries) stays open; no physical phone.
+
+### 9. Compatibility
+
+* Same files, JSON keys, output strings and `AutoPrototype`/`PrototypeReport` entry points as
+  v1.15.0.
+
+---
+
 ## 2026-12-25 — v1.15.0: the prototype's result text, report and history move into PrototypeReport
 
 ### 1. What problem or opportunity was identified
@@ -99,7 +201,9 @@ files, why, checks, results, and what remains open.
   `7be2f38d0f395d1dad536c34554ce4907f393afb39717db05086fe83b11a0884`, versionCode 23, versionName
   1.15.0; `aapt2 dump badging`: native-code `arm64-v8a` + `x86_64`; `apksigner verify --print-certs`:
   certificate SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`;
-  `ConfigSplitIndexTest` 9 tests, 0 skipped, 0 failures, 0 errors; no compiler warnings in the log.
+  `ConfigSplitIndexTest` 9 tests, 0 skipped, 0 failures, 0 errors; the build log had one compiler
+  warning (`Auto.kt` `Condition is always 'true'` in `findTokenStream`, twice: debug and release;
+  fixed in v1.15.1).
 * Emulator (API 37, x86_64): build 464 installed with `adb install -r` over the v1.14.0 data
   (9 runs in `prototype_history.json`, 7 checkpoints, saved choices Quick / Continue /
   `proto_1225_110754`, saved READY result `proto_1225_133019`):
@@ -137,7 +241,7 @@ files, why, checks, results, and what remains open.
 
 ### 7. Results
 
-* The split compiles with 0 warnings, the 9 host tests pass, and the emulator shows the same card,
+* The split compiles with one warning (fixed in v1.15.1), the 9 host tests pass, and the emulator shows the same card,
   checks, history, report and Settings text as v1.14.0; a continued Quick run on build 464
   exercised the moved pipeline-side helpers (`appendHistory`, `loadHistory`, `historyFile`,
   `unseenSummary`, `UNIFORM_NLL`, `f3`, `fmtEta`) and the manual check exercised
@@ -151,9 +255,13 @@ files, why, checks, results, and what remains open.
 
 ### 8. What remains unresolved
 
-* Not exercised on the emulator: the pipeline branches this change did not touch (dataset
-  download, vocabulary build, tokenization, SAF paths), the inline manual-check box text (not
-  captured in the dump; the report showed the saved manual check) and a physical phone.
+* Not exercised on the emulator: branches of the moved code — non-ready saved results
+  (`otherDetail`/`report` for `stopped`, `error`, `interrupted`, `none`), the v1.1.0
+  compatibility ranking in `sampleRows`, the first-use `saveHistory` seeding in `start()` and
+  `historyLines` for entries without `eval`/start data; the report dialog button labels (not
+  captured in the dump; closed with BACK); the pipeline branches this change did not touch
+  (dataset download, vocabulary build, tokenization, SAF paths); the inline manual-check box text
+  (not captured in the dump; the report showed the saved manual check) and a physical phone.
 * `docs/PROJECT_STATUS.md` priority 4: the `docs/ARCHITECTURE.md` trim where it repeats the README
   is still open.
 * The limits of v1.14.0 are unchanged: the held-out sample is 128 tokens right after the trained

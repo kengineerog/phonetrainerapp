@@ -154,7 +154,8 @@ progress numbers (`f3`, `fmtEta`) and the manual-check file (`manualCheckFile`).
 keeps the shared run state (`running`, `cancelRequested`, `step`, `progress`, `progressPm`,
 `result`, `prevSummary`), `load`/`persist`/`stateFile` (`prototype.json`) and the constants
 `DATASET_ID`, `DATASET_FILE`, `CHUNK_TOKENS`, `SAMPLE_TOKENS`, `EVAL_CHUNKS`, `SAMPLE_VOCAB_MIN`
-and `BUDGETS`; `PrototypeReport` holds `UNIFORM_NLL`, `HISTORY_MAX = 12` and `HISTORY_SHOWN = 6`.
+and `BUDGETS`; `PrototypeReport` holds `UNIFORM_NLL` and the private `HISTORY_MAX = 12` and
+`HISTORY_SHOWN = 6`.
 
 The pipeline steps of `AutoPrototype`:
 
@@ -204,9 +205,10 @@ The pipeline steps of `AutoPrototype`:
    trained part) or fails. No weight, optimizer state or checkpoint changes.
 8. **Checks**: `AutoPrototype.buildChecks` records measured checks: data, vocabulary, training,
    checkpoint, mask and samples, plus `unseen` (NLL, bits/token, token count and the uniform
-   reference, from `PrototypeReport.unseenSummary(r)`) when `evalNll` exists. Each check is a real file or value test; the card and the report show them
-   with ✓/✗ and a passed count. The training check accepts EOS-truncated chunks
-   (`chunks == budget` and `0 < tokens <= chunks × chunkTokens`).
+   reference, from `PrototypeReport.unseenSummary(r)`) when `evalNll` exists. Each check is a real
+   file or value test; the card and the report show them with ✓/✗ and a passed count. The
+   training check accepts EOS-truncated chunks (`chunks == budget` and
+   `0 < tokens <= chunks × chunkTokens`).
 9. **Save**: `filesDir/experiments/prototype.json` holds the result (including per-chunk loss
    curves, candidates, checks, `finishedAt` and the key numbers of the previous finished run).
 10. **History**: when a run ends `ready`, `PrototypeReport.appendHistory(ctx, before, out)` writes
@@ -231,37 +233,41 @@ stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines`
 A run interrupted by process death is reported as `interrupted` on the next load.
 
 `manualCheck(ctx, prompt, maxTokens=24)` runs one masked completion through `maskedCompletion` with
-the typed prompt, stores it in `filesDir/experiments/manual_check.json` (`PrototypeReport.manualCheckFile`),
-and returns the prompt, the
-session used, text, all returned ids, mask bounds, in-mask flag, readable count, boundary flag and
-time. A new app process starts with fresh weights: when `Engine.refreshStatus()` reports 0
+the typed prompt, stores it in `filesDir/experiments/manual_check.json`
+(`PrototypeReport.manualCheckFile`), and returns the prompt, the session used, text, all returned
+ids, mask bounds, in-mask flag, readable count, boundary flag and time. A new app process starts
+with fresh weights: when `Engine.refreshStatus()` reports 0
 `modelProcessedTokens`, `manualCheck` loads the latest valid checkpoint (`CheckpointStore.list`,
 `Engine.loadCheckpoint`) first and records `session = "loaded checkpoint <name>"`; with no valid
 checkpoint it records `current session (untrained: ...)`. It refuses to run while
 `AutoPrototype.running` or `Engine.training` is true, and never changes `prototype.json`.
 
-`PrototypeReport.cardState(ctx, live)` converts the saved result (or live status while running) into a `CardState`:
-state, badge, progress, loss series, detail text, sample rows, sample summary and check rows. The
+`PrototypeReport.cardState(ctx, live)` converts the saved result (or live status while running)
+into a `CardState`: state, badge, progress, loss series, detail text, sample rows, sample summary
+and check rows. The
 built state is cached against the saved result object, so the 1.5 s Dashboard ticker does not
 rebuild strings every tick. Saved results from v1.1.0 (no `inMask`/`readable` candidate fields, no
 `checks`) are shown with the v1.1.0 ranking rule (longest text first) and a note that the mask was
 not re-checked.
 
 `PrototypeReport.specSummary(spec)` formats the `Native.specJson()` component lines and the
-`vocab · hidden · heads` line for both the Dashboard spec card and the report. `otherDetail(r)` is the detail text
-for a saved non-ready result (`error`, `stopped`, `interrupted`, fallback `none`), shared by
+`vocab · hidden · heads` line for both the Dashboard spec card and the report. `otherDetail(r)` is
+the detail text for a saved non-ready result (`error`, `stopped`, `interrupted`, fallback `none`),
+shared by
 `cardState` and `report` so the text never depends on the live `running` flag. `historyLines(ctx,
 max = HISTORY_SHOWN, loaded = null)` formats up to `max` entries from an already-loaded array when
 given; the card uses the default 6, the report passes its loaded array and its length so every
 saved run (up to `HISTORY_MAX = 12`) is printed.
 
-`PrototypeReport.report(ctx)` builds the plain-text report: a header (app version and versionCode from
+`PrototypeReport.report(ctx)` builds the plain-text report: a header (app version and versionCode
+from
 `PackageManager`, package name, `Build` manufacturer/model, Android release and API level,
 `SUPPORTED_ABIS`, time), `Native.specJson()` totals with `specSummary(spec)`, the saved result
 (`readyDetail`, checks from `checkRows`, samples from `sampleRows`/`sampleSummary`; for `running`
 the live `step`/`progress`; for `stopped`, `error` or `interrupted` `otherDetail(r)`; a fixed
 sentence when `AutoPrototype.load(ctx)` is null), the saved manual check (`loadManualCheck`) and
-`RUN HISTORY` from `loadHistory` + `historyLines(ctx, n, history)`. The Dashboard's `showReport()` shows the
+`RUN HISTORY` from `loadHistory` + `historyLines(ctx, n, history)`. The Dashboard's `showReport()`
+shows the
 report in an `AlertDialog` with a selectable monospace `TextView` in a `ScrollView` and buttons
 Copy (`ClipboardManager.setPrimaryClip`), Share (`ACTION_SEND` `text/plain` chooser) and Close.
 The report is built when the dialog opens; it reads saved files and native spec data only and

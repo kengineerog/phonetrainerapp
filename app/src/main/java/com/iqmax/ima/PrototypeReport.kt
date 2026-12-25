@@ -9,16 +9,18 @@ import java.util.Locale
 /**
  * Text and saved-file layer of the automatic prototype: it turns the saved result, the run
  * history and the last manual check into the Dashboard card state, the plain-text report and
- * the history lines, and owns the history and manual-check files. Data comes only from saved
- * files, the live engine status or runtime info; nothing is pre-filled.
+ * the history lines, and owns the history and manual-check files. Inputs are saved files
+ * (`AutoPrototype.load(ctx)`, the history and manual-check files), the live run state
+ * (`AutoPrototype.running`, `step`, `progress`, `progressPm`), `Engine.refreshStatus()` during
+ * a run, and runtime info (`Native.specJson()`, package and device data); nothing is pre-filled.
  * The pipeline that produces the result is in [AutoPrototype].
  */
 object PrototypeReport {
     /** Uniform-guess cross-entropy over the 256,000 output ids: ln(256,000). */
     val UNIFORM_NLL = Math.log(256000.0)
     /** Finished runs kept in the history file, and entries shown on the Dashboard card. */
-    const val HISTORY_MAX = 12
-    const val HISTORY_SHOWN = 6
+    private const val HISTORY_MAX = 12
+    private const val HISTORY_SHOWN = 6
 
     /** One sample completion in the Dashboard sample box. */
     data class SampleRow(val prompt: String, val text: String, val meta: String, val best: Boolean)
@@ -235,11 +237,13 @@ object PrototypeReport {
         return JSONArray()
     }
 
+    /** Writes the full history array to the history file ([AutoPrototype.start] seeds it on first use). */
     @Synchronized
     fun saveHistory(ctx: Context, arr: JSONArray) {
         runCatching { historyFile(ctx).writeText(arr.toString(1)) }
     }
 
+    /** Adds one ready run to the history (newest first, at most HISTORY_MAX); called by [AutoPrototype]. */
     @Synchronized
     fun appendHistory(ctx: Context, old: JSONArray, r: JSONObject) {
         val out = JSONArray()
@@ -450,10 +454,12 @@ object PrototypeReport {
     private fun floats(a: JSONArray?): List<Float> =
         if (a == null || a.length() == 0) emptyList() else List(a.length()) { a.optDouble(it, 0.0).toFloat() }
 
+    /** Three-decimal number, or "–" for a missing negative value; also used by [AutoPrototype] train progress. */
     fun f3(v: Double): String = if (v < 0) "–" else String.format(Locale.US, "%.3f", v)
 
     private fun pct(v: Double): String = String.format(Locale.US, "%.1f%%", v * 100.0)
 
+    /** Time left as m:ss or h:mm:ss; also used by [AutoPrototype] train progress. */
     fun fmtEta(sec: Long): String =
         if (sec >= 3600) String.format(Locale.US, "%d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60)
         else String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)

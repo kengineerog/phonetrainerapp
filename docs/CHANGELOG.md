@@ -2,7 +2,45 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0 and v1.15.0 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0 and v1.15.1 work).
+
+## v1.15.1 — 2026-12-25
+
+**Warning-free rebuild of the PrototypeReport split and corrected v1.15.0 documentation**
+
+* What changed: removed the always-true `d.uri != null` test in `AutoPrototype.findTokenStream`
+  (`DocumentFile.getUri()` is non-null); this removes the only compiler warning of the v1.15.0
+  build (`Auto.kt` `Condition is always 'true'`, reported twice: debug and release) with the same
+  behavior. In `PrototypeReport`: the object KDoc now names the real inputs (saved files, the live
+  run state from `AutoPrototype`, `Engine.refreshStatus()` during a run, runtime spec and package
+  data); `HISTORY_MAX` and `HISTORY_SHOWN` are private; `saveHistory`, `appendHistory`, `f3` and
+  `fmtEta` have KDoc lines that name their cross-object use.
+* Why: the v1.15.0 review found that the v1.15.0 documentation claimed 0 compiler warnings while
+  the build log had one, and that the new README measured row sat outside its table. This release
+  makes the zero-warning claim true, moves the row into the table, corrects the v1.15.0 docs
+  (warning, complete "not exercised" lists) and fixes the line wraps and the `PrototypeReport`
+  KDoc/visibility notes.
+* Files: `Auto.kt` (one condition), `PrototypeReport.kt` (KDoc, two constants private),
+  `app/build.gradle.kts` (version 1.15.1, versionCode 24), `README.md`, `docs/CHANGELOG.md`,
+  `docs/DEVELOPMENT_LOG.md`, `docs/TESTING.md`, `docs/PROJECT_STATUS.md`, `docs/ARCHITECTURE.md`
+  (wraps, private constants). No behavior, output text, JSON key, file name or native change.
+* Compatibility: same files, formats and text as v1.15.0 (saved results and history render as
+  before).
+* Verified (build 465): `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL
+  in 3m 30s; build log: 0 `w:` lines; APK 11,695,652 bytes, SHA-256
+  `44ef772ff4f91f3ddaa40ca7192e4472225741fe366154ac6b29fe9b87e64dc3`, versionCode 24, versionName
+  1.15.1, native code `arm64-v8a` + `x86_64`, same key; `ConfigSplitIndexTest` 9 tests, 0 failed.
+  Emulator API 37 x86_64, build 465 installed over the build 464 data: Settings `Installed:
+  v1.15.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.15.1 (latest release:
+  v1.15.0). / Last check: 2026-12-25 14:27:11`; Dashboard `AUTOMATIC CHECKS  7 / 7 passed` with
+  `✓ unseen: NLL 12.344 …`, `✓ mask: 3 / 3 prompts …`, `✓ samples: 3 / 3 prompts …`, `RUN HISTORY
+  — newest first (6 runs)` with `#1 12-25 14:04 … eval 12.344 … proto_1225_140008`; report dialog
+  `app: 1.15.1 (versionCode 24) · package com.iqmax.ima`, `status: READY`, the unseen line,
+  `AUTOMATIC CHECKS (7 / 7 passed)`, `  ✓ unseen: NLL 12.344 …`, `LAST MANUAL CHECK (not part of
+  the automatic result)`, `RUN HISTORY (newest first, 10 runs)`; no app FATAL EXCEPTION. Not
+  exercised: no new Quick run on build 465 (the pipeline code is unchanged apart from the removed
+  dead condition on the SAF token-stream choice; SAF is not available on this emulator data); the
+  report dialog button labels; the v1.15.0 "not exercised" list remains as recorded for build 464.
 
 ## v1.15.0 — 2026-12-25
 
@@ -35,7 +73,9 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
   (`gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 41s, APK
   11,695,668 bytes, SHA-256 `7be2f38d0f395d1dad536c34554ce4907f393afb39717db05086fe83b11a0884`,
   versionCode 23, versionName 1.15.0, native code `arm64-v8a` + `x86_64`, same key);
-  `ConfigSplitIndexTest` 9 tests, 0 failed; 0 compiler warnings. Emulator API 37 x86_64, build 464
+  `ConfigSplitIndexTest` 9 tests, 0 failed; the build log had one compiler warning (`Auto.kt`
+  `Condition is always 'true'` in `findTokenStream`, twice: debug and release; fixed in v1.15.1).
+  Emulator API 37 x86_64, build 464
   installed over the v1.14.0 data (9 saved runs, 7 checkpoints, saved choices):
   * the Dashboard restored `Quick`, `Start: continue from a checkpoint`, `proto_1225_110754 · 512
     tokens` and the saved READY result `proto_1225_133019` with `unseen: NLL 12.344 (17.81
@@ -56,9 +96,13 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
     MANUAL CHECK (not part of the automatic result)` with `prompt: "The " · session: loaded
     checkpoint proto_1225_140008` and `text: "MIRANavofast" · 3 tokens · readable 12 · all ids
     inside true · stopped by boundary true`.
-  * Not exercised: the pipeline branches that did not change (download, vocabulary build,
-    tokenization, SAF paths), the inline manual-check box text (not captured in the dump) and a
-    physical phone. No app FATAL EXCEPTION in the log.
+  * Not exercised on build 464: branches of the moved `PrototypeReport` code (non-ready saved
+    results in `otherDetail`/`report` for `stopped`, `error`, `interrupted` and `none`; the v1.1.0
+    compatibility ranking in `sampleRows`; the first-use `saveHistory` seeding in `start()`;
+    `historyLines` for entries without `eval`/start data), the report dialog button labels (not
+    captured in the dump; the dialog was closed with BACK), the pipeline branches that did not
+    change (download, vocabulary build, tokenization, SAF paths), the inline manual-check box text
+    and a physical phone. No app FATAL EXCEPTION in the log.
 
 ## v1.14.0 — 2026-12-25
 

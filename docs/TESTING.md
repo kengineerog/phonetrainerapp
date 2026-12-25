@@ -705,6 +705,33 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.15.1 warning-free rebuild and documentation corrections (emulator API 37, x86_64)
+
+* Build 465: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 30s;
+  `grep -c '^w: '` in the build log: **0**; APK 11,695,652 bytes, SHA-256
+  `44ef772ff4f91f3ddaa40ca7192e4472225741fe366154ac6b29fe9b87e64dc3`, versionCode 24, versionName
+  1.15.1, `aapt2`: native-code `arm64-v8a` + `x86_64`, same key
+  (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `ConfigSplitIndexTest` 9
+  tests, 0 skipped, 0 failed, 0 errors.
+* Installed over the build 464 data (10 runs in `prototype_history.json`, 8 checkpoints, last
+  manual check saved).
+* Dashboard: `AUTOMATIC CHECKS  7 / 7 passed`, `✓ unseen: NLL 12.344 (17.81 bits/token) on 128
+  tokens after the trained part · uniform reference 12.453 (ln 256,000)`, `✓ mask: 3 / 3 prompts ·
+  all ids inside [16, 11262) · mask applied`, `✓ samples: 3 / 3 prompts returned tokens · readable
+  text: 3 / 3`, `RUN HISTORY — newest first (6 runs)` (`#1 12-25 14:04 · Quick 32 chunks · from
+  proto_1225_110754 (512 tokens before) / 512 tokens · EMA 18.719 · next 12.041 · top-1 2.1% ·
+  eval 12.344 / 2.39 tok/s · proto_1225_140008`, `#2 … proto_1225_133019`).
+* Report dialog: `app: 1.15.1 (versionCode 24) · package com.iqmax.ima`, `status: READY`, `unseen:
+  NLL 12.344 …`, `AUTOMATIC CHECKS (7 / 7 passed)`, `  ✓ unseen: NLL 12.344 …`, `LAST MANUAL CHECK
+  (not part of the automatic result)`, `RUN HISTORY (newest first, 10 runs)`, `#1 12-25 14:04 …`;
+  closed with BACK.
+* Settings: `Installed: v1.15.1 · source: github.com/kengineerog/phonetrainerapp / Up to date:
+  v1.15.1 (latest release: v1.15.0). / Last check: 2026-12-25 14:27:11`.
+* No app FATAL EXCEPTION; `/sdcard/ui.xml` removed.
+* Not exercised on build 465: no new Quick run (pipeline code unchanged apart from the removed
+  dead condition in `findTokenStream`, a SAF-path check; SAF is not available on this emulator
+  data); the report dialog button labels; the build 464 "not exercised" list stays open.
+
 ### v1.15.0 PrototypeReport split (emulator API 37, x86_64)
 
 * Build 463: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD FAILED in 2m 6s:
@@ -716,7 +743,8 @@ verified build): 11,625,772 bytes, SHA-256
   `7be2f38d0f395d1dad536c34554ce4907f393afb39717db05086fe83b11a0884`, versionCode 23, versionName
   1.15.0, `aapt2 dump badging`: native-code `arm64-v8a` + `x86_64`, same key
   (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `ConfigSplitIndexTest` 9
-  tests, 0 skipped, 0 failed, 0 errors; 0 compiler warnings.
+  tests, 0 skipped, 0 failed, 0 errors; build log: one compiler warning (`Auto.kt` `Condition is
+  always 'true'` in `findTokenStream`, twice: debug and release; fixed in v1.15.1).
 * Installed over the v1.14.0 data (9 runs in `prototype_history.json`, 7 checkpoints, saved choices
   Quick / Continue / `proto_1225_110754`, saved READY result `proto_1225_133019`).
 * Dashboard after launch: restored `Quick: 32 chunks × 16 tokens (512 tokens)`, `Start: continue
@@ -754,7 +782,11 @@ verified build): 11,625,772 bytes, SHA-256
 * No app FATAL EXCEPTION in the crash log; `/sdcard/ui.xml` removed. Emulator state after these
   checks: history file 10 runs (card shows the newest 6), 8 checkpoints (newest
   `proto_1225_140008`), saved choices unchanged, last manual check saved.
-* Not exercised: the pipeline branches this change did not touch (download, vocabulary build,
+* Not exercised on build 464: branches of the moved code — non-ready saved results
+  (`otherDetail`/`report` for `stopped`, `error`, `interrupted`, `none`), the v1.1.0 compatibility
+  ranking in `sampleRows`, the first-use `saveHistory` seeding in `start()`, and `historyLines`
+  for entries without `eval`/start data; the report dialog button labels (not captured in the
+  dump); the pipeline branches this change did not touch (download, vocabulary build,
   tokenization, SAF paths) and a physical phone.
 
 * Release record: published as GitHub release `v1.15.0` (id 497772435, tag and `main` at
