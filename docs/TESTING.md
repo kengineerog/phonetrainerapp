@@ -11,12 +11,14 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Host engine harness | Spec validation, micro-training, checkpoint roundtrip | `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`, then `./ima_host` (or the CMake host build) |
 | Tokenizer host CLI | BPE training, vocabulary info, encode, roundtrip | `cargo run --release --bin ima_tok -- <train/info/encode/roundtrip> ...` in `tokenizer/` |
 | Tokenizer host tests | Formatted parallel encoder stream layout, `.tmp` cleanup | `cargo test --release` in `tokenizer/` (added in v1.10.0) |
-| App JVM unit test | `ConfigSplitIndex` path/config/split resolver (`app/src/test/.../ConfigSplitIndexTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0) |
+| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver and the prototype text layer (`app/src/test/.../ConfigSplitIndexTest.kt`, `app/src/test/.../PrototypeTextTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0) |
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has one JVM unit-test class since v1.11.0 (`ConfigSplitIndexTest`, 9 tests,
-run with `gradle --no-daemon testDebugUnitTest`; it uses only pure Kotlin, no Android classes).
+The Android app module has two JVM unit-test classes since v1.16.0: `ConfigSplitIndexTest`
+(9 tests, pure Kotlin, added in v1.11.0) and `PrototypeTextTest` (24 tests, added in v1.16.0,
+uses the real `org.json` classes through `testImplementation("org.json:json:20240303")`). Both
+run with `gradle --no-daemon testDebugUnitTest` and use no Android classes.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
 other verification relies on the build, the host harness/CLI, and emulator runs.
 
@@ -26,6 +28,9 @@ other verification relies on the build, the host harness/CLI, and emulator runs.
 # Release APK (signed with keystore/ima-release.jks via keystore.properties)
 gradle --no-daemon assembleRelease
 # APK: app/build/outputs/apk/release/app-release.apk
+
+# Host JVM unit tests (ConfigSplitIndexTest, PrototypeTextTest)
+gradle --no-daemon testDebugUnitTest
 
 # Native engine (per ABI; only needed when engine sources change)
 cmake -S engine -B build/arm64 -G Ninja \
@@ -704,6 +709,61 @@ Final v1.7.0 APK (build 37): 11,627,428 bytes, SHA-256
 badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build 36 (first
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
+
+### v1.16.0 one-way prototype result layer and host text tests (emulator API 37, x86_64)
+
+* Host JVM tests: `gradle --no-daemon testDebugUnitTest` → BUILD SUCCESSFUL in 2m 5s;
+  `PrototypeTextTest` 24 tests, `ConfigSplitIndexTest` 9 tests, 0 skipped, 0 failed, 0 errors
+  (`app/build/test-results/testDebugUnitTest/*.xml`); 0 `w:` lines. The 24 tests call
+  `PrototypeFormat` and `PrototypeReport` on the JVM with real `org.json` objects:
+  `UNIFORM_NLL` / `unseenSummary` (with and without `evalUniformNll`), `f3` / `pct` / `fmtEta` /
+  `floats` (including `–` for missing values and a non-US default locale), `startLine`,
+  `previousLine` (five deltas, U+2212 minus sign, omitted missing values, unknown budget, no
+  previous run), `otherDetail` / `stoppedDetail` (error, stopped, interrupted, none), `readyDetail`
+  (full READY result, `evalError`, a pre-v1.14 result, a continued run), `checkRows`, `sampleRows`
+  (verified fields, v1.1.0 ranking with `saved by v1.1.0, mask not re-checked`, old single sample,
+  no printable text), `sampleSummary`, `specSummary`, `PrototypeStore.historyEntry` and
+  `PrototypeReport.formatHistory` (three lines per run, 1 / 12 limits, old entries).
+* Release build: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  2m 51s; 0 `w:` lines; APK 11,697,432 bytes, SHA-256
+  `e05fc52b1b6e0286ecea97eb0455c81022c69f4cc3efd9d63febd0364d66d44a`, versionCode 25, versionName
+  1.16.0, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same key (cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`). No native or tokenizer
+  source changed.
+* Emulator (API 37, `x86_64`), build 466 installed over the build 465 data (`adb install -r` →
+  `Success`, `versionName=1.16.0`):
+  * Dashboard: `AUTOMATIC PROTOTYPE (ONE TAP)`, saved choices restored (`Quick: 32 chunks × 16
+    tokens (512 tokens)`, `Start: continue from a checkpoint`, `proto_1225_110754 · 512 tokens`),
+    saved result `READY` with `budget: Quick (32 chunks)`, `start: continued from
+    proto_1225_110754 (512 tokens trained before this run)`, `training: 32 chunks · 512 tokens of
+    max 512 (chunks stop at EOS) · 2.39 tok/s · 6776 ms/chunk`, the loss, accuracy, depth, unseen
+    and vs-previous lines; `AUTOMATIC CHECKS  7 / 7 passed`; `RUN HISTORY — newest first (6 runs)`
+    with `#1  12-25 14:04 …` and `#2  12-25 13:34 …`.
+  * Report dialog: `app: 1.16.0 (versionCode 25) · package com.iqmax.ima`, `status: READY`,
+    `unseen: NLL 12.344 (17.81 bits/token) …`, `AUTOMATIC CHECKS (7 / 7 passed)`, `  ✓ unseen: …`,
+    `LAST MANUAL CHECK (not part of the automatic result)`, `RUN HISTORY (newest first, 10 runs)`;
+    closed with BACK.
+  * Settings: `Installed: v1.16.0 · source: github.com/kengineerog/phonetrainerapp / Up to date:
+    v1.16.0 (latest release: v1.15.1). / Last check: 2026-12-25 14:46:38` (before the release
+    was published).
+  * Quick run (continued from `proto_1225_110754`, 261 s): `READY`; `training: 32 chunks · 512
+    tokens of max 512 (chunks stop at EOS) · 2.29 tok/s · 7112 ms/chunk`; `loss: EMA 18.719 ·
+    next-token 12.041 · MTP 8.461`; `unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after the
+    trained part · uniform reference 12.453 (ln 256,000)`; `checkpoint: proto_1225_144823 (see
+    Checkpoints)`; `vs previous Quick run (32 chunks): next-token loss +0.000 · loss EMA +0.000 ·
+    top-1 accuracy +0.0% · unseen NLL +0.000 · speed −0.10 tok/s`; `AUTOMATIC CHECKS  7 / 7
+    passed` (`✓ training: 32 / 32 chunks · 512 tokens …`, `✓ checkpoint: proto_1225_144823 · 64.1
+    MB …`, `✓ unseen: …`, `✓ mask: 3 / 3 prompts …`, `✓ samples: 3 / 3 prompts …`); `RUN HISTORY
+    — newest first (6 runs)` with `#1  12-25 14:52 · Quick 32 chunks · from proto_1225_110754 (512
+    tokens before) / 512 tokens · EMA 18.719 · next 12.041 · top-1 2.1% · eval 12.344 / 2.29
+    tok/s · proto_1225_144823` (entry written by `PrototypeStore.appendHistory`, history lines
+    built by `PrototypeReport.formatHistory`).
+  * No app FATAL EXCEPTION (`logcat -b crash` has no `FATAL` line); `/sdcard/ui.xml` removed.
+* Not exercised in v1.16.0: a fresh-weights run on the emulator (the Quick run continued from a
+  checkpoint; the fresh path calls the same store and format functions, which the host tests
+  cover), the report of an `error` or `interrupted` result, the report dialog button labels
+  (Copy/Share/Close were not found in `uiautomator` dumps in earlier rounds), and anything on a
+  physical phone.
 
 ### v1.15.1 warning-free rebuild and documentation corrections (emulator API 37, x86_64)
 

@@ -228,7 +228,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 "The training screen reports measured tokens/s and the real processed-token count. Experiments compare configurations on small token budgets; treat them as preliminary measurements, not architectural proof.",
             11f, Palette.dim))
         c.addView(honest)
-        runCatching { showManual(PrototypeReport.loadManualCheck(act)) }
+        runCatching { showManual(PrototypeStore.loadManualCheck(act)) }
         return act.screenScroll(c)
     }
 

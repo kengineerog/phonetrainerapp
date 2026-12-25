@@ -1,0 +1,352 @@
+package com.iqmax.ima
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * Host JVM tests for the prototype text layer: [PrototypeFormat] helpers, the JSON-to-text
+ * formatters of [PrototypeReport] and the history entry of [PrototypeStore]. Uses the real
+ * org.json classes (`testImplementation("org.json:json")`) and no Android classes:
+ * `gradle --no-daemon testDebugUnitTest`.
+ */
+class PrototypeTextTest {
+    private lateinit var zone: TimeZone
+    private lateinit var locale: Locale
+    // 2026-12-25 14:04 UTC, the finish time used in the history tests.
+    private val t1404 = 1798207440000L
+
+    @Before fun fixTimeZone() {
+        zone = TimeZone.getDefault()
+        locale = Locale.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        Locale.setDefault(Locale.US)
+    }
+
+    @After fun restoreDefaults() {
+        TimeZone.setDefault(zone)
+        Locale.setDefault(locale)
+    }
+
+    // ---- PrototypeFormat ----
+
+    @Test fun uniformReferenceIsLn256000() {
+        assertEquals(12.4529327, PrototypeFormat.UNIFORM_NLL, 1e-6)
+        assertEquals("12.453", PrototypeFormat.f3(PrototypeFormat.UNIFORM_NLL))
+    }
+
+    @Test fun unseenSummaryPrintsNllBitsTokensAndReference() {
+        val r = JSONObject().put("evalNll", 12.344).put("evalTokens", 128)
+            .put("evalUniformNll", PrototypeFormat.UNIFORM_NLL)
+        assertEquals("NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)",
+            PrototypeFormat.unseenSummary(r))
+    }
+
+    @Test fun unseenSummaryUsesUniformReferenceWhenFieldIsMissing() {
+        val r = JSONObject().put("evalNll", 12.344).put("evalTokens", 128)
+        assertEquals("NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)",
+            PrototypeFormat.unseenSummary(r))
+    }
+
+    @Test fun numberFormats() {
+        assertEquals("18.719", PrototypeFormat.f3(18.7189))
+        assertEquals("0.000", PrototypeFormat.f3(0.0))
+        assertEquals("–", PrototypeFormat.f3(-1.0))
+        assertEquals("2.1%", PrototypeFormat.pct(0.021))
+        assertEquals("43.8%", PrototypeFormat.pct(0.438))
+        assertEquals("1:15", PrototypeFormat.fmtEta(75))
+        assertEquals("0:59", PrototypeFormat.fmtEta(59))
+        assertEquals("1:00:00", PrototypeFormat.fmtEta(3600))
+        assertEquals("1:01:01", PrototypeFormat.fmtEta(3661))
+        assertEquals(listOf(1.5f, 2.5f), PrototypeFormat.floats(JSONArray().put(1.5).put(2.5)))
+        assertTrue(PrototypeFormat.floats(null).isEmpty())
+        assertTrue(PrototypeFormat.floats(JSONArray()).isEmpty())
+    }
+
+    @Test fun numberFormatsIgnoreTheDefaultLocale() {
+        Locale.setDefault(Locale.GERMANY)
+        assertEquals("12.344", PrototypeFormat.f3(12.344))
+        assertEquals("2.1%", PrototypeFormat.pct(0.021))
+        assertEquals("3,072", String.format(Locale.US, "%,d", 3072))
+    }
+
+    // ---- PrototypeReport: start line ----
+
+    @Test fun startLine() {
+        assertEquals("fresh weights (same deterministic start every run)",
+            PrototypeReport.startLine(JSONObject().put("startWeights", "fresh")))
+        assertEquals("continued from proto_1225_110754 (512 tokens trained before this run)",
+            PrototypeReport.startLine(JSONObject().put("startWeights", "checkpoint")
+                .put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512)))
+        assertEquals("continued from p (4,096 tokens trained before this run)",
+            PrototypeReport.startLine(JSONObject().put("startWeights", "checkpoint")
+                .put("resumedFrom", "p").put("resumedTokens", 4096)))
+        assertEquals("", PrototypeReport.startLine(JSONObject()))
+    }
+
+    // ---- PrototypeReport: vs previous run ----
+
+    @Test fun previousLineShowsAllFiveDeltas() {
+        val r = JSONObject().put("budgetChunks", 32)
+            .put("lossNext", 12.041).put("loss", 18.719).put("top1Acc", 0.021)
+            .put("evalNll", 12.344).put("tokensPerSec", 2.39)
+            .put("previous", JSONObject().put("budgetChunks", 32)
+                .put("lossNext", 12.012).put("loss", 18.528).put("top1Acc", 0.015)
+                .put("evalNll", 11.953).put("tokensPerSec", 2.32))
+        assertEquals("vs previous Quick run (32 chunks): next-token loss +0.029 · loss EMA +0.191 · " +
+            "top-1 accuracy +0.6% · unseen NLL +0.391 · speed +0.07 tok/s", PrototypeReport.previousLine(r))
+    }
+
+    @Test fun previousLineUsesMinusSignForNegativeDelta() {
+        val r = JSONObject().put("lossNext", 12.0)
+            .put("previous", JSONObject().put("budgetChunks", 32).put("lossNext", 12.3))
+        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.300", PrototypeReport.previousLine(r))
+    }
+
+    @Test fun previousLineLeavesOutValuesMissingInEitherRun() {
+        val r = JSONObject().put("evalNll", 12.344).put("tokensPerSec", 2.39)
+            .put("previous", JSONObject().put("budgetChunks", 128).put("evalNll", -1.0).put("tokensPerSec", 2.32))
+        assertEquals("vs previous Standard run (128 chunks): speed +0.07 tok/s", PrototypeReport.previousLine(r))
+    }
+
+    @Test fun previousLineWithUnknownBudgetAndNoPrevious() {
+        val r = JSONObject().put("lossNext", 12.5).put("previous", JSONObject().put("budgetChunks", 64).put("lossNext", 12.0))
+        assertEquals("vs previous run (64 chunks): next-token loss +0.500", PrototypeReport.previousLine(r))
+        assertEquals("", PrototypeReport.previousLine(JSONObject().put("lossNext", 12.0)))
+    }
+
+    // ---- PrototypeReport: non-ready detail ----
+
+    @Test fun otherDetailForEachNonReadyState() {
+        assertEquals("Last automatic run failed: boom\nPress Start to try again.",
+            PrototypeReport.otherDetail(JSONObject().put("status", "error").put("error", "boom")))
+        assertEquals("Last automatic run stopped: stopped by user\nPress Start to run again.",
+            PrototypeReport.otherDetail(JSONObject().put("status", "stopped")))
+        assertEquals("Last automatic run stopped: Training ended with state 'stopped'\nPress Start to run again.",
+            PrototypeReport.otherDetail(JSONObject().put("status", "stopped").put("note", "Training ended with state 'stopped'")))
+        assertEquals("The last automatic run was interrupted (the app closed during the run).\nPress Start to run again.",
+            PrototypeReport.otherDetail(JSONObject().put("status", "interrupted")))
+        assertEquals("No prototype run yet.\nPick a budget, then press Start.",
+            PrototypeReport.otherDetail(JSONObject().put("status", "running")))
+    }
+
+    @Test fun stoppedRunShowsStartModeAndPartialProgress() {
+        val s = JSONObject().put("status", "stopped").put("note", "Training ended with state 'stopped'")
+            .put("startWeights", "fresh").put("chunksDone", 3).put("trainedTokens", 48)
+            .put("loss", 18.265).put("lossNext", 12.2)
+            .put("lossMtp", 8.4).put("lossScope", 6.3).put("lossBoundary", 5.4)
+        assertEquals("Last automatic run stopped: Training ended with state 'stopped'\nPress Start to run again.\n" +
+            "start: fresh weights (same deterministic start every run)\n" +
+            "progress: 3 chunks · 48 tokens · loss EMA 18.265 · next-token 12.200\n" +
+            "      MTP 8.400 · ACL scope 6.300 · boundary 5.400", PrototypeReport.otherDetail(s))
+    }
+
+    // ---- PrototypeReport: ready detail ----
+
+    private fun readyResult(): JSONObject = JSONObject()
+        .put("budgetChunks", 32).put("startWeights", "fresh")
+        .put("dataSource", "input.txt").put("dataset", "Trelis/tiny-shakespeare")
+        .put("vocabSize", 11262).put("vocabReused", true)
+        .put("tokenStream", "input.txt_82186.tokens").put("streamTokens", 480812).put("tokenStreamStorage", "app")
+        .put("chunksDone", 32).put("chunkTokens", 16).put("trainedTokens", 512)
+        .put("tokensPerSec", 2.30).put("sessionMs", 224896.0)
+        .put("loss", 18.719).put("lossNext", 12.041).put("lossMtp", 8.461)
+        .put("lossScope", 6.437).put("lossBoundary", 5.517).put("lossHalt", 0.913).put("lossPonder", 0.578)
+        .put("top1Acc", 0.021).put("mtpTop1Acc", 0.0).put("scopeAcc", 0.004).put("boundaryAcc", 0.0)
+        .put("engramHitRate", 0.438)
+        .put("avgCycles", 2.31).put("flipRate", 0.00111).put("engramConfidence", 0.434)
+        .put("checkpoint", "proto_1225_140008")
+        .put("evalNll", 12.344).put("evalTokens", 128).put("evalUniformNll", PrototypeFormat.UNIFORM_NLL)
+
+    @Test fun readyDetailPrintsEveryMeasuredLine() {
+        val expected = listOf(
+            "budget: Quick (32 chunks)",
+            "start: fresh weights (same deterministic start every run)",
+            "data: input.txt (Trelis/tiny-shakespeare)",
+            "vocabulary: 11,262 tokens (reused existing)",
+            "token stream: input.txt_82186.tokens (480,812 tokens, internal)",
+            "training: 32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.30 tok/s · 7028 ms/chunk",
+            "loss: EMA 18.719 · next-token 12.041 · MTP 8.461",
+            "      ACL scope 6.437 · boundary 5.517 · halt 0.913 · ponder 0.578",
+            "accuracy: top-1 2.1% · MTP top-1 0.0%",
+            "          scope 0.4% · boundary 0.0% · engram hit 43.8%",
+            "depth: 2.31 cycles · flip rate 1.11e-03 · engram confidence 0.434",
+            "checkpoint: proto_1225_140008 (see Checkpoints)",
+            "unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)"
+        ).joinToString("\n")
+        assertEquals(expected, PrototypeReport.readyDetail(readyResult()))
+    }
+
+    @Test fun readyDetailShowsWhyUnseenWasNotMeasured() {
+        val r = JSONObject().put("budgetChunks", 32)
+            .put("evalError", "the token stream has no tokens after the trained part")
+        val d = PrototypeReport.readyDetail(r)
+        assertTrue(d.endsWith("\nunseen: not measured: the token stream has no tokens after the trained part"))
+        assertFalse(d.contains("NLL"))
+    }
+
+    @Test fun readyDetailOfResultBeforeUnseenEvaluationHasNoUnseenLine() {
+        val r = JSONObject().put("budgetChunks", 128).put("vocabSize", 11262).put("vocabTargetReached", false)
+            .put("tokenStream", "auto_x.tokens").put("streamTokens", 1000).put("tokenStreamStorage", "saf")
+            .put("chunksDone", 128).put("trainedTokens", 2004).put("tokensPerSec", 2.5)
+            .put("loss", 18.5).put("checkpoint", "proto_x")
+        val d = PrototypeReport.readyDetail(r)
+        val lines = d.split("\n")
+        assertEquals("budget: Standard (128 chunks)", lines[0])
+        assertFalse(d.contains("start:"))
+        assertEquals("data: token stream", lines[1])
+        assertEquals("vocabulary: 11,262 tokens (target 256,000 not reached: corpus exhausted)", lines[2])
+        assertEquals("token stream: auto_x.tokens (1,000 tokens, microSD)", lines[3])
+        assertEquals("training: 128 chunks · 2,004 tokens of max 2,048 (chunks stop at EOS) · 2.50 tok/s", lines[4])
+        assertFalse(d.contains("accuracy:"))
+        assertFalse(d.contains("depth:"))
+        assertFalse(d.contains("unseen:"))
+        assertEquals("checkpoint: proto_x (see Checkpoints)", lines[lines.size - 1])
+    }
+
+    @Test fun readyDetailWithContinuedRunShowsResumedCheckpoint() {
+        val r = JSONObject().put("budgetChunks", 32).put("startWeights", "checkpoint")
+            .put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512)
+            .put("checkpoint", "proto_1225_140008")
+        val lines = PrototypeReport.readyDetail(r).split("\n")
+        assertEquals("budget: Quick (32 chunks)", lines[0])
+        assertEquals("start: continued from proto_1225_110754 (512 tokens trained before this run)", lines[1])
+    }
+
+    // ---- PrototypeReport: checks and samples ----
+
+    @Test fun checkRowsKeepNameOkAndDetail() {
+        val rows = PrototypeReport.checkRows(JSONObject().put("checks", JSONArray()
+            .put(JSONObject().put("name", "data").put("ok", true).put("detail", "token stream x · 10 tokens"))
+            .put(JSONObject().put("name", "mask").put("ok", false).put("detail", "0 / 3 prompts"))))
+        assertEquals(listOf(
+            PrototypeReport.CheckRow("data", true, "token stream x · 10 tokens"),
+            PrototypeReport.CheckRow("mask", false, "0 / 3 prompts")), rows)
+        assertTrue(PrototypeReport.checkRows(JSONObject()).isEmpty())
+    }
+
+    @Test fun sampleRowsUseVerifiedFieldsWhenPresent() {
+        val r = JSONObject().put("sampleCandidates", JSONArray()
+            .put(JSONObject().put("prompt", "The ").put("text", "MIRANavofast").put("tokens", 3)
+                .put("maskMin", 16).put("maskMax", 11262).put("inMask", true).put("readable", 12)
+                .put("stoppedByBoundary", true))
+            .put(JSONObject().put("prompt", "All:\n").put("text", "gest").put("tokens", 1)
+                .put("maskMin", 16).put("maskMax", 11262).put("inMask", true).put("readable", 4)
+                .put("stoppedByBoundary", true)))
+        assertEquals(listOf(
+            PrototypeReport.SampleRow("The ", "MIRANavofast",
+                "3 tokens · mask [16, 11262): all ids inside · readable chars: 12 · stopped by boundary: true", true),
+            PrototypeReport.SampleRow("All:\n", "gest",
+                "1 tokens · mask [16, 11262): all ids inside · readable chars: 4 · stopped by boundary: true", false)),
+            PrototypeReport.sampleRows(r))
+    }
+
+    @Test fun sampleRowsRankV110ResultsByLengthAndNoteTheMask() {
+        val r = JSONObject().put("sampleCandidates", JSONArray()
+            .put(JSONObject().put("prompt", "The ").put("text", "abc").put("tokens", 2)
+                .put("maskMin", 16).put("maskMax", 11262).put("stoppedByBoundary", false))
+            .put(JSONObject().put("prompt", "All:\n").put("text", "longer!").put("tokens", 2)
+                .put("maskMin", 16).put("maskMax", 11262).put("stoppedByBoundary", true)))
+        val rows = PrototypeReport.sampleRows(r)
+        assertEquals(2, rows.size)
+        assertEquals("longer!", rows[0].text)
+        assertTrue(rows[0].best)
+        assertFalse(rows[1].best)
+        assertEquals("2 tokens · mask [16, 11262) · readable chars: 6 · stopped by boundary: true · " +
+            "saved by v1.1.0, mask not re-checked", rows[0].meta)
+    }
+
+    @Test fun sampleRowsForOldSingleSampleResult() {
+        val r = JSONObject().put("prompt", "The ").put("sample", "MIRAN").put("sampleTokens", 3)
+            .put("sampleVocabMin", 16).put("sampleVocabMax", 11262).put("sampleStoppedByBoundary", true)
+        assertEquals(listOf(PrototypeReport.SampleRow("The ", "MIRAN",
+            "3 tokens · mask [16, 11262) · stopped by boundary: true", true)), PrototypeReport.sampleRows(r))
+        val none = PrototypeReport.sampleRows(JSONObject())
+        assertEquals(1, none.size)
+        assertTrue(none[0].meta.startsWith("no printable text: tokens generated: 0, ids [], stopped by boundary: false"))
+    }
+
+    @Test fun sampleSummaryCountsMasksAndReadableText() {
+        val r = JSONObject().put("sampleVocabMin", 16).put("sampleVocabMax", 11262)
+            .put("sampleCandidates", JSONArray()
+                .put(JSONObject().put("inMask", true).put("readable", 12))
+                .put(JSONObject().put("inMask", true).put("readable", 0)))
+        assertEquals("2 prompts · all ids inside mask [16, 11262): 2/2 · with readable text: 1/2",
+            PrototypeReport.sampleSummary(r))
+        assertEquals("", PrototypeReport.sampleSummary(JSONObject()))
+        assertEquals("", PrototypeReport.sampleSummary(JSONObject().put("sampleCandidates",
+            JSONArray().put(JSONObject().put("tokens", 1)))))
+    }
+
+    // ---- PrototypeReport: spec and history ----
+
+    @Test fun specSummaryFormatsComponentsAndShape() {
+        val spec = JSONObject().put("vocab", 11262).put("hidden", 512).put("heads", 8).put("headDim", 64)
+            .put("components", JSONArray().put(JSONObject().put("name", "total")
+                .put("actual", 256000000L).put("target", 256000000L)))
+        val lines = PrototypeReport.specSummary(spec).split("\n")
+        assertEquals(2, lines.size)
+        assertTrue(lines[0].startsWith("total "))
+        assertTrue(lines[0].endsWith("256,000,000 /  256,000,000  ok"))
+        assertEquals("vocab 11262 · hidden 512 · heads 8×64", lines[1])
+        val bad = PrototypeReport.specSummary(JSONObject().put("components",
+            JSONArray().put(JSONObject().put("name", "x").put("actual", 1).put("target", 2))))
+        assertTrue(bad.startsWith("x "))
+        assertTrue(bad.contains("MISMATCH"))
+    }
+
+    @Test fun historyEntryKeepsTheKeyNumbers() {
+        val r = JSONObject().put("budgetChunks", 32).put("startWeights", "checkpoint")
+            .put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512).put("trainedTokens", 512)
+            .put("loss", 18.719).put("lossNext", 12.041).put("top1Acc", 0.021).put("tokensPerSec", 2.39)
+            .put("evalNll", 12.344).put("checkpoint", "proto_1225_140008")
+        val h = PrototypeStore.historyEntry(r, t1404)
+        assertEquals(t1404, h.getLong("time"))
+        assertEquals(32, h.getInt("budgetChunks"))
+        assertEquals("checkpoint", h.getString("startWeights"))
+        assertEquals("proto_1225_110754", h.getString("resumedFrom"))
+        assertEquals(512L, h.getLong("resumedTokens"))
+        assertEquals(512L, h.getLong("trainedTokens"))
+        assertEquals(18.719, h.getDouble("loss"), 0.0)
+        assertEquals(12.041, h.getDouble("lossNext"), 0.0)
+        assertEquals(0.021, h.getDouble("top1Acc"), 0.0)
+        assertEquals(2.39, h.getDouble("tokensPerSec"), 0.0)
+        assertEquals(12.344, h.getDouble("evalNll"), 0.0)
+        assertEquals("proto_1225_140008", h.getString("checkpoint"))
+        val old = PrototypeStore.historyEntry(JSONObject(), 1000L)
+        assertEquals(-1.0, old.getDouble("loss"), 0.0)
+        assertEquals(-1.0, old.getDouble("lossNext"), 0.0)
+        assertEquals(-1.0, old.getDouble("top1Acc"), 0.0)
+        assertEquals(-1.0, old.getDouble("evalNll"), 0.0)
+        assertEquals(0.0, old.getDouble("tokensPerSec"), 0.0)
+        assertEquals("", old.getString("startWeights"))
+        assertEquals("", old.getString("checkpoint"))
+        assertEquals(0, old.getInt("budgetChunks"))
+    }
+
+    @Test fun formatHistoryPrintsThreeLinesPerRun() {
+        val arr = JSONArray()
+            .put(JSONObject().put("time", t1404).put("budgetChunks", 32).put("startWeights", "checkpoint")
+                .put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512).put("trainedTokens", 512)
+                .put("loss", 18.719).put("lossNext", 12.041).put("top1Acc", 0.021)
+                .put("tokensPerSec", 2.39).put("evalNll", 12.344).put("checkpoint", "proto_1225_140008"))
+            .put(JSONObject().put("time", t1404).put("budgetChunks", 64).put("trainedTokens", 0))
+        val lines = PrototypeReport.formatHistory(arr, 12)
+        assertEquals(2, lines.size)
+        assertEquals("#1  12-25 14:04 · Quick 32 chunks · from proto_1225_110754 (512 tokens before)\n" +
+            "    512 tokens · EMA 18.719 · next 12.041 · top-1 2.1% · eval 12.344\n" +
+            "    2.39 tok/s · proto_1225_140008", lines[0])
+        assertEquals("#2  12-25 14:04 · 64 chunks 64 chunks · start not recorded\n" +
+            "    0 tokens · EMA – · next – · top-1 – · eval –\n" +
+            "    0.00 tok/s · no checkpoint", lines[1])
+        assertEquals(1, PrototypeReport.formatHistory(arr, 1).size)
+        assertTrue(PrototypeReport.formatHistory(JSONArray(), 12).isEmpty())
+    }
+}

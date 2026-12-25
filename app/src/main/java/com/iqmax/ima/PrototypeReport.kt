@@ -3,23 +3,18 @@ package com.iqmax.ima
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.Locale
 
 /**
- * Text and saved-file layer of the automatic prototype: it turns the saved result, the run
- * history and the last manual check into the Dashboard card state, the plain-text report and
- * the history lines, and owns the history and manual-check files. Inputs are saved files
- * (`AutoPrototype.load(ctx)`, the history and manual-check files), the live run state
+ * Card state, report text and history lines of the automatic prototype: it turns the saved
+ * result, the run history and the last manual check into the Dashboard card state and the
+ * plain-text report. Inputs are saved data from [PrototypeStore], the live run state
  * (`AutoPrototype.running`, `step`, `progress`, `progressPm`), `Engine.refreshStatus()` during
- * a run, and runtime info (`Native.specJson()`, package and device data); nothing is pre-filled.
- * The pipeline that produces the result is in [AutoPrototype].
+ * a run, runtime info (`Native.specJson()`, package and device data) and the shared number
+ * helpers in [PrototypeFormat]; nothing is pre-filled. The pipeline is in [AutoPrototype].
  */
 object PrototypeReport {
-    /** Uniform-guess cross-entropy over the 256,000 output ids: ln(256,000). */
-    val UNIFORM_NLL = Math.log(256000.0)
-    /** Finished runs kept in the history file, and entries shown on the Dashboard card. */
-    private const val HISTORY_MAX = 12
+    /** Entries shown on the Dashboard card (the history file keeps more; see [PrototypeStore]). */
     private const val HISTORY_SHOWN = 6
 
     /** One sample completion in the Dashboard sample box. */
@@ -40,14 +35,6 @@ object PrototypeReport {
         val history: List<String> = emptyList()
     )
 
-    /** File with the last manual check result. */
-    fun manualCheckFile(ctx: Context): File = File(Engine.logsDir(), "manual_check.json")
-
-    fun loadManualCheck(ctx: Context): JSONObject? = runCatching {
-        val f = manualCheckFile(ctx)
-        if (f.exists()) JSONObject(f.readText()) else null
-    }.getOrNull()
-
     @Volatile private var cardCacheFor: JSONObject? = null
     @Volatile private var cardCacheValue: CardState? = null
 
@@ -55,14 +42,14 @@ object PrototypeReport {
     fun cardState(ctx: Context, live: JSONObject? = null): CardState {
         if (AutoPrototype.running) {
             val st = live ?: runCatching { Engine.refreshStatus() }.getOrNull()
-            val series = floats(st?.optJSONArray("lossNextSeries"))
+            val series = PrototypeFormat.floats(st?.optJSONArray("lossNextSeries"))
             return CardState("running", "RUNNING", AutoPrototype.progressPm, series, "step: ${AutoPrototype.step}\n${AutoPrototype.progress}")
         }
-        val r = AutoPrototype.load(ctx) ?: return CardState("none", "NOT RUN YET", 0, emptyList(),
+        val r = PrototypeStore.load(ctx) ?: return CardState("none", "NOT RUN YET", 0, emptyList(),
             "No prototype run yet.\nPick a budget, then press Start.")
         // The ticker calls this every 1.5 s; build the card once per saved result object.
         cardCacheValue?.let { if (cardCacheFor === r) return it }
-        val series = floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
+        val series = PrototypeFormat.floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
         val history = historyLines(ctx)
         val st = r.optString("status")
         val cs = if (st == "ready") {
@@ -79,7 +66,7 @@ object PrototypeReport {
     }
 
     /** Detail text for a saved non-ready result (error, stopped, interrupted); shared by cardState and report. */
-    private fun otherDetail(r: JSONObject): String = when (r.optString("status")) {
+    internal fun otherDetail(r: JSONObject): String = when (r.optString("status")) {
         "error" -> "Last automatic run failed: ${r.optString("error")}\nPress Start to try again."
         "stopped" -> "Last automatic run stopped: ${r.optString("note").ifEmpty { "stopped by user" }}\nPress Start to run again." +
             stoppedDetail(r)
@@ -130,7 +117,7 @@ object PrototypeReport {
                 .append(" · valid: ").append(spec.optBoolean("valid")).append("\n")
             sb.append(specSummary(spec)).append("\n")
         }
-        val r = AutoPrototype.load(ctx)
+        val r = PrototypeStore.load(ctx)
         if (r == null) {
             sb.append("\nRESULT\nNo automatic prototype result is saved yet. Press Start on the Dashboard to make one.\n")
         } else {
@@ -166,7 +153,7 @@ object PrototypeReport {
                 else -> sb.append("No result lines available for this saved status.\n")
             }
         }
-        val manual = loadManualCheck(ctx)
+        val manual = PrototypeStore.loadManualCheck(ctx)
         if (manual != null && manual.optBoolean("ok")) {
             sb.append("\nLAST MANUAL CHECK (not part of the automatic result)\n")
             sb.append("prompt: \"").append(manual.optString("prompt").replace("\n", "\\n")).append("\" · session: ")
@@ -176,7 +163,7 @@ object PrototypeReport {
                 .append(" · all ids inside ").append(manual.optBoolean("inMask")).append(" · stopped by boundary ")
                 .append(manual.optBoolean("stoppedByBoundary")).append("\n")
         }
-        val hist = runCatching { loadHistory(ctx) }.getOrNull()
+        val hist = runCatching { PrototypeStore.loadHistory(ctx) }.getOrNull()
         val hn = hist?.length() ?: 0
         if (hn > 0) {
             sb.append("\nRUN HISTORY (newest first, ").append(hn).append(if (hn == 1) " run)\n" else " runs)\n")
@@ -186,16 +173,6 @@ object PrototypeReport {
         return sb.toString().trimEnd() + "\n"
     }
 
-    /**
-     * One line for the held-out evaluation: NLL, bits/token, token count and the uniform reference
-     * ln(256,000). Shared by the `unseen` check and the `unseen:` line of the card detail and report.
-     */
-    fun unseenSummary(r: JSONObject): String {
-        val nll = r.optDouble("evalNll", -1.0)
-        return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · uniform reference %.3f (ln 256,000)",
-            nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), r.optDouble("evalUniformNll", UNIFORM_NLL))
-    }
-
     private fun budgetName(chunks: Int): String = when (chunks) {
         32 -> "Quick"
         128 -> "Standard"
@@ -203,58 +180,14 @@ object PrototypeReport {
         else -> ""
     }
 
-    /** File with finished automatic runs, newest first (a JSON array of summaries). */
-    fun historyFile(ctx: Context): File = File(Engine.logsDir(), "prototype_history.json")
-
-    private fun readHistoryFile(ctx: Context): JSONArray? = runCatching {
-        val f = historyFile(ctx)
-        if (f.exists()) JSONArray(f.readText()) else null
-    }.getOrNull()
-
-    /** Key numbers of one finished run, kept in the history file and shown in the RUN HISTORY list. */
-    private fun historyEntry(r: JSONObject, finishedAt: Long): JSONObject = JSONObject()
-        .put("time", finishedAt)
-        .put("budgetChunks", r.optInt("budgetChunks", 0))
-        .put("startWeights", r.optString("startWeights")).put("resumedFrom", r.optString("resumedFrom"))
-        .put("resumedTokens", r.optLong("resumedTokens", 0))
-        .put("trainedTokens", r.optLong("trainedTokens", 0))
-        .put("loss", r.optDouble("loss", -1.0)).put("lossNext", r.optDouble("lossNext", -1.0))
-        .put("top1Acc", r.optDouble("top1Acc", -1.0)).put("tokensPerSec", r.optDouble("tokensPerSec", 0.0))
-        .put("evalNll", r.optDouble("evalNll", -1.0))
-        .put("checkpoint", r.optString("checkpoint"))
-
-    /**
-     * Saved run history, newest first. On first use (no history file yet) it holds the saved finished
-     * result, so an existing result is not lost; nothing is invented.
-     */
-    @Synchronized
-    fun loadHistory(ctx: Context): JSONArray {
-        readHistoryFile(ctx)?.let { return it }
-        val r = AutoPrototype.load(ctx)
-        if (r != null && r.optString("status") == "ready") {
-            return JSONArray().put(historyEntry(r, r.optLong("finishedAt", r.optLong("time", 0L))))
-        }
-        return JSONArray()
-    }
-
-    /** Writes the full history array to the history file ([AutoPrototype.start] seeds it on first use). */
-    @Synchronized
-    fun saveHistory(ctx: Context, arr: JSONArray) {
-        runCatching { historyFile(ctx).writeText(arr.toString(1)) }
-    }
-
-    /** Adds one ready run to the history (newest first, at most HISTORY_MAX); called by [AutoPrototype]. */
-    @Synchronized
-    fun appendHistory(ctx: Context, old: JSONArray, r: JSONObject) {
-        val out = JSONArray()
-        out.put(historyEntry(r, r.optLong("finishedAt", System.currentTimeMillis())))
-        for (i in 0 until minOf(old.length(), HISTORY_MAX - 1)) out.put(old.get(i))
-        saveHistory(ctx, out)
-    }
-
     /** History lines for the Dashboard card: the newest [HISTORY_SHOWN] runs, three short lines each. */
     private fun historyLines(ctx: Context, max: Int = HISTORY_SHOWN, loaded: JSONArray? = null): List<String> {
-        val arr = loaded ?: runCatching { loadHistory(ctx) }.getOrNull() ?: return emptyList()
+        val arr = loaded ?: runCatching { PrototypeStore.loadHistory(ctx) }.getOrNull() ?: return emptyList()
+        return formatHistory(arr, max)
+    }
+
+    /** Three lines per saved history entry, newest first, at most [max] entries. Pure JSON-to-text. */
+    internal fun formatHistory(arr: JSONArray, max: Int): List<String> {
         val out = ArrayList<String>()
         val date = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.US)
         for (i in 0 until minOf(arr.length(), max)) {
@@ -271,9 +204,9 @@ object PrototypeReport {
             sb.append("#").append(i + 1).append("  ").append(date.format(java.util.Date(h.optLong("time", 0L))))
                 .append(" · ").append(name).append(" ").append(chunks).append(" chunks · ").append(start).append("\n")
             sb.append("    ").append(String.format(Locale.US, "%,d", h.optLong("trainedTokens", 0))).append(" tokens · EMA ")
-                .append(f3(h.optDouble("loss", -1.0))).append(" · next ").append(f3(h.optDouble("lossNext", -1.0)))
-                .append(" · top-1 ").append(if (top1 >= 0) pct(top1) else "–")
-                .append(" · eval ").append(f3(h.optDouble("evalNll", -1.0))).append("\n")
+                .append(PrototypeFormat.f3(h.optDouble("loss", -1.0))).append(" · next ").append(PrototypeFormat.f3(h.optDouble("lossNext", -1.0)))
+                .append(" · top-1 ").append(if (top1 >= 0) PrototypeFormat.pct(top1) else "–")
+                .append(" · eval ").append(PrototypeFormat.f3(h.optDouble("evalNll", -1.0))).append("\n")
             sb.append("    ").append(String.format(Locale.US, "%.2f tok/s", h.optDouble("tokensPerSec", 0.0)))
                 .append(" · ").append(h.optString("checkpoint").ifEmpty { "no checkpoint" })
             out.add(sb.toString())
@@ -286,7 +219,7 @@ object PrototypeReport {
         return if (n.isEmpty()) "$chunks chunks" else "$n ($chunks chunks)"
     }
 
-    private fun sampleRows(r: JSONObject): List<SampleRow> {
+    internal fun sampleRows(r: JSONObject): List<SampleRow> {
         val arr = r.optJSONArray("sampleCandidates")
         if (arr != null && arr.length() > 0) {
             val items = ArrayList<JSONObject>()
@@ -322,7 +255,7 @@ object PrototypeReport {
         return listOf(SampleRow(r.optString("prompt"), text, meta, true))
     }
 
-    private fun sampleSummary(r: JSONObject): String {
+    internal fun sampleSummary(r: JSONObject): String {
         val arr = r.optJSONArray("sampleCandidates") ?: return ""
         var inMask = 0; var readable = 0; var n = 0
         for (i in 0 until arr.length()) {
@@ -338,7 +271,7 @@ object PrototypeReport {
         return "$n prompts · all ids inside mask [$lo, $hi): $inMask/$n · with readable text: $readable/$n"
     }
 
-    private fun checkRows(r: JSONObject): List<CheckRow> {
+    internal fun checkRows(r: JSONObject): List<CheckRow> {
         val arr = r.optJSONArray("checks") ?: return emptyList()
         val out = ArrayList<CheckRow>()
         for (i in 0 until arr.length()) {
@@ -349,7 +282,7 @@ object PrototypeReport {
     }
 
     /** One line: how this run changed against the previous finished run. Empty when there is none. */
-    private fun previousLine(r: JSONObject): String {
+    internal fun previousLine(r: JSONObject): String {
         val p = r.optJSONObject("previous") ?: return ""
         val parts = ArrayList<String>()
         fun delta(label: String, key: String, fmt: (Double) -> String) {
@@ -368,14 +301,14 @@ object PrototypeReport {
     }
 
     /** How the run started: fresh deterministic weights or a continued checkpoint. Empty for older saved results. */
-    private fun startLine(r: JSONObject): String = when (r.optString("startWeights")) {
+    internal fun startLine(r: JSONObject): String = when (r.optString("startWeights")) {
         "fresh" -> "fresh weights (same deterministic start every run)"
         "checkpoint" -> "continued from ${r.optString("resumedFrom")} (" +
             String.format(Locale.US, "%,d", r.optLong("resumedTokens")) + " tokens trained before this run)"
         else -> ""
     }
 
-    private fun readyDetail(r: JSONObject): String {
+    internal fun readyDetail(r: JSONObject): String {
         val ds = r.optString("dataset")
         val sb = StringBuilder()
         sb.append("budget: ").append(budgetLabel(r.optInt("budgetChunks", 0))).append("\n")
@@ -396,14 +329,14 @@ object PrototypeReport {
             .append(String.format(Locale.US, "%,d", chunksDone.toLong() * chunkSize)).append(" (chunks stop at EOS) · ")
             .append(String.format(Locale.US, "%.2f", r.optDouble("tokensPerSec", 0.0))).append(" tok/s")
         if (sessionMs > 0 && chunksDone > 0) sb.append(" · ").append(String.format(Locale.US, "%.0f", sessionMs / chunksDone)).append(" ms/chunk")
-        sb.append("\nloss: EMA ").append(f3(r.optDouble("loss", -1.0))).append(" · next-token ").append(f3(r.optDouble("lossNext", -1.0)))
-            .append(" · MTP ").append(f3(r.optDouble("lossMtp", -1.0)))
-            .append("\n      ACL scope ").append(f3(r.optDouble("lossScope", -1.0))).append(" · boundary ").append(f3(r.optDouble("lossBoundary", -1.0)))
-            .append(" · halt ").append(f3(r.optDouble("lossHalt", -1.0))).append(" · ponder ").append(f3(r.optDouble("lossPonder", -1.0)))
+        sb.append("\nloss: EMA ").append(PrototypeFormat.f3(r.optDouble("loss", -1.0))).append(" · next-token ").append(PrototypeFormat.f3(r.optDouble("lossNext", -1.0)))
+            .append(" · MTP ").append(PrototypeFormat.f3(r.optDouble("lossMtp", -1.0)))
+            .append("\n      ACL scope ").append(PrototypeFormat.f3(r.optDouble("lossScope", -1.0))).append(" · boundary ").append(PrototypeFormat.f3(r.optDouble("lossBoundary", -1.0)))
+            .append(" · halt ").append(PrototypeFormat.f3(r.optDouble("lossHalt", -1.0))).append(" · ponder ").append(PrototypeFormat.f3(r.optDouble("lossPonder", -1.0)))
         if (r.has("top1Acc")) {
-            sb.append("\naccuracy: top-1 ").append(pct(r.optDouble("top1Acc", 0.0))).append(" · MTP top-1 ").append(pct(r.optDouble("mtpTop1Acc", 0.0)))
-                .append("\n          scope ").append(pct(r.optDouble("scopeAcc", 0.0))).append(" · boundary ").append(pct(r.optDouble("boundaryAcc", 0.0)))
-                .append(" · engram hit ").append(pct(r.optDouble("engramHitRate", 0.0)))
+            sb.append("\naccuracy: top-1 ").append(PrototypeFormat.pct(r.optDouble("top1Acc", 0.0))).append(" · MTP top-1 ").append(PrototypeFormat.pct(r.optDouble("mtpTop1Acc", 0.0)))
+                .append("\n          scope ").append(PrototypeFormat.pct(r.optDouble("scopeAcc", 0.0))).append(" · boundary ").append(PrototypeFormat.pct(r.optDouble("boundaryAcc", 0.0)))
+                .append(" · engram hit ").append(PrototypeFormat.pct(r.optDouble("engramHitRate", 0.0)))
         }
         if (r.has("avgCycles")) {
             sb.append("\ndepth: ").append(String.format(Locale.US, "%.2f", r.optDouble("avgCycles", 0.0))).append(" cycles · flip rate ")
@@ -416,7 +349,7 @@ object PrototypeReport {
         if (r.has("evalNll") || r.has("evalError")) {
             sb.append("\nunseen: ")
             if (r.has("evalNll")) {
-                sb.append(unseenSummary(r))
+                sb.append(PrototypeFormat.unseenSummary(r))
             } else {
                 sb.append("not measured: ").append(r.optString("evalError").ifEmpty { "no evaluation result" })
             }
@@ -426,16 +359,16 @@ object PrototypeReport {
         return sb.toString()
     }
 
-    private fun stoppedDetail(r: JSONObject): String {
+    internal fun stoppedDetail(r: JSONObject): String {
         if (!r.has("lossNext")) return ""
         val sb = StringBuilder()
         val start = startLine(r)
         if (start.isNotEmpty()) sb.append("\nstart: ").append(start)
         sb.append("\nprogress: ").append(r.optLong("chunksDone")).append(" chunks · ")
             .append(String.format(Locale.US, "%,d", r.optLong("trainedTokens"))).append(" tokens · loss EMA ")
-            .append(f3(r.optDouble("loss", -1.0))).append(" · next-token ").append(f3(r.optDouble("lossNext", -1.0)))
-        if (r.has("lossMtp")) sb.append("\n      MTP ").append(f3(r.optDouble("lossMtp", -1.0))).append(" · ACL scope ")
-            .append(f3(r.optDouble("lossScope", -1.0))).append(" · boundary ").append(f3(r.optDouble("lossBoundary", -1.0)))
+            .append(PrototypeFormat.f3(r.optDouble("loss", -1.0))).append(" · next-token ").append(PrototypeFormat.f3(r.optDouble("lossNext", -1.0)))
+        if (r.has("lossMtp")) sb.append("\n      MTP ").append(PrototypeFormat.f3(r.optDouble("lossMtp", -1.0))).append(" · ACL scope ")
+            .append(PrototypeFormat.f3(r.optDouble("lossScope", -1.0))).append(" · boundary ").append(PrototypeFormat.f3(r.optDouble("lossBoundary", -1.0)))
         return sb.toString()
     }
 
@@ -450,17 +383,4 @@ object PrototypeReport {
         val mask = if (vmax > 0) " · mask [${r.optInt("sampleVocabMin", AutoPrototype.SAMPLE_VOCAB_MIN)}, $vmax)" else ""
         return "$tokens tokens$mask · stopped by boundary: $boundary"
     }
-
-    private fun floats(a: JSONArray?): List<Float> =
-        if (a == null || a.length() == 0) emptyList() else List(a.length()) { a.optDouble(it, 0.0).toFloat() }
-
-    /** Three-decimal number, or "–" for a missing negative value; also used by [AutoPrototype] train progress. */
-    fun f3(v: Double): String = if (v < 0) "–" else String.format(Locale.US, "%.3f", v)
-
-    private fun pct(v: Double): String = String.format(Locale.US, "%.1f%%", v * 100.0)
-
-    /** Time left as m:ss or h:mm:ss; also used by [AutoPrototype] train progress. */
-    fun fmtEta(sec: Long): String =
-        if (sec >= 3600) String.format(Locale.US, "%d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60)
-        else String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
 }

@@ -5,6 +5,95 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.16.0: one-way prototype result layer and host JVM tests for the result text
+
+### 1. What problem or opportunity was identified
+
+* The v1.15.0 review (priority 5) named the prototype result layer: `AutoPrototype` and
+  `PrototypeReport` called each other in both directions, file persistence was mixed with text
+  formatting, and the JSON-to-text mapping of the result had no automated tests.
+* Every check of the result text needed an emulator run; a host JVM test with real `org.json`
+  objects would cover the strings in seconds and protect later refactors.
+
+### 2. What was investigated
+
+* `Auto.kt` held the pipeline plus `prototype.json` load/persist, the `unseen` check text, the
+  number formatters (`f3`, `pct`, `fmtEta`, `floats`), `UNIFORM_NLL` and called `PrototypeReport`
+  for history and manual-check files. `PrototypeReport.kt` called `AutoPrototype.load` and read
+  live state (`running`, `progressPm`, `step`, `progress`) plus two constants.
+* The `org.json` classes in the Android SDK stubs throw in unit tests, so the test source set
+  needs the real classes: `testImplementation("org.json:json:20240303")` on top of the existing
+  JUnit 4 dependency. `settings.gradle.kts` already lists `mavenCentral()`.
+* Kotlin `internal` declarations are visible to the unit-test source set of the same module
+  (friend paths), so the formatters can stay out of the public API and still be tested.
+
+### 3. What changes were implemented
+
+* New `PrototypeStore.kt` (99 lines): `stateFile`, `load`, `persist` (cached result),
+  `historyFile`, `readHistoryFile`, `internal historyEntry(r, finishedAt)`, `loadHistory`,
+  `saveHistory`, `appendHistory`, `manualCheckFile`, `loadManualCheck`; private `HISTORY_MAX = 12`.
+* New `PrototypeFormat.kt` (41 lines): `UNIFORM_NLL`, `unseenSummary`, `f3`, `pct`, `fmtEta`,
+  `floats` (pure helpers, no files, no Android calls).
+* `Auto.kt` (653 lines): pipeline only; calls `PrototypeStore.*` and `PrototypeFormat.*`.
+* `PrototypeReport.kt` (386 lines): removed the persistence functions and the pure helpers; uses
+  `PrototypeStore.load/loadHistory/loadManualCheck` and `PrototypeFormat.f3/pct/floats/unseenSummary`;
+  `formatHistory(arr, max)` is a new pure function used by `historyLines`; formatters are
+  `internal`; private `HISTORY_SHOWN = 6`.
+* `DashboardScreen.kt`: `PrototypeStore.loadManualCheck(act)`.
+* New `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt` (352 lines): 24 tests, with the time
+  zone fixed to UTC and locale to US (plus a test with `Locale.GERMANY` proving the explicit
+  `Locale.US` formats).
+* `app/build.gradle.kts`: version 1.16.0, versionCode 25, `testImplementation("org.json:json:20240303")`.
+
+### 4. Which files and components were affected
+
+* Android app Kotlin: `PrototypeStore.kt` (new), `PrototypeFormat.kt` (new), `Auto.kt`,
+  `PrototypeReport.kt`, `DashboardScreen.kt`.
+* Tests: `PrototypeTextTest.kt` (new); `ConfigSplitIndexTest.kt` unchanged.
+* Build: `app/build.gradle.kts`.
+* Docs: `README.md`, `docs/ARCHITECTURE.md`, `docs/CHANGELOG.md`, `docs/DEVELOPMENT_LOG.md`,
+  `docs/TESTING.md`, `docs/PROJECT_STATUS.md`.
+* No change to the engine, tokenizer, JNI, saved file names, JSON keys, checks or output text.
+
+### 5. Why the chosen implementation was appropriate
+
+* Four objects with one-way dependencies (`AutoPrototype` and `PrototypeReport` → `PrototypeStore`,
+  `PrototypeFormat`; `PrototypeReport` → live state of `AutoPrototype`) remove the two-way calls
+  without a new framework or dependency in the app.
+* The pure helpers (`PrototypeFormat`) and the JSON-to-text formatters are static functions over
+  `JSONObject`/`JSONArray`, so the host test needs no Android context, no Robolectric and no
+  emulator; the real `org.json` dependency is test-only (the app keeps the Android classes).
+
+### 6. What tests or checks were performed
+
+* `gradle --no-daemon testDebugUnitTest` (build 466 test pass, 2m 5s): `PrototypeTextTest` 24
+  tests, `ConfigSplitIndexTest` 9 tests, 0 skipped, 0 failed, 0 errors; 0 `w:` lines.
+* `gradle --no-daemon testDebugUnitTest assembleRelease` (build 466): BUILD SUCCESSFUL in 2m 51s,
+  0 `w:` lines, APK size/sha/signature below.
+* Emulator API 37 x86_64: build 466 installed over the build 465 data; Dashboard, Report dialog,
+  Settings, a continued Quick run and the run history checked (details in `docs/TESTING.md`).
+
+### 7. What results were obtained
+
+* Build 466: APK 11,697,432 bytes, SHA-256
+  `e05fc52b1b6e0286ecea97eb0455c81022c69f4cc3efd9d63febd0364d66d44a`, versionCode 25, versionName
+  1.16.0, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`; 33 host tests, 0 failed.
+* Emulator: the saved v1.15.1 state (READY result, 10 history runs, choices) restored; the report
+  dialog shows `app: 1.16.0 (versionCode 25)`; the continued Quick run (261 s) ended `READY`,
+  checkpoint `proto_1225_144823`, 7/7 checks, history entry `#1 12-25 14:52 … 2.29 tok/s ·
+  proto_1225_144823`; no app FATAL EXCEPTION.
+* Not exercised: a fresh-weights run on the emulator with the new layers, the report of `error` /
+  `interrupted` results, the report dialog button labels, physical phone.
+
+### 8. What remains unresolved
+
+* Priorities 1–4 of `docs/PROJECT_STATUS.md` stay open: physical-device verification, prototype
+  sample quality, the remaining fixed tensors and the `docs/ARCHITECTURE.md` trim.
+* The report of `error`/`interrupted` results and the dialog buttons still lack an emulator check.
+
+---
+
 ## 2026-12-25 — v1.15.1: warning-free rebuild and v1.15.0 documentation corrections
 
 ### 1. What problem or opportunity was identified

@@ -2,7 +2,57 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0 and v1.15.1 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1 and v1.16.0 work).
+
+## v1.16.0 — 2026-12-25
+
+**One-way prototype result layer and host JVM tests for the result text**
+
+* What changed: the prototype file persistence and the pure text helpers moved out of
+  `AutoPrototype` and `PrototypeReport` into two new files. `PrototypeStore.kt` owns the three
+  saved files: `prototype.json` (`stateFile`, `load`, `persist` with its cache),
+  `prototype_history.json` (`historyFile`, `loadHistory`, `saveHistory`, `appendHistory`,
+  `historyEntry`, private `HISTORY_MAX = 12`) and `manual_check.json` (`manualCheckFile`,
+  `loadManualCheck`). `PrototypeFormat.kt` holds the pure helpers `UNIFORM_NLL`, `unseenSummary`,
+  `f3`, `pct`, `fmtEta` and `floats`. `Auto.kt` keeps the pipeline, checks, samples, manual check
+  and live run state (653 lines, was 674); `PrototypeReport.kt` keeps the card state, report,
+  detail formatters and history lines (386 lines, was 460), exposes the JSON-to-text formatters
+  as `internal` and adds the pure `formatHistory(entries, max)`. Dependencies are one-way:
+  `AutoPrototype` and `PrototypeReport` use `PrototypeStore` and `PrototypeFormat`;
+  `PrototypeReport` also reads the live run state (`running`, `step`, `progress`, `progressPm`)
+  and two constants (`SAMPLE_VOCAB_MIN`, `CHUNK_TOKENS`) from `AutoPrototype`; no layer calls
+  back into the pipeline. `DashboardScreen.kt` calls `PrototypeStore.loadManualCheck`.
+  `app/build.gradle.kts` adds `testImplementation("org.json:json:20240303")`.
+* New tests: `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`, 24 host JVM tests for the
+  real `org.json` to text mapping: number formats and `unseenSummary`, `startLine`, `previousLine`
+  (deltas, U+2212 minus, missing values, unknown budget, no previous run), `otherDetail` /
+  `stoppedDetail` states, `readyDetail` (full READY result, `evalError`, pre-v1.14 result,
+  continued run), `checkRows`, `sampleRows` (verified fields, v1.1.0 fallback, old single sample,
+  no printable text), `sampleSummary`, `specSummary`, `PrototypeStore.historyEntry` and
+  `PrototypeReport.formatHistory` (three lines per entry, limits).
+* Why: the v1.15.0 review named the prototype result layer as the next priority: `AutoPrototype`
+  and `PrototypeReport` called each other in both directions, files and text were mixed, and the
+  result text had no automated tests. The one-way split lets the text layer run on the JVM
+  without an emulator.
+* Files: `PrototypeStore.kt` (new), `PrototypeFormat.kt` (new), `Auto.kt`, `PrototypeReport.kt`,
+  `DashboardScreen.kt`, `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt` (new),
+  `app/build.gradle.kts` (version 1.16.0, versionCode 25, `org.json` test dependency), `README.md`,
+  `docs/ARCHITECTURE.md`, `docs/CHANGELOG.md`, `docs/DEVELOPMENT_LOG.md`, `docs/TESTING.md`,
+  `docs/PROJECT_STATUS.md`.
+* Compatibility: no file name, JSON key, output text, check or native change; saved results,
+  history and manual check from v1.15.1 load and render as before.
+* Verified (build 466): `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL
+  in 2m 51s; 0 `w:` lines; tests `PrototypeTextTest` 24 + `ConfigSplitIndexTest` 9, 0 failed;
+  APK 11,697,432 bytes, SHA-256
+  `e05fc52b1b6e0286ecea97eb0455c81022c69f4cc3efd9d63febd0364d66d44a`, versionCode 25, versionName
+  1.16.0, native code `arm64-v8a` + `x86_64`, same key. Emulator API 37 x86_64, build 466
+  installed over the build 465 data: Dashboard restored the saved READY result (`start: continued
+  from proto_1225_110754 (512 tokens trained before this run)`), checks 7/7, 6 history runs
+  (report: 10 runs); report dialog `app: 1.16.0 (versionCode 25)`; a continued Quick run (261 s)
+  ended `READY` with checkpoint `proto_1225_144823`, 2.29 tok/s, 7/7 checks and history `#1
+  12-25 14:52 … proto_1225_144823`; no app FATAL EXCEPTION. Not exercised: a fresh-weights run on
+  the emulator with the new layers, the report of an `error` or `interrupted` result, the report
+  dialog button labels, physical phone. See `docs/TESTING.md` §v1.16.0.
 
 ## v1.15.1 — 2026-12-25
 

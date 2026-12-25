@@ -45,7 +45,9 @@ app/src/main/java/com/iqmax/ima/
   Experiments.kt            TokenSrc, Arm, ExperimentDef, Experiments: the 12 controlled experiments
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
-  PrototypeReport.kt        PrototypeReport: card state, report, history and text formatters; prototype_history.json, manual_check.json
+  PrototypeStore.kt         PrototypeStore: prototype.json, prototype_history.json, manual_check.json (load, save, history entry)
+  PrototypeFormat.kt        PrototypeFormat: pure text helpers shared by pipeline and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats)
+  PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard prototype choices (budget, start mode, Continue checkpoint)
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
@@ -141,21 +143,35 @@ swap is in progress it returns the last saved status instead of waiting.
 
 `Engine.init(ctx)` applies the saved scheduler profile and excluded core.
 
-### AutoPrototype (Auto.kt) and PrototypeReport (PrototypeReport.kt)
+### AutoPrototype (Auto.kt), PrototypeStore, PrototypeFormat and PrototypeReport
 
-The one-tap pipeline lives in `AutoPrototype`; the saved result's text and files live in
-`PrototypeReport`: the Dashboard card state, the plain-text report, the run history and its lines,
-the last manual check file, the `unseen` check text (`unseenSummary`) and the number formatters
-(`f3`, `pct`, `fmtEta`, `floats`). `PrototypeReport` reads the saved result with
-`AutoPrototype.load(ctx)` and the live run state (`AutoPrototype.running`, `step`, `progress`,
-`progressPm`). The pipeline calls `PrototypeReport` for the history reads and writes
-(`loadHistory`, `historyFile`, `saveHistory`, `appendHistory`), the `unseen` check text, the train
-progress numbers (`f3`, `fmtEta`) and the manual-check file (`manualCheckFile`). `AutoPrototype`
-keeps the shared run state (`running`, `cancelRequested`, `step`, `progress`, `progressPm`,
-`result`, `prevSummary`), `load`/`persist`/`stateFile` (`prototype.json`) and the constants
-`DATASET_ID`, `DATASET_FILE`, `CHUNK_TOKENS`, `SAMPLE_TOKENS`, `EVAL_CHUNKS`, `SAMPLE_VOCAB_MIN`
-and `BUDGETS`; `PrototypeReport` holds `UNIFORM_NLL` and the private `HISTORY_MAX = 12` and
-`HISTORY_SHOWN = 6`.
+The automatic prototype is split into four objects with one-way dependencies: `AutoPrototype`
+(pipeline) and `PrototypeReport` (card and report text) both use `PrototypeStore` (saved files)
+and `PrototypeFormat` (pure text helpers); `PrototypeReport` also reads the live run state and two
+constants from `AutoPrototype`. No object calls back into the pipeline layer.
+
+* `AutoPrototype` (`Auto.kt`): the one-tap pipeline, the automatic checks, sampling,
+  `evaluateUnseen`, `maskedCompletion`, the checkpoint choice labels, `manualCheck`, the shared run
+  state (`running`, `cancelRequested`, `step`, `progress`, `progressPm`, `prevSummary`) and the
+  constants `DATASET_ID`, `DATASET_FILE`, `CHUNK_TOKENS`, `SAMPLE_TOKENS`, `EVAL_CHUNKS`,
+  `SAMPLE_VOCAB_MIN` and `BUDGETS`.
+* `PrototypeStore` (`PrototypeStore.kt`): owns the three saved files in `Engine.logsDir()`:
+  `prototype.json` (`stateFile`, `load`, `persist`), `prototype_history.json` (`historyFile`,
+  `loadHistory`, `saveHistory`, `appendHistory`, `historyEntry`, private `HISTORY_MAX = 12`) and
+  `manual_check.json` (`manualCheckFile`, `loadManualCheck`). `load` caches the result and turns a
+  leftover `running` status into `interrupted`; `loadHistory` seeds a single entry from a saved
+  ready result on first use; nothing is invented.
+* `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
+  `UNIFORM_NLL` (ln 256,000), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`. Shared by the
+  pipeline (`unseen` check text, train progress numbers, `evalUniformNll`) and the report text.
+* `PrototypeReport` (`PrototypeReport.kt`): the Dashboard card state (`cardState` with its cache,
+  `CardState`, `SampleRow`, `CheckRow`), the plain-text report (`report`), `specSummary`, the
+  detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `previousLine`,
+  `sampleRows`, `sampleMeta`, `sampleSummary`, `checkRows`, `budgetName`, `budgetLabel`) and the
+  history lines (`historyLines`, `formatHistory`, private `HISTORY_SHOWN = 6`). Inputs: saved data
+  from `PrototypeStore`, the live run state (`AutoPrototype.running`, `step`, `progress`,
+  `progressPm`), `Engine.refreshStatus()` during a run and runtime info (`Native.specJson()`,
+  package and device data).
 
 The pipeline steps of `AutoPrototype`:
 
@@ -205,21 +221,22 @@ The pipeline steps of `AutoPrototype`:
    trained part) or fails. No weight, optimizer state or checkpoint changes.
 8. **Checks**: `AutoPrototype.buildChecks` records measured checks: data, vocabulary, training,
    checkpoint, mask and samples, plus `unseen` (NLL, bits/token, token count and the uniform
-   reference, from `PrototypeReport.unseenSummary(r)`) when `evalNll` exists. Each check is a real
+   reference, from `PrototypeFormat.unseenSummary(r)`) when `evalNll` exists. Each check is a real
    file or value test; the card and the report show them with ✓/✗ and a passed count. The
    training check accepts EOS-truncated chunks (`chunks == budget` and
    `0 < tokens <= chunks × chunkTokens`).
-9. **Save**: `filesDir/experiments/prototype.json` holds the result (including per-chunk loss
-   curves, candidates, checks, `finishedAt` and the key numbers of the previous finished run).
-10. **History**: when a run ends `ready`, `PrototypeReport.appendHistory(ctx, before, out)` writes
+9. **Save**: `PrototypeStore.persist(ctx, out)` caches the result and writes
+   `filesDir/experiments/prototype.json` (including per-chunk loss curves, candidates, checks,
+   `finishedAt` and the key numbers of the previous finished run).
+10. **History**: when a run ends `ready`, `PrototypeStore.appendHistory(ctx, before, out)` writes
    the run summary to `filesDir/experiments/prototype_history.json` (newest first, at most
    `HISTORY_MAX = 12`) before the result object changes, so a card built for the new result already
-   includes the run. `PrototypeReport.loadHistory(ctx)` returns the file, or on first use a single
+   includes the run. `PrototypeStore.loadHistory(ctx)` returns the file, or on first use a single
    entry seeded from the saved ready result (`finishedAt`, else `time`); nothing is invented.
    `PrototypeReport.cardState` adds up to `HISTORY_SHOWN = 6` formatted entries (`historyLines`)
    to `CardState.history`; the Dashboard shows them in the `RUN HISTORY — newest first` list.
    Entry time is `finishedAt`; a seeded entry from a result saved before 1.3.1 uses `time`
-   (start). On first use `start()` writes the seeded entries with `PrototypeReport.saveHistory`
+   (start). On first use `start()` writes the seeded entries with `PrototypeStore.saveHistory`
    before the running state replaces the result, so a stopped/error run cannot drop the last ready
    run; `appendHistory` uses the same write helper.
 
@@ -229,12 +246,13 @@ loss EMA, next-token loss, tokens/s, top-1 accuracy, unseen NLL); the new result
 next-token loss, loss EMA, top-1 accuracy, unseen NLL, speed; a value missing in either run, for
 example unseen NLL in a run saved before v1.14.0, is left out). The history entry (`historyEntry`)
 stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines` prints it as
-`eval` (or `–`). `previousLine`, `historyEntry` and `historyLines` live in `PrototypeReport`.
-A run interrupted by process death is reported as `interrupted` on the next load.
+`eval` (or `–`). `previousLine` and `historyLines` live in `PrototypeReport`; `historyEntry` and
+`historyFile` live in `PrototypeStore`. A run interrupted by process death is reported as
+`interrupted` on the next load (`PrototypeStore.load`).
 
 `manualCheck(ctx, prompt, maxTokens=24)` runs one masked completion through `maskedCompletion` with
 the typed prompt, stores it in `filesDir/experiments/manual_check.json`
-(`PrototypeReport.manualCheckFile`), and returns the prompt, the session used, text, all returned
+(`PrototypeStore.manualCheckFile`), and returns the prompt, the session used, text, all returned
 ids, mask bounds, in-mask flag, readable count, boundary flag and time. A new app process starts
 with fresh weights: when `Engine.refreshStatus()` reports 0
 `modelProcessedTokens`, `manualCheck` loads the latest valid checkpoint (`CheckpointStore.list`,
@@ -255,9 +273,10 @@ not re-checked.
 the detail text for a saved non-ready result (`error`, `stopped`, `interrupted`, fallback `none`),
 shared by
 `cardState` and `report` so the text never depends on the live `running` flag. `historyLines(ctx,
-max = HISTORY_SHOWN, loaded = null)` formats up to `max` entries from an already-loaded array when
-given; the card uses the default 6, the report passes its loaded array and its length so every
-saved run (up to `HISTORY_MAX = 12`) is printed.
+max = HISTORY_SHOWN, loaded = null)` loads the history (or uses an already-loaded array) and calls
+the pure `formatHistory(entries, max)`, which returns three lines per entry; the card uses the
+default 6, the report passes its loaded array and its length so every saved run (the store keeps
+up to 12) is printed.
 
 `PrototypeReport.report(ctx)` builds the plain-text report: a header (app version and versionCode
 from
@@ -265,8 +284,9 @@ from
 `SUPPORTED_ABIS`, time), `Native.specJson()` totals with `specSummary(spec)`, the saved result
 (`readyDetail`, checks from `checkRows`, samples from `sampleRows`/`sampleSummary`; for `running`
 the live `step`/`progress`; for `stopped`, `error` or `interrupted` `otherDetail(r)`; a fixed
-sentence when `AutoPrototype.load(ctx)` is null), the saved manual check (`loadManualCheck`) and
-`RUN HISTORY` from `loadHistory` + `historyLines(ctx, n, history)`. The Dashboard's `showReport()`
+sentence when `PrototypeStore.load(ctx)` is null), the saved manual check
+(`PrototypeStore.loadManualCheck`) and `RUN HISTORY` from `PrototypeStore.loadHistory` +
+`historyLines(ctx, n, history)`. The Dashboard's `showReport()`
 shows the
 report in an `AlertDialog` with a selectable monospace `TextView` in a `ScrollView` and buttons
 Copy (`ClipboardManager.setPrimaryClip`), Share (`ACTION_SEND` `text/plain` chooser) and Close.
@@ -295,6 +315,7 @@ catalogue of 23 curated datasets. Each manifest entry records `id`, `revision`, 
 `status`, `downloadedAt`, `dedup` and `tokens` (both storage paths share the `manifestEntry` and
 `recordEntry` helpers). `Datasets.configSplitIndex(meta)` builds a `ConfigSplitIndex`
 (ConfigSplit.kt, a pure Kotlin class with JVM unit tests in `app/src/test/.../ConfigSplitIndexTest.kt`);
+the prototype text layer has its own host tests in `app/src/test/.../PrototypeTextTest.kt`;
 `resolve(path)` gives the config/split of a repository file: the most specific `configFiles` glob
 wins; else, for a data-file name (known data extension, optional `.gz`/`.zst`/`.zip`/`.tar`/
 `.xz`/`.bz2` suffix), the split is the longest served split name that the file name starts with
@@ -505,6 +526,11 @@ Dashboard ──► PrototypeReport.cardState() ──► auto card, checks, sam
   than `chunks × chunkTokens`; the checks and detail text report the real count and the maximum.
 * **Persistent prototype state**: `prototype.json` keeps the last result across restarts; old
   results render with a compatibility path instead of invented fields.
+* **One-way prototype result layer**: `PrototypeStore` (saved files), `PrototypeFormat` (pure
+  helpers), `PrototypeReport` (card and report text) and `AutoPrototype` (pipeline) depend in one
+  direction only; no layer calls back into the pipeline. `PrototypeTextTest` (24 host JVM tests,
+  `app/src/test/.../PrototypeTextTest.kt`, real `org.json` test dependency) covers the
+  JSON-to-text strings without an emulator.
 * **SAF storage**: Android 10+ has no direct microSD path for apps, so raw datasets and tokenized
   streams use a user-picked SAF tree; checkpoints stay in internal storage.
 * **No floating-point masters**: all persistent model, optimizer and KV bits are binary; the only

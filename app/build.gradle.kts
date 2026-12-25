@@ -18,8 +18,8 @@ android {
         applicationId = "com.iqmax.ima"
         minSdk = 29
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.15.1"
+        versionCode = 25
+        versionName = "1.16.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -57,4 +57,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

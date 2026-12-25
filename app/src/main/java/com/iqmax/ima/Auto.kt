@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicReference
  * unseen tokens that follow the trained part of the stream. The start mode is recorded in the
  * result (startWeights, resumedFrom).
  * Every step acts on real files and reports real counts and measurements; nothing is pre-filled.
- * Card state, report, history and all other text formatting live in [PrototypeReport].
+ * Saved files live in [PrototypeStore], shared text helpers in [PrototypeFormat], card state
+ * and report text in [PrototypeReport].
  */
 object AutoPrototype {
     const val DATASET_ID = "Trelis/tiny-shakespeare"
@@ -51,30 +52,8 @@ object AutoPrototype {
     @Volatile var step = ""
     @Volatile var progress = ""
     @Volatile var progressPm = 0
-    @Volatile private var result: JSONObject? = null
     /** Key numbers of the last finished run, kept for the "vs previous run" line of the next result. */
     @Volatile private var prevSummary: JSONObject? = null
-
-    fun stateFile(ctx: Context): File = File(Engine.logsDir(), "prototype.json")
-
-    /** Last finished run (ready / error / stopped / interrupted), or null when none exists. */
-    @Synchronized
-    fun load(ctx: Context): JSONObject? {
-        result?.let { return it }
-        val f = stateFile(ctx)
-        if (!f.exists()) return null
-        val r = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return null
-        // A run marked "running" can only be left over from a process that was closed (or cut off).
-        val fixed = if (r.optString("status") == "running") JSONObject().put("status", "interrupted") else r
-        result = fixed
-        return fixed
-    }
-
-    @Synchronized
-    private fun persist(ctx: Context, jo: JSONObject) {
-        result = jo
-        runCatching { stateFile(ctx).writeText(jo.toString(1)) }
-    }
 
     /**
      * Starts one automatic run. [continueFromCheckpoint] false (default): the session is reset to
@@ -86,7 +65,7 @@ object AutoPrototype {
         if (running) return
         val ctx = context.applicationContext
         // Keep the key numbers of the last finished run, so the new result can show a comparison line.
-        val old = load(ctx)
+        val old = PrototypeStore.load(ctx)
         prevSummary = if (old != null && old.optString("status") == "ready") JSONObject()
             .put("budgetChunks", old.optInt("budgetChunks", 0))
             .put("loss", old.optDouble("loss", -1.0))
@@ -100,10 +79,10 @@ object AutoPrototype {
         // before the "running" state replaces result. On first use the seeded entries are written to
         // disk right away, so a run that ends stopped or with an error cannot drop the last ready
         // run from the history.
-        val before = try { PrototypeReport.loadHistory(ctx) } catch (t: Throwable) { JSONArray() }
-        if (!PrototypeReport.historyFile(ctx).exists() && before.length() > 0) PrototypeReport.saveHistory(ctx, before)
+        val before = try { PrototypeStore.loadHistory(ctx) } catch (t: Throwable) { JSONArray() }
+        if (!PrototypeStore.historyFile(ctx).exists() && before.length() > 0) PrototypeStore.saveHistory(ctx, before)
         running = true; cancelRequested = false; step = "start"; progress = "Preparing…"; progressPm = 0
-        persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks).put("time", System.currentTimeMillis()))
+        PrototypeStore.persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks).put("time", System.currentTimeMillis()))
         Thread {
             val out = try {
                 run(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint)
@@ -116,8 +95,8 @@ object AutoPrototype {
             }
             // Write the history before the result object changes, so a card built for the new result
             // already shows this run in the history.
-            if (out.optString("status") == "ready") PrototypeReport.appendHistory(ctx, before, out)
-            persist(ctx, out)
+            if (out.optString("status") == "ready") PrototypeStore.appendHistory(ctx, before, out)
+            PrototypeStore.persist(ctx, out)
             step = ""; progress = ""
             running = false
         }.start()
@@ -272,7 +251,7 @@ object AutoPrototype {
         val ev = evaluateUnseen(tk, res.optLong("trainedTokens"))
         res.put("evalStartToken", ev.optLong("startToken")).put("evalChunks", ev.optInt("chunks", 0))
             .put("evalTokens", ev.optInt("tokens", 0)).put("evalMs", ev.optDouble("ms", 0.0))
-            .put("evalUniformNll", PrototypeReport.UNIFORM_NLL)
+            .put("evalUniformNll", PrototypeFormat.UNIFORM_NLL)
         if (ev.optBoolean("ok") && ev.optInt("tokens", 0) > 0) {
             res.put("evalNll", ev.optDouble("nll", -1.0))
         } else {
@@ -310,7 +289,7 @@ object AutoPrototype {
         if (r.has("evalNll")) {
             val et = r.optInt("evalTokens", 0)
             val nll = r.optDouble("evalNll", -1.0)
-            add("unseen", et > 0 && nll.isFinite() && nll > 0.0, PrototypeReport.unseenSummary(r))
+            add("unseen", et > 0 && nll.isFinite() && nll > 0.0, PrototypeFormat.unseenSummary(r))
         }
         val n = candidates.length()
         var inMask = 0; var maskOk = 0; var tokOk = 0; var readable = 0
@@ -512,9 +491,9 @@ object AutoPrototype {
             val tps = st.optDouble("tokensPerSec", 0.0)
             val etaSec = if (target > doneChunks && tps > 0) ((target - doneChunks) * CHUNK_TOKENS / tps).toLong() else 0L
             progress = "chunks $doneChunks / ${if (target > 0) target else "∞"} · ${st.optLong("tokensThisRun")} tokens · " +
-                String.format(Locale.US, "%.2f", tps) + " tok/s\nloss EMA " + PrototypeReport.f3(st.optDouble("loss", -1.0)) +
-                " · next-token " + PrototypeReport.f3(st.optDouble("lossNext", -1.0)) + " · MTP " + PrototypeReport.f3(st.optDouble("lossMtp", -1.0)) +
-                (if (etaSec > 0) " · ETA " + PrototypeReport.fmtEta(etaSec) else "")
+                String.format(Locale.US, "%.2f", tps) + " tok/s\nloss EMA " + PrototypeFormat.f3(st.optDouble("loss", -1.0)) +
+                " · next-token " + PrototypeFormat.f3(st.optDouble("lossNext", -1.0)) + " · MTP " + PrototypeFormat.f3(st.optDouble("lossMtp", -1.0)) +
+                (if (etaSec > 0) " · ETA " + PrototypeFormat.fmtEta(etaSec) else "")
         }
         return done.get() ?: Engine.refreshStatus()
     }
@@ -668,7 +647,7 @@ object AutoPrototype {
             .put("stoppedByBoundary", c.optBoolean("stoppedByBoundary", false))
             .put("ms", c.optDouble("ms", 0.0)).put("draftChecks", c.optInt("draftChecks", 0))
             .put("acceptedDrafts", c.optInt("acceptedDrafts", 0))
-        runCatching { PrototypeReport.manualCheckFile(ctx).writeText(jo.toString(1)) }
+        runCatching { PrototypeStore.manualCheckFile(ctx).writeText(jo.toString(1)) }
         return jo
     }
 }

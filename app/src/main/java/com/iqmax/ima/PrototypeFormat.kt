@@ -1,0 +1,41 @@
+package com.iqmax.ima
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+
+/**
+ * Pure text helpers of the automatic prototype, shared by the pipeline ([AutoPrototype]) and
+ * the result text ([PrototypeReport]): the uniform reference NLL, the `unseen:` summary and the
+ * number formatters. They take JSON values and return strings; no files, no state, no Android
+ * calls, so host JVM tests can call them.
+ */
+object PrototypeFormat {
+    /** Uniform-guess cross-entropy over the 256,000 output ids: ln(256,000). */
+    val UNIFORM_NLL = Math.log(256000.0)
+
+    /**
+     * One line for the held-out evaluation: NLL, bits/token, token count and the uniform reference
+     * ln(256,000). Shared by the `unseen` check and the `unseen:` line of the card detail and report.
+     */
+    fun unseenSummary(r: JSONObject): String {
+        val nll = r.optDouble("evalNll", -1.0)
+        return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · uniform reference %.3f (ln 256,000)",
+            nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), r.optDouble("evalUniformNll", UNIFORM_NLL))
+    }
+
+    /** Three-decimal number, or "–" for a missing negative value. */
+    fun f3(v: Double): String = if (v < 0) "–" else String.format(Locale.US, "%.3f", v)
+
+    /** Percent with one decimal. */
+    fun pct(v: Double): String = String.format(Locale.US, "%.1f%%", v * 100.0)
+
+    /** Time left as m:ss or h:mm:ss. */
+    fun fmtEta(sec: Long): String =
+        if (sec >= 3600) String.format(Locale.US, "%d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60)
+        else String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
+
+    /** Values of a JSON number array as floats; empty for null or empty input. */
+    fun floats(a: JSONArray?): List<Float> =
+        if (a == null || a.length() == 0) emptyList() else List(a.length()) { a.optDouble(it, 0.0).toFloat() }
+}
