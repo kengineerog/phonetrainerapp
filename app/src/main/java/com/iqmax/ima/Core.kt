@@ -15,6 +15,7 @@ import android.system.OsConstants
 import androidx.documentfile.provider.DocumentFile
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -31,6 +32,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /** Global engine controller: owns the native session pointer and training thread. */
@@ -939,7 +941,8 @@ object CheckpointStore {
     fun list(ctx: Context): List<Info> {
         val root = Engine.checkpointsDir()
         val out = ArrayList<Info>()
-        val dirs = root.listFiles()?.filter { it.isDirectory } ?: emptyList()
+        // Names starting with "." are temporary folders (for example an import in progress).
+        val dirs = root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") } ?: emptyList()
         for (d in dirs) {
             val state = File(d, "state.json")
             val summary = if (state.exists()) runCatching { JSONObject(state.readText()) }.getOrElse { JSONObject() } else JSONObject()
@@ -1028,6 +1031,113 @@ object CheckpointStore {
             JSONObject().put("ok", true).put("bytes", co.count).put("files", files.size)
                 .put("ms", System.currentTimeMillis() - t0)
         } catch (t: Throwable) {
+            JSONObject().put("ok", false).put("error", t.message ?: t.toString())
+        }
+    }
+
+    /** Malformed checkpoint archive; the message is shown to the user. */
+    private class BadArchive(message: String) : Exception(message)
+
+    /** Plain checkpoint name or file name: letters, digits, dot, dash, underscore; no path parts. */
+    private val NAME_RE = Regex("[A-Za-z0-9][A-Za-z0-9._-]*")
+
+    /** Checks every `<sha256>  <file>` line of a checkpoint manifest against the files in [dir]. */
+    private fun verifyManifest(dir: File, manifest: File) {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val lines = manifest.readText().split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) throw BadArchive("manifest.sha256 is empty")
+        var weightsListed = false
+        for (line in lines) {
+            val parts = line.split(Regex("\\s+"), limit = 2)
+            val hex = parts.getOrNull(0) ?: ""
+            val name = parts.getOrNull(1)?.trim() ?: ""
+            if (!Regex("[0-9a-fA-F]{64}").matches(hex) || !NAME_RE.matches(name)) throw BadArchive("bad manifest line: ${line.take(60)}")
+            if (name == "weights.bin") weightsListed = true
+            val f = File(dir, name)
+            if (!f.isFile) throw BadArchive("manifest lists a missing file: $name")
+            md.reset()
+            FileInputStream(f).use { ins ->
+                val buf = ByteArray(1 shl 16)
+                while (true) { val n = ins.read(buf); if (n <= 0) break; md.update(buf, 0, n) }
+            }
+            val got = md.digest().joinToString("") { "%02x".format(it) }
+            if (!got.equals(hex, ignoreCase = true)) throw BadArchive("manifest mismatch: $name")
+        }
+        if (!weightsListed) throw BadArchive("manifest does not list weights.bin")
+    }
+
+    /**
+     * Imports a checkpoint zip archive (as written by [exportZip]) from [openIn]. The archive is
+     * streamed into a temporary hidden folder inside the checkpoints directory; only entries
+     * named `<name>/<file>` are accepted (one top folder, plain file names, no nested paths, no
+     * duplicates), at most 32 files and 256 MB. The extracted folder must hold `weights.bin`
+     * (32,000,000 bytes) and `manifest.sha256`, and every file listed in the manifest must match
+     * its SHA-256. The temporary folder is then renamed to `<name>`; an existing checkpoint with
+     * that name is refused. Blocking: call off the UI thread. Returns ok, name, files, bytes
+     * (extracted file bytes), ms; or ok=false and error.
+     */
+    fun importZip(openIn: () -> InputStream?, onProgress: (Long) -> Unit = {}): JSONObject {
+        val t0 = System.currentTimeMillis()
+        val root = Engine.checkpointsDir()
+        val tmp = File(root, ".import")
+        return try {
+            val ins = openIn() ?: return JSONObject().put("ok", false).put("error", "cannot open the archive")
+            tmp.deleteRecursively()
+            if (!tmp.mkdirs()) return JSONObject().put("ok", false).put("error", "cannot create a temporary folder in app storage")
+            var topName = ""
+            var files = 0
+            var done = 0L
+            var lastReport = 0L
+            ZipInputStream(BufferedInputStream(ins, 1 shl 16)).use { zis ->
+                val buf = ByteArray(1 shl 16)
+                while (true) {
+                    val e = zis.nextEntry ?: break
+                    val raw = e.name
+                    if (raw.startsWith("/") || raw.contains('\\') || raw.contains("..")) throw BadArchive("unsafe entry name: ${raw.take(60)}")
+                    val isDir = raw.endsWith("/")
+                    val parts = (if (isDir) raw.dropLast(1) else raw).split('/')
+                    if (isDir) {
+                        if (parts.size != 1 || !NAME_RE.matches(parts[0])) throw BadArchive("unexpected archive folder: ${raw.take(60)}")
+                        if (topName.isEmpty()) topName = parts[0]
+                        else if (topName != parts[0]) throw BadArchive("archive has more than one top folder")
+                        zis.closeEntry()
+                        continue
+                    }
+                    if (parts.size != 2 || !NAME_RE.matches(parts[0]) || !NAME_RE.matches(parts[1])) throw BadArchive("unexpected archive entry: ${raw.take(60)}")
+                    if (topName.isEmpty()) topName = parts[0]
+                    else if (topName != parts[0]) throw BadArchive("archive has more than one top folder")
+                    if (++files > 32) throw BadArchive("archive has more than 32 files")
+                    val out = File(tmp, parts[1])
+                    if (out.exists()) throw BadArchive("duplicate archive entry: ${raw.take(60)}")
+                    FileOutputStream(out).use { fos ->
+                        while (true) {
+                            val n = zis.read(buf)
+                            if (n <= 0) break
+                            done += n
+                            if (done > 256L * 1024 * 1024) throw BadArchive("archive is larger than 256 MB")
+                            fos.write(buf, 0, n)
+                            val now = System.currentTimeMillis()
+                            if (now - lastReport >= 350) { lastReport = now; onProgress(done) }
+                        }
+                    }
+                    if (e.size >= 0 && out.length() != e.size) throw BadArchive("size mismatch in entry: ${raw.take(60)}")
+                    zis.closeEntry()
+                }
+            }
+            if (files == 0 || topName.isEmpty()) throw BadArchive("archive has no checkpoint files")
+            val weights = File(tmp, "weights.bin")
+            val manifest = File(tmp, "manifest.sha256")
+            if (!weights.isFile || !manifest.isFile) throw BadArchive("not a checkpoint archive (needs weights.bin and manifest.sha256)")
+            if (weights.length() != 32_000_000L) throw BadArchive("weights.bin is ${weights.length()} bytes, expected 32,000,000")
+            verifyManifest(tmp, manifest)
+            val dest = File(root, topName)
+            if (dest.exists()) throw BadArchive("a checkpoint named $topName already exists — delete it first")
+            if (!tmp.renameTo(dest)) throw BadArchive("cannot move the imported checkpoint into place")
+            onProgress(done)
+            JSONObject().put("ok", true).put("name", topName).put("files", files).put("bytes", done)
+                .put("ms", System.currentTimeMillis() - t0)
+        } catch (t: Throwable) {
+            tmp.deleteRecursively()
             JSONObject().put("ok", false).put("error", t.message ?: t.toString())
         }
     }

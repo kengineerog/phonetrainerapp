@@ -5,6 +5,126 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.7.0: checkpoint import from a zip archive (SAF)
+
+### 1. What problem or opportunity was identified
+
+* v1.6.0 added Checkpoints → `Export .zip…`, but there was no way back: a checkpoint archive
+  could not be restored into the app, and a checkpoint could not be moved from one device to
+  another (checkpoint files stay in app storage, and the app is not debuggable without root). The
+  v1.6.0 entry in this log listed the missing import as an open point.
+* The remaining priorities in `docs/PROJECT_STATUS.md` need physical hardware, native engine work
+  or larger refactors; import is a bounded addition that completes the checkpoint workflow.
+
+### 2. What was investigated
+
+* `CheckpointStore` (Core.kt): `exportZip` writes a zip with a folder entry `<name>/` and one
+  `STORED` entry `<name>/<file>` per file; `list()` reads every directory under
+  `Engine.checkpointsDir()` (`filesDir/checkpoints`).
+* Engine `loadCheckpoint` (tested through the Verify button) checks `manifest.sha256` against the
+  blobs and loads the session; the engine does not read the `tag` field of `state.json` (no
+  reference in `engine/`), so a folder renamed on import still loads.
+* `MainActivity.pickOpenFile(onUri)` opens `ACTION_OPEN_DOCUMENT` with type `*/*`; it had no MIME
+  parameter, and the import needs a zip filter.
+* `CheckpointsScreen`: the Actions card had `Refresh` and `Save checkpoint now`; the status text
+  is built by `updateStatus(refreshEngine)` from `verifyResult`, `exportProgress`/`exportResult`,
+  the directory and a cached engine line.
+* Emulator: the document picker lists files on the virtual SD card (`0000-0000`) Download folder.
+
+### 3. What changes were implemented
+
+* `Core.kt`:
+  * `CheckpointStore.importZip(openIn, onProgress = {}): JSONObject`: opens the stream and
+    streams `ZipInputStream` entries into the hidden folder `<checkpoints>/.import` (deleted
+    first). Every entry name is checked: no leading `/`, no `\`, no `..`; folder entries must be
+    one plain top folder; file entries must be exactly `<top>/<file>` with `NAME_RE`
+    (`[A-Za-z0-9][A-Za-z0-9._-]*`) for both parts, one top folder only, no duplicates, at most
+    32 files, at most 256 MB extracted. Each file is written in 64 KB blocks; if the zip header
+    lists a size, the written size must equal it. After the stream: `weights.bin` must be exactly
+    32,000,000 bytes and `manifest.sha256` must exist; `verifyManifest` checks every
+    `<sha256>  <file>` line (64 hex characters, plain file name, file exists, SHA-256 through
+    `MessageDigest` matches) and requires `weights.bin` to be listed. The target folder must not
+    exist (`a checkpoint named <name> already exists — delete it first`); `.import` is renamed
+    to `<name>`. Any error deletes `.import` and returns `ok=false` with the message. Returns
+    `ok`, `name`, `files`, `bytes`, `ms`.
+  * `CheckpointStore.list` ignores directories whose name starts with `.` so the temporary
+    folder never appears as a checkpoint card.
+* `MainActivity.kt`: `pickOpenFile(mime = "*/*", onUri)` sets the intent type; existing callers
+  keep `*/*`.
+* `ScreensB.kt` (`CheckpointsScreen`): Actions row is `Refresh` / `Save checkpoint now` /
+  `Import .zip…`; `importCheckpoint()` refuses while `importing`, opens
+  `pickOpenFile("application/zip")`, and on a worker thread calls `CheckpointStore.importZip`
+  with `contentResolver.openInputStream(uri)`, updating `importProgress` (throttled to ~350 ms)
+  and `importResult` (`<name> · <size> · <files> files · <ms> ms` or `failed — <error>`). Their
+  `@Volatile` fields are drawn by `updateStatus(false)` as `import: …`; success calls `refresh()`
+  (the card list signature changes) and toasts `Imported checkpoint <name>`; failure toasts
+  `Import failed: <error>`. Cancelling the picker resets `importing`. Card description names
+  Import .zip.
+* `app/build.gradle.kts`: version 1.7.0, versionCode 15.
+
+### 4. Which files and components were affected
+
+* `app/src/main/java/com/iqmax/ima/Core.kt` (`importZip`, `verifyManifest`, `BadArchive`,
+  `NAME_RE`, `list`), `app/src/main/java/com/iqmax/ima/MainActivity.kt` (`pickOpenFile`),
+  `app/src/main/java/com/iqmax/ima/ScreensB.kt` (`CheckpointsScreen`), `app/build.gradle.kts`,
+  `README.md`, `docs/*`.
+
+### 5. Why the chosen implementation is appropriate
+
+* Streaming `ZipInputStream` works with a content URI (no random access needed) and keeps memory
+  flat; extracting into a hidden temporary folder and renaming only after all checks means a bad
+  archive never shows a checkpoint card, and a failed import leaves no partial folder. Refusing
+  an existing name avoids overwriting a valid checkpoint or guessing whether the `state.json`
+  `tag` matches a renamed folder. The manifest check mirrors what the engine verifies on load.
+
+### 6. What tests or checks were performed
+
+* Release build: build 35 failed to compile (`Missing return statement` in `importZip`, the `try`
+  block was not returned); fixed to `return try {`. Build 36: `gradle --no-daemon
+  assembleRelease` → BUILD SUCCESSFUL in 3m 41s. `aapt2 dump badging`: package `com.iqmax.ima`,
+  versionCode 15, versionName 1.7.0, native-code `arm64-v8a` + `x86_64`;
+  `apksigner verify --print-certs`: certificate SHA-256 `ee3194a2…40853` (same key).
+* Emulator (API 37, x86_64), build 36 over the v1.6.0 state; details in `docs/TESTING.md`:
+  * `Import .zip…` opened the zip-filtered document picker and listed the four test archives.
+  * `import_dup.zip` (same top folder as the existing checkpoint) → `failed — a checkpoint named
+    proto_1225_034336 already exists — delete it first`.
+  * `import_junk.zip` (`hello.txt`) → `failed — unexpected archive entry: hello.txt`.
+  * `import_bad.zip` (`state.json` changed by one byte) → `failed — manifest mismatch:
+    state.json`.
+  * After each failure the card list still held only `PROTO_1225_034336 · VALID LAYOUT`.
+  * `import_new.zip` (deflated, top folder `imp_test_1225`) → `import: imp_test_1225 · 64.1 MB ·
+    8 files · 17098 ms`; cards then listed `IMP_TEST_1225 · VALID LAYOUT` and `PROTO_1225_034336
+    · VALID LAYOUT`.
+  * Verify on the imported card → `verify: imp_test_1225: manifest + blobs verified, loaded`;
+    engine line `current session has 512 steps / 512 tokens`.
+  * The imported card was deleted again through its Delete dialog; test archives were removed
+    from the SD card; no new `FATAL EXCEPTION` in logcat.
+* Final APK (build 36): 11,625,772 bytes, SHA-256
+  `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`.
+
+### 7. What results were observed
+
+* All four test archives gave the expected result; the imported archive was accepted by the
+  engine's own manifest check and loaded with 512 steps / 512 tokens.
+* A 64.1 MB deflated archive (32.3 MB on the SD card) imported in 17,098 ms including extraction
+  and SHA-256 checks. The intermediate `import: reading archive…` progress text was not captured
+  in the UI dumps (they landed before or after the read).
+* Failure messages are specific and the card list did not change after a failed import.
+
+### 8. What remains unresolved
+
+* Priorities in `docs/PROJECT_STATUS.md` remain: physical phone verification, prototype sample
+  quality, declared fixed tensors, dataset manifest config/split and parallel tokenizer in the UI,
+  splitting large Kotlin files.
+* Not exercised on the emulator: path traversal (`..`) and duplicate-entry guards, a truncated
+  archive, wrong-size `weights.bin`, picker cancel, a non-zip file, and a cloud-provider source.
+* Import refuses an existing name (no overwrite, no rename on import); `state.json` keeps its
+  original `tag` when the archive's top folder was renamed outside the app. There is no zip
+  archive including anything other than one checkpoint, and no automatic pruning of old
+  checkpoints.
+
+---
+
 ## 2026-12-25 — v1.6.0: checkpoint export as a zip archive (SAF)
 
 ### 1. What problem or opportunity was identified

@@ -2,7 +2,49 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0 and v1.6.0 work).
+v1.5.0, v1.6.0 and v1.7.0 work).
+
+## v1.7.0 — 2026-12-25
+
+**Added**
+- **Checkpoint import from a zip archive**: the Checkpoints Actions card has an `Import .zip…`
+  button (row: `Refresh` / `Save checkpoint now` / `Import .zip…`). It opens Android's document
+  picker filtered to `application/zip`, streams the chosen archive on a worker thread into a
+  hidden temporary folder `.import` inside the checkpoints directory, checks it, and renames the
+  folder to the checkpoint name.
+  * `CheckpointStore.importZip(openIn, onProgress)` (Core.kt): accepts only entries named
+    `<name>/<file>` (one top folder, plain names `[A-Za-z0-9][A-Za-z0-9._-]*`, no leading `/`,
+    no `..`, no backslash, no nested paths, no duplicates), at most 32 files and 256 MB; the
+    extracted folder must hold `weights.bin` exactly 32,000,000 bytes and `manifest.sha256`;
+    every `<sha256>  <file>` line of the manifest must match the extracted file (SHA-256 through
+    `MessageDigest`), and the manifest must list `weights.bin`. An existing checkpoint with the
+    same name is refused (`a checkpoint named <name> already exists — delete it first`). On any
+    error the temporary folder is deleted. Returns `ok`, `name`, `files`, `bytes` (extracted file
+    bytes), `ms`; or `ok=false` and `error`.
+  * `CheckpointStore.list` ignores directories whose names start with `.` (temporary folders).
+  * `CheckpointsScreen`: `importCheckpoint()` refuses a second import while one runs, sets
+    `importProgress` (`reading archive…`, then `reading archive: <bytes>` every ~350 ms) and
+    `importResult` (`<name> · <size> · <files> files · <ms> ms` or `failed — <error>`) in
+    `@Volatile` fields, shows them in the status line as `import: …`, and calls `refresh()` on
+    success so the new card appears. `updateStatus(refreshEngine = false)` is shared with export
+    ticks.
+  * `MainActivity.pickOpenFile(mime = "*/*", onUri)` accepts a MIME type; the import button
+    passes `application/zip`; existing callers keep `*/*`.
+- `app/build.gradle.kts`: version 1.7.0, versionCode 15.
+
+**Why**
+- v1.6.0 added `Export .zip…` but there was no way back: a checkpoint archive could not be
+  restored or moved to another phone. Import completes the round trip (export → delete or another
+  device → import → verify → load) with an integrity check before the checkpoint becomes visible.
+
+**Affected files**: `app/src/main/java/com/iqmax/ima/Core.kt` (`CheckpointStore.importZip`,
+`verifyManifest`, `BadArchive`, `NAME_RE`, `list`), `app/src/main/java/com/iqmax/ima/ScreensB.kt`
+(`CheckpointsScreen`: Import button, `importCheckpoint`, `updateStatus`),
+`app/src/main/java/com/iqmax/ima/MainActivity.kt` (`pickOpenFile` MIME parameter),
+`app/build.gradle.kts`, `docs/*`, `README.md`.
+
+**Compatibility**: no native library, checkpoint, vocabulary or saved-result format changes. No
+new permissions and no new dependencies. Version 1.7.0, versionCode 15.
 
 ## v1.6.0 — 2026-12-25
 

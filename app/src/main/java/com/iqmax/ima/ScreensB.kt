@@ -424,14 +424,18 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
     @Volatile private var exportResult = ""
     @Volatile private var exportProgress = ""
     @Volatile private var exporting = false
-    /** Last engine session line (main thread only), reused by export ticks. */
+    /** Last import result and live import progress, kept across tab switches and shown in the status text. */
+    @Volatile private var importResult = ""
+    @Volatile private var importProgress = ""
+    @Volatile private var importing = false
+    /** Last engine session line (main thread only), reused by export and import ticks. */
     private var engineLine = ""
     /** Signature of the checkpoint cards currently in listBox; null until the list was drawn once. */
     private var listSig: String? = null
 
     override fun build(): View {
         val c = act.vbox()
-        c.addView(act.card("Checkpoints & crash recovery", "Each checkpoint directory holds weights.bin (32 MB binary weights), optimizer.bin (32 MB binary momentum), kv.bin (binary KV cache), engram_index.bin, optimizer_meta.bin, state.json and a manifest.sha256 written last. Loading verifies the manifest before accepting any file. Export .zip writes the whole directory as a zip archive (entries stored byte for byte, top folder = checkpoint name) through Android's document picker."))
+        c.addView(act.card("Checkpoints & crash recovery", "Each checkpoint directory holds weights.bin (32 MB binary weights), optimizer.bin (32 MB binary momentum), kv.bin (binary KV cache), engram_index.bin, optimizer_meta.bin, state.json and a manifest.sha256 written last. Loading verifies the manifest before accepting any file. Export .zip writes the whole directory as a zip archive (entries stored byte for byte, top folder = checkpoint name) through Android's document picker; Import .zip reads such an archive back into app storage after checking its manifest, and refuses a name that already exists."))
         val top = act.card("Actions")
         top.addRow(
             act.button("Refresh") { refresh() },
@@ -442,7 +446,8 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
                     val r = Engine.saveCheckpoint(name)
                     main.post { act.toast(if (r.optBoolean("ok")) "Saved $name" else "Save failed: ${r.optString("error")}"); refresh() }
                 }
-            }
+            },
+            act.button("Import .zip…") { importCheckpoint() }
         )
         statusText = act.label("", 11f, Palette.dim, mono = true)
         top.addV(statusText)
@@ -528,8 +533,53 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
             exportResult.isNotEmpty() -> "export: $exportResult\n"
             else -> ""
         }
-        statusText.text = (if (verifyResult.isNotEmpty()) "verify: $verifyResult\n" else "") + ex +
+        val im = when {
+            importProgress.isNotEmpty() -> "import: $importProgress\n"
+            importResult.isNotEmpty() -> "import: $importResult\n"
+            else -> ""
+        }
+        statusText.text = (if (verifyResult.isNotEmpty()) "verify: $verifyResult\n" else "") + ex + im +
             "directory: ${Engine.checkpointsDir().absolutePath}\n$engineLine"
+    }
+
+    /** Reads a checkpoint zip archive (from the document picker) back into app storage. */
+    private fun importCheckpoint() {
+        if (importing) { act.toast("A checkpoint import is already running"); return }
+        importing = true
+        act.pickOpenFile("application/zip") { uri ->
+            if (uri == null) { importing = false; return@pickOpenFile }
+            importProgress = "reading archive…"
+            importResult = ""
+            main.post { updateStatus(false) }
+            thread {
+                try {
+                    var lastPost = 0L
+                    val r = CheckpointStore.importZip({ act.contentResolver.openInputStream(uri) }) { done ->
+                        val now = System.currentTimeMillis()
+                        if (now - lastPost >= 350) {
+                            lastPost = now
+                            importProgress = "reading archive: ${fmtBytes(done)}"
+                            main.post { updateStatus(false) }
+                        }
+                    }
+                    importProgress = ""
+                    if (r.optBoolean("ok")) {
+                        val name = r.optString("name")
+                        importResult = "$name · ${fmtBytes(r.optLong("bytes"))} · ${r.optInt("files")} files · ${r.optLong("ms")} ms"
+                        main.post { updateStatus(false); act.toast("Imported checkpoint $name"); refresh() }
+                    } else {
+                        importResult = "failed — ${r.optString("error")}"
+                        main.post { updateStatus(false); act.toast("Import failed: ${r.optString("error")}") }
+                    }
+                } catch (t: Throwable) {
+                    importProgress = ""
+                    importResult = "failed — ${t.message}"
+                    main.post { updateStatus(false); act.toast("Import failed: ${t.message}") }
+                } finally {
+                    importing = false
+                }
+            }
+        }
     }
 
     /** Saves a complete checkpoint as a zip archive (stored entries, top folder = checkpoint name) through the document picker. */

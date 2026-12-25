@@ -622,9 +622,51 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,613,736 bytes, SHA-256
 `2c637c47ed81bfd52ea633a9b14ff9b1128b4db1d6cf198342a8f780b07276d8`.
 
+### v1.7.0 checkpoint import (emulator API 37, x86_64)
+
+Build 35 (`gradle --no-daemon assembleRelease`) failed to compile: `importZip` had a `try` block
+without `return` (`Missing return statement`); fixed to `return try {`. Build 36 (`gradle
+--no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 41s) is the first verified build; the checks
+below are from build 36, installed over the v1.6.0 state (checkpoint `proto_1225_034336`, 2-run
+history). Test archives were made on the host from the exported `proto_1225_034336` archive and
+pushed to `/storage/0000-0000/Download/`.
+
+* Actions card: `Refresh` / `Save checkpoint now` / `Import .zip…` (button bounds (698, 986, 997,
+  1091)); `Import .zip…` opened DocumentsUI filtered to `application/zip`, and the Download folder
+  listed `import_bad.zip`, `import_dup.zip`, `import_junk.zip`, `import_new.zip`.
+* `import_dup.zip` (copy of the exported archive, same top folder `proto_1225_034336`):
+  `import: failed — a checkpoint named proto_1225_034336 already exists — delete it first`;
+  cards stayed `PROTO_1225_034336 · VALID LAYOUT`.
+* `import_junk.zip` (`hello.txt` only): `import: failed — unexpected archive entry: hello.txt`;
+  cards unchanged.
+* `import_bad.zip` (same 8 files, `state.json` with one extra byte): `import: failed — manifest
+  mismatch: state.json`; cards unchanged.
+* `import_new.zip` (deflated entries, top folder `imp_test_1225`): `import: imp_test_1225 · 64.1
+  MB · 8 files · 17098 ms`; cards became `IMP_TEST_1225 · VALID LAYOUT` and `PROTO_1225_034336 ·
+  VALID LAYOUT`.
+* `Verify` on the imported card: `verify: imp_test_1225: manifest + blobs verified, loaded`, and
+  the status text read `verify: imp_test_1225: manifest + blobs verified, loaded / import:
+  imp_test_1225 · 64.1 MB · 8 files · 17098 ms / directory:
+  /data/user/0/com.iqmax.ima/files/checkpoints / engine: current session has 512 steps / 512
+  tokens` (the engine accepts the imported folder; `state.json` still carries the original `tag`).
+* The imported card was deleted through its `Delete` dialog (`Delete imp_test_1225?`); cards then
+  showed `PROTO_1225_034336 · VALID LAYOUT` only.
+* No `FATAL EXCEPTION` in logcat; app process alive. Test archives were removed from the SD card
+  (Download empty, 504 MB free).
+* Not exercised: path traversal (`..`), duplicate entries, a truncated archive, `weights.bin` of
+  the wrong size, a picker cancel, and a non-zip file chosen. The intermediate `import: reading
+  archive…` progress text was not captured in the UI dumps (the dumps landed before or after the
+  read; the import took 17 s for 64.1 MB).
+
+Final v1.7.0 APK (build 36): 11,625,772 bytes, SHA-256
+`d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`, versionCode 15, versionName
+1.7.0, same key (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump
+badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build 35 (first
+build): compile failed.
+
 ## Known failures
 
-* None in the final v1.6.0 build (versionCode 14). Four pre-existing tab-switch defects were
+* None in the final v1.7.0 build (versionCode 15). Four pre-existing tab-switch defects were
   reproduced on the v1.4.0 release build and fixed in v1.4.1 (Training token stream spinner,
   Vocabulary source spinner, Experiments file pickers and description, Hardware GPU probe text).
   On the first v1.3.1 build the history header

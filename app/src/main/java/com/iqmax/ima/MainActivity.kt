@@ -151,11 +151,11 @@ class MainActivity : AppCompatActivity() {
         android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    fun pickOpenFile(onUri: (Uri?) -> Unit) {
+    fun pickOpenFile(mime: String = "*/*", onUri: (Uri?) -> Unit) {
         pendingOpen = onUri
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
+            type = mime
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         @Suppress("DEPRECATION") startActivityForResult(i, REQ_OPEN)

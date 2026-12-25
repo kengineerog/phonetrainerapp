@@ -62,7 +62,9 @@ Training, Hardware, Experiments, Checkpoints, Settings) and a content `FrameLayo
 1.5 s ticker (`Handler`) that calls `refresh()` on the current tab; `onPause` stops the ticker and
 `onResume` restarts it. SAF folder/file pickers use `startActivityForResult` with persistable URI
   permissions; `createDoc(name, mime, onUri)` handles `ACTION_CREATE_DOCUMENT` (vocabulary export
-  uses the default `application/octet-stream`, checkpoint export uses `application/zip`).
+  uses the default `application/octet-stream`, checkpoint export uses `application/zip`), and
+  `pickOpenFile(mime, onUri)` handles `ACTION_OPEN_DOCUMENT` (default `*/*`; checkpoint import
+  passes `application/zip`).
   Notification permission is requested on API 33+.
 
 `build()` runs again on every tab switch and creates new views, so per-view caches are reset at the
@@ -244,6 +246,17 @@ after `createDoc("ima_ckpt_<name>.zip", "application/zip")`, updates `exportProg
 the partial document and appends whether that succeeded. Export ticks call
 `updateStatus(refreshEngine = false)`, which reuses the cached engine session line instead of
 calling `Engine.refreshStatus()`.
+
+`importZip(openIn, onProgress)` reads a checkpoint archive (as written by `exportZip`) from an
+`InputStream`: it streams entries into the hidden folder `<checkpoints>/.import`, accepts only
+`<name>/<file>` entries with plain names (no leading `/`, `..`, backslash, nested paths or
+duplicates; at most 32 files and 256 MB), requires `weights.bin` of exactly 32,000,000 bytes and
+`manifest.sha256`, verifies every manifest line's SHA-256 against the extracted file
+(`verifyManifest`, `MessageDigest`), refuses a name that already exists, and renames `.import` to
+`<name>`; on any error `.import` is deleted. `CheckpointStore.list` skips directories that start
+with `.`. `CheckpointsScreen.importCheckpoint` calls it from the document picker on a worker
+thread, shows `import: reading archive…` / `import: reading archive: <size>` and the result in
+the status line, and refreshes the card list on success.
 
 ### TrainingService and Update
 
