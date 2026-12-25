@@ -172,6 +172,13 @@ files, why, checks, results, and what remains open.
 * Final APK (build 42): 11,631,296 bytes, SHA-256
   `ad46f43ad1d595abd85f29b752576de8d201f2400ebee1e7a349580158684caf` (build 40, first verified
   build: 11,631,060 bytes, `7eec732eafaf181225308d46fd5ed6bb23fef3b3ec4b5bc231d4dfdcac9f7c93`).
+* In-app updater after the v1.9.0 release was published: Settings → Check now reported
+  `Installed: v1.9.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.9.0
+  (latest release: v1.9.0).`, `Last check: 2026-12-25 08:18:29`. GitHub API `/releases/latest`:
+  tag `v1.9.0`, release id 497496353, target `main` (commit `a006b61`, rebased on the user's
+  commits `ef87f49` LICENSE and `76cb894` README heading), asset `IMA-Trainer-1.9.0.apk`
+  11,631,296 bytes, digest `sha256:ad46f43a…`, state `uploaded`; the README on main holds the
+  same size and hash.
 
 ### 7. What results were observed
 

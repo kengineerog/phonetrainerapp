@@ -784,6 +784,16 @@ The checks below are from build 40 unless marked build 42.
   `ad46f43ad1d595abd85f29b752576de8d201f2400ebee1e7a349580158684caf`, versionCode 17, versionName
   1.9.0; build 40 (first verified build): 11,631,060 bytes, SHA-256
   `7eec732eafaf181225308d46fd5ed6bb23fef3b3ec4b5bc231d4dfdcac9f7c93`.
+* Release record: published as `v1.9.0` (release id 497496353, tag and `main` at commit
+  `a006b61`, rebased on the user's `ef87f49` LICENSE and `76cb894` README heading commits; the
+  first push was rejected as non-fast-forward and nothing was forced). GitHub API
+  `/releases/latest` returned tag `v1.9.0`, release id 497496353, asset
+  `IMA-Trainer-1.9.0.apk` 11,631,296 bytes, digest
+  `sha256:ad46f43ad1d595abd85f29b752576de8d201f2400ebee1e7a349580158684caf`, state `uploaded`;
+  the README on `main` (contents API) holds the same size and hash.
+* In-app updater after the v1.9.0 release was published: Settings → Check now reported
+  `Installed: v1.9.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.9.0
+  (latest release: v1.9.0).`, `Last check: 2026-12-25 08:18:29`.
 
 ### v1.8.0 activity recreation and picker results (emulator API 37, x86_64)
 
