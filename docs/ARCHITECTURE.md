@@ -66,11 +66,14 @@ Training, Hardware, Experiments, Checkpoints, Settings) and a content `FrameLayo
 `build()` runs again on every tab switch and creates new views, so per-view caches are reset at the
 start of `build()` (or the view is redrawn from a long-lived field) and the next `refresh()` refills
 it: Dashboard (signature caches, Continue selector), Vocabulary (raw source list; chosen source kept
-by path/URI, `lastSourceScan` 5 s throttle, not while building), Training (token stream list; chosen
-stream kept by file name), Experiments (token file A/B and the definition description; chosen files
-kept by path/URI), Hardware (GPU probe text redrawn when `hwShownOn !== gpuText`; last benchmark in
-`benchLast`), Checkpoints (list signature over name/modified/bytes/valid; cards rebuilt only when it
-changes). Datasets detail view and generated text are transient and not restored.
+by path/URI, `lastSourceScan` 5 s throttle), Training (token stream list; chosen stream kept by
+file name), Experiments (token file A/B and the definition description; chosen files kept by
+path/URI), Hardware (GPU probe text redrawn when `hwShownOn !== gpuText`; last benchmark in
+`benchLast`), Checkpoints (list signature over name/modified/bytes/valid; `listSig` is null until
+the first draw, so the empty-directory message is drawn too; cards rebuilt only when it changes).
+The three restored lists share `restoreIndex(items, key, prevKey, prevPos)` (ScreensA.kt): the item
+whose key matches `prevKey` if it still exists, else `prevPos` clamped (0 when empty). Datasets
+detail view and generated text are transient and not restored.
 
 ### Engine (Core.kt)
 

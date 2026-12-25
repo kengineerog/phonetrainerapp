@@ -21,8 +21,7 @@ files, why, checks, results, and what remains open.
     experiment description was empty; the first open worked only because the cache was empty.
   * Hardware: after a tab switch the GPU probe card stayed at `Probing…` instead of the cached
     `selected backend: cpu …` text.
-* Checkpoints rebuilt its whole card list on every 1.5 s tick, replacing the Load/Verify/Delete
-  buttons under the user's finger.
+* Checkpoints rebuilt its whole card list on every 1.5 s tick, even when nothing changed.
 
 ### 2. What was investigated
 
@@ -37,20 +36,25 @@ files, why, checks, results, and what remains open.
 ### 3. What changes were implemented
 
 * `ScreensA.kt`:
+  * New shared helper `restoreIndex(items, key, prevKey, prevPos)`: index of the item whose key
+    matches `prevKey` if it still exists, else `prevPos` clamped (0 when empty).
   * TrainingScreen: `build()` clears `tokenFiles` / `lastTokenScan`; `refresh()` rescans when
-    `lastTokenScan == 0L` or 5 s passed; `refreshTokens()` keeps the chosen stream by name
-    (`selectedTokenName`, `tokenSpinner.onSelect`) and restores it in the rebuilt list, else the
-    previous position clamped.
-  * VocabularyScreen: same pattern for raw sources (`lastSourceScan`, `selectedSourceKey` keyed by
-    path/URI, not scanned while `building`); `importText()` also records the imported key.
+    `lastTokenScan == 0L` or 5 s passed (no dependence on `Engine.training`);
+    `refreshTokens()` keeps the chosen stream by name (`selectedTokenName`,
+    `tokenSpinner.onSelect`) and restores it through `restoreIndex`.
+  * VocabularyScreen: same pattern for raw sources (`lastSourceScan` throttle, scanned while
+    empty also during a build; `selectedSourceKey` keyed by path/URI through `restoreIndex`);
+    a rebuilt view labels progress `Build in progress…` while `building`; `importText()` also
+    records the imported key.
 * `ScreensB.kt`:
   * ExperimentsScreen: `build()` clears `tokenPicks` / `tokenNames` / `lastFileScan` and calls
     `describe(expSpinner.selectedItemPosition)`; `refreshFiles()` keeps A/B by path/URI
-    (`selectedAKey`, `selectedBKey`) with the same restore-or-clamp rule.
+    (`selectedAKey`, `selectedBKey`) through `restoreIndex`.
   * HardwareScreen: `hwShownOn` records which `gpuText` already shows the cached probe; `refresh()`
     redraws when the view is new; `benchLast` keeps the last benchmark text across rebuilds.
-  * CheckpointsScreen: `listSig` (name, modified, bytes, valid) gates rebuilding the cards; the
-    status text still updates every tick.
+  * CheckpointsScreen: `listSig: String?` (`null` until the first draw; reset in `build()`) gates
+    rebuilding the cards on a signature over name, modified time, bytes and validity; the status
+    text still updates every tick.
 * `app/build.gradle.kts`: version 1.4.1, versionCode 12.
 
 ### 4. Which files and components were affected
@@ -62,46 +66,75 @@ files, why, checks, results, and what remains open.
 
 * It applies the v1.4.0 Dashboard rule to the remaining screens: `build()` resets per-view caches
   or the view is redrawn from the long-lived cache; `refresh()` repopulates from disk. Selection
-  keys keep the user's choice while the file exists without storing new state in preferences.
+  keys keep the user's choice while the file exists without storing new state in preferences;
+  the shared `restoreIndex` helper keeps the three restore rules identical.
 * The Checkpoints signature keeps the list static while nothing changed; a new, removed or changed
   checkpoint directory still redraws on the next tick (the Delete button and "Save checkpoint now"
-  also call `refresh()` directly).
+  also call `refresh()` directly). `listSig = null` before the first draw separates "empty list"
+  from "not drawn yet", so the empty-directory message is shown after a rebuild too.
 
 ### 6. What tests or checks were performed
 
-* Build 28: `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 44s.
-* APK: 11,595,536 bytes, SHA-256
-  `1bbbe0c0c7c0f5963f75039ad252a1fbb7a691efe482fe156ff440a0f0a4186b`, versionCode 12, versionName
+* Build 28: `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 44s. Installed on the
+  emulator and used for the first checks (tab-switch data, tokenize raw, checkpoint verify).
+* Review pass on build 28 (below) found three gaps; fixed as described in section 9. Final build
+  29: `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 29s.
+* Final APK: 11,597,064 bytes, SHA-256
+  `2c318f2a22fd6991c4c20adbd02da6e8905e58aa3b372fb7c895ff7768037d2a`, versionCode 12, versionName
   1.4.1, arm64-v8a + x86_64, same certificate `ee3194a2…40853`.
-* Emulator (API 37, x86_64), installed over the v1.4.0 data; fresh app process, 16 checkpoints and
-  one token stream present:
-  * Training first open, and after Dashboard → Training: `[internal] auto_1224_195847.tokens
+* Emulator (API 37, x86_64), build 29 installed over the v1.4.0 data; fresh app process, 16
+  checkpoints, raw `input.txt` and two token streams present:
+  * Training first open, and after Dashboard → Training: `[internal] input.txt_10615.tokens
     (1.8 MB · ~480812 tokens)` selected with no Rescan tap (before: `(no tokenized files yet)`).
   * Vocabulary first open, and after Dashboard → Vocabulary: `[internal] input.txt (1.1 MB)` in
     the spinner (before: `(no raw text files found)`).
   * Experiments first open, and after Dashboard → Experiments: token file A and B both
-    `[internal] auto_1224_195847.tokens (480812 tokens)` and the description
+    `[internal] input.txt_10615.tokens (480812 tokens)` and the description
     `Q: Does shared recurrent depth improve loss per token? Arms: …` (before after a switch:
     `(none)` and no description).
   * Hardware after scrolling, and after Dashboard → Hardware: `selected backend: cpu / OpenCL
     loader: false … Vulkan loader: true …` (before after a switch: `Probing…`).
-  * Training → "Tokenize raw file…" → `[internal] input.txt (1.1 MB)`: new stream
-    `[internal] input.txt_10615.tokens (1.8 MB · ~480812 tokens)` appeared; the old selection
-    stayed selected; chose the new stream, switched Dashboard → Training: the new stream stayed
-    selected.
-  * Checkpoints: the list rendered (`PROTO_1225_011424 · VALID LAYOUT` … cards with Load / Verify /
-    Delete); Verify on a card reported `verify: proto_1225_011424: manifest + blobs verified,
-    loaded`, engine session `1024 steps / 1024 tokens`.
-  * Dashboard after the tab switches: READY card still shown; no `FATAL EXCEPTION` in logcat; app
-    process alive.
-* Not exercised: a selected token file / source / experiment file that is deleted before the next
-  scan, the Checkpoints redraw after a new automatic run, and the 5 s rescan for an empty list.
+  * Training → "Tokenize raw file…" → `[internal] input.txt (1.1 MB)` (build 28): new stream
+    `[internal] input.txt_10615.tokens (1.8 MB · ~480812 tokens)`; the old selection stayed
+    selected; chose the new stream, switched Dashboard → Training: the new stream stayed selected.
+  * Training during an active run (build 29): started a manual run (4 chunks × 16 tokens,
+    `State: running`, `running · service active`), switched Dashboard → Training: the token
+    stream spinner showed `[internal] input.txt_10615.tokens` (the build 28 code skipped this
+    scan). The run finished and wrote `run_1225_023331`; Checkpoints listed a card for it and
+    Verify reported `run_1225_023331: manifest + blobs verified, loaded`, session 64 steps / 64
+    tokens.
+  * Checkpoints on the old data: cards rendered (`PROTO_1225_014305 · VALID LAYOUT` … with Load /
+    Verify / Delete); Verify on `proto_1225_011424` (build 28) reported `manifest + blobs
+    verified, loaded`, session 1024 steps / 1024 tokens.
+  * After `pm clear` (fresh state; notification permission dialog allowed): Checkpoints showed
+    `No checkpoints yet. Start a training run; checkpoints are written every N chunks and at the
+    end.` on first open and after Dashboard → Checkpoints (build 28 code left this blank);
+    Training showed `(no tokenized files yet)`, Vocabulary `(no raw text files found)` and
+    `loaded: false — no vocabulary file yet …` without a crash.
+  * Fresh-state Quick run (Dashboard → Start, default Quick fresh): downloaded `input.txt`
+    (Trelis/tiny-shakespeare, 1.1 MB), built the 11,262-token vocabulary (corpus exhausted),
+    tokenized `auto_1225_023957.tokens` (480,812 tokens, internal), trained 32 chunks · 512 tokens
+    of max 512 · 2.63 tok/s · 6170 ms/chunk, loss EMA 18.529, next-token 12.012 (same
+    deterministic values as earlier fresh runs), checkpoint `proto_1225_024003`, `AUTOMATIC
+    CHECKS 6 / 6 passed`, `RUN HISTORY — newest first (1 run)`, card READY. Checkpoints then
+    listed `PROTO_1225_024003 · VALID LAYOUT` (512 tokens, NLL 12.4196) — the redraw path after a
+    new checkpoint — and Verify reported `proto_1225_024003: manifest + blobs verified, loaded`
+    (512 steps / 512 tokens). Training listed the new stream `auto_1225_023957.tokens`.
+  * Note: right after the install the emulator showed one ANR dialog (`IMA Trainer isn't
+    responding`; system log reason `Input dispatching timed out (Application does not have a
+    focused window)` during the package-update dialog transition). The process was not blocked
+    (main thread sleeping, 0% CPU, no second `am_anr` event), and after HOME and a relaunch the
+    app ran normally; all checks above ran on that process. No `FATAL EXCEPTION` in logcat.
+* Not exercised: fallback when a selected token stream / raw source / experiment file is deleted
+  before the next scan; the Vocabulary source list during an active build (the 1.1 MB corpus
+  build finishes in under 2 s, too fast to switch tabs into); the 5 s rescan for an empty list.
 
 ### 7. What results were obtained
 
 * All four tab-switch defects are fixed and verified on the emulator; the tokenize-raw workflow
-  creates a new stream and keeps the selection; checkpoint verify still works with the cached
-  list.
+  creates a new stream and keeps the selection; the Checkpoints list stays cached between changes
+  and still draws its empty message, picks up a new checkpoint and verifies it; a fresh-state
+  Quick run completes end to end with 6/6 checks.
 
 ### 8. What remains unresolved
 
@@ -109,6 +142,24 @@ files, why, checks, results, and what remains open.
 * Priorities in `docs/PROJECT_STATUS.md` remain: physical phone verification, prototype sample
   quality, declared fixed tensors, dataset manifest config/split and parallel tokenizer in the UI,
   splitting large Kotlin files.
+
+### 9. Review pass on the first v1.4.1 build (build 28)
+
+* Review findings fixed before the release:
+  1. Checkpoints: `listSig` started as `""`, the same value an empty checkpoint list produces, so
+     with zero checkpoints the `No checkpoints yet…` message was never added after a rebuild or on
+     a fresh process. Fixed with `listSig: String? = null` (reset to `null` in `build()`).
+  2. Training: `refresh()` kept the `!Engine.training` guard, so opening or rebuilding the tab
+     during a run skipped the rescan and showed `(no tokenized files yet)` for the whole run.
+     Removed; the scan is one-shot after a rebuild.
+  3. Vocabulary: the `!building` guard had the same effect during a vocabulary build; removed and
+     the progress label of a rebuilt view now reads `Build in progress…` while `building`.
+* Also applied: the three restore blocks (Training, Vocabulary, Experiments) were collapsed into
+  `restoreIndex`; the Checkpoints comment and the docs were corrected to state only what was
+  verified (the card list is redrawn when the signature changes, not a tap-survival claim).
+* Left open: `CheckpointStore.list()` still runs every 1.5 s tick (reads `state.json` per
+  checkpoint); the list-signature cache only avoids the view rebuild. Gating the I/O needs a safe
+  change detection for checkpoint directories that are still being written; noted for a later pass.
 
 ---
 

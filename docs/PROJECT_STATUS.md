@@ -11,7 +11,7 @@ Updated: 2026-12-25 (v1.4.1).
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
 | Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0, v1.3.1, v1.4.0 or v1.4.1) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history and the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints) verified (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`) and a fresh-state Quick run on v1.4.1 verified (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -125,6 +125,8 @@ Checkpoints list no longer redraws on every 1.5 s tick.
 * v1.4.0 paths not triggered on the emulator: a chosen checkpoint that becomes invalid or is
   deleted before Start, and the vocabulary-lock mismatch error for a chosen checkpoint.
 * v1.4.1 paths not triggered on the emulator: a selected token stream / raw source / experiment
-  file that is deleted before the next scan (fallback to the clamped previous position) and the
-  Checkpoints redraw path after a new checkpoint appears (signature change; Delete and Save call
-  `refresh()` directly).
+  file that is deleted before the next scan (fallback to the clamped previous position), and the
+  Vocabulary source list during an active vocabulary build (on the 1.1 MB corpus the build finishes
+  in under 2 s, too fast to switch tabs into). The empty Checkpoints message after a rebuild, the
+  Training token list during an active run and the Checkpoints redraw after a new checkpoint were
+  verified on the final build (see `docs/TESTING.md`).

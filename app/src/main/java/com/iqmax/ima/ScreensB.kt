@@ -312,12 +312,7 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         tokenNames = if (labels.isEmpty()) listOf("(no tokenized files yet)") else labels
         fun upd(sp: Spinner, prevKey: String?, prevPos: Int): Int {
             sp.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, tokenNames).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-            val byKey = picks.indexOfFirst { tokenKey(it) == prevKey }
-            val idx = when {
-                picks.isEmpty() -> 0
-                byKey >= 0 -> byKey
-                else -> prevPos.coerceIn(0, picks.size - 1)
-            }
+            val idx = restoreIndex(picks, { tokenKey(it) }, prevKey, prevPos)
             sp.select(idx)
             return idx
         }
@@ -425,8 +420,8 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
     private lateinit var statusText: TextView
     private val main = Handler(Looper.getMainLooper())
     private var verifyResult = ""
-    /** Signature of the checkpoint cards currently in listBox; the cards are rebuilt only when it changes. */
-    private var listSig = ""
+    /** Signature of the checkpoint cards currently in listBox; null until the list was drawn once. */
+    private var listSig: String? = null
 
     override fun build(): View {
         val c = act.vbox()
@@ -445,7 +440,7 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
         )
         statusText = act.label("", 11f, Palette.dim, mono = true)
         top.addV(statusText)
-        listSig = ""
+        listSig = null
         c.addView(top)
         listBox = act.vbox()
         c.addView(listBox)
@@ -458,6 +453,8 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
         val sig = list.joinToString("|") { "${it.name}:${it.modified}:${it.bytes}:${it.valid}" }
         // refresh() runs every 1.5 s. Replacing the cards on every tick would steal taps from the
         // Load/Verify/Delete buttons, so the list is redrawn only when a checkpoint changed.
+        // listSig is null before the first draw (also for an empty list), so the "No checkpoints
+        // yet" message is added for an empty directory although its signature is "".
         if (sig != listSig) {
             listSig = sig
             listBox.removeAllViews()

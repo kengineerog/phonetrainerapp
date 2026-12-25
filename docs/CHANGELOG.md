@@ -11,13 +11,16 @@ v1.4.1 work).
   even when `.tokens` files existed (until "Rescan files" was pressed). Cause: `build()` created a
   new placeholder spinner while the cached token list survived the rebuild and was not empty, so
   `refresh()` skipped the rescan. `TrainingScreen.build()` now clears `tokenFiles` / `lastTokenScan`,
-  and `refreshTokens()` rescans on the first refresh after a rebuild. The chosen token stream is
-  kept by file name while it exists (also across a tab switch) and falls back to the previous
-  position when it is gone.
+  and `refreshTokens()` rescans on the first refresh after a rebuild, also while a training run is
+  active (the scan is one-shot after a rebuild and does not depend on the run state). The chosen
+  token stream is kept by file name while it exists (also across a tab switch) and falls back to
+  the previous position when it is gone.
 - **Vocabulary tab:** the raw text source spinner showed `(no raw text files found)` until "Rescan
   sources" was pressed, on first open and after every tab switch, because `refresh()` only updated
   the vocabulary info. `refresh()` now scans the raw sources when the list is empty (5 s throttle,
-  not while a build is running). The chosen source is kept by path/URI while it exists.
+  also while a vocabulary build is active; a rebuilt view shows `Build in progress…` in the
+  progress label until the next step updates it). The chosen source is kept by path/URI while it
+  exists.
 - **Experiments tab:** after a tab switch the token file A/B spinners showed `(none)` and the
   experiment description was empty, for the same reason (the cached token list survived the
   rebuild, so `refresh()` skipped `refreshFiles()` and `describe()`). The screen clears its token
@@ -27,14 +30,22 @@ v1.4.1 work).
   not drawn on the new view) and the last CPU benchmark result was lost. The cached probe is now
   redrawn onto the rebuilt view and the last benchmark text is kept in `benchLast`.
 - **Checkpoints tab:** the card list is redrawn only when a checkpoint changed (signature over
-  name, modified time, bytes and validity) instead of every 1.5 s tick, so the 1.5 s refresh no
-  longer replaces the Load/Verify/Delete buttons under a tap.
+  name, modified time, bytes and validity) instead of every 1.5 s tick; the view rebuild is skipped
+  while nothing changed and the status text still updates every tick. `listSig` starts as `null`
+  until the first draw, so an empty checkpoint directory draws its `No checkpoints yet…` message
+  after a rebuild as well.
+- The three restored lists (Training, Vocabulary, Experiments) share one helper,
+  `restoreIndex(items, key, prevKey, prevPos)` in `ScreensA.kt`.
 
 **Why**
 - `MainActivity.selectTab` rebuilds every screen (`build()`), so views are new on each tab switch.
   Four screens kept data loaded earlier in fields but created fresh placeholder views, so lists,
   descriptions and the GPU probe appeared empty or stuck while the data was there. The Dashboard
   had the same class of bug, fixed in v1.4.0.
+- A review pass on the first v1.4.1 build found that the first version of the Checkpoints cache
+  left the empty-directory message blank (an empty list and the "not drawn yet" state shared the
+  signature `""`), and that the Training/Vocabulary rescans were still skipped during a run or
+  build; all three were fixed before the release.
 
 **Affected files**: `app/src/main/java/com/iqmax/ima/ScreensA.kt`, `ScreensB.kt`,
 `app/build.gradle.kts`, `docs/*`, `README.md`.

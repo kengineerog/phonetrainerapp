@@ -37,6 +37,16 @@ fun Spinner.select(pos: Int) {
     setSelection(pos.coerceIn(0, (adapter?.count ?: 1) - 1))
 }
 
+/**
+ * Spinner index to select in a rebuilt list: the item whose key matches [prevKey] if it still
+ * exists, else [prevPos] clamped to the list (0 when the list is empty).
+ */
+fun <T> restoreIndex(items: List<T>, key: (T) -> String, prevKey: String?, prevPos: Int): Int {
+    if (items.isEmpty()) return 0
+    val byKey = if (prevKey == null) -1 else items.indexOfFirst { key(it) == prevKey }
+    return if (byKey >= 0) byKey else prevPos.coerceIn(0, items.size - 1)
+}
+
 // ---------------------------------------------------------------------------
 // 1. Dashboard
 // ---------------------------------------------------------------------------
@@ -788,7 +798,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         build.addV(sampleSpinner)
         progressBar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
         build.addV(progressBar)
-        progressText = act.label("Idle.", 11f, Palette.text, mono = true)
+        progressText = act.label(if (building) "Build in progress…" else "Idle.", 11f, Palette.text, mono = true)
         build.addV(progressText)
         buildBtn = act.button("Build vocabulary", primary = true) { startBuild() }
         build.addRow(
@@ -812,7 +822,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
     override fun refresh() {
         if (!::infoText.isInitialized) return
         showInfo()
-        if (sources.isEmpty() && !building && (lastSourceScan == 0L || android.os.SystemClock.elapsedRealtime() - lastSourceScan > 5000)) refreshSources()
+        if (sources.isEmpty() && (lastSourceScan == 0L || android.os.SystemClock.elapsedRealtime() - lastSourceScan > 5000)) refreshSources()
     }
 
     private fun showInfo() {
@@ -863,12 +873,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         sourceSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also {
             it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
-        val byKey = sources.indexOfFirst { sourceKey(it) == prevKey }
-        val idx = when {
-            sources.isEmpty() -> 0
-            byKey >= 0 -> byKey
-            else -> prevPos.coerceIn(0, sources.size - 1)
-        }
+        val idx = restoreIndex(sources, { sourceKey(it) }, prevKey, prevPos)
         sourceSpinner.select(idx)
         selectedSourceKey = sources.getOrNull(idx)?.let { sourceKey(it) }
     }
@@ -1147,12 +1152,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         lastTokenScan = android.os.SystemClock.elapsedRealtime()
         val names = if (picks.isEmpty()) listOf("(no tokenized files yet)") else picks.map { it.label }
         tokenSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-        val byKey = picks.indexOfFirst { it.name == prevKey }
-        val idx = when {
-            picks.isEmpty() -> 0
-            byKey >= 0 -> byKey
-            else -> prevPos.coerceIn(0, picks.size - 1)
-        }
+        val idx = restoreIndex(picks, { it.name }, prevKey, prevPos)
         tokenSpinner.select(idx)
         selectedTokenName = picks.getOrNull(idx)?.name
     }
@@ -1357,7 +1357,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
 
     override fun refresh() {
         if (!::stateText.isInitialized) return
-        if (tokenFiles.isEmpty() && !Engine.training && (lastTokenScan == 0L || android.os.SystemClock.elapsedRealtime() - lastTokenScan > 5000)) refreshTokens()
+        if (tokenFiles.isEmpty() && (lastTokenScan == 0L || android.os.SystemClock.elapsedRealtime() - lastTokenScan > 5000)) refreshTokens()
         val st = Engine.refreshStatus()
         val state = st.optString("state", "idle")
         stateText.text = "State: $state" + (if (st.optBoolean("paused")) " (paused)" else "") + (if (st.optString("error").isNotEmpty()) "\nerror: ${st.optString("error")}" else "")
