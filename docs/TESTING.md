@@ -341,8 +341,33 @@ v1.3.1 data (saved continue result and 5-run history).
   chosen checkpoint, and the `Latest valid` Continue path on this build (unchanged code; verified
   on v1.3.0 and v1.3.1).
 
-Final v1.4.0 APK: 11,591,644 bytes, SHA-256
-`1039d411015855ce7afbba3f0a74a1cdf8530c1fc523980a1423cf965af8cbfe`, versionCode 11, versionName
+* Reproduced on the first v1.4.0 build and fixed before the release: after a tab switch
+  (Dashboard → Training → Dashboard) the READY card lost the AUTOMATIC CHECKS lines, the RUN
+  HISTORY block and the sample rows (header only), and the Continue selector stayed with its
+  single initial item, so no checkpoint could be chosen. Cause: `DashboardScreen.build()` created
+  new views but the per-view signature caches (including the new `ckptSig`) survived, so the
+  rebuild skipped filling the new holders. Fix: `build()` resets `startHintKey`, `ckptSig`,
+  `ckptChoiceNames`, `selectedCkpt`, `checksSig`, `historySig` and `samplesSig` first.
+* Final build after that fix (build 27, BUILD SUCCESSFUL in 3m 15s; the release APK) installed
+  over the data: Dashboard → Training → Dashboard kept the READY card with `AUTOMATIC CHECKS 6 /
+  6 passed`, the 5-run history and the sample rows; switching to Continue and opening the selector
+  listed `Latest valid: proto_1225_011424` plus the valid checkpoints again. Chose
+  `proto_1224_232348 · 512 tokens` and ran Quick, continue (checkpoint-name time 01:43:05, READY
+  read at 01:46:33, `proto_1225_014305`): `start: continued from proto_1224_232348 (512 tokens
+  trained before this run)`, 32 chunks · 512 tokens of max 512 · 3.01 tok/s · 5408 ms/chunk, the
+  same deterministic values as the earlier run from that base (loss EMA 18.719, next-token 12.041,
+  MTP 8.461, ACL scope 6.437, boundary 5.517, halt 0.913, ponder 0.578; top-1 2.1% · MTP 0.0% ·
+  scope 0.4% · boundary 0.0% · Engram hit 43.8%; 2.31 cycles; flip rate 1.11e-03; Engram confidence
+  0.434); `vs previous Quick run (32 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1
+  accuracy +0.0% · speed −0.02 tok/s`; 6/6 checks (checkpoint `proto_1225_014305` · 64.1 MB ·
+  weights 32,000,000 B + manifest ok). `RUN HISTORY — newest first (6 runs)` showed the new run
+  (#1, `proto_1225_014305`), the earlier continue run from the same base (#2, `proto_1225_011424`),
+  the Quick fresh run (#3), the Long run (#4) and two older runs. Samples: 3 prompts, 3/3 readable
+  (best: 3 tokens, readable chars 12, boundary stop true). App process stayed alive; logcat showed
+  no `FATAL EXCEPTION`.
+
+Final v1.4.0 APK: 11,591,716 bytes, SHA-256
+`06c076e0af3691ada8100e2d8e336c9d152a7a459507a778fb4f7cfee0765b77`, versionCode 11, versionName
 1.4.0, same key (`apksigner verify --print-certs`:
 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump badging`:
 native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.

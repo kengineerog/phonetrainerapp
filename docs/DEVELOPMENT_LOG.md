@@ -22,8 +22,8 @@ files, why, checks, results, and what remains open.
   inside `run()`; `CheckpointStore.list(ctx)` returns all checkpoint directories (valid and
   invalid), newest first by directory mtime, each with its `summary` (`processedTokens`) and
   `vocabLock`. There was no way to pass a chosen name.
-* On the emulator there are now 15 valid checkpoints (16 after the test run). A dropdown of the
-  valid ones is small enough to scan without paging.
+* On the emulator there were 12 valid checkpoints before the test run (13 after it). A dropdown
+  of the valid ones is small enough to scan without paging.
 
 ### 3. What changes were implemented
 
@@ -65,8 +65,9 @@ files, why, checks, results, and what remains open.
 * The selector shares the cached checkpoint scan of the hint, so the 1.5 s ticker does no extra IO.
 * The chosen checkpoint is checked again in `run()`, so a deleted or invalid checkpoint gives a
   clear error instead of a silent fallback.
-* The selection lives in memory only: a new app process starts with fresh weights and
-  `Latest valid`, which is the safe default.
+* The selection lives in memory only: a tab switch (which rebuilds the Dashboard views and
+  resets the per-view caches) or a new app process resets it to `Latest valid`, which is the safe
+  default.
 
 ### 6. What tests or checks were performed
 
@@ -105,6 +106,24 @@ files, why, checks, results, and what remains open.
 * Back to `Start: fresh weights`: the selector was disabled (dimmed), the hint returned to the
   latest-valid text, the READY result stayed, the app process stayed alive (pid unchanged) and
   logcat showed no `FATAL EXCEPTION`.
+* Final build after the tab-switch fix (build 27, 3m 15s; the release APK): installed over the
+  data. Dashboard → Training → Dashboard kept the READY card with checks 6/6, the 5-run history
+  and the sample rows; switching to Continue and opening the selector listed `Latest valid:
+  proto_1225_011424` plus the valid checkpoints again. Chose `proto_1224_232348 · 512 tokens` and
+  ran Quick, continue (checkpoint-name time 01:43:05, READY read at 01:46:33, `proto_1225_014305`):
+  `start: continued from proto_1224_232348 (512 tokens trained before this run)`, 32 chunks · 512
+  tokens of max 512 · 3.01 tok/s · 5408 ms/chunk; the same deterministic values as the earlier run
+  from that base (EMA 18.719, next-token 12.041, MTP 8.461, scope 6.437, boundary 5.517, halt
+  0.913, ponder 0.578; top-1 2.1%, Engram hit 43.8%, 2.31 cycles, confidence 0.434); `vs previous
+  Quick run (32 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · speed
+  −0.02 tok/s`; 6/6 checks; `RUN HISTORY — newest first (6 runs)` showed the new run (#1), the
+  earlier continue run from the same base (#2), the Quick fresh run (#3), the Long run (#4) and two
+  older runs; samples 3/3 readable (best: 3 tokens, readable 12, boundary stop true). App process
+  alive, no `FATAL EXCEPTION`.
+* Final APK: 11,591,716 bytes, SHA-256
+  `06c076e0af3691ada8100e2d8e336c9d152a7a459507a778fb4f7cfee0765b77`, versionCode 11, versionName
+  1.4.0, same key; `aapt2 dump badging`: native-code arm64-v8a + x86_64. `dist/` holds only this
+  APK.
 
 ### 7. What results were observed
 
@@ -119,7 +138,31 @@ files, why, checks, results, and what remains open.
   selector after the run finished; the chosen older checkpoint stayed selected.
 * All 6 automatic checks passed; no crashes.
 
-### 8. What remains unresolved
+### 8. Audit findings applied before the release
+
+One audit pass on commit `6177ee2` (first v1.4.0 build) found these items; fixes were made before
+v1.4.0 was published:
+* **After a tab switch the READY card lost checks, history and samples, and the new selector was
+  empty (reproduced).** `DashboardScreen.build()` runs again on every tab switch and creates new
+  views, but the per-view signature caches (`checksSig`, `historySig`, `samplesSig`, `startHintKey`
+  and the new `ckptSig` / `ckptChoiceNames`) survived. So the rebuild skipped filling the new
+  holders: checks, history and sample rows stayed hidden (sample header only), and the selector
+  kept its single initial item, which also dropped the chosen checkpoint. This was a pre-existing
+  bug for checks/history/samples; v1.4.0 made the selector part of it.
+  Fix: at the start of `build()` the per-view caches are reset (`startHintKey`, `ckptSig`,
+  `ckptChoiceNames`, `selectedCkpt`, `checksSig`, `historySig`, `samplesSig`), so the first refresh
+  after a rebuild fills all holders and the selector list again. Verified on the final build (see
+  section 6): Dashboard → Training → Dashboard keeps checks, history, samples and the full
+  checkpoint list; a Quick continue from the chosen checkpoint still runs.
+* **Doc error:** section 2 said 15 valid checkpoints (16 after the test run); the emulator showed
+  12 valid before and 13 after (corrected).
+* **Selection across tab switches:** with the reset, a tab switch also resets the chosen checkpoint
+  to `Latest valid`. This is now stated in README, CHANGELOG and `docs/PROJECT_STATUS.md`.
+* Left as is (judged not worth the churn now): a shared start-label formatter across the history
+  lines, the `start:` detail and the hint; a separate owner for the Dashboard card state; the large
+  Kotlin files (already priority 5 in `docs/PROJECT_STATUS.md`).
+
+### 9. What remains unresolved
 
 * Not triggered on the emulator: a chosen checkpoint that becomes invalid or is deleted before
   Start, and the vocabulary-lock mismatch error for a chosen checkpoint (the emulator build is
@@ -127,8 +170,8 @@ files, why, checks, results, and what remains open.
   code paths were only read.
 * The `Latest valid` Continue path on this build was not run again (same code as v1.3.0 and
   v1.3.1, verified there).
-* The selection is not saved across app restarts (by design; fresh weights and Latest valid on a
-  new process).
+* The selection is not saved across app restarts or tab switches (by design; fresh weights and
+  `Latest valid`).
 * No physical Redmi Note 7 Pro (arm64 not run).
 
 ---

@@ -60,8 +60,8 @@ Updated: 2026-12-25 (v1.4.0).
   in the measured Standard run); the UI and checks report the real count.
 * Continue from checkpoint trains the selected budget again from the start of the same token
   stream (a restart of training weights, not a new data offset). The checkpoint chosen in the
-  Continue selector is kept in memory only; a new app process starts with fresh weights and
-  `Latest valid`.
+  Continue selector is kept in memory only; a tab switch or a new app process resets it to
+  `Latest valid` (fresh weights and `Latest valid` on a new process).
 * Several declared tensors are fixed (not trained): about 3.6M parameters (`ctrl.w_value`,
   `ctrl.b_value`, `mem.*` projections, ACL adapter routers, summary slots, head gate, attention
   sink, cycle/scope/domain/boundary embeddings, byte embeddings, char-class projection).

@@ -14,7 +14,14 @@ work).
 - The hint under the spinners states which checkpoint Continue will load: `Continue (latest valid
   checkpoint): load <name> (<n> tokens trained) first, …` or `Continue (chosen checkpoint): load
   <name> …`. The chosen checkpoint stays selected while it still exists (also after a run adds a new
-  checkpoint); if it disappears, the selector falls back to `Latest valid`.
+  checkpoint); if it disappears, the selector falls back to `Latest valid`. A tab switch or a new
+  app process resets the selection to `Latest valid`.
+- **Fixed (pre-existing, reproduced on the first v1.4.0 build):** after a tab switch the Dashboard
+  rebuilt its views but kept its per-view signature caches, so the READY card lost the automatic
+  checks, the run history and the sample rows (header only), and the new checkpoint selector stayed
+  with its single initial item. `DashboardScreen.build()` now resets the per-view caches
+  (`startHintKey`, `ckptSig`, `ckptChoiceNames`, `selectedCkpt`, `checksSig`, `historySig`,
+  `samplesSig`) so the first refresh after a rebuild fills all of them again.
 - `AutoPrototype.start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint)`: `fromCheckpoint
   null` loads the latest valid checkpoint (as before); a name loads that valid checkpoint. A chosen
   checkpoint that is not valid or no longer exists fails with `The chosen checkpoint <name> is not

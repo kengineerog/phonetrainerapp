@@ -89,6 +89,12 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private var specLoaded = false
 
     override fun build(): View {
+        // build() runs again on every tab switch and creates new views, so the per-view caches must
+        // start empty. Otherwise the rebuild signatures (and ckptSig for the checkpoint selector)
+        // match the old values and the new holders are never filled: checks, history, samples and
+        // the Continue checkpoint list would stay empty after a tab switch.
+        startHintKey = ""; ckptSig = ""; ckptChoiceNames = emptyList(); selectedCkpt = null
+        checksSig = ""; historySig = ""; samplesSig = ""
         val c = act.vbox()
         val head = act.card("IMA — Iq-Max-Autocomplete", "RE-256 recurrent-depth binary transformer · 256,000,000 parameters · 1-bit weights, optimizer state and KV cache")
         c.addView(head)
