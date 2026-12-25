@@ -126,7 +126,8 @@ histogram), foreground training service with notification actions (pause/resume/
   binary KV on, chunk 16, checkpoint only at the end, named `proto_<date>_<time>`; (5) make sample
   completions for three prompts and show the best printable one (or the generated token ids when
   no text decodes). The result is saved to `logs/prototype.json` and shown on the Dashboard after a
-  restart (running / ready / error / stopped / interrupted). The budget is tiny: this gives a
+  restart (running / ready / error / stopped / interrupted). A new app process starts from fresh
+  weights; a second run in the same process continues from the loaded model. The budget is tiny: this gives a
   functional prototype (valid checkpoint, real generation), not a trained model. With the Quick
   budget the next-token loss stays near the uniform-guess value and the sample can predict token
   ids above the built vocabulary (the model always has 256,000 output ids; a vocabulary built from
@@ -218,12 +219,12 @@ cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniL
 ./gradlew assembleRelease   # signed with keystore/ima-release.jks (passwords in keystore.properties)
 ```
 
-Installable build for the phone: `dist/IMA-Trainer-1.0.4.apk`
+Installable build for the phone: `dist/IMA-Trainer-1.0.5.apk`
 ([download the latest release](https://github.com/kengineerog/phonetrainerapp/releases/latest))
 (release build, signed with APK
-Signature Scheme v2, package `com.iqmax.ima`, version 1.0.4, versionCode 5, minSdk 29, native code for
+Signature Scheme v2, package `com.iqmax.ima`, version 1.0.5, versionCode 6, minSdk 29, native code for
 `arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
-or run `adb install -r dist/IMA-Trainer-1.0.4.apk`. Version 1.0.1 and later check GitHub Releases
+or run `adb install -r dist/IMA-Trainer-1.0.5.apk`. Version 1.0.1 and later check GitHub Releases
 for updates inside the app (see Releases below). A phone that still runs 1.0.0 must install 1.0.1
 (or a newer release) once by hand, because 1.0.0 has no updater. Uninstall any earlier debug IMA build first: a debug
 APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
@@ -237,13 +238,14 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 
 | Release | APK | Size | SHA-256 |
 |---|---|---:|---|
+| [v1.0.5](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.5) | `IMA-Trainer-1.0.5.apk` | 11,537,320 bytes | `789df50828780a6a9b0ec87d26f3558640e4b991e69f144a84d0f72af33c1036` |
 | [v1.0.4](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.4) | `IMA-Trainer-1.0.4.apk` | 11,537,268 bytes | `6375656fab3ec0b8d04f3e54b5829ec77e84d8e374b443ae709f5ca6a82a2917` |
 | [v1.0.3](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.3) | `IMA-Trainer-1.0.3.apk` | 11,511,660 bytes | `c7d230d966b885db974d963a054b56dd3ce07dea28f01853fa867e8ab68005e4` |
 | [v1.0.2](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.2) | `IMA-Trainer-1.0.2.apk` | 11,508,572 bytes | `cc305cec3ce0ffa0cd3ca78191c5f617253c8ebdff1b2d424df6bbaadef9482f` |
 | [v1.0.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.1) | `IMA-Trainer-1.0.1.apk` | 11,485,184 bytes | `10d8ae4b58e108b11d4017e5d48b4afead3f9143f4fc3dfa0304b133c377a447` |
 | [v1.0.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.0) | `IMA-Trainer-1.0.0.apk` | 11,465,004 bytes | `d885d05564ed8aece429465c04a93e415cc0b51fcd5d5407c99d0927d120fe87` |
 
-All five are signed with the same key (certificate SHA-256
+All six are signed with the same key (certificate SHA-256
 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), so newer releases install as
 updates over older ones and keep app data. Future releases must use the same key; Android rejects
 an update signed with a different key. Version 1.0.0 has no updater, so a phone on 1.0.0 must
@@ -252,7 +254,7 @@ install 1.0.1 once by hand; later releases arrive in the app.
 ### Releasing a new version
 
 Every update goes to GitHub as a Release with the APK asset, because the in-app updater reads the
-latest Release. For a new version (for example 1.0.5):
+latest Release. For a new version (for example 1.0.6):
 
 1. Bump `versionCode` (increase it) and `versionName` in `app/build.gradle.kts`.
 2. Build the signed release with `./gradlew assembleRelease` and copy
@@ -291,6 +293,7 @@ or `cmake -S engine -B build/host -DIMA_BUILD_HOST=ON && cmake --build build/hos
 | Emulator, v1.0.4 build (`c75b47a7…`, versionCode 5, microSD data present) | Dashboard → `Quick` → Start reported `PROTOTYPE READY ✓`: reused `data_test-00000-of-00001.par_45262.tokens` (microSD, 292,166 tokens) and the existing 3,547-token vocabulary, trained 32 chunks × 16 = 512 tokens at 2.22 tok/s, loss EMA 18.707 (next-token 12.710), checkpoint `proto_1224_185250` (Checkpoints listed `PROTO_1224_185250 · VALID LAYOUT`, 512 steps / 512 tokens, NLL 11.7119), sample ("The "): `ilt` |
 | Emulator, v1.0.4 build (`c75b47a7…`, fresh state after `pm clear`, internal storage) | Start downloaded `Trelis/tiny-shakespeare/input.txt` (1,115,394 bytes, saved as app external file `raw/Trelis_tiny-shakespeare/input.txt`), built an 11,262-token vocabulary (`target 256,000 not reached: corpus exhausted`), tokenized `auto_1224_190503.tokens` (480,812 tokens, internal), trained 32 chunks × 16 = 512 tokens at 3.52 tok/s, loss EMA 18.529 (next-token 12.012), saved `proto_1224_190503`, `PROTOTYPE READY ✓`; the sample output was blank, so the sample step now tries three prompts and shows token ids when no text decodes |
 | Emulator, v1.0.4 release APK (`6375656f…`, versionCode 5) | installed over the internal data from the previous row (raw `input.txt`, 11,262-token vocabulary, `auto_1224_190503.tokens`); Stop after ~12 s showed `Last automatic run stopped: Training ended with state 'stopped' / Press Start to run again.` (Current session state `stopped`, 48 tokens); after a restart the card showed the saved state; a new Start run reported `PROTOTYPE READY ✓` with data `auto_1224_190503.tokens`, vocabulary `11,262 tokens (reused existing)`, token stream `auto_1224_190503.tokens (480,812 tokens, internal)`, 32 chunks × 16 = 512 tokens at 3.59 tok/s, loss EMA 18.529 (next-token 12.012), checkpoint `proto_1224_192229`, and sample ("The "): `no printable text: 1 tokens generated, ids [162103], stopped by boundary: true` with the note that the model predicts ids above the built vocabulary (11,262 of 256,000 ids) |
+| Emulator, v1.0.5 release APK (`789df508…`, versionCode 6, raw file only) | fresh app state after `pm clear` with only `raw/Trelis_tiny-shakespeare/input.txt` (1,115,394 bytes) in app storage (no vocabulary, no token stream, no SAF folder): Start reused the raw file without a download (`data: input.txt`, no dataset label), built an 11,262-token vocabulary (`target 256,000 not reached: corpus exhausted`), tokenized `auto_1224_195847.tokens` (480,812 tokens, internal), trained 32 chunks × 16 = 512 tokens at 3.54 tok/s, loss EMA 18.529 (next-token 12.012), checkpoint `proto_1224_195848`, `PROTOTYPE READY ✓`, sample: `no printable text: tokens generated: 1, ids [162103], stopped by boundary: true`; with a manual Training-tab run active (`State: running`, 4 chunks), the card's Stop button showed the toast `No automatic run active` and the manual run went on to `State: done` |
 | Emulator in-app update flow | v1.0.0 build with the updater: Check now reported `Up to date: v1.0.0 (latest release: v1.0.0)`; after `v1.0.1` was published, Check now auto-downloaded `IMA-Trainer-1.0.1.apk` (11.0 MB) and reported `SHA-256 verified`; notification `IMA Trainer update v1.0.1 downloaded` posted; Install opened the system "Install unknown apps" screen; after allowing it, the package installer asked `Update this app?` and Play Protect asked `Install without scanning`; the update installed (`versionCode=2`, `versionName=1.0.1`) and the next start reported `Up to date: v1.0.1 (latest release: v1.0.1)`; starting the app with the notification extra (`open_tab=7`) opened the Settings tab |
 
 No physical Redmi Note 7 Pro was connected during this build. Run `bash tools/device_probe.sh` with

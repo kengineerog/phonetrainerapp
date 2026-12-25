@@ -73,6 +73,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         auto.addRow(
             act.button("Start", primary = true) { startAuto() },
             act.button("Stop") {
+                if (!AutoPrototype.running) { act.toast("No automatic run active"); return@button }
                 AutoPrototype.cancelRequested = true
                 if (Engine.training) Engine.stop()
                 act.toast("Stop requested")

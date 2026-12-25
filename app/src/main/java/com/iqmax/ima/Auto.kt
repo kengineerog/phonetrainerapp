@@ -14,8 +14,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * One-tap prototype pipeline: get data -> build vocabulary -> tokenize -> train from a fresh
- * deterministic model -> save a checkpoint -> generate a sample completion with the trained model.
+ * One-tap prototype pipeline: get data -> build vocabulary -> tokenize -> train with the loaded
+ * model session (a new app process starts from fresh deterministic weights; a second run in the
+ * same process continues from the loaded model) -> save a checkpoint -> generate a sample
+ * completion with the trained model.
  * Every step acts on real files and reports real counts and measurements; nothing is pre-filled.
  */
 object AutoPrototype {
@@ -102,13 +104,13 @@ object AutoPrototype {
         var token: Src? = if (hasVocab) findTokenStream(ctx) else null
         var raw: Src? = null
         if (token != null) {
-            res.put("tokenReused", true).put("dataNote", "existing token stream").put("dataSource", token.name)
+            res.put("tokenReused", true).put("dataSource", token.name)
             setStep("data", "Using existing token stream ${token.name}")
         } else {
             checkCancel()
             raw = findRaw(ctx)
             if (raw != null) {
-                res.put("dataNote", "existing raw file").put("dataSource", raw.name)
+                res.put("dataSource", raw.name)
                 setStep("data", "Using existing raw file ${raw.name}")
             } else {
                 setStep("data", "No data yet: downloading $DATASET_ID/$DATASET_FILE from Hugging Face…")
@@ -116,9 +118,8 @@ object AutoPrototype {
                     progress = "Downloading $DATASET_ID/$DATASET_FILE: ${fmtBytes(have)} / ${fmtBytes(total)}"
                 }
                 raw = src
-                res.put("dataNote", "downloaded").put("dataSource", src.name)
+                res.put("dataSource", src.name).put("dataset", DATASET_ID)
             }
-            res.put("dataset", DATASET_ID)
         }
         checkCancel()
 
@@ -152,7 +153,7 @@ object AutoPrototype {
         res.put("streamTokens", streamBytes / 4)
         checkCancel()
 
-        // 4. Train from a fresh deterministic session; wait for the end of the run.
+        // 4. Train with the loaded session (fresh in a new process); wait for the end of the run.
         if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
         val ckptName = "proto_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
         setStep("train", "Training: 0 / $maxChunks chunks")
@@ -198,7 +199,9 @@ object AutoPrototype {
         val textish = Regex("(?i)\\.(txt|text|jsonl|json|csv|tsv|md|py)$")
         val root = ctx.getExternalFilesDir(null) ?: ctx.filesDir
         for (dir in listOf(File(root, "raw"), File(ctx.filesDir, "imported"))) {
-            dir.listFiles()?.forEach { f ->
+            if (!dir.isDirectory) continue
+            // App downloads live in raw/<dataset>/ subfolders, so walk the whole tree.
+            dir.walkTopDown().forEach { f ->
                 if (f.isFile && f.length() in 1..(900L * 1024 * 1024) && !f.name.endsWith(".part")) {
                     list.add(Pair(Src(f.name, f, null), f.length()))
                 }
@@ -418,11 +421,11 @@ object AutoPrototype {
                 sb.append("sample (\"").append(r.optString("prompt").replace("\n", "\\n")).append("\"): ")
                 val stxt = r.optString("sample")
                 if (stxt.isEmpty()) {
-                    sb.append("(no printable text: ").append(r.optInt("sampleTokens")).append(" tokens generated, ids [")
+                    sb.append("(no printable text: tokens generated: ").append(r.optInt("sampleTokens")).append(", ids [")
                         .append(r.optString("sampleIds")).append("], stopped by boundary: ").append(r.optBoolean("sampleStoppedByBoundary")).append(")\n")
                     sb.append("note: at this small budget the model can predict token ids above the built vocabulary (")
                         .append(String.format(Locale.US, "%,d", r.optInt("vocabSize"))).append(" of 256,000 ids), so no text decodes. ")
-                        .append("Pick Standard or Long, or train longer, for a stronger prototype.")
+                        .append("Pick Standard or Long for more training tokens.")
                 } else {
                     sb.append("\"").append(stxt).append("\" (").append(r.optInt("sampleTokens")).append(" tokens, stopped by boundary: ")
                         .append(r.optBoolean("sampleStoppedByBoundary")).append(")")
