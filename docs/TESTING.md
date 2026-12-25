@@ -609,6 +609,11 @@ assembleRelease` → BUILD SUCCESSFUL in 4m 8s) is the final APK. The checks bel
   were removed afterwards (Download empty again, 504 MB free).
 * Not exercised: export of an incomplete checkpoint (the button refuses before the picker), a
   write failure, a checkpoint changed during export, and a cloud-provider destination.
+* In-app updater after the v1.6.0 release was published: Settings → Check now reported
+  `Installed: v1.6.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.6.0 (latest
+  release: v1.6.0).`, `Last check: 2026-12-25 04:48:57`. The GitHub API `/releases/latest`
+  returned tag `v1.6.0`, release id 497318551, asset `IMA-Trainer-1.6.0.apk` 11,615,060 bytes
+  with digest `sha256:910ae03a…`; the raw README on main holds the same hash and size.
 
 Final v1.6.0 APK (build 34): 11,615,060 bytes, SHA-256
 `910ae03ac9530df5e8ea45950a6a895d60aefda99f5d83e5e40708e4d24d4680`, versionCode 14, versionName
