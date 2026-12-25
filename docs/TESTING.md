@@ -705,6 +705,73 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.14.0 held-out evaluation on unseen tokens (emulator API 37, x86_64)
+
+* Build 459: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 4m 21s,
+  APK 11,694,880 bytes, SHA-256 `44a06f1cbb940691de6c218913d54e377e1e88aec03c871a2e214363ee39960e`;
+  `ConfigSplitIndexTest` 9 tests, 0 failed.
+* Installed over the v1.13.0 data. Dashboard description: `… score the model on unseen tokens
+  that follow the trained part …`.
+* Quick run, Continue from `proto_1225_110754` (checkpoint `proto_1225_123854`, 32 chunks, 512
+  tokens, 2.34 tok/s): `unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after the trained
+  part · uniform reference 12.453 (ln 256,000)`; `AUTOMATIC CHECKS  7 / 7 passed` with `✓
+  unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform reference
+  12.453 (ln 256,000)`, `✓ mask: 3 / 3 prompts · all ids inside [16, 11262) · mask applied`,
+  `✓ samples: 3 / 3 prompts returned tokens · readable text: 3 / 3`; `RUN HISTORY — newest first
+  (5 runs)` with `#1 … eval 12.344` and `eval –` for older runs; Report dialog `app: 1.14.0
+  (versionCode 22)`, `unseen: NLL 12.344 …`, `AUTOMATIC CHECKS (7 / 7 passed)`, `  ✓ unseen: NLL
+  12.344 …`, `RUN HISTORY (newest first, 5 runs)` with the eval values.
+* Start mode switched to `Start: fresh weights`; Quick fresh run (checkpoint `proto_1225_124759`,
+  32 chunks, 512 tokens, 2.28 tok/s): `start: fresh weights (same deterministic start every run)`,
+  `unseen: NLL 11.953 (17.24 bits/token) on 128 tokens after the trained part · uniform reference
+  12.453 (ln 256,000)`, checks 7 / 7 passed, history 6 runs (`#1 … eval 11.953`, `#2 … eval
+  12.344`, older `eval –`). Found: the `vs previous` line did not include unseen NLL
+  (`prevSummary` did not copy `evalNll`).
+* Build 460 (fix: `prevSummary` copies `evalNll`): same command → BUILD SUCCESSFUL in 3m 29s, APK
+  11,694,904 bytes, SHA-256 `aa81c8f5870d5d94ac5ec9e693be66c8462368d7b90653f1e6e82d19eec21bee`;
+  9 tests, 0 failed. Installed; start mode switched back to `Start: continue from a checkpoint`
+  (saved choice `proto_1225_110754 · 512 tokens`); Quick continue run (`proto_1225_125838`, 32
+  chunks, 512 tokens, 2.36 tok/s): `unseen: NLL 12.344 …`, `vs previous Quick run (32 chunks):
+  next-token loss +0.029 · loss EMA +0.191 · top-1 accuracy +0.6% · unseen NLL +0.391 · speed
+  +0.07 tok/s`, checks 7 / 7 passed.
+* Build 461 (before the review pass; the unseen line is shown only when the result has `evalNll`
+  or `evalError`):
+  same command → BUILD SUCCESSFUL in 3m 36s, APK 11,694,952 bytes, SHA-256
+  `c46406c4c729fdadd0dae5f1894fa3a63e7c335f0fb02b7fe6119a55a03c6306`, versionCode 22,
+  versionName 1.14.0, native-code `arm64-v8a` + `x86_64`, certificate `ee3194a2…`;
+  `ConfigSplitIndexTest` 9 tests, 0 failed. Installed over the build 460 data; Dashboard restored
+  the saved Continue choice and the READY result; Settings `Installed: v1.14.0 · source:
+  github.com/kengineerog/phonetrainerapp / Up to date: v1.14.0 (latest release: v1.13.0). / Last
+  check: 2026-12-25 13:09:32`; Quick continue run (`proto_1225_131010`, 32 chunks, 512 tokens,
+  2.29 tok/s): `unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part ·
+  uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks): next-token loss
+  +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL +0.000 · speed −0.07 tok/s`,
+  `AUTOMATIC CHECKS  7 / 7 passed`, `RUN HISTORY — newest first (6 runs)` (`#1 … eval 12.344`
+  `proto_1225_131010`, `#2 … eval 12.344` `proto_1225_125838`, `#3 … eval 11.953`
+  `proto_1225_124759`, older entries `eval –`); no app `FATAL EXCEPTION`; `ui.xml` removed from
+  `/sdcard`.
+* Build 462 (final; shared `unseenSummary` helper, `unseen` check requires a finite positive NLL):
+  same command → BUILD SUCCESSFUL in 3m 59s, APK 11,694,752 bytes, SHA-256
+  `ce6a6b5479022982f3322d06e8c9b452b31fa07828db5dc45bf1cb7e4d22c414`, versionCode 22,
+  versionName 1.14.0, native-code `arm64-v8a` + `x86_64`, certificate `ee3194a2…`;
+  `ConfigSplitIndexTest` 9 tests, 0 failed. Installed over the build 461 data; Dashboard restored
+  the saved Continue choice and the READY result (`unseen: NLL 12.344 (17.81 bits/token) on 128
+  tokens after the trained part · uniform reference 12.453 (ln 256,000)`); Settings `Installed:
+  v1.14.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.14.0 (latest release:
+  v1.13.0). / Last check: 2026-12-25 13:29:38`; Quick continue run (`proto_1225_133019`, 32
+  chunks, 512 tokens, 2.30 tok/s): `unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after
+  the trained part · uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks):
+  next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL +0.000 · speed
+  +0.01 tok/s`, `AUTOMATIC CHECKS  7 / 7 passed` with `✓ unseen: NLL 12.344 (17.81 bits/token)
+  on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)`, `✓ mask: 3 / 3
+  prompts · all ids inside [16, 11262) · mask applied`, `✓ samples: 3 / 3 prompts returned
+  tokens · readable text: 3 / 3`, `RUN HISTORY — newest first (6 runs)` (`#1 … eval 12.344`
+  `proto_1225_133019`, `#2 … eval 12.344` `proto_1225_131010`, `#3 … eval 12.344`
+  `proto_1225_125838`); no app `FATAL EXCEPTION`; `ui.xml` removed from `/sdcard`.
+* Not exercised: evaluation of an SAF/microSD token stream (`evaluateUri`), a stream that ends at
+  the trained part (`evalError`), an evaluator failure, and a saved result from before v1.14.0
+  shown on the Dashboard (branch checked by code review; old history entries show `eval –`).
+
 ### v1.13.0 Kotlin files split (emulator API 37, x86_64)
 
 * Build 456 (all three splits done, before `ProfileStore` moved to `Storage.kt`): `gradle

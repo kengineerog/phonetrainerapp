@@ -2,7 +2,98 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0 and v1.13.0 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0 and v1.14.0 work).
+
+## v1.14.0 — 2026-12-25
+
+**The automatic prototype now scores the trained model on unseen tokens**
+
+* What changed: after training and sampling, the automatic prototype runs the engine's held-out
+  evaluator on the next 8 chunks × 16 tokens of the same token stream, starting at the token
+  index the training consumed (`trainedTokens`). `Engine.evaluateFile` (internal stream) and
+  `Engine.evaluateUri` (SAF stream) call `Native.evaluateFile` through `withModelIfIdle`: the
+  descriptor is seeked to `startToken × 4` bytes and the native evaluator runs the forward pass
+  only (no weight, optimizer or checkpoint change). The result stores `evalNll`, `evalTokens`,
+  `evalChunks`, `evalStartToken`, `evalMs` and `evalUniformNll` (ln 256,000 = 12.453, the
+  uniform-guess cross-entropy over the 256,000 output ids), or `evalError` when the stream has no
+  tokens after the trained part or the evaluator fails.
+  The Dashboard detail gains a line `unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after the
+  trained part · uniform reference 12.453 (ln 256,000)` (or `unseen: not measured: <reason>`); the
+  automatic checks gain a seventh check `unseen` (shown only when the evaluation produced tokens);
+  the report prints both through the shared card text and check rows; the run history entry
+  stores `evalNll` and prints `eval 12.344` (`eval –` for runs saved before v1.14.0); the
+  "vs previous run" line adds `unseen NLL +0.391` when both runs have a value; the Dashboard
+  description names the new step.
+* Why: priority 2 in `docs/PROJECT_STATUS.md` — a real prototype signal within the small budgets
+  without hiding the real loss values. Until now the card reported only training loss on the
+  512–8,192 tokens the run trained on; the held-out NLL shows how the trained model scores on
+  tokens it never trained on, next to the honest uniform-guess reference ln 256,000.
+* Files: `app/src/main/java/com/iqmax/ima/Engine.kt` (`evaluateFile`, `evaluateUri`,
+  `evaluateSource`), `Auto.kt` (`EVAL_CHUNKS`, `UNIFORM_NLL`, `evaluateUnseen`, result fields,
+  `unseen` check, `unseen:` detail line, `evalNll` in `historyEntry`/`historyLines`,
+  `prevSummary`/`previousLine`), `DashboardScreen.kt` (description text), `app/build.gradle.kts`
+  (version 1.14.0, versionCode 22). No native library, resource, manifest, data format or
+  dependency change; the prebuilt `libima_engine.so` already contained `evaluateFile`.
+* Compatibility: results saved before v1.14.0 have no `eval*` fields and render as before (no
+  unseen line, no `unseen` check, `eval –` in the history, unseen NLL left out of the
+  comparison); checkpoints and token streams are unchanged.
+* Verified (final build 462; builds 459–461 came before the review pass): build 462 (`gradle
+  --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 59s, APK 11,694,752
+  bytes, SHA-256 `ce6a6b5479022982f3322d06e8c9b452b31fa07828db5dc45bf1cb7e4d22c414`);
+  `ConfigSplitIndexTest` 9 tests, 0 failed. Emulator API 37 x86_64, five Quick runs on builds
+  installed over the previous data:
+  * build 459, continue (`proto_1225_123854`, 2.34 tok/s): `unseen: NLL 12.344 (17.81
+    bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)`,
+    `AUTOMATIC CHECKS  7 / 7 passed` with `✓ unseen: …`, history 5 runs with `eval 12.344` and
+    `eval –` for older runs; report `app: 1.14.0 (versionCode 22)` with `AUTOMATIC CHECKS (7 / 7
+    passed)`, `✓ unseen: …` and history `eval`;
+  * build 459, fresh (`proto_1225_124759`, 2.28 tok/s): `start: fresh weights`, `unseen: NLL
+    11.953 (17.24 bits/token) on 128 tokens …`, checks 7 / 7 passed, history 6 runs; the
+    vs-previous line did not include unseen NLL (fixed in build 460);
+  * build 460, continue (`proto_1225_125838`, 2.36 tok/s): `vs previous Quick run (32 chunks):
+    next-token loss +0.029 · loss EMA +0.191 · top-1 accuracy +0.6% · unseen NLL +0.391 · speed
+    +0.07 tok/s`, checks 7 / 7 passed;
+  * build 461 (results saved before v1.14.0 show no unseen line): Settings `Installed: v1.14.0 ·
+    source: github.com/kengineerog/phonetrainerapp / Up to date: v1.14.0 (latest release: v1.13.0).
+    / Last check: 2026-12-25 13:09:32`, continue (`proto_1225_131010`, 2.29 tok/s): `unseen: NLL
+    12.344 …`, `vs previous Quick run (32 chunks): next-token loss +0.000 · loss EMA +0.000 ·
+    top-1 accuracy +0.0% · unseen NLL +0.000 · speed −0.07 tok/s`, checks 7 / 7 passed;
+  * build 462 (final): installed over the build 461 data; Dashboard restored the saved Continue
+    choice and the READY result; Settings `Installed: v1.14.0 … (latest release: v1.13.0). / Last
+    check: 2026-12-25 13:29:38`; continue (`proto_1225_133019`, 512 tokens, 2.30 tok/s): `unseen:
+    NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453
+    (ln 256,000)`, `vs previous Quick run (32 chunks): next-token loss +0.000 · loss EMA +0.000 ·
+    top-1 accuracy +0.0% · unseen NLL +0.000 · speed +0.01 tok/s`, `AUTOMATIC CHECKS  7 / 7
+    passed` (data, vocabulary, training, checkpoint, unseen, mask, samples), `RUN HISTORY — newest
+    first (6 runs)` (`#1 … eval 12.344` `proto_1225_133019`, `#2 … eval 12.344` `proto_1225_131010`,
+    `#3 … eval 12.344` `proto_1225_125838`, older `eval 11.953` / `eval –`).
+  Emulator state after the checks: 9 runs in the history file (the card shows the newest 6; the
+  report prints all), checkpoints `proto_1225_133019`, `proto_1225_131010`, `proto_1225_125838`,
+  `proto_1225_124759`, `proto_1225_123854`, `proto_1225_114052`, `proto_1225_110754`; start mode
+  Continue, chosen checkpoint `proto_1225_110754`. No app `FATAL EXCEPTION`. Not exercised:
+  evaluation of an SAF/microSD stream, a stream that ends at the trained part (`evalError`), an
+  evaluator failure, and the pre-v1.14 saved-result display on a real old result file (the branch
+  was checked by code review; the emulator history showed `eval –` for the older runs).
+
+**Review pass (build 462, final APK)**
+- The audit of build 461 (scores: spec 8, design 8, correctness 8, quality 8) confirmed the
+  evaluator contract (lock around `evaluateChunk`, `TokenReader` closes the fd, `trainedTokens`
+  equals the stream offset consumed, the skip branch is unreachable), the live card, the report
+  and the six checkpoints, and named these gaps: the unseen wording was built twice (`buildChecks`
+  and `readyDetail`); the `unseen` check condition could never fail once the field exists;
+  `Auto.kt` (1,116 lines) is still one object (splitting result formatting from the pipeline is
+  the next structural pass); and doc slips ("three Quick runs", `Auto.kt` "1,049 lines" in
+  current-state docs, `docs/FEATURES.md` citing build 459 only).
+- Fixes in build 462: one `unseenSummary(r)` helper is used by the `unseen` check and by the
+  detail line, so the wording exists once; the check now requires a finite positive NLL; the doc
+  slips are corrected (five Quick runs, `Auto.kt` 1,116 lines, builds 459–462 in FEATURES). Build
+  462: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 59s, APK
+  11,694,752 bytes, SHA-256
+  `ce6a6b5479022982f3322d06e8c9b452b31fa07828db5dc45bf1cb7e4d22c414`; re-checked on the emulator
+  (card detail, checks 7 / 7 passed, history, Settings, Quick run).
+- Kept as is: `evalChunks`, `evalStartToken` and `evalUniformNll` stay in the saved result as
+  provenance of the measurement; the try/catch in `evaluateUnseen` stays as a guard for an
+  inconsistent source.
 
 ## v1.13.0 — 2026-12-25
 

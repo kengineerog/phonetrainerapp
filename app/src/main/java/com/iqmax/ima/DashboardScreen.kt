@@ -77,7 +77,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         c.addView(head)
 
         val auto = act.card("Automatic prototype (one tap)",
-            "Press Start: get data, build the vocabulary, tokenize, train, save a checkpoint, run automatic checks and make 3 sample completions (best first) with the trained model. " +
+            "Press Start: get data, build the vocabulary, tokenize, train, save a checkpoint, make 3 sample completions (best first), " +
+                "score the model on unseen tokens that follow the trained part and run automatic checks. " +
                 "It uses an existing token stream or raw file first; if none exist it downloads Trelis/tiny-shakespeare/input.txt (1.1 MB, public) from Hugging Face. " +
                 "Samples are masked to the built vocabulary, so the text decodes. You can also type a prompt and press Check now for a manual check. " +
                 "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")

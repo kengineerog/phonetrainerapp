@@ -132,6 +132,38 @@ object Engine {
         withModelIfIdle { JSONObject(Native.generate(it, prompt, maxTokens, scope, 0, domain, vocabMin, vocabMax)) }
             ?: JSONObject().put("error", TRAINING_BUSY).put("tokens", JSONArray())
 
+    /**
+     * Evaluates the current session on a token stream without training: up to [maxChunks] chunks
+     * of up to [chunkTokens] tokens, starting at token index [startToken] (ids are 4 bytes each).
+     * Returns the native result `{"ok":true,"nll":…,"tokens":…,"chunks":…}` or
+     * `{"ok":false,"error":…}`. Refused while training is active. Blocking: call off the UI thread.
+     */
+    fun evaluateFile(file: File, startToken: Long, maxChunks: Int, chunkTokens: Int): JSONObject =
+        evaluateSource(startToken, maxChunks, chunkTokens) {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+
+    /** [evaluateFile] for a tokenized stream opened through the Storage Access Framework. */
+    fun evaluateUri(uri: Uri, startToken: Long, maxChunks: Int, chunkTokens: Int): JSONObject =
+        evaluateSource(startToken, maxChunks, chunkTokens) {
+            app.contentResolver.openFileDescriptor(uri, "r") ?: throw RuntimeException("cannot open tokenized file")
+        }
+
+    private fun evaluateSource(startToken: Long, maxChunks: Int, chunkTokens: Int,
+                               open: () -> ParcelFileDescriptor): JSONObject {
+        try {
+            return withModelIfIdle { p ->
+                open().use { pfd ->
+                    if (startToken > 0) Os.lseek(pfd.fileDescriptor, startToken * 4L, OsConstants.SEEK_SET)
+                    // The native evaluator closes the descriptor it receives.
+                    JSONObject(Native.evaluateFile(p, pfd.detachFd(), maxChunks, chunkTokens))
+                }
+            } ?: JSONObject().put("ok", false).put("error", TRAINING_BUSY)
+        } catch (t: Throwable) {
+            return JSONObject().put("ok", false).put("error", t.message ?: t.toString())
+        }
+    }
+
     fun applyScheduler(profile: Int, excludedCore: Int) {
         Storage.prefs(app).edit().putInt("sched_profile", profile).putInt("excluded_core", excludedCore).apply()
         withSession {

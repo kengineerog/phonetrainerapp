@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-25 (v1.13.0).
+Updated: 2026-12-25 (v1.14.0).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.13.0 (versionCode 21) |
+| Current version | 1.14.0 (versionCode 22) |
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (unchanged since v1.1.0; no engine source changes in v1.2.0–v1.10.0) and `libima_tokenizer.so` (rebuilt from `tokenizer/src` in v1.10.0: formatted parallel encoder, progress callback, host tests; no native source changes in v1.2.0–v1.9.0, v1.11.0, v1.12.0 or v1.13.0) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (unchanged since v1.1.0; no engine source changes in v1.2.0–v1.10.0) and `libima_tokenizer.so` (rebuilt from `tokenizer/src` in v1.10.0: formatted parallel encoder, progress callback, host tests; no native source changes in v1.2.0–v1.9.0, v1.11.0, v1.12.0, v1.13.0 or v1.14.0) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256), and Checkpoints `Import .zip…` (duplicate name, junk archive, manifest mismatch, valid archive under a new name, engine Verify/load of the imported checkpoint), and activity-recreation handling of the picker flows (process killed while the picker was open: import valid archive and duplicate refusal, export, cancel, Vocabulary text import, Settings and Datasets storage-folder tree pickers, Training token import; font-scale relaunch keeps the tab) verified on v1.8.0 builds 38 and 39, and checkpoint job state across an activity relaunch on v1.9.0 builds 40 and 42 (import and export during a night-mode or font-scale relaunch: progress/result shown on the restored Checkpoints tab, a second job refused while the job runs; export archives passed `unzip -t`; Verify 512 steps / 512 tokens; build 42: tab switch kept the verify line and job results, an activity relaunch cleared only the verify line, the Export tap after the job opened the picker), and the parallel tokenizer on v1.10.0 builds 43 and 44 (internal raw `input.txt` 1.1 MB → 479,873 text tokens + 939 markers = 480,812 ids, 1.8 MB, `parallel, 4 threads, 1443 ms` on build 43 and `1311 ms` on build 44, new stream selected in the picker; build 44: 3.2 MB raw `big_shakespeare.txt` (3 × `input.txt`) → 1,439,619 text tokens + 2,813 markers = 1,442,432 ids, 5.5 MB, `parallel, 4 threads, 3344 ms`; 4-chunk training runs on the new streams saved valid checkpoints `RUN_1225_091941` (build 43) and `RUN_1225_094709` (build 44), 64 steps / 64 tokens, both deleted), and the dataset config/split feature on v1.11.0 builds 452 and 453 (tiny-shakespeare: card `Configs (1): default` / `Splits (2): train, test`, file rows `test.csv · default/test`, `train.csv · default/train`, `input.txt · default/?`, non-data files with no tag on build 453, `test.csv` download → manifest `[default/test]`, old `input.txt` entry `[config/split unknown]`; wikipedia: `Configs (323)`, `Splits (1): train`, file rows `20231101.xx/train-…parquet · 20231101.xx/train`; dolma: `Configs: not reported by Hugging Face metadata`, `Splits: not reported by Hugging Face metadata`), and the Dashboard prototype choices on v1.12.0 builds 454 and 455 (first build after the upgrade kept the old defaults; a fresh Quick run finished READY with 6/6 checks and saved `proto_1225_110754`; `Standard` + `Start: continue from a checkpoint` + chosen checkpoint `proto_1225_034336` stayed after a tab switch, a force-stop + relaunch and font-scale activity recreations; deleting the chosen checkpoint fell back to `Latest valid: proto_1225_110754` and the fallback survived a relaunch; `Start: fresh weights` survived a relaunch; on build 455 the restored choice drove a Quick continued run from `proto_1225_110754`: READY, `start: continued from proto_1225_110754 (512 tokens trained before this run)`, checkpoint `proto_1225_114052`, 6/6 checks, run history 4 runs; the new checkpoint in the list did not replace the chosen one; the v1.13.0 split build 458 (after the review pass; build 457 was the first split build) installed over that data and all eight tabs opened: Dashboard restored the saved choices and the continued READY result, Datasets inspect of `Trelis/tiny-shakespeare` showed `Configs (1): default` / `Splits (2): train, test` and tagged rows, Vocabulary, Training, Hardware CPU topology, Experiments description and token list, Checkpoints listed both valid checkpoints, Settings showed `Installed: v1.13.0 … (latest release: v1.12.0)`) (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256), and Checkpoints `Import .zip…` (duplicate name, junk archive, manifest mismatch, valid archive under a new name, engine Verify/load of the imported checkpoint), and activity-recreation handling of the picker flows (process killed while the picker was open: import valid archive and duplicate refusal, export, cancel, Vocabulary text import, Settings and Datasets storage-folder tree pickers, Training token import; font-scale relaunch keeps the tab) verified on v1.8.0 builds 38 and 39, and checkpoint job state across an activity relaunch on v1.9.0 builds 40 and 42 (import and export during a night-mode or font-scale relaunch: progress/result shown on the restored Checkpoints tab, a second job refused while the job runs; export archives passed `unzip -t`; Verify 512 steps / 512 tokens; build 42: tab switch kept the verify line and job results, an activity relaunch cleared only the verify line, the Export tap after the job opened the picker), and the parallel tokenizer on v1.10.0 builds 43 and 44 (internal raw `input.txt` 1.1 MB → 479,873 text tokens + 939 markers = 480,812 ids, 1.8 MB, `parallel, 4 threads, 1443 ms` on build 43 and `1311 ms` on build 44, new stream selected in the picker; build 44: 3.2 MB raw `big_shakespeare.txt` (3 × `input.txt`) → 1,439,619 text tokens + 2,813 markers = 1,442,432 ids, 5.5 MB, `parallel, 4 threads, 3344 ms`; 4-chunk training runs on the new streams saved valid checkpoints `RUN_1225_091941` (build 43) and `RUN_1225_094709` (build 44), 64 steps / 64 tokens, both deleted), and the dataset config/split feature on v1.11.0 builds 452 and 453 (tiny-shakespeare: card `Configs (1): default` / `Splits (2): train, test`, file rows `test.csv · default/test`, `train.csv · default/train`, `input.txt · default/?`, non-data files with no tag on build 453, `test.csv` download → manifest `[default/test]`, old `input.txt` entry `[config/split unknown]`; wikipedia: `Configs (323)`, `Splits (1): train`, file rows `20231101.xx/train-…parquet · 20231101.xx/train`; dolma: `Configs: not reported by Hugging Face metadata`, `Splits: not reported by Hugging Face metadata`), and the Dashboard prototype choices on v1.12.0 builds 454 and 455 (first build after the upgrade kept the old defaults; a fresh Quick run finished READY with 6/6 checks and saved `proto_1225_110754`; `Standard` + `Start: continue from a checkpoint` + chosen checkpoint `proto_1225_034336` stayed after a tab switch, a force-stop + relaunch and font-scale activity recreations; deleting the chosen checkpoint fell back to `Latest valid: proto_1225_110754` and the fallback survived a relaunch; `Start: fresh weights` survived a relaunch; on build 455 the restored choice drove a Quick continued run from `proto_1225_110754`: READY, `start: continued from proto_1225_110754 (512 tokens trained before this run)`, checkpoint `proto_1225_114052`, 6/6 checks, run history 4 runs; the new checkpoint in the list did not replace the chosen one; the v1.13.0 split build 458 (after the review pass; build 457 was the first split build) installed over that data and all eight tabs opened: Dashboard restored the saved choices and the continued READY result, Datasets inspect of `Trelis/tiny-shakespeare` showed `Configs (1): default` / `Splits (2): train, test` and tagged rows, Vocabulary, Training, Hardware CPU topology, Experiments description and token list, Checkpoints listed both valid checkpoints, Settings showed `Installed: v1.13.0 … (latest release: v1.12.0)`); the v1.14.0 builds 459–462 installed over that data, Settings showed `Installed: v1.14.0 … (latest release: v1.13.0)`, and five Quick runs showed the unseen-token line and the `unseen` check (7 / 7 passed): continue `unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)` (builds 459, 460, 461, 462), fresh `11.953 (17.24 bits/token)`, and `vs previous … unseen NLL +0.391` (build 460) / `+0.000` (builds 461 and 462) (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -30,13 +30,19 @@ Updated: 2026-12-25 (v1.13.0).
   parallel Rust encoder (up to 4 threads, same `<bos>` / `<eos>` / code-marker layout); SAF paths
   use the single-thread streaming encoder.
 * **Automatic prototype** (Dashboard): one tap runs data → vocabulary → tokenize → starting weights
-  → train → checkpoint → 3 masked samples (best first) → automatic checks, with a state chip,
+  → train → checkpoint → 3 masked samples (best first) → held-out evaluation on unseen tokens → automatic checks, with a state chip,
   progress bar, live loss chart, saved result, "vs previous run" comparison, manual check box. The
   start mode is chosen on the card: fresh weights (session reset to the same deterministic weights
   every run) or continue from a checkpoint: the latest valid one or a chosen valid checkpoint
   picked from a spinner (`Latest valid: <name>` plus `<name> · <n> tokens` per valid checkpoint;
   refused when the chosen checkpoint is not valid or gone, or on a vocabulary-lock mismatch); the
-  result records the start it used. The budget, start mode and chosen checkpoint are saved in the
+  result records the start it used. After the samples, the run scores the trained session on the
+  next 8 chunks × 16 tokens of the same stream after the tokens training consumed (forward pass
+  only: no weight, optimizer or checkpoint change); the detail line `unseen: NLL 12.344 (17.81
+  bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)` shows
+  the held-out NLL next to the uniform-guess value, the `unseen` check is added when tokens were
+  scored, the run history stores `eval`, and the vs-previous line adds `unseen NLL` when both
+  runs have it. The budget, start mode and chosen checkpoint are saved in the
   app settings and restored after a tab switch, an activity recreation or a new process; a chosen
   checkpoint that no longer exists falls back to `Latest valid`. Finished ready runs are appended to a run history
   (`logs/prototype_history.json`, last 12 kept) and the card shows the last 6 with finish time,
@@ -73,6 +79,10 @@ Updated: 2026-12-25 (v1.13.0).
 * Prototype budgets are tiny: Quick 32 chunks (about 512 token steps), Standard 128 chunks (about
   2,048), Long 512 chunks (about 8,192). Loss stays high and sample text is short gibberish, not a
   trained model. Full 256B-token pretraining cannot finish on a phone.
+* Held-out evaluation scores 8 chunks × 16 tokens (up to 128 stream tokens) right after the trained
+  part, without cutting chunks at EOS; on the measured Quick runs the unseen NLL was 11.953–12.344
+  against the uniform reference 12.453, so the model is still near chance. Results saved before
+  v1.14.0 have no unseen line or `unseen` check and show `eval –` in the history.
 * A chunk stops at EOS, so trained tokens can be fewer than `chunks × chunkTokens` (2,004 of 2,048
   in the measured Standard run); the UI and checks report the real count.
 * Continue from checkpoint trains the selected budget again from the start of the same token
@@ -142,12 +152,14 @@ Updated: 2026-12-25 (v1.13.0).
 1. Verify the release build on a physical Redmi Note 7 Pro (arm64): automatic prototype, SAF
    microSD storage, foreground service, scheduler, timings.
 2. Improve prototype sample quality within the small budgets (for example, longer sample generation
-   or a small set of stage reports) without hiding the real loss values. The Long run repeated
-   `Wherein` and stopped at the ACL boundary; the loss stays near the uniform-guess value.
+   or more stage reports) without hiding the real loss values. The Long run repeated `Wherein` and
+   stopped at the ACL boundary; the loss stays near the uniform-guess value. The held-out
+   evaluation added in v1.14.0 reports a real unseen-token NLL next to the uniform reference;
+   longer sample generation is still open.
 3. Train the remaining declared tensors or remove them from the learned count with a documented
    decision (spec change must be explicit).
 4. Trim `docs/ARCHITECTURE.md` where it repeats the README. The large Kotlin files were split
-   in v1.13.0 (`Core.kt`, `ScreensA.kt`, `ScreensB.kt` removed); `Auto.kt` (1,049 lines) stays
+   in v1.13.0 (`Core.kt`, `ScreensA.kt`, `ScreensB.kt` removed); `Auto.kt` (1,116 lines) stays
    one file because it is a single object.
 
 Done in v1.3.0: checkpoint resume for the automatic prototype (fresh weights / continue from the
@@ -180,7 +192,13 @@ mode and Continue checkpoint choice are saved in the app settings (`proto_budget
 `proto_start_mode`, `proto_continue_ckpt`, through `PrototypePrefs` in `PrototypePrefs.kt`) and
 restored after a tab switch, an activity recreation and a new app process; a chosen checkpoint
 that no longer exists falls back to `Latest valid` (verified on the emulator, build 455,
-including a continued run from the restored chosen checkpoint). Done in v1.13.0: `Core.kt`,
+including a continued run from the restored chosen checkpoint). Done in v1.14.0: the automatic
+prototype scores the trained session on unseen tokens after the trained part (`Engine.evaluateFile`
+/ `evaluateUri` → `Native.evaluateFile`, forward pass only), stores `evalNll`, `evalTokens`,
+`evalChunks`, `evalStartToken`, `evalMs`, `evalUniformNll` or `evalError` in the result, and shows
+the `unseen:` detail line, the `unseen` check, the report line and the history `eval` value; the
+vs-previous line adds `unseen NLL`; verified on builds 459–462 (five Quick runs, checks 7 / 7
+passed; final build 462). Done in v1.13.0: `Core.kt`,
 `ScreensA.kt` and `ScreensB.kt` were split into one file per object or screen (`Engine.kt`,
 `Storage.kt` with `ProfileStore`, `Datasets.kt`, `Tokenizer.kt`, `Experiments.kt`,
 `CheckpointStore.kt`, `DashboardScreen.kt`, `DatasetsScreen.kt`, `VocabularyScreen.kt`,
@@ -190,10 +208,17 @@ the old section banners removed in build 458; verified on build 458 (all eight t
 
 ## Important outstanding issues
 
+* v1.14.0 held-out evaluation: verified on builds 459–462 with five Quick runs (continue, fresh,
+  continue, continue, continue; checks 7 / 7 passed, unseen NLL 12.344 / 11.953 / 12.344 / 12.344
+  / 12.344 on 128 tokens, vs-previous deltas +0.391, +0.000, +0.000). Not exercised: evaluation of an SAF/microSD stream (`evaluateUri`),
+  a stream that ends at the trained part (`evalError`), an evaluator failure, and the Dashboard
+  display of a result saved before v1.14.0 (the branch is a `has()` test on the saved fields; the
+  history showed `eval –` for the older runs). The held-out sample is 128 tokens, chunks are not
+  cut at EOS, and the measured values stay near the uniform reference 12.453.
 * v1.13.0 refactor: build 458 was checked by the compile (0 warnings), the 9 host tests and an
   emulator sweep of all eight tabs (build 457 with a Datasets inspect). Not exercised after the
   move: a training run, a dataset download, an experiment run and checkpoint import/export;
-  their code was not changed by the move. `Auto.kt` (1,049 lines) is still one file (a single
+  their code was not changed by the move. `Auto.kt` (1,116 lines) is still one file (a single
   object with shared state); the `docs/ARCHITECTURE.md` trim (priority 4) is still open.
 
 * v1.12.0 paths not exercised on the emulator: a fresh install (no saved keys; the upgrade with

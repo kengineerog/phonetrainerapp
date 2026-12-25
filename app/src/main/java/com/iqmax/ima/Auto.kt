@@ -17,7 +17,8 @@ import java.util.concurrent.atomic.AtomicReference
  * One-tap prototype pipeline: get data -> build vocabulary -> tokenize -> set the starting weights
  * (fresh deterministic weights, or continue from the latest valid checkpoint or a chosen valid
  * checkpoint) -> train -> save a checkpoint -> generate sample completions masked to the built
- * vocabulary, so the picked ids always decode to text bytes. The start mode is recorded in the
+ * vocabulary, so the picked ids always decode to text bytes -> score the trained session on the
+ * unseen tokens that follow the trained part of the stream. The start mode is recorded in the
  * result (startWeights, resumedFrom).
  * Every step acts on real files and reports real counts and measurements; nothing is pre-filled.
  */
@@ -26,6 +27,10 @@ object AutoPrototype {
     const val DATASET_FILE = "input.txt"
     const val CHUNK_TOKENS = 16
     const val SAMPLE_TOKENS = 24
+    /** Held-out evaluation after training: chunks read from the stream after the trained tokens. */
+    const val EVAL_CHUNKS = 8
+    /** Uniform-guess cross-entropy over the 256,000 output ids: ln(256,000). */
+    private val UNIFORM_NLL = Math.log(256000.0)
     /** Finished runs kept in the history file, and entries shown on the Dashboard card. */
     const val HISTORY_MAX = 12
     const val HISTORY_SHOWN = 6
@@ -109,7 +114,9 @@ object AutoPrototype {
             .put("loss", old.optDouble("loss", -1.0))
             .put("lossNext", old.optDouble("lossNext", -1.0))
             .put("tokensPerSec", old.optDouble("tokensPerSec", 0.0))
-            .put("top1Acc", old.optDouble("top1Acc", -1.0)).put("time", old.optLong("time", 0))
+            .put("top1Acc", old.optDouble("top1Acc", -1.0))
+            .put("evalNll", old.optDouble("evalNll", -1.0))
+            .put("time", old.optLong("time", 0))
         else null
         // History before this run (seeded from the previous saved ready result on first use), captured
         // before the "running" state replaces result. On first use the seeded entries are written to
@@ -280,6 +287,20 @@ object AutoPrototype {
             .put("sampleIds", s.optString("ids")).put("sampleStoppedByBoundary", s.optBoolean("stoppedByBoundary", false))
             .put("sampleVocabMin", SAMPLE_VOCAB_MIN).put("sampleVocabMax", vocabSize)
             .put("sampleCandidates", s.optJSONArray("candidates") ?: JSONArray())
+
+        // 7. Held-out evaluation: score the trained session (forward pass only, no weight change)
+        //    on the next EVAL_CHUNKS chunks of the same stream, after the tokens training consumed.
+        setStep("eval", "Scoring unseen tokens after token " + String.format(Locale.US, "%,d", res.optLong("trainedTokens")) + "…")
+        val ev = evaluateUnseen(tk, res.optLong("trainedTokens"))
+        res.put("evalStartToken", ev.optLong("startToken")).put("evalChunks", ev.optInt("chunks", 0))
+            .put("evalTokens", ev.optInt("tokens", 0)).put("evalMs", ev.optDouble("ms", 0.0))
+            .put("evalUniformNll", UNIFORM_NLL)
+        if (ev.optBoolean("ok") && ev.optInt("tokens", 0) > 0) {
+            res.put("evalNll", ev.optDouble("nll", -1.0))
+        } else {
+            res.put("evalError", if (!ev.optBoolean("ok", false)) ev.optString("error").ifEmpty { "the evaluator returned no result" }
+                else "the token stream has no tokens after the trained part")
+        }
         res.put("checks", buildChecks(ctx, res, ckptName, s.optJSONArray("candidates") ?: JSONArray()))
         prevSummary?.let { res.put("previous", it) }
         res.put("status", "ready").put("finishedAt", System.currentTimeMillis())
@@ -307,6 +328,12 @@ object AutoPrototype {
         add("checkpoint", info != null && info.valid,
             if (info == null) "$ckptName not found"
             else "$ckptName · ${fmtBytes(info.bytes)} · " + (if (info.valid) "weights 32,000,000 B + manifest ok" else "layout invalid"))
+        // Only added when the held-out evaluation ran and produced tokens (the stream can end at the trained part).
+        if (r.has("evalNll")) {
+            val et = r.optInt("evalTokens", 0)
+            val nll = r.optDouble("evalNll", -1.0)
+            add("unseen", et > 0 && nll.isFinite() && nll > 0.0, unseenSummary(r))
+        }
         val n = candidates.length()
         var inMask = 0; var maskOk = 0; var tokOk = 0; var readable = 0
         for (i in 0 until n) {
@@ -588,6 +615,23 @@ object AutoPrototype {
             .put("stoppedByBoundary", b.optBoolean("stoppedByBoundary", false)).put("candidates", all)
     }
 
+    /**
+     * Scores the current session on the next [EVAL_CHUNKS] chunks of the token stream [tk] after
+     * the tokens training consumed ([trainedTokens]). The native evaluator runs only the forward
+     * pass on each chunk: it changes no weight, optimizer state or checkpoint. Returns the native
+     * object plus the start token and the elapsed milliseconds; a failure becomes `{"ok":false,…}`.
+     */
+    private fun evaluateUnseen(tk: Src, trainedTokens: Long): JSONObject {
+        val t0 = System.nanoTime()
+        val r = try {
+            if (tk.file != null) Engine.evaluateFile(tk.file, trainedTokens, EVAL_CHUNKS, CHUNK_TOKENS)
+            else Engine.evaluateUri(tk.uri!!, trainedTokens, EVAL_CHUNKS, CHUNK_TOKENS)
+        } catch (t: Throwable) {
+            JSONObject().put("ok", false).put("error", t.message ?: t.toString())
+        }
+        return r.put("startToken", trainedTokens).put("ms", (System.nanoTime() - t0) / 1_000_000.0)
+    }
+
     /** First [n] entries of a JSON array of ids. */
     private fun JSONArray.mid(n: Int): JSONArray {
         val out = JSONArray()
@@ -796,6 +840,16 @@ object AutoPrototype {
         return sb.toString().trimEnd() + "\n"
     }
 
+    /**
+     * One line for the held-out evaluation: NLL, bits/token, token count and the uniform reference
+     * ln(256,000). Shared by the `unseen` check and the `unseen:` line of the card detail and report.
+     */
+    private fun unseenSummary(r: JSONObject): String {
+        val nll = r.optDouble("evalNll", -1.0)
+        return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · uniform reference %.3f (ln 256,000)",
+            nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), r.optDouble("evalUniformNll", UNIFORM_NLL))
+    }
+
     private fun budgetName(chunks: Int): String = when (chunks) {
         32 -> "Quick"
         128 -> "Standard"
@@ -820,6 +874,7 @@ object AutoPrototype {
         .put("trainedTokens", r.optLong("trainedTokens", 0))
         .put("loss", r.optDouble("loss", -1.0)).put("lossNext", r.optDouble("lossNext", -1.0))
         .put("top1Acc", r.optDouble("top1Acc", -1.0)).put("tokensPerSec", r.optDouble("tokensPerSec", 0.0))
+        .put("evalNll", r.optDouble("evalNll", -1.0))
         .put("checkpoint", r.optString("checkpoint"))
 
     /**
@@ -869,7 +924,8 @@ object AutoPrototype {
                 .append(" · ").append(name).append(" ").append(chunks).append(" chunks · ").append(start).append("\n")
             sb.append("    ").append(String.format(Locale.US, "%,d", h.optLong("trainedTokens", 0))).append(" tokens · EMA ")
                 .append(f3(h.optDouble("loss", -1.0))).append(" · next ").append(f3(h.optDouble("lossNext", -1.0)))
-                .append(" · top-1 ").append(if (top1 >= 0) pct(top1) else "–").append("\n")
+                .append(" · top-1 ").append(if (top1 >= 0) pct(top1) else "–")
+                .append(" · eval ").append(f3(h.optDouble("evalNll", -1.0))).append("\n")
             sb.append("    ").append(String.format(Locale.US, "%.2f tok/s", h.optDouble("tokensPerSec", 0.0)))
                 .append(" · ").append(h.optString("checkpoint").ifEmpty { "no checkpoint" })
             out.add(sb.toString())
@@ -955,6 +1011,7 @@ object AutoPrototype {
         delta("next-token loss", "lossNext") { String.format(Locale.US, "%.3f", it) }
         delta("loss EMA", "loss") { String.format(Locale.US, "%.3f", it) }
         delta("top-1 accuracy", "top1Acc") { String.format(Locale.US, "%.1f%%", it * 100.0) }
+        delta("unseen NLL", "evalNll") { String.format(Locale.US, "%.3f", it) }
         delta("speed", "tokensPerSec") { String.format(Locale.US, "%.2f tok/s", it) }
         if (parts.isEmpty()) return ""
         val chunks = p.optInt("budgetChunks", 0)
@@ -1006,6 +1063,16 @@ object AutoPrototype {
                 .append(String.format(Locale.US, "%.3f", r.optDouble("engramConfidence", 0.0)))
         }
         sb.append("\ncheckpoint: ").append(r.optString("checkpoint")).append(" (see Checkpoints)")
+        // Results saved since v1.14.0 carry evalNll, or evalError when no tokens remained after the
+        // trained part. Results saved before v1.14.0 have neither field and show no unseen line.
+        if (r.has("evalNll") || r.has("evalError")) {
+            sb.append("\nunseen: ")
+            if (r.has("evalNll")) {
+                sb.append(unseenSummary(r))
+            } else {
+                sb.append("not measured: ").append(r.optString("evalError").ifEmpty { "no evaluation result" })
+            }
+        }
         val prev = previousLine(r)
         if (prev.isNotEmpty()) sb.append("\n").append(prev)
         return sb.toString()

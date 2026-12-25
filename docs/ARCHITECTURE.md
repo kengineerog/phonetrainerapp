@@ -44,7 +44,7 @@ app/src/main/java/com/iqmax/ima/
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
   Experiments.kt            TokenSrc, Arm, ExperimentDef, Experiments: the 12 controlled experiments
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
-  Auto.kt                   AutoPrototype: one-tap pipeline, checks, samples, manual check, card state, report
+  Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check, card state, report
   PrototypePrefs.kt         saved Dashboard prototype choices (budget, start mode, Continue checkpoint)
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
@@ -128,6 +128,13 @@ swap is in progress it returns the last saved status instead of waiting.
   `training` is true while that thread runs; `statusJson` and `phase` hold the last native result;
   `onDone` and `onTrainingEnd` callbacks run on the main thread.
 * `generate(prompt, maxTokens, scope, domain, vocabMin, vocabMax)` calls `Native.generate`.
+* `evaluateFile(file, startToken, maxChunks, chunkTokens)` and `evaluateUri(uri, ...)` call
+  `Native.evaluateFile` through `withModelIfIdle` (read lock; refused while training): the stream
+  is opened, seeks to `startToken × 4` bytes (int32 LE ids) and the native evaluator scores up to
+  `maxChunks` chunks of up to `chunkTokens` tokens (forward pass only: no weight, optimizer or
+  checkpoint change; the sequence is reset per chunk). Result
+  `{"ok":true,"nll":…,"tokens":…,"chunks":…}` or `{"ok":false,"error":…}`. The native evaluator
+  closes the descriptor it receives.
 * `saveCheckpoint(name)` writes a checkpoint directory under `filesDir/checkpoints/<name>` and a
   `vocab.lock` sidecar with the tokenizer lock hash. `loadCheckpoint(dir)` loads one.
 
@@ -174,11 +181,21 @@ The one-tap pipeline lives in `AutoPrototype`:
    spaces), counts readable characters (letters and digits) and computes `inMask` (all returned ids
    inside `[maskMin, maskMax)`). The three candidates are sorted best first (readable characters,
    then text length). The manual check and the Training-tab probe call the same helper.
-7. **Checks**: `buildChecks` records measured checks: data, vocabulary, training, checkpoint, mask
-   and samples. See "Automatic checks" below.
-8. **Save**: `filesDir/experiments/prototype.json` holds the result (including per-chunk loss
+7. **Unseen evaluation**: `evaluateUnseen(tk, trainedTokens)` calls `Engine.evaluateFile` (internal
+   stream) or `Engine.evaluateUri` (SAF stream) with `startToken = trainedTokens` (the stream
+   offset training consumed), `EVAL_CHUNKS = 8` chunks of `CHUNK_TOKENS = 16` tokens. The result
+   stores `evalNll`, `evalTokens`, `evalChunks`, `evalStartToken`, `evalMs` and `evalUniformNll`
+   (ln 256,000 = 12.453, the uniform-guess cross-entropy over the 256,000 output ids), or
+   `evalError` (with `evalTokens` 0) when the evaluator returns no tokens (the stream ends at the
+   trained part) or fails. No weight, optimizer state or checkpoint changes.
+8. **Checks**: `buildChecks` records measured checks: data, vocabulary, training, checkpoint, mask
+   and samples, plus `unseen` (NLL, bits/token, token count and the uniform reference) when
+   `evalNll` exists. Each check is a real file or value test; the card and the report show them
+   with ✓/✗ and a passed count. The training check accepts EOS-truncated chunks
+   (`chunks == budget` and `0 < tokens <= chunks × chunkTokens`).
+9. **Save**: `filesDir/experiments/prototype.json` holds the result (including per-chunk loss
    curves, candidates, checks, `finishedAt` and the key numbers of the previous finished run).
-9. **History**: when a run ends `ready`, `appendHistory(ctx, before, out)` writes the run summary
+10. **History**: when a run ends `ready`, `appendHistory(ctx, before, out)` writes the run summary
    to `filesDir/experiments/prototype_history.json` (newest first, at most `HISTORY_MAX = 12`) before
    the result object changes, so a card built for the new result already includes the run.
    `loadHistory(ctx)` returns the file, or on first use a single entry seeded from the saved ready
@@ -189,8 +206,13 @@ The one-tap pipeline lives in `AutoPrototype`:
    entries with `saveHistory` before the running state replaces the result, so a stopped/error run
    cannot drop the last ready run; `appendHistory` uses the same write helper.
 
-`start()` captures the key numbers of the last finished `ready` run in `prevSummary`; the new result
-stores them as `previous`, and the Dashboard builds the "vs previous run" line from them.
+`start()` captures the key numbers of the last finished `ready` run in `prevSummary` (budget,
+loss EMA, next-token loss, tokens/s, top-1 accuracy, unseen NLL); the new result stores them as
+`previous`, and the Dashboard builds the "vs previous run" line from them (`previousLine`:
+next-token loss, loss EMA, top-1 accuracy, unseen NLL, speed; a value missing in either run, for
+example unseen NLL in a run saved before v1.14.0, is left out). The history entry (`historyEntry`)
+stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines` prints it as
+`eval` (or `–`).
 A run interrupted by process death is reported as `interrupted` on the next load.
 
 `manualCheck(ctx, prompt, maxTokens=24)` runs one masked completion through `maskedCompletion` with
@@ -388,6 +410,19 @@ under the session mutex after each chunk.
    `stoppedByBoundary`, `scopeConf`, `vocabMin`, `vocabMax`.
 
 The JNI `generate` clamps inputs and stores the JSON in the session.
+
+### Held-out evaluation
+
+`jni.cpp evaluateFile(ptr, fd, maxChunks, chunkTokens)` reads int32 LE tokens from the descriptor
+and scores up to `maxChunks` chunks of up to `chunkTokens + 1` tokens (clamped to 8..256) with
+`Model::evaluateChunk`: for each chunk the sequence is reset, the model is forwarded token by token
+and `-ln p(next token)` is averaged over the chunk's `tokens.size() − 1` targets. It does not train
+and changes no weight, optimizer state or checkpoint; the sequence is reset at the end of each
+chunk. The result is `{"ok":true,"nll":…,"tokens":…,"chunks":…}` with `nll` weighted by the token
+count of each chunk. The evaluator does not cut chunks at EOS and closes the descriptor. The app
+seeks the stream to `trainedTokens × 4` bytes (the tokens training consumed) and evaluates the next
+`EVAL_CHUNKS = 8` chunks of 16 tokens as a held-out sample; the uniform reference is
+ln(256,000) = 12.453.
 
 ### Checkpoints
 
