@@ -112,6 +112,9 @@ tokens, shows the session used and all returned ids; one shared `maskedCompletio
   cycles 1, draft checks 8, accepted 0, stopped by boundary false, 1057 ms.
 * Not repeated on this final build: a full Standard run (the training/engine path is unchanged from
   run #2; the saved Standard result is shown and was used by the manual check).
+* In-app updater after the v1.2.0 release was published: Settings → Check now on the final build
+  reported `Up to date: v1.2.0 (latest release: v1.2.0)` (last check 2026-12-24 22:46:33 local
+  emulator time), so the app reads the new Release from `/releases/latest`.
 
 ### Training tab probe and causal card
 
