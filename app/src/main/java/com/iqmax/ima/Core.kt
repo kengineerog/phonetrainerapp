@@ -1,6 +1,7 @@
 package com.iqmax.ima
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -157,9 +158,15 @@ object Storage {
     fun safTree(ctx: Context): Uri? = prefs(ctx).getString("saf_tree", null)?.let { runCatching { Uri.parse(it) }.getOrNull() }
 
     fun setSafTree(ctx: Context, uri: Uri?) {
+        val old = safTree(ctx)
         prefs(ctx).edit().apply {
             if (uri == null) remove("saf_tree") else putString("saf_tree", uri.toString())
         }.apply()
+        // Give up the persisted grant on the previous folder (for example after switching to internal storage).
+        if (old != null && old != uri) runCatching {
+            ctx.contentResolver.releasePersistableUriPermission(old,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
     }
 
     /** Where raw datasets and tokenized streams go: the user's SAF tree (normally microSD) or internal app storage. */
@@ -195,11 +202,10 @@ object Storage {
         val label = when {
             !granted -> "SAF folder (permission lost — choose the folder again)"
             removable -> "microSD ($vlabel)"
-            vol != null -> "internal storage SAF folder"
             else -> "SAF folder"
         }
-        val stat = if (granted && removable && vol?.uuid != null) statvfs("/storage/${vol.uuid}") else null
-        val (ifree, itotal) = freeBytes(ctx)
+        val stat = if (granted && removable) vol?.uuid?.let { statvfs("/storage/$it") } else null
+        val (ifree, itotal) = if (!removable) freeBytes(ctx) else Pair(0L, 0L)
         return Target(true, granted, removable, label,
             stat?.first ?: if (removable) 0L else ifree,
             stat?.second ?: if (removable) 0L else itotal,
@@ -266,7 +272,8 @@ object Storage {
             if (f.optString("status") == "verified") dsBytes += f.optLong("size", 0)
         }
         val ckptBytes = Engine.checkpointsDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        val prepBytes = Engine.tokenizedDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        var prepBytes = Engine.tokenizedDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        if (t.saf && t.ok) prepBytes += safTokenDocs(ctx).sumOf { it.length() }
         val logBytes = Engine.logsDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
         return JSONObject()
             .put("freeBytes", t.freeBytes).put("totalBytes", t.totalBytes)
@@ -713,6 +720,8 @@ object Tokenizer {
     }
 }
 
+/** A tokenized stream for experiments: an internal file or a SAF (microSD) document. */
+data class TokenSrc(val name: String, val file: File?, val uri: Uri?)
 data class Arm(val label: String, val configJson: String, val useB: Boolean = false, val chunkTokens: Int? = null)
 data class ExperimentDef(val id: Int, val title: String, val question: String, val arms: List<Arm>, val note: String = "")
 
@@ -794,7 +803,7 @@ object Experiments {
     }
 
     /** Runs both/three arms on fresh deterministic sessions; blocking (call off the UI thread). */
-    fun run(ctx: Context, def: ExperimentDef, tokenA: File?, tokenB: File?, chunks: Int, chunkTokens: Int,
+    fun run(ctx: Context, def: ExperimentDef, tokenA: TokenSrc?, tokenB: TokenSrc?, chunks: Int, chunkTokens: Int,
             profile: Int, onProgress: (String) -> Unit): JSONObject {
         val res = JSONObject().put("time", System.currentTimeMillis()).put("expId", def.id).put("title", def.title)
             .put("question", def.question).put("chunks", chunks).put("chunkTokens", chunkTokens)
@@ -813,7 +822,7 @@ object Experiments {
             }
             onProgress("${def.title}: ${arm.label}")
             val tf = (if (arm.useB) tokenB else tokenA) ?: tokenA ?: tokenB
-            if (tf == null || !tf.exists()) {
+            if (tf == null || (tf.file == null && tf.uri == null) || (tf.file != null && !tf.file.exists())) {
                 res.put("status", "error").put("error", "No tokenized file selected for ${arm.label}")
                 appendResult(ctx, res)
                 return res
@@ -824,7 +833,8 @@ object Experiments {
             try {
                 Native.setSchedulerProfile(p, profile)
                 Native.setConfig(p, arm.configJson)
-                val pfd = ParcelFileDescriptor.open(tf, ParcelFileDescriptor.MODE_READ_ONLY)
+                val pfd = if (tf.file != null) ParcelFileDescriptor.open(tf.file, ParcelFileDescriptor.MODE_READ_ONLY)
+                          else ctx.contentResolver.openFileDescriptor(tf.uri!!, "r") ?: throw RuntimeException("cannot open tokenized file")
                 val ct = arm.chunkTokens ?: chunkTokens
                 st = JSONObject(Native.trainSession(p, pfd.detachFd(), chunks, ct, 0, "", ""))
                 st.put("config", arm.configJson)

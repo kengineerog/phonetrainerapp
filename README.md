@@ -123,9 +123,11 @@ histogram), foreground training service with notification actions (pause/resume/
   (Android 10 also allows the card's root, newer Android versions require a folder). The chosen
   SAF tree gets a persistent URI permission and becomes the single target for raw datasets and
   tokenized streams: downloads go to `<folder>/ima/raw_<dataset>/` and tokenized streams to
-  `<folder>/ima/tokenized/`. When no folder is set, the first download asks "Save datasets to
-  microSD?" ("Choose microSD folder" / "Use internal storage"); "Use internal storage" keeps the
-  app-private external files directory. If the folder is set but its permission is lost, downloads
+  `<folder>/ima/tokenized/`. When no folder is set, a download asks "Save datasets to microSD?"
+  ("Choose microSD folder" / "Use internal storage"); the app does not remember the internal choice,
+  so every download without a folder asks again. "Use internal storage" keeps the app-private
+  external files directory. Switching to internal storage releases the persisted permission on the
+  old folder. If the folder is set but its permission is lost, downloads
   stop with an error instead of silently falling back. The card and the Hardware screen show the
   active target (microSD or internal) and its free space. Gated datasets require a token saved in
   Settings; unknown licenses are flagged before download.
@@ -150,8 +152,10 @@ histogram), foreground training service with notification actions (pause/resume/
 * **Experiments**: the 12 required controlled experiments. Each arm starts from a fresh
   deterministic model (same seed). Experiment 7 (binary vs higher-precision reference) is marked
   **not run in-app** because the engine refuses to silently substitute floating-point weights;
-  experiment 11 covers the binary KV cache vs the transient FP reference KV path. Results are saved
-  with configurations, budgets, token files and measured metrics.
+  experiment 11 covers the binary KV cache vs the transient FP reference KV path. The token file
+  pickers list internal and `[microSD]` `.tokens` streams; a microSD stream is opened through its
+  SAF file descriptor, and "Rescan" re-reads the list. Results are saved with configurations,
+  budgets, token files and measured metrics.
 * **Checkpoints**: atomic checkpoint directories (`weights.bin`, `optimizer.bin`, `kv.bin`,
   `engram_index.bin`, `optimizer_meta.bin`, `state.json`, `manifest.sha256` written last), verified
   load, per-checkpoint load/verify/delete.
@@ -196,12 +200,12 @@ cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniL
 ./gradlew assembleRelease   # signed with keystore/ima-release.jks (passwords in keystore.properties)
 ```
 
-Installable build for the phone: `dist/IMA-Trainer-1.0.2.apk`
+Installable build for the phone: `dist/IMA-Trainer-1.0.3.apk`
 ([download the latest release](https://github.com/kengineerog/phonetrainerapp/releases/latest))
 (release build, signed with APK
-Signature Scheme v2, package `com.iqmax.ima`, version 1.0.2, versionCode 3, minSdk 29, native code for
+Signature Scheme v2, package `com.iqmax.ima`, version 1.0.3, versionCode 4, minSdk 29, native code for
 `arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
-or run `adb install -r dist/IMA-Trainer-1.0.2.apk`. Version 1.0.1 and later check GitHub Releases
+or run `adb install -r dist/IMA-Trainer-1.0.3.apk`. Version 1.0.1 and later check GitHub Releases
 for updates inside the app (see Releases below). A phone that still runs 1.0.0 must install 1.0.1
 (or a newer release) once by hand, because 1.0.0 has no updater. Uninstall any earlier debug IMA build first: a debug
 APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
@@ -215,11 +219,12 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 
 | Release | APK | Size | SHA-256 |
 |---|---|---:|---|
+| [v1.0.3](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.3) | `IMA-Trainer-1.0.3.apk` | 11,511,660 bytes | `c7d230d966b885db974d963a054b56dd3ce07dea28f01853fa867e8ab68005e4` |
 | [v1.0.2](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.2) | `IMA-Trainer-1.0.2.apk` | 11,508,572 bytes | `cc305cec3ce0ffa0cd3ca78191c5f617253c8ebdff1b2d424df6bbaadef9482f` |
 | [v1.0.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.1) | `IMA-Trainer-1.0.1.apk` | 11,485,184 bytes | `10d8ae4b58e108b11d4017e5d48b4afead3f9143f4fc3dfa0304b133c377a447` |
 | [v1.0.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.0) | `IMA-Trainer-1.0.0.apk` | 11,465,004 bytes | `d885d05564ed8aece429465c04a93e415cc0b51fcd5d5407c99d0927d120fe87` |
 
-All three are signed with the same key (certificate SHA-256
+All four are signed with the same key (certificate SHA-256
 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), so newer releases install as
 updates over older ones and keep app data. Future releases must use the same key; Android rejects
 an update signed with a different key. Version 1.0.0 has no updater, so a phone on 1.0.0 must
@@ -228,7 +233,7 @@ install 1.0.1 once by hand; later releases arrive in the app.
 ### Releasing a new version
 
 Every update goes to GitHub as a Release with the APK asset, because the in-app updater reads the
-latest Release. For a new version (for example 1.0.3):
+latest Release. For a new version (for example 1.0.4):
 
 1. Bump `versionCode` (increase it) and `versionName` in `app/build.gradle.kts`.
 2. Build the signed release with `./gradlew assembleRelease` and copy
@@ -262,6 +267,8 @@ or `cmake -S engine -B build/host -DIMA_BUILD_HOST=ON && cmake --build build/hos
 | GPU probe | run on device at runtime; Android 10 usually has no app-visible OpenCL |
 | Emulator with a virtual SD card (512 MB, `public:253,80` mounted `0000-0000`, API 37), v1.0.2 | Settings → "Choose storage folder" → SDCARD → Documents → ALLOW reported `Storage target: microSD (SDCARD) · free 509.9 MB of 510.0 MB`; dataset `anezatra/dailydialog`, file `data/test-00000-of-00001.parquet` (315.6 KB) downloaded with `Download finished: 1/1 files verified → microSD (SDCARD)`; `adb shell ls` showed `/storage/0000-0000/Documents/ima/raw_anezatra_dailydialog/data_test-00000-of-00001.parquet` = 323,170 bytes; Vocabulary → Rescan listed `[microSD] data_test-00000-of-00001.parquet (315.6 KB)` and built from it: `Corpus exhausted: saved 3547 tokens — target 256,000 NOT reached (3275 merges)` (the 315.6 KB parquet is not a text corpus), lock hash `c8bb3ac445b5e825…`; Training → "Tokenize raw file…" listed the `[microSD]` raw file and wrote `/storage/0000-0000/Documents/ima/tokenized/data_test-00000-of-00001.par_83790.tokens` (1,168,664 bytes = 292,166 tokens, shown as `~292166 tokens`); Training from the `[microSD]` `.tokens` stream with 4 chunks × 16 tokens finished `State: done`, 64 tokens, 4/4 chunks, 2.94 tok/s (340.5 ms/step), loss EMA 17.03, next-token 12.63, checkpoint session `64 steps / 64 tokens`, vocab lock `c8bb3ac445b5e825…`; "Use internal storage" switched Settings to `Storage target: internal app storage`, the same download then reported `→ internal app storage` and wrote nothing to the SD card; re-picking the Documents folder restored the microSD target (508.5 MB free) |
 | Emulator bug fix (v1.0.2) | "Build vocabulary" in 1.0.0/1.0.1 crashed with `UninitializedPropertyAccessException: lateinit property buildBtn has not been initialized`; `ScreensA.kt` now assigns `buildBtn` to the button; the rebuild above built a vocabulary from the microSD source without a crash |
+| Emulator, v1.0.3 first build (`a582939c…`, versionCode 4) | Dashboard counted the SD token stream: `tokenized 1.1 MB` (before: `0 B`); Experiments token file pickers listed `[microSD] data_test-00000-of-00001.par_83790.tokens (292166 tokens)`; experiment 1 run on it with 2 chunks × 16 tokens finished `done`: Recurrent loss 16.8458 (next 12.6382, MTP 6.5584, 4.00 cycles, 3.230 tok/s) vs Non-recurrent loss 17.3978 (next 13.0819, MTP 6.6452, 0.00 cycles, 3.727 tok/s), file `data_test-00000-of-00001.par_83790.tokens`; Training → "Tokenize raw file…" from the `[microSD]` raw file again wrote `data_test-00000-of-00001.par_45262.tokens` (1,168,664 bytes) to `ima/tokenized/` on the card |
+| Emulator, v1.0.3 release APK (`c7d230d9…`, versionCode 4) | rebuilt after adding a 5 s throttle for token-file rescans; after a restart, Experiments token file pickers listed `[microSD] data_test-00000-of-00001.par_45262.tokens (292166 tokens)` with no crash |
 | Emulator in-app update flow | v1.0.0 build with the updater: Check now reported `Up to date: v1.0.0 (latest release: v1.0.0)`; after `v1.0.1` was published, Check now auto-downloaded `IMA-Trainer-1.0.1.apk` (11.0 MB) and reported `SHA-256 verified`; notification `IMA Trainer update v1.0.1 downloaded` posted; Install opened the system "Install unknown apps" screen; after allowing it, the package installer asked `Update this app?` and Play Protect asked `Install without scanning`; the update installed (`versionCode=2`, `versionName=1.0.1`) and the next start reported `Up to date: v1.0.1 (latest release: v1.0.1)`; starting the app with the notification extra (`open_tab=7`) opened the Settings tab |
 
 No physical Redmi Note 7 Pro was connected during this build. Run `bash tools/device_probe.sh` with
@@ -280,8 +287,9 @@ loader availability; the app repeats the same discovery at runtime.
 * Android 10 gives apps no fixed filesystem path to the microSD card, so dataset storage uses an
   SAF folder that the user picks once (root of the card is allowed on Android 10; Android 11+
   requires a folder). Free space is read with `statvfs` on the card's volume path; if the device
-  does not expose it, the card shows `free space on target: unknown` and the download still
-  proceeds. On an SD card, checkpoints stay in internal app storage (datasets and token streams go
+  does not expose it, the Dashboard and Hardware screens show `free space on target: unknown` and
+  the download still proceeds. The permission-lost path and the stats failure path were not
+  exercised on a device. On an SD card, checkpoints stay in internal app storage (datasets and token streams go
   to the card). Vocabulary/Tokenize read SAF raw files through `ContentResolver` (the vocabulary
   trainer copies at most the sample budget into app cache first, then deletes the copy). A
   microSD end-to-end run was verified only on the Android emulator with a virtual SD card, not on
@@ -305,7 +313,7 @@ loader availability; the app repeats the same discovery at runtime.
   background checker while the app is closed. The check uses the unauthenticated GitHub API
   (60 requests per hour per IP; a rate-limit reply is shown as an error). Install always needs the
   user to confirm in Android's dialog, plus the one-time "Install unknown apps" permission. If a
-  release publishes no asset digest, only the APK size is checked (both current releases publish
+  release publishes no asset digest, only the APK size is checked (all current releases publish
   a SHA-256 digest). Auto-download defaults to ON and can be switched off in Settings.
 
 ## External-scale pretraining

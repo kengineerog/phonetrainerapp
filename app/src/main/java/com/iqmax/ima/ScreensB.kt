@@ -212,7 +212,9 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
     private lateinit var progressText: TextView
     private lateinit var resultsBox: LinearLayout
     private lateinit var chart: LineChartView
-    private var tokenFiles: List<File> = emptyList()
+    private var tokenPicks: List<TokenSrc> = emptyList()
+    private var tokenNames: List<String> = emptyList()
+    private var lastFileScan = 0L
     @Volatile private var running = false
     private val main = Handler(Looper.getMainLooper())
 
@@ -269,12 +271,25 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun refreshFiles() {
-        tokenFiles = Engine.tokenizedDir().listFiles()?.filter { it.name.endsWith(".tokens") }?.sortedByDescending { it.lastModified() } ?: emptyList()
-        val names = if (tokenFiles.isEmpty()) listOf("(no tokenized files yet)") else tokenFiles.map { "${it.name} (${it.length() / 4} tokens)" }
+        lastFileScan = android.os.SystemClock.elapsedRealtime()
+        val picks = ArrayList<TokenSrc>()
+        val labels = ArrayList<String>()
+        val files = Engine.tokenizedDir().listFiles()?.filter { it.name.endsWith(".tokens") }?.sortedByDescending { it.lastModified() } ?: emptyList()
+        for (f in files) { picks.add(TokenSrc(f.name, f, null)); labels.add("[internal] ${f.name} (${f.length() / 4} tokens)") }
+        val t = Storage.target(act)
+        val tag = if (t.removable) "[microSD]" else "[SAF]"
+        if (t.saf && t.ok) {
+            for (d in Storage.safTokenDocs(act).sortedByDescending { it.lastModified() }) {
+                val name = d.name ?: continue
+                picks.add(TokenSrc(name, null, d.uri)); labels.add("$tag $name (${d.length() / 4} tokens)")
+            }
+        }
+        tokenPicks = picks
+        tokenNames = if (labels.isEmpty()) listOf("(no tokenized files yet)") else labels
         fun upd(sp: Spinner) {
             val prev = sp.selectedItemPosition
-            sp.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-            sp.select(prev)
+            sp.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, tokenNames).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            sp.select(prev.coerceIn(0, tokenNames.size - 1))
         }
         upd(fileASpinner); upd(fileBSpinner)
     }
@@ -283,8 +298,8 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         if (running) { act.toast("Experiment already running"); return }
         refreshFiles()
         val def = Experiments.DEFS.getOrNull(expSpinner.selectedItemPosition) ?: return
-        val fa = tokenFiles.getOrNull(fileASpinner.selectedItemPosition)
-        val fb = tokenFiles.getOrNull(fileBSpinner.selectedItemPosition) ?: fa
+        val fa = tokenPicks.getOrNull(fileASpinner.selectedItemPosition)
+        val fb = tokenPicks.getOrNull(fileBSpinner.selectedItemPosition) ?: fa
         if (def.arms.isNotEmpty() && fa == null) { act.toast("No tokenized file: tokenize a raw dataset first"); return }
         if (def.id in listOf(8, 9) && fb == null) { act.toast("Experiment ${def.id} needs token files A and B"); return }
         val chunks = (chunksEdit.text.toString().toIntOrNull() ?: 4).coerceIn(1, 64)
@@ -358,7 +373,7 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
 
     override fun refresh() {
         if (!::resultsBox.isInitialized) return
-        if (tokenFiles.isEmpty()) { refreshFiles(); describe(expSpinner.selectedItemPosition) }
+        if (tokenPicks.isEmpty() && android.os.SystemClock.elapsedRealtime() - lastFileScan > 5000) { refreshFiles(); describe(expSpinner.selectedItemPosition) }
         if (!running) showResults()
     }
 }

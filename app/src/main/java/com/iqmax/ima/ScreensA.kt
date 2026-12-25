@@ -143,7 +143,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         kRam.set(fmtBytes(st.optLong("ramBytes", 0)) + " (params 32 MB + optimizer 32 MB + KV " + fmtBytes(st.optLong("kvBytes", 0).toLong()) + ")")
         val u = Storage.usage(act)
         kStorage.text = (if (u.optBoolean("freeKnown", true)) "free ${fmtBytes(u.optLong("freeBytes"))} of ${fmtBytes(u.optLong("totalBytes"))}" else "free space on target: unknown") + "\n" +
-            "datasets ${fmtBytes(u.optLong("datasetsBytes"))} · checkpoints ${fmtBytes(u.optLong("checkpointsBytes"))} · tokenized (internal) ${fmtBytes(u.optLong("prepBytes"))} · logs ${fmtBytes(u.optLong("logsBytes"))}\n" +
+            "datasets ${fmtBytes(u.optLong("datasetsBytes"))} · checkpoints ${fmtBytes(u.optLong("checkpointsBytes"))} · tokenized ${fmtBytes(u.optLong("prepBytes"))} · logs ${fmtBytes(u.optLong("logsBytes"))}\n" +
             "raw storage: ${u.optString("targetLabel")}" + (if (u.optBoolean("targetSaf")) " (SAF)" else " (internal)")
         val results = Experiments.loadResults(act)
         kExperiments.text = "Experiment results recorded: ${results.length()} · tokenizer: " + (if (Tokenizer.info(act).optBoolean("loaded")) "loaded" else "not built yet")
@@ -557,7 +557,6 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         val budgetBytes = sampleMB[sampleSpinner.selectedItemPosition.coerceIn(0, sampleMB.size - 1)].toLong() * 1024 * 1024
         building = true; cancelBuild = false
         progressBar.progress = 0
-        buildBtn?.isEnabled = true
         val out = Tokenizer.vocabFile(act)
         thread {
             var tmpSrc: File? = null
@@ -571,6 +570,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
                     val tmpDir = File(act.cacheDir, "tok_src").apply { mkdirs() }
                     tmpDir.listFiles()?.forEach { it.delete() }
                     val f = File(tmpDir, "sample.bin")
+                    tmpSrc = f
                     val ins = act.contentResolver.openInputStream(src.uri!!) ?: throw RuntimeException("cannot open SAF source ${src.name}")
                     ins.use { i -> FileOutputStream(f).use { o ->
                         val buf = ByteArray(1 shl 16)
@@ -582,7 +582,6 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
                             left -= n
                         }
                     } }
-                    tmpSrc = f
                     srcPath = f.absolutePath
                 }
                 val h = TokNative.nativeTrainerCreate(srcPath, 256000, budgetBytes)
@@ -687,6 +686,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private lateinit var genOut: TextView
     private data class TokenPick(val label: String, val name: String, val size: Long, val file: File?, val uri: Uri?)
     private var tokenFiles: List<TokenPick> = emptyList()
+    private var lastTokenScan = 0L
 
     override fun build(): View {
         val c = act.vbox()
@@ -786,6 +786,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
             }
         }
         tokenFiles = picks
+        lastTokenScan = android.os.SystemClock.elapsedRealtime()
         val names = if (picks.isEmpty()) listOf("(no tokenized files yet)") else picks.map { it.label }
         val prev = tokenSpinner.selectedItemPosition
         tokenSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
@@ -847,14 +848,22 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                         val dir = Storage.safTokenDir(act, true) ?: throw RuntimeException("cannot create ima/tokenized on the storage folder")
                         outDoc = dir.createFile("application/octet-stream", outName) ?: throw RuntimeException("cannot create $outName on the storage folder")
                         outFile = null
-                        val ins = if (srcDoc != null) act.contentResolver.openInputStream(srcDoc.uri) else FileInputStream(srcFile!!)
-                        res = ins!!.use { i -> Tokenizer.tokenizeStreamTo(i, { act.contentResolver.openOutputStream(outDoc.uri) }, Tokenizer.handle, codeDomain, progress) }
-                        if (!res.optBoolean("ok")) { outDoc.delete(); throw RuntimeException(res.optString("error")) }
+                        try {
+                            val ins = (if (srcDoc != null) act.contentResolver.openInputStream(srcDoc.uri) else FileInputStream(srcFile!!))
+                                ?: throw RuntimeException("cannot open $srcName")
+                            res = ins.use { i -> Tokenizer.tokenizeStreamTo(i, { act.contentResolver.openOutputStream(outDoc.uri) }, Tokenizer.handle, codeDomain, progress) }
+                            if (!res.optBoolean("ok")) throw RuntimeException(res.optString("error"))
+                        } catch (t: Throwable) {
+                            // Do not leave an empty .tokens document on the card when reading or tokenizing fails.
+                            runCatching { outDoc?.delete() }
+                            throw t
+                        }
                     } else {
                         outFile = File(Engine.tokenizedDir(), outName)
                         outDoc = null
-                        val ins = if (srcDoc != null) act.contentResolver.openInputStream(srcDoc.uri) else FileInputStream(srcFile!!)
-                        res = ins!!.use { i -> Tokenizer.tokenizeStream(i, outFile, Tokenizer.handle, codeDomain, progress) }
+                        val ins = (if (srcDoc != null) act.contentResolver.openInputStream(srcDoc.uri) else FileInputStream(srcFile!!))
+                            ?: throw RuntimeException("cannot open $srcName")
+                        res = ins.use { i -> Tokenizer.tokenizeStream(i, outFile, Tokenizer.handle, codeDomain, progress) }
                         if (!res.optBoolean("ok")) throw RuntimeException(res.optString("error"))
                     }
                     // Record token count and tokenized file location in the manifest for this raw file.
@@ -979,7 +988,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
 
     override fun refresh() {
         if (!::stateText.isInitialized) return
-        if (tokenFiles.isEmpty() && !Engine.training) refreshTokens()
+        if (tokenFiles.isEmpty() && !Engine.training && android.os.SystemClock.elapsedRealtime() - lastTokenScan > 5000) refreshTokens()
         val st = Engine.refreshStatus()
         val state = st.optString("state", "idle")
         stateText.text = "State: $state" + (if (st.optBoolean("paused")) " (paused)" else "") + (if (st.optString("error").isNotEmpty()) "\nerror: ${st.optString("error")}" else "")
