@@ -11,7 +11,7 @@ Updated: 2026-12-25 (v1.5.0).
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
 | Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1 or v1.5.0) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (text, Copy, Share, with a saved manual check) and a fresh-state Quick run on v1.4.1 verified (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share) and a fresh-state Quick run on v1.4.1 verified (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -41,8 +41,9 @@ Updated: 2026-12-25 (v1.5.0).
   session it used. Below it, **Report (view, copy, share)** opens a dialog with a selectable
   plain-text report: app version and device, the engine model spec, the saved result (status,
   time, result lines) with the automatic checks and samples, the last manual check when saved,
-  and the run history; Copy puts it on the clipboard and Share opens Android's share sheet with it
-  as text.
+  and every saved run in the history (up to 12); Copy puts it on the clipboard and Share opens
+  Android's share sheet with it as text. The spec lines use the same formatter as the Dashboard
+  spec card.
 * **Screens**: Dashboard, Datasets (HF API, verified downloads, dedup), Vocabulary, Training
   (metrics, charts, histograms, causal/mask explanation, probe), Hardware (CPU topology,
   scheduler, benchmark, GPU probe, telemetry), Experiments (12 definitions; 11 runnable), Checkpoints
@@ -82,11 +83,11 @@ Updated: 2026-12-25 (v1.5.0).
 * The token stream, raw source and experiment file selections kept across tab switches live in
   memory only; a new app process starts from the first item. If a selected file disappears, the
   selector falls back to the previous position (clamped).
-* The Dashboard report was verified on the emulator for a saved ready result (without and with a
-  saved manual check) and for Copy and Share. The report of a running, stopped, interrupted or
-  failed run and the report of a fresh install with no saved result were not exercised on a
-  device; the four non-ready statuses share one branch that prints the card detail, and the
-  no-result case prints a fixed sentence.
+* The Dashboard report was verified on the emulator for READY results (without and with a saved
+  manual check), a stopped run, a running run, a fresh install with no saved result, Copy and
+  Share. A report of an `error` or `interrupted` result and a report with more than 6 saved runs
+  were not exercised (they use the same `otherDetail` text as the card and format every entry of
+  the loaded history array).
 * App updates are checked at app start and on "Check now" only.
 * microSD SAF storage was verified on the emulator with a virtual SD card, not on a physical phone;
   the permission-lost path and the stats-failure path were not exercised on a device.
@@ -140,7 +141,8 @@ report (view, copy, share).
   in under 2 s, too fast to switch tabs into). The empty Checkpoints message after a rebuild, the
   Training token list during an active run and the Checkpoints redraw after a new checkpoint were
   verified on the final build (see `docs/TESTING.md`).
-* v1.5.0 paths not triggered on the emulator: report of a running, stopped, interrupted or error
-  run, and the report on a fresh install with no saved result; the Clipboard toast text was not
-  visible in the UI dump (the clipboard content itself was verified by pasting it into the
-  Datasets search field).
+* v1.5.0 paths not triggered on the emulator: report of an `error` or `interrupted` run and a
+  history with more than 6 saved runs; the Clipboard toast text was not visible in the UI dump
+  (the clipboard content itself was verified by pasting it into the Datasets search field). The
+  no-result, RUNNING and STOPPED reports, Copy and Share were verified on the final build (see
+  `docs/TESTING.md`).

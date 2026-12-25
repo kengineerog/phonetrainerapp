@@ -669,21 +669,43 @@ object AutoPrototype {
         cardCacheValue?.let { if (cardCacheFor === r) return it }
         val series = floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
         val history = historyLines(ctx)
-        val cs = when (r.optString("status")) {
-            "ready" -> CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r), history)
-            "error" -> CardState("error", "ERROR", 0, series,
-                "Last automatic run failed: ${r.optString("error")}\nPress Start to try again.", history = history)
-            "stopped" -> CardState("stopped", "STOPPED", 0, series,
-                "Last automatic run stopped: ${r.optString("note").ifEmpty { "stopped by user" }}\nPress Start to run again." +
-                    stoppedDetail(r), history = history)
-            "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(),
-                "The last automatic run was interrupted (the app closed during the run).\nPress Start to run again.", history = history)
-            else -> CardState("none", "NOT RUN YET", 0, emptyList(),
-                "No prototype run yet.\nPick a budget, then press Start.")
+        val st = r.optString("status")
+        val cs = if (st == "ready") {
+            CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r), history)
+        } else when (st) {
+            "error" -> CardState("error", "ERROR", 0, series, otherDetail(r), history = history)
+            "stopped" -> CardState("stopped", "STOPPED", 0, series, otherDetail(r), history = history)
+            "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(), otherDetail(r), history = history)
+            else -> CardState("none", "NOT RUN YET", 0, emptyList(), otherDetail(r), history = history)
         }
         cardCacheFor = r
         cardCacheValue = cs
         return cs
+    }
+
+    /** Detail text for a saved non-ready result (error, stopped, interrupted); shared by cardState and report. */
+    private fun otherDetail(r: JSONObject): String = when (r.optString("status")) {
+        "error" -> "Last automatic run failed: ${r.optString("error")}\nPress Start to try again."
+        "stopped" -> "Last automatic run stopped: ${r.optString("note").ifEmpty { "stopped by user" }}\nPress Start to run again." +
+            stoppedDetail(r)
+        "interrupted" -> "The last automatic run was interrupted (the app closed during the run).\nPress Start to run again."
+        else -> "No prototype run yet.\nPick a budget, then press Start."
+    }
+
+    /**
+     * Component totals and shape summary of a `Native.specJson()` object, one line per component.
+     * Shared by the Dashboard spec card and `report` so both format the spec the same way.
+     */
+    fun specSummary(spec: JSONObject): String {
+        val sb = StringBuilder()
+        val comps = spec.optJSONArray("components")
+        if (comps != null) for (i in 0 until comps.length()) {
+            val o = comps.getJSONObject(i)
+            sb.append(String.format(Locale.US, "%-16s %,12d / %,12d  %s\n", o.optString("name"), o.optLong("actual"),
+                o.optLong("target"), if (o.optLong("actual") == o.optLong("target")) "ok" else "MISMATCH"))
+        }
+        sb.append("vocab ${spec.optInt("vocab")} · hidden ${spec.optInt("hidden")} · heads ${spec.optInt("heads")}×${spec.optInt("headDim")}")
+        return sb.toString()
     }
 
     /**
@@ -711,14 +733,7 @@ object AutoPrototype {
             sb.append("parameters: ").append(spec.optLong("totalParams")).append(" · packed payload: ")
                 .append(spec.optLong("payloadBytes")).append(" bytes · Engram: ").append(spec.optLong("engramParams"))
                 .append(" · valid: ").append(spec.optBoolean("valid")).append("\n")
-            val comps = spec.optJSONArray("components")
-            if (comps != null) for (i in 0 until comps.length()) {
-                val o = comps.getJSONObject(i)
-                sb.append(String.format(Locale.US, "  %-16s %,12d / %,12d  %s\n", o.optString("name"), o.optLong("actual"),
-                    o.optLong("target"), if (o.optLong("actual") == o.optLong("target")) "ok" else "MISMATCH"))
-            }
-            sb.append("vocab ").append(spec.optInt("vocab")).append(" · hidden ").append(spec.optInt("hidden"))
-                .append(" · heads ").append(spec.optInt("heads")).append("×").append(spec.optInt("headDim")).append("\n")
+            sb.append(specSummary(spec)).append("\n")
         }
         val r = load(ctx)
         if (r == null) {
@@ -749,7 +764,10 @@ object AutoPrototype {
                         }
                     }
                 }
-                "stopped", "error", "interrupted", "running" -> sb.append(cardState(ctx).detail).append("\n")
+                "stopped", "error", "interrupted" -> sb.append(otherDetail(r)).append("\n")
+                // load() reports a "running" file from a closed process as "interrupted", so a running
+                // record only exists while the run is active; print the live step and progress.
+                "running" -> sb.append("Run in progress at step: ").append(step).append("\n").append(progress).append("\n")
                 else -> sb.append("No result lines available for this saved status.\n")
             }
         }
@@ -767,10 +785,8 @@ object AutoPrototype {
         val hn = hist?.length() ?: 0
         if (hn > 0) {
             sb.append("\nRUN HISTORY (newest first, ").append(hn).append(if (hn == 1) " run)\n" else " runs)\n")
-            val lines = historyLines(ctx)
-            for (l in lines) sb.append(l).append("\n")
-            if (hn > lines.size) sb.append("(").append(hn - lines.size).append(" older runs kept in ")
-                .append(historyFile(ctx).name).append(")\n")
+            // The report prints every saved run (the card shows only the newest HISTORY_SHOWN).
+            for (l in historyLines(ctx, hn, hist)) sb.append(l).append("\n")
         }
         return sb.toString().trimEnd() + "\n"
     }
@@ -829,11 +845,11 @@ object AutoPrototype {
     }
 
     /** History lines for the Dashboard card: the newest [HISTORY_SHOWN] runs, three short lines each. */
-    private fun historyLines(ctx: Context): List<String> {
-        val arr = runCatching { loadHistory(ctx) }.getOrNull() ?: return emptyList()
+    private fun historyLines(ctx: Context, max: Int = HISTORY_SHOWN, loaded: JSONArray? = null): List<String> {
+        val arr = loaded ?: runCatching { loadHistory(ctx) }.getOrNull() ?: return emptyList()
         val out = ArrayList<String>()
         val date = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.US)
-        for (i in 0 until minOf(arr.length(), HISTORY_SHOWN)) {
+        for (i in 0 until minOf(arr.length(), max)) {
             val h = arr.optJSONObject(i) ?: continue
             val chunks = h.optInt("budgetChunks", 0)
             val name = budgetName(chunks).ifEmpty { "$chunks chunks" }

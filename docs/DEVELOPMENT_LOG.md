@@ -26,6 +26,8 @@ files, why, checks, results, and what remains open.
   shown on the card, so the report can reuse them instead of duplicating formatting rules.
 * `DashboardScreen` (ScreensA.kt): the automatic prototype card ends with the `MANUAL CHECK` block;
   `act.label(..., mono = true)`, `ScrollView`, `act.toast`, `Intent` and `Palette` are available.
+  `DashboardScreen.refresh()` formatted `Native.specJson()` components itself, duplicating the
+  same `String.format` / `ok` rule the report needed.
 * `Update.versionName(ctx)` reads the package version through `PackageManager`; the report reads
   version, versionCode, package name and `Build.*` fields directly so it needs no new API.
 * Emulator tooling: `adb shell cmd clipboard` is not implemented and `dumpsys clipboard` prints
@@ -34,33 +36,49 @@ files, why, checks, results, and what remains open.
 
 ### 3. What changes were implemented
 
-* `Auto.kt`: new `AutoPrototype.report(ctx): String`:
-  * header: app versionName and longVersionCode (`PackageManager.getPackageInfo`), package name,
-    `Build.MANUFACTURER` + `Build.MODEL` (deduplicated), Android release and API level,
-    `Build.SUPPORTED_ABIS`, generation time;
-  * `MODEL SPEC (reported by the engine)` from `Native.specJson()`: total parameters, payload
-    bytes, Engram parameters, `valid`, the component actual/target lines (`ok` / `MISMATCH`),
-    vocab / hidden / heads / headDim;
-  * `RESULT`: status and finish time (`finishedAt`, else `time`); for `ready`, `readyDetail(r)`
-    plus `AUTOMATIC CHECKS (passed / total)` from `checkRows(r)` and `SAMPLES (best first)` from
-    `sampleRows(r)` / `sampleSummary(r)` with prompt, text and meta lines (newlines in prompt and
-    text shown as `\n`); for `running`, `stopped`, `error`, `interrupted` the
-    `cardState(ctx).detail` text; for an unknown status a fixed line; with no saved result a fixed
-    sentence that no result exists yet;
-  * `LAST MANUAL CHECK (not part of the automatic result)` when `loadManualCheck(ctx)` returns a
-    saved `ok` result: prompt, session, text, tokens, readable count, in-mask and boundary flags;
-  * `RUN HISTORY (newest first, N run(s))` from `historyLines(ctx)` plus a note when the history
-    file holds more runs than are shown.
-  The function only reads saved files and native spec data; it writes nothing.
-* `ScreensA.kt` (`DashboardScreen`): new `showReport()` builds the report when pressed and shows it
-  in an `AlertDialog` (`Automatic prototype report`) with a selectable monospace `TextView` in a
-  `ScrollView`; `Copy` writes `ClipData.newPlainText("IMA Trainer report", text)` to the
-  `ClipboardManager` and shows the toast `Report copied to clipboard` (the dialog closes as the
-  positive button does by default); `Share` starts `Intent.createChooser` for an `ACTION_SEND`
-  `text/plain` intent with subject `IMA Trainer report` and the report as `EXTRA_TEXT` (failure
-  shows `No app available to share the report`); `Close` dismisses. A full-width button
-  `Report (view, copy, share)` is added at the bottom of the automatic prototype card, after the
-  manual check block.
+* `Auto.kt`:
+  * New `AutoPrototype.report(ctx): String`:
+    * header: app versionName and longVersionCode (`PackageManager.getPackageInfo`), package name,
+      `Build.MANUFACTURER` + `Build.MODEL` (deduplicated), Android release and API level,
+      `Build.SUPPORTED_ABIS`, generation time;
+    * `MODEL SPEC (reported by the engine)` from `Native.specJson()`: total parameters, payload
+      bytes, Engram parameters, `valid`, then `specSummary(spec)` (component actual/target lines
+      and the `vocab · hidden · heads` line);
+    * `RESULT`: status and finish time (`finishedAt`, else `time`); for `ready`, `readyDetail(r)`
+      plus `AUTOMATIC CHECKS (passed / total)` from `checkRows(r)` and `SAMPLES (best first)` from
+      `sampleRows(r)` / `sampleSummary(r)` with prompt, text and meta lines (newlines in prompt and
+      text shown as `\n`); for `running`, `Run in progress at step: <step>` and the live
+      `progress` text; for `stopped`, `error` and `interrupted`, `otherDetail(r)` (the same text
+      the card shows, taken from the saved result object `r`); for an unknown status a fixed line;
+      with no saved result a fixed sentence that no result exists yet;
+    * `LAST MANUAL CHECK (not part of the automatic result)` when `loadManualCheck(ctx)` returns a
+      saved `ok` result: prompt, session, text, tokens, readable count, in-mask and boundary flags;
+    * `RUN HISTORY (newest first, N run(s))`: every saved run from `loadHistory(ctx)` (up to
+      `HISTORY_MAX = 12`) formatted by `historyLines(ctx, hn, hist)` in one pass from the array
+      already loaded. The card keeps showing only the newest `HISTORY_SHOWN = 6`. There is no
+      pointer to the app-private history file.
+    The function only reads saved files and native spec data; it writes nothing.
+  * New `otherDetail(r)`: detail text for a saved non-ready result (`error`, `stopped`,
+    `interrupted`, fallback `none`), used by both `cardState` and `report` so the text has one
+    owner and does not depend on the live `running` flag.
+  * New `specSummary(spec)`: component totals and shape summary of a `specJson()` object, shared
+    by the Dashboard spec card and the report.
+  * `historyLines(ctx, max = HISTORY_SHOWN, loaded = null)`: formats up to `max` entries from an
+    already-loaded array when given, else loads the history file as before.
+  * `cardState` now builds non-ready states from `otherDetail(r)` (same output as before).
+* `ScreensA.kt`:
+  * `DashboardScreen.showReport()` builds the report when pressed and shows it in an
+    `AlertDialog` (`Automatic prototype report`) with a selectable monospace `TextView` in a
+    `ScrollView`; `Copy` writes `ClipData.newPlainText("IMA Trainer report", text)` to the
+    `ClipboardManager` and shows the toast `Report copied to clipboard` (the dialog closes as the
+    positive button does by default); `Share` starts `Intent.createChooser` for an `ACTION_SEND`
+    `text/plain` intent with subject `IMA Trainer report` and the report as `EXTRA_TEXT` (failure
+    shows `No app available to share the report`); `Close` dismisses.
+  * A full-width button `Report (view, copy, share)` at the bottom of the automatic prototype card,
+    after the manual check block.
+  * `DashboardScreen.refresh()` fills the spec card through `AutoPrototype.specSummary(s)` instead
+    of its own formatting loop (same text on an en-US device; numbers now always use `Locale.US`
+    like the rest of the app).
 * `app/build.gradle.kts`: version 1.5.0, versionCode 13.
 
 ### 4. Which files and components were affected
@@ -71,46 +89,61 @@ files, why, checks, results, and what remains open.
 
 ### 5. Why the chosen implementation is appropriate
 
-* Reusing `readyDetail`, `checkRows`, `sampleRows`, `sampleSummary`, `historyLines` and
-  `cardState` keeps the report identical to what the card shows, including the old-result
+* Reusing `readyDetail`, `checkRows`, `sampleRows`, `sampleSummary`, `historyLines`, `otherDetail`
+  and `specSummary` keeps the report identical to what the card shows, including the old-result
   compatibility rules (v1.1.0 candidates, missing start mode, seeded history entries); there is no
   second formatter to drift out of sync.
 * The report holds only values already saved in `prototype.json` / `prototype_history.json` /
   `manual_check.json` or read at runtime from the engine spec, package manager and `Build`; no
   value is computed or estimated for the report.
+* Deriving every non-ready detail from the same saved result object removes the alternative
+  (calling `cardState` again) where a run finishing between reading the status and building the
+  detail could print `status: RUNNING` with a READY detail. Printing all history entries from the
+  loaded array makes the export complete without pointing at a file the user cannot open.
 * A dialog with selectable text plus clipboard and `ACTION_SEND` text intent needs no storage
   permission, no SAF picker flow and no new dependency, and lets the user take the report to any
   app on the phone.
 
 ### 6. What tests or checks were performed
 
-* Build 30: `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 4s.
-* APK: 11,603,416 bytes, SHA-256
-  `c8aaa8ad15b08552f9b2ae835e6959fd1e276c4280c90cc6f84f8d4f07aef6a5`, versionCode 13, versionName
+* Build 30: `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 4s. Installed over the
+  v1.4.1 data; verified the report dialog (READY result with and without a saved manual check),
+  Copy (clipboard pasted into the Datasets search field) and Share (system share sheet).
+* Review pass on build 30 (section 9) changed the code; final build 31: `gradle --no-daemon
+  assembleRelease` → BUILD SUCCESSFUL in 3m 17s.
+* Final APK (build 31): 11,603,532 bytes, SHA-256
+  `9fb69099db256af4375298225b79111ebcc2bb7c1e1b946de779aa2a8de6dd74`, versionCode 13, versionName
   1.5.0, arm64-v8a + x86_64, same certificate `ee3194a2…40853`.
-* Emulator (API 37, x86_64), build 30 installed over the v1.4.1 data (saved Quick result
-  `proto_1225_024003`, 1-run history); details in `docs/TESTING.md`:
-  * `Report (view, copy, share)` opened the dialog; the selectable text (2,659 characters) had the
-    header, the engine spec (256,000,000 parameters, 32,000,000 payload bytes, Engram 64,000,000,
-    valid: true, 8 components ok), the READY result lines with the same values as the card, 6/6
-    checks with details, the three samples best first, the 1-run history and the app/device lines.
-  * `COPY` closed the dialog; `KEYCODE_PASTE` into the Datasets search field pasted the full
-    2,659-character report (app line, checks and history lines present). The toast was not
-    visible in the UI dump.
-  * `SHARE` opened the system share sheet (`Sharing text`) with the report preview and targets
-    (Quick Share, Chrome, Gemini, Drive, Messages); back returned without a crash.
-  * After a fresh-process manual check (`session: loaded checkpoint proto_1225_024003`, text
-    `accusationAEdiles`), the next report (2,875 characters) included `LAST MANUAL CHECK (not part
-    of the automatic result)` with the saved values, and the automatic result was unchanged.
+* Emulator (API 37, x86_64), build 31, details in `docs/TESTING.md`:
+  * READY report with saved manual check (2,859 characters): header, spec lines identical to the
+    Dashboard spec card (`specSummary`), READY result lines, 6/6 checks with details, 3 samples
+    best first, last manual check, 1-run history, no pointer note.
+  * READY report after a new Quick run (2,959 characters, 2-run history): both runs listed, 6/6
+    checks, checkpoint `proto_1225_032109`.
+  * Copy: 2,959 characters pasted into the Datasets search field, equal to the dialog text except
+    the `generated:` timestamp; toast not visible in the UI dump.
+  * Share: system share sheet `Sharing text` with the report preview and targets; no crash.
+  * STOPPED report: `status: STOPPED`, card detail (`Last automatic run stopped: Training ended
+    with state 'stopped'`, start line, `progress: 3 chunks · 48 tokens · loss EMA 17.339 ·
+    next-token 13.107`, MTP/ACL line), unchanged manual check and history.
+  * RUNNING report: `status: RUNNING`, `Run in progress at step: train`, live progress
+    (`chunks 6 / 32 · 96 tokens · 1.98 tok/s · loss EMA 17.502 · next-token 12.870 · MTP 6.931 ·
+    ETA 3:29`), no checks/samples sections, previous 1-run history.
+  * Fresh install after `pm clear`: report (851 characters) with header, spec and `No automatic
+    prototype result is saved yet. Press Start on the Dashboard to make one.`; no checks, samples,
+    manual check or history sections. The Quick run made after that completed (checkpoint
+    `proto_1225_034336`, 6/6 checks) and its READY report showed 2 runs.
   * No new `FATAL EXCEPTION` in logcat; app process alive.
-* Not exercised: report with no saved result; report of a running, stopped, interrupted or error
-  run.
+* Not exercised: report of an `error` or `interrupted` result, and a history with more than 6 saved
+  runs.
 
 ### 7. What results were obtained
 
-* The Dashboard can now open a complete plain-text report of the saved prototype run, copy it to
-  the clipboard and send it through the system share sheet; all values matched the saved result
-  and the engine spec, and a saved manual check is included in the report.
+* The Dashboard can open a complete plain-text report of the saved prototype run (with the
+  automatic result, checks, samples, last manual check and every saved run), copy it to the
+  clipboard and send it through the system share sheet. The report works for READY, STOPPED and
+  RUNNING results and for a fresh install with no result; the spec text is shared with the
+  Dashboard spec card.
 
 ### 8. What remains unresolved
 
@@ -121,6 +154,29 @@ files, why, checks, results, and what remains open.
   session metrics; it is scoped to the automatic prototype result and the saved manual check.
 * The Settings About text still names an external-scale export that is not a UI action; the
   checkpoint files stay in app storage (noted for a later round).
+
+### 9. Review pass on build 30 (before the release)
+
+* Findings from the review and fixes in build 31:
+  1. The report used `historyLines(ctx)` (newest 6 runs) and printed `(N older runs kept in
+     prototype_history.json)`. That file is app-private, so the exported report could not carry
+     runs 7–12. Fixed: `historyLines(ctx, max, loaded)` formats all entries of the array
+     `report` already loaded (up to `HISTORY_MAX = 12`); the pointer note is gone; the card still
+     shows 6.
+  2. `report` printed `cardState(ctx).detail` for non-ready statuses although it had already read
+     the saved result `r`; a run finishing between the two reads could print `status: RUNNING`
+     with a READY detail. Fixed: `otherDetail(r)` is shared by `cardState` and `report`; `running`
+     has its own branch that prints the live `step` and `progress`.
+  3. The spec component formatting existed twice (Dashboard `refresh()` and `report()`). Fixed:
+     one `specSummary(spec)` used by both.
+* Verified after the fixes on build 31: report READY with manual check, READY with 2 runs, STOPPED,
+  RUNNING, fresh no-result, Copy (paste) and Share; spec text of the report and the Dashboard card
+  matched (see `docs/TESTING.md`).
+* Left open: the clipboard toast was not verifiable through the UI dump; no report of an
+  `error` or `interrupted` result and no history with more than 6 runs was exercised on the
+  emulator; the report does not include experiment results.
+
+---
 
 ---
 

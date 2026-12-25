@@ -256,15 +256,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 kParams.set("${s.optLong("totalParams")}")
                 kPayload.set("${s.optLong("payloadBytes")} bytes" + if (s.optBoolean("valid")) "  ✓ exact" else "  ✗ invalid")
                 kEngram.set("${s.optLong("engramParams")} (exact 64M)")
-                val comps = s.optJSONArray("components")
-                val sb = StringBuilder()
-                if (comps != null) for (i in 0 until comps.length()) {
-                    val o = comps.getJSONObject(i)
-                    sb.append(String.format("%-16s %,12d / %,12d  %s\n", o.optString("name"), o.optLong("actual"), o.optLong("target"),
-                        if (o.optLong("actual") == o.optLong("target")) "ok" else "MISMATCH"))
-                }
-                sb.append("vocab ${s.optInt("vocab")} · hidden ${s.optInt("hidden")} · heads ${s.optInt("heads")}×${s.optInt("headDim")}")
-                kComponents.text = sb.toString()
+                kComponents.text = AutoPrototype.specSummary(s)
                 specLoaded = true
             }
         }

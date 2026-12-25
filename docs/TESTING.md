@@ -447,57 +447,88 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
 
 ### v1.5.0 Dashboard report (emulator API 37, x86_64)
 
-Build 30 (`gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 4s), APK 11,603,416 bytes,
-versionCode 13, versionName 1.5.0, installed over the v1.4.1 data (saved Quick result
-`proto_1225_024003`, 1-run history, raw `input.txt`, 11,262-token vocabulary, one token stream).
-Fresh app process on the Dashboard:
+Build 30 (`gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 4s) first verified the
+feature. A review pass then changed the report (shared spec formatter, non-ready detail taken from
+the saved result object, all saved runs in the history section) and build 31 (`gradle --no-daemon
+assembleRelease` → BUILD SUCCESSFUL in 3m 17s) is the final APK. The checks below are from build 31
+unless marked.
 
-* Scroll down → `Report (view, copy, share)` button at the bottom of the automatic prototype card.
-  Tapped: dialog `Automatic prototype report` with a selectable text of 2,659 characters
-  (`uiautomator dump`). Contents: `IMA Trainer — automatic prototype report`; `app: 1.5.0
-  (versionCode 13) · package com.iqmax.ima`; `device: Google sdk_gphone64_x86_64 · Android 17 (API
-  37) · x86_64+arm64-v8a`; `generated: 2026-12-25 02:59:24`; `MODEL SPEC (reported by the engine)`
-  with `parameters: 256000000 · packed payload: 32000000 bytes · Engram: 64000000 · valid: true`,
-  the eight component lines all `ok` (acl, controller, embeddings, engram, memory_adapters, mtp,
-  other, transformer) and `vocab 256000 · hidden 768 · heads 12×64`; `RESULT` / `status: READY` /
-  `time: 2026-12-25 02:43:25` with the same lines as the card: `budget: Quick (32 chunks)`,
-  `start: fresh weights (same deterministic start every run)`, `data: input.txt
-  (Trelis/tiny-shakespeare)`, `vocabulary: 11,262 tokens (target 256,000 not reached: corpus
-  exhausted)`, `token stream: auto_1225_023957.tokens (480,812 tokens, internal)`, `training: 32
-  chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.63 tok/s · 6170 ms/chunk`, `loss: EMA
-  18.529 · next-token 12.012 · MTP 8.406`, `ACL scope 5.957 · boundary 5.244 · halt 1.155 · ponder
-  0.788`, accuracy lines (`top-1 1.6% · MTP top-1 0.0%`, `scope 1.0% · boundary 1.0% · engram hit
-  10.0%`), `depth: 3.53 cycles · flip rate 1.11e-03 · engram confidence 0.499`, `checkpoint:
-  proto_1225_024003 (see Checkpoints)`; `AUTOMATIC CHECKS (6 / 6 passed)` with all six detail
-  lines (data, vocabulary hash `69afe6f26e40`, training, checkpoint `64.1 MB · weights 32,000,000 B
-  + manifest ok`, mask, samples); `SAMPLES (best first)` with the summary line and the three
-  prompts (`First Citizen:\n` → `mantlebegaccusationAEdiles`, `The ` → `accusationAEdiles`, `All:\n`
-  → `AEdiles`) with token counts, mask, readable chars and boundary stop; `RUN HISTORY (newest
-  first, 1 run)` with `#1 12-25 02:43 · Quick 32 chunks · fresh weights`, `512 tokens · EMA 18.529
-  · next 12.012 · top-1 1.6%`, `2.63 tok/s · proto_1225_024003`. Dialog buttons `SHARE`, `CLOSE`,
-  `COPY`.
-* Copy: tapped `COPY`; the dialog closed and the clipboard held the report — `KEYCODE_PASTE`
-  (keyevent 279) into the Datasets search field pasted 2,659 characters starting `IMA Trainer —
-  automatic prototype report` and containing `app: 1.5.0 (versionCode 13) · package
-  com.iqmax.ima`, `AUTOMATIC CHECKS (6 / 6 passed)` and `RUN HISTORY (newest first, 1 run)`. The
-  toast `Report copied to clipboard` was not visible in the UI dump (the paste proves the
-  clipboard content).
-* Share: reopened the dialog and tapped `SHARE`; the system share sheet opened (`Sharing text`)
-  with the report preview (`IMA Trainer — automatic prototype report` / `app: 1.5.0 (versionCode
-  13) ·…`) and targets Quick Share, Chrome, Gemini, Drive, Messages. Back closed the share sheet,
-  back closed the dialog; the app process stayed alive and logcat showed no new `FATAL EXCEPTION`.
-* Saved manual check: after a force-stop and relaunch, Dashboard → `Check now` (prompt `The `,
-  fresh process) ran a manual check (`session: loaded checkpoint proto_1225_024003`, text
-  `accusationAEdiles`, 2 tokens, readable 17, all ids inside, boundary stop true); the next report
-  (2,875 characters) contained `LAST MANUAL CHECK (not part of the automatic result)` with the
-  prompt, session, text, tokens, readable count, in-mask and boundary flags, followed by the
-  unchanged `RUN HISTORY (newest first, 1 run)`; the automatic result lines stayed the same.
-* Not exercised: the report with no saved result, and the report of a running, stopped,
-  interrupted or error run (build 30 shares one branch for the four non-ready statuses that
-  prints the card detail text; the no-result case prints a fixed sentence).
+* Report of a saved READY result (build 31 installed over the build 30 data: saved Quick result
+  `proto_1225_024003`, 1-run history, saved manual check): Dashboard → `Report (view, copy,
+  share)` opened the dialog `Automatic prototype report` with a selectable text of 2,859
+  characters: `IMA Trainer — automatic prototype report`; `app: 1.5.0 (versionCode 13) · package
+  com.iqmax.ima`; `device: Google sdk_gphone64_x86_64 · Android 17 (API 37) · x86_64+arm64-v8a`;
+  `generated: 2026-12-25 03:18:56`; `MODEL SPEC (reported by the engine)` with `parameters:
+  256000000 · packed payload: 32000000 bytes · Engram: 64000000 · valid: true`, the eight
+  component lines (`acl 500,000 / 500,000 ok` … `transformer 148,100,000 / 148,100,000 ok`, printed
+  by the same `specSummary` as the Dashboard spec card, whose text matched) and `vocab 256000 ·
+  hidden 768 · heads 12×64`; `RESULT` / `status: READY` / `time: 2026-12-25 02:43:25` with the
+  same lines as the card (`budget: Quick (32 chunks)`, `start: fresh weights (same deterministic
+  start every run)`, `data: input.txt (Trelis/tiny-shakespeare)`, `vocabulary: 11,262 tokens
+  (target 256,000 not reached: corpus exhausted)`, `token stream: auto_1225_023957.tokens
+  (480,812 tokens, internal)`, `training: 32 chunks · 512 tokens of max 512 (chunks stop at EOS) ·
+  2.63 tok/s · 6170 ms/chunk`, `loss: EMA 18.529 · next-token 12.012 · MTP 8.406`, `ACL scope
+  5.957 · boundary 5.244 · halt 1.155 · ponder 0.788`, accuracy and depth lines, `checkpoint:
+  proto_1225_024003 (see Checkpoints)`) — no `(N older runs kept in …)` note; `AUTOMATIC CHECKS (6
+  / 6 passed)` with all six detail lines (data, vocabulary hash `69afe6f26e40`, training,
+  checkpoint `64.1 MB · weights 32,000,000 B + manifest ok`, mask, samples); `SAMPLES (best
+  first)` with the summary and the three prompts (`First Citizen:\n` →
+  `mantlebegaccusationAEdiles`, `The ` → `accusationAEdiles`, `All:\n` → `AEdiles`) with token
+  counts, mask, readable chars and boundary stop; `LAST MANUAL CHECK (not part of the automatic
+  result)` (prompt `The `, session `loaded checkpoint proto_1225_024003`, text
+  `accusationAEdiles`, 2 tokens, readable 17, all ids inside, boundary stop true); `RUN HISTORY
+  (newest first, 1 run)` with `#1 12-25 02:43 · Quick 32 chunks · fresh weights`, `512 tokens ·
+  EMA 18.529 · next 12.012 · top-1 1.6%`, `2.63 tok/s · proto_1225_024003`. Dialog buttons
+  `SHARE`, `CLOSE`, `COPY`.
+* READY report after a new run (build 31, 2-run history, 2,959 characters): `status: READY`,
+  `time: 2026-12-25 03:24:32`, `32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.58
+  tok/s`, `checkpoint: proto_1225_032109 (see Checkpoints)`, `AUTOMATIC CHECKS (6 / 6 passed)`,
+  `SAMPLES (best first)`, `RUN HISTORY (newest first, 2 runs)` with `#1 12-25 03:24 · Quick 32
+  chunks · fresh weights … 2.58 tok/s · proto_1225_032109` and `#2 12-25 02:43 … 2.63 tok/s ·
+  proto_1225_024003`.
+* Copy: `COPY` closed the dialog; the clipboard held the report — `KEYCODE_PASTE` (keyevent 279)
+  into the Datasets search field pasted 2,959 characters starting `IMA Trainer — automatic
+  prototype report`, with one title, `app: 1.5.0 (versionCode 13) · package com.iqmax.ima`,
+  `AUTOMATIC CHECKS (6 / 6 passed)`, `RUN HISTORY (newest first, 2 runs)` and `LAST MANUAL
+  CHECK`; compared with the dialog text, the only difference was the `generated:` timestamp (the
+  report is built when the dialog opens). The toast `Report copied to clipboard` was not visible
+  in the UI dump (the paste proves the clipboard content). Test-script note: one earlier attempt
+  tapped the report button while the live run layout was still shifting, landed on the manual
+  prompt field and then swiped across the on-screen keyboard, which typed text into the prompt
+  field; a restart reset the field. A test accident, not an app fault.
+* Share: `SHARE` opened the system share sheet (`Sharing text`) with the report preview (`IMA
+  Trainer — automatic prototype report` / `app: 1.5.0 (versionCode 13) ·…`) and targets Quick
+  Share, Chrome, Gemini, Drive, Messages. Back returned; the app process stayed alive; logcat
+  showed no new `FATAL EXCEPTION`.
+* STOPPED report (build 31): started a Quick fresh run and pressed Stop after 3 chunks. The card
+  showed `STOPPED` with `Last automatic run stopped: Training ended with state 'stopped'`; the
+  report had `status: STOPPED`, `time: 2026-12-25 03:19:35`, `Last automatic run stopped:
+  Training ended with state 'stopped'`, `Press Start to run again.`, `start: fresh weights (same
+  deterministic start every run)`, `progress: 3 chunks · 48 tokens · loss EMA 17.339 · next-token
+  13.107`, `MTP 6.672 · ACL scope 2.400 · boundary 1.977`, then the unchanged manual check and the
+  1-run history.
+* RUNNING report (build 31, fresh state after `pm clear`): started a fresh Quick run and opened
+  Report while the card showed `RUNNING` (chunks 6 / 32): the report (1,111 characters) had
+  `status: RUNNING`, `time: 2026-12-25 03:43:32`, `Run in progress at step: train`, `chunks 6 / 32
+  · 96 tokens · 1.98 tok/s · loss EMA 17.502 · next-token 12.870 · MTP 6.931 · ETA 3:29`, no
+  checks or samples sections (not finished) and the 1-run history of the previous run.
+* Fresh install with no saved result (build 31, after `pm clear`): the report (851 characters) had
+  the header, the model spec, and `RESULT` / `No automatic prototype result is saved yet. Press
+  Start on the Dashboard to make one.`; no checks, samples, manual check or history sections.
+* The fresh-state Quick run then completed: 32 chunks · 512 tokens of max 512 · 2.45 tok/s · 6641
+  ms/chunk, checkpoint `proto_1225_034336`, `AUTOMATIC CHECKS (6 / 6 passed)`; its report (2,862
+  characters) had `status: READY`, `time: 2026-12-25 03:47:10` and `RUN HISTORY (newest first, 2
+  runs)`.
+* Build 30 (first build): report dialog for the saved READY result (2,659 characters, spec
+  component lines indented by two spaces), manual-check section after a fresh-process manual
+  check (2,875 characters), Copy (2,659 characters pasted into the Datasets search field) and
+  Share (`Sharing text`) were verified.
+* Not exercised: a report of an `error` or `interrupted` result (they use the same `otherDetail`
+  text the card shows for those states), and a report with more than 6 saved runs (the report now
+  formats every entry from the loaded history array; the emulator had 2 runs).
 
-Final v1.5.0 APK: 11,603,416 bytes, SHA-256
-`c8aaa8ad15b08552f9b2ae835e6959fd1e276c4280c90cc6f84f8d4f07aef6a5`, versionCode 13, versionName
+Final v1.5.0 APK (build 31): 11,603,532 bytes, SHA-256
+`9fb69099db256af4375298225b79111ebcc2bb7c1e1b946de779aa2a8de6dd74`, versionCode 13, versionName
 1.5.0, same key (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump
 badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
 

@@ -16,14 +16,21 @@ and v1.5.0 work).
     actual/target lines and the vocabulary/hidden/heads line;
   * `RESULT`: status and finish time; for `ready` the same result lines as the card
     (`readyDetail`) plus `AUTOMATIC CHECKS (passed / total)` and `SAMPLES (best first)` with prompt,
-    text and meta lines; for `running`, `stopped`, `error` or `interrupted` the card detail text;
-    with no saved result a sentence that no result exists yet;
+    text and meta lines; for `running` the live `step` and `progress`; for `stopped`, `error` and
+    `interrupted` the same detail text as the card (`otherDetail`, read from the saved result
+    object); with no saved result a sentence that no result exists yet;
   * `LAST MANUAL CHECK (not part of the automatic result)` when a saved manual check exists;
-  * `RUN HISTORY (newest first, N run(s))` from `historyLines`, with a note when the history file
-    holds more runs than are shown.
+  * `RUN HISTORY (newest first, N run(s))`: every saved run (up to `HISTORY_MAX = 12`) from
+    `historyLines(ctx, n, history)`, formatted in one pass from the loaded history array; the card
+    keeps showing only the newest 6.
   Dialog buttons: `Copy` puts the report on the clipboard (`ClipData.newPlainText`) and closes the
   dialog; `Share` sends it as `text/plain` through Android's share chooser (`EXTRA_SUBJECT`,
   `EXTRA_TEXT`); `Close` dismisses it.
+- Shared helpers: `AutoPrototype.specSummary(spec)` formats the spec component lines and shape
+  line for both the Dashboard spec card and the report (was duplicated);
+  `AutoPrototype.otherDetail(r)` builds the non-ready detail text for both `cardState` and
+  `report`; `historyLines(ctx, max = HISTORY_SHOWN, loaded = null)` accepts a limit and an
+  already-loaded array.
 - `app/build.gradle.kts`: version 1.5.0, versionCode 13.
 
 **Why**
@@ -33,8 +40,16 @@ and v1.5.0 work).
   samples and history, copied or shared from the app, makes each run reviewable outside the phone,
   and it only prints values that were saved or measured.
 
-**Affected files**: `app/src/main/java/com/iqmax/ima/Auto.kt` (`AutoPrototype.report`),
-`app/src/main/java/com/iqmax/ima/ScreensA.kt` (`DashboardScreen.showReport` and the Report button),
+**Review pass (before the release)**: the first build (build 30) limited the report's history to
+6 runs and pointed at the app-private `prototype_history.json` for the rest; it took non-ready
+detail from `cardState(ctx)` instead of the saved result object (a run finishing between the two
+reads could mismatch status and detail); and it duplicated the spec formatter. Fixed in build 31
+(the final APK): all saved runs are printed, `otherDetail(r)` is shared with `cardState`, `running`
+prints the live step and progress, and `specSummary(spec)` is shared with the Dashboard.
+
+**Affected files**: `app/src/main/java/com/iqmax/ima/Auto.kt` (`AutoPrototype.report`,
+`otherDetail`, `specSummary`, `historyLines`), `app/src/main/java/com/iqmax/ima/ScreensA.kt`
+(`DashboardScreen.showReport`, the Report button, spec card formatting),
 `app/build.gradle.kts`, `docs/*`, `README.md`.
 
 **Compatibility**: no native library, storage format, saved-result or history format changes. No

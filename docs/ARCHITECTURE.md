@@ -173,17 +173,25 @@ rebuild strings every tick. Saved results from v1.1.0 (no `inMask`/`readable` ca
 `checks`) are shown with the v1.1.0 ranking rule (longest text first) and a note that the mask was
 not re-checked.
 
+`specSummary(spec)` formats the `Native.specJson()` component lines and the `vocab · hidden ·
+heads` line for both the Dashboard spec card and the report. `otherDetail(r)` is the detail text
+for a saved non-ready result (`error`, `stopped`, `interrupted`, fallback `none`), shared by
+`cardState` and `report` so the text never depends on the live `running` flag. `historyLines(ctx,
+max = HISTORY_SHOWN, loaded = null)` formats up to `max` entries from an already-loaded array when
+given; the card uses the default 6, the report passes its loaded array and its length so every
+saved run (up to `HISTORY_MAX = 12`) is printed.
+
 `report(ctx)` builds the plain-text report: a header (app version and versionCode from
 `PackageManager`, package name, `Build` manufacturer/model, Android release and API level,
-`SUPPORTED_ABIS`, time), `Native.specJson()` totals and component lines, the saved result
-(`readyDetail`, checks from `checkRows`, samples from `sampleRows`/`sampleSummary`; for `running`,
-`stopped`, `error` or `interrupted` the `cardState(ctx).detail` text; a fixed sentence when
-`load(ctx)` is null), the saved manual check (`loadManualCheck`) and `historyLines` with a count
-from `loadHistory` plus a note when the file holds more runs than are shown. The Dashboard's
-`showReport()` shows the report in an `AlertDialog` with a selectable monospace `TextView` in a
-`ScrollView` and buttons Copy (`ClipboardManager.setPrimaryClip`), Share (`ACTION_SEND`
-`text/plain` chooser) and Close. The report is built when the dialog opens; it reads saved files
-and native spec data only and changes no state.
+`SUPPORTED_ABIS`, time), `Native.specJson()` totals with `specSummary(spec)`, the saved result
+(`readyDetail`, checks from `checkRows`, samples from `sampleRows`/`sampleSummary`; for `running`
+the live `step`/`progress`; for `stopped`, `error` or `interrupted` `otherDetail(r)`; a fixed
+sentence when `load(ctx)` is null), the saved manual check (`loadManualCheck`) and `RUN HISTORY`
+from `loadHistory` + `historyLines(ctx, n, history)`. The Dashboard's `showReport()` shows the
+report in an `AlertDialog` with a selectable monospace `TextView` in a `ScrollView` and buttons
+Copy (`ClipboardManager.setPrimaryClip`), Share (`ACTION_SEND` `text/plain` chooser) and Close.
+The report is built when the dialog opens; it reads saved files and native spec data only and
+changes no state.
 
 ### Storage (Core.kt)
 
