@@ -117,6 +117,10 @@ files, why, checks, results, and what remains open.
 * The three large files are gone; each screen and each core object now has its own file, with
   only the imports it uses, and the app builds and shows the same screens on the emulator. Final
   release build 458 (11,690,724 bytes, SHA-256 `eb39af5d…`).
+* Release record: GitHub release `v1.13.0` (id 497694110, tag and `main` at `5e70827`), asset
+  `IMA-Trainer-1.13.0.apk` 11,690,724 bytes, digest `sha256:eb39af5d…`, state `uploaded`; the
+  README on `main` holds the same size and hash. Settings → Check now after publication:
+  `Up to date: v1.13.0 (latest release: v1.13.0).`, `Last check: 2026-12-25 12:24:52`.
 
 ### 8. What remains unresolved
 

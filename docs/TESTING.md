@@ -748,6 +748,13 @@ verified build): 11,625,772 bytes, SHA-256
   * No app `FATAL EXCEPTION`; `ui.xml` removed from `/sdcard`.
   * Not exercised on build 457: a training run, a dataset download, an experiment run,
     checkpoint import/export (unchanged code).
+* Release record: published as GitHub release `v1.13.0` (id 497694110, tag and `main` at
+  `5e70827`, asset `IMA-Trainer-1.13.0.apk` 11,690,724 bytes, digest
+  `sha256:eb39af5dc160527540be5d9076b2e7f9a55669a26060b2abba86204819ecc8e0`, state
+  `uploaded`); the README on `main` (contents API) holds the same size and hash.
+* In-app updater after the v1.13.0 release was published: Settings → Check now reported
+  `Installed: v1.13.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.13.0
+  (latest release: v1.13.0).`, `Last check: 2026-12-25 12:24:52`.
 
 ### v1.12.0 automatic prototype choices are saved (emulator API 37, x86_64)
 
