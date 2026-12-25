@@ -191,6 +191,12 @@ files, why, checks, results, and what remains open.
     `ima180b` removed (Download empty, 504 MB free); no new FATAL EXCEPTION.
 * Final APK (build 39): 11,629,716 bytes, SHA-256
   `e32091f9b510d8bcb5221c69f28d2e70f31f5eb44ed041092bebb53d83ebf6af`.
+* In-app updater after the v1.8.0 release was published: Settings → Check now reported
+  `Installed: v1.8.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.8.0
+  (latest release: v1.8.0).`, `Last check: 2026-12-25 06:50:22`. GitHub API `/releases/latest`: tag
+  `v1.8.0`, release id 497420952, target `main` (commit `5a21dd3`), asset `IMA-Trainer-1.8.0.apk`
+  11,629,716 bytes, digest `sha256:e32091f9…`, state `uploaded`; the README on main holds the same
+  size and hash.
 
 ### 7. What results were observed
 

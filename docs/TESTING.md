@@ -787,6 +787,14 @@ Final v1.8.0 APK (build 39): 11,629,716 bytes, SHA-256
 badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build 38 (first verified
 build): 11,629,152 bytes, SHA-256
 `2bc8b6653a24960616bc6743e575e1be62573f1767da3a606c79406a3f2c500f`.
+* Release record: published as `v1.8.0` (release id 497420952, tag and `main` at commit `5a21dd3`).
+  GitHub API `/releases/latest` returned tag `v1.8.0`, release id 497420952, asset
+  `IMA-Trainer-1.8.0.apk` 11,629,716 bytes, digest
+  `sha256:e32091f9b510d8bcb5221c69f28d2e70f31f5eb44ed041092bebb53d83ebf6af`, state `uploaded`; the
+  README on `main` (contents API) holds the same size and hash.
+* In-app updater after the v1.8.0 release was published: Settings → Check now reported
+  `Installed: v1.8.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.8.0
+  (latest release: v1.8.0).`, `Last check: 2026-12-25 06:50:22`.
 
 ## Known failures
 
