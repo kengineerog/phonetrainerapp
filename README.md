@@ -30,7 +30,7 @@ tokenizer/                  pure-Rust byte-level BPE (Android-portable Gigatoken
   src/bin/ima_tok.rs        host CLI (train / info / encode / roundtrip)
 app/                        Android application (Kotlin, AGP 9.5, built-in Kotlin, compileSdk 36, minSdk 29)
   src/main/java/com/iqmax/ima/
-    Native.kt Core.kt Ui.kt MainActivity.kt ScreensA.kt ScreensB.kt TrainingService.kt
+    Native.kt Core.kt Ui.kt MainActivity.kt ScreensA.kt ScreensB.kt TrainingService.kt Update.kt
   src/main/jniLibs/         prebuilt libima_engine.so + libima_tokenizer.so (arm64-v8a, x86_64)
 tools/device_probe.sh       adb hardware/software probe for the Redmi (no root)
 ```
@@ -140,6 +140,13 @@ histogram), foreground training service with notification actions (pause/resume/
 * **Checkpoints**: atomic checkpoint directories (`weights.bin`, `optimizer.bin`, `kv.bin`,
   `engram_index.bin`, `optimizer_meta.bin`, `state.json`, `manifest.sha256` written last), verified
   load, per-checkpoint load/verify/delete.
+* **App updates**: Settings shows the installed version and checks the latest GitHub Release of
+  `kengineerog/phonetrainerapp`. "Auto-download new versions" is on by default: each app start
+  asks GitHub for the latest release and, if the release version is newer, downloads the APK in
+  the background; a notification opens Settings to install it. The download is checked against
+  the release asset size and the SHA-256 digest GitHub publishes. Check now / Download / Install
+  are also available by hand. Install hands the APK to the Android package installer, which always
+  asks the user to confirm and needs the one-time "Install unknown apps" permission.
 
 ## CPU allocation policy
 
@@ -174,15 +181,32 @@ cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniL
 ./gradlew assembleRelease   # signed with keystore/ima-release.jks (passwords in keystore.properties)
 ```
 
-Installable build for the phone: `dist/IMA-Trainer-1.0.0.apk`
-([download from GitHub](https://github.com/kengineerog/phonetrainerapp/raw/main/dist/IMA-Trainer-1.0.0.apk))
+Installable build for the phone: `dist/IMA-Trainer-1.0.1.apk`
+([download the latest release](https://github.com/kengineerog/phonetrainerapp/releases/latest))
 (release build, signed with APK
-Signature Scheme v2, package `com.iqmax.ima`, version 1.0.0, minSdk 29, native code for
+Signature Scheme v2, package `com.iqmax.ima`, version 1.0.1, versionCode 2, minSdk 29, native code for
 `arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
-or run `adb install -r dist/IMA-Trainer-1.0.0.apk`. Uninstall any earlier IMA build first: a debug
+or run `adb install -r dist/IMA-Trainer-1.0.1.apk`. Version 1.0.1 and later check GitHub Releases
+for updates inside the app (see Releases below). A phone that still runs 1.0.0 must install 1.0.1
+once by hand, because 1.0.0 has no updater. Uninstall any earlier debug IMA build first: a debug
 APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
 are local files: keep them if you want future builds to install as updates over this one, and do
 not share the passwords.
+
+## Releases
+
+APKs are published as GitHub Releases with a SHA-256 digest. The in-app updater reads the latest
+release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
+
+| Release | APK | Size | SHA-256 |
+|---|---|---:|---|
+| [v1.0.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.1) | `IMA-Trainer-1.0.1.apk` | 11,485,184 bytes | `10d8ae4b58e108b11d4017e5d48b4afead3f9143f4fc3dfa0304b133c377a447` |
+| [v1.0.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.0) | `IMA-Trainer-1.0.0.apk` | 11,465,004 bytes | `d885d05564ed8aece429465c04a93e415cc0b51fcd5d5407c99d0927d120fe87` |
+
+Both are signed with the same key (certificate SHA-256
+`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), so newer releases install as
+updates over older ones and keep app data. Future releases must use the same key; Android rejects
+an update signed with a different key.
 
 Desktop harness: `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`
 or `cmake -S engine -B build/host -DIMA_BUILD_HOST=ON && cmake --build build/host`.
@@ -201,6 +225,7 @@ or `cmake -S engine -B build/host -DIMA_BUILD_HOST=ON && cmake --build build/hos
 | Emulator Datasets screen | inspected `HuggingFaceFW/fineweb` from the live HF API: revision/license card and real tree of 19,885 files with sizes and LFS sha256 markers; no download started automatically |
 | Emulator Experiments screen | experiment 1 (Recurrent vs non-recurrent), 4 chunks × 16 tokens per arm, finished and saved `files/experiments/results.json`; Recurrent arm: next-token loss 12.67, avg cycles 3.80, 4.13 tok/s, 64 steps |
 | GPU probe | run on device at runtime; Android 10 usually has no app-visible OpenCL |
+| Emulator in-app update flow | v1.0.0 build with the updater: Check now reported `Up to date: v1.0.0 (latest release: v1.0.0)`; after `v1.0.1` was published, Check now auto-downloaded `IMA-Trainer-1.0.1.apk` (11.0 MB) and reported `SHA-256 verified`; notification `IMA Trainer update v1.0.1 downloaded` posted; Install opened the system "Install unknown apps" screen; after allowing it, the package installer asked `Update this app?` and Play Protect asked `Install without scanning`; the update installed (`versionCode=2`, `versionName=1.0.1`) and the next start reported `Up to date: v1.0.1 (latest release: v1.0.1)`; starting the app with the notification extra (`open_tab=7`) opened the Settings tab |
 
 No physical Redmi Note 7 Pro was connected during this build. Run `bash tools/device_probe.sh` with
 the phone attached (USB debugging) to capture its real topology, thermal zones, storage and GPU
@@ -230,6 +255,12 @@ loader availability; the app repeats the same discovery at runtime.
   Rust library exposes parallel file encoding through JNI but the UI does not call it yet.
 * The dataset manifest records repository id, path, real size, SHA-256 and status; configuration
   and split names are not recorded yet.
+* In-app updates check GitHub only when the app starts or when Check now is tapped; there is no
+  background checker while the app is closed. The check uses the unauthenticated GitHub API
+  (60 requests per hour per IP; a rate-limit reply is shown as an error). Install always needs the
+  user to confirm in Android's dialog, plus the one-time "Install unknown apps" permission. If a
+  release publishes no asset digest, only the APK size is checked (both current releases publish
+  a SHA-256 digest). Auto-download defaults to ON and can be switched off in Settings.
 
 ## External-scale pretraining
 
