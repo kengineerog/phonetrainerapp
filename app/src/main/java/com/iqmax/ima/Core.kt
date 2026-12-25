@@ -717,6 +717,11 @@ object Tokenizer {
         buf.write(v and 0xFF); buf.write((v ushr 8) and 0xFF); buf.write((v ushr 16) and 0xFF); buf.write((v ushr 24) and 0xFF)
     }
 
+    /**
+     * Stream layout must match `encode_file_streaming_fmt` in `tokenizer/src/lib.rs` (JNI
+     * `nativeEncodeFile`): change both together. Host tests compare the Rust encoder with this
+     * rule (`tokenizer/src/lib.rs` `stream_tests`).
+     */
     private fun encodeTo(input: InputStream, out: OutputStream, vocab: Long, codeDomain: Boolean,
                          onProgress: (Long, Long) -> Unit): Pair<Long, Long> {
         var bytesRead = 0L
@@ -799,6 +804,40 @@ object Tokenizer {
         } catch (t: Throwable) {
             JSONObject().put("ok", false).put("error", t.message ?: t.toString())
         }
+    }
+
+    /**
+     * Parallel file tokenization in the native Rust encoder (internal files only; the Rust encoder
+     * reads and writes filesystem paths). Writes the same stream layout as [tokenizeStream]:
+     * <bos>, optional <|code|>, an <eos> after every 512 text tokens, <|/code|> if [codeDomain],
+     * final <eos>. Uses min(4, cores) threads. Returns {ok, bytes, tokens, ms, threads, file} or
+     * {ok:false, error}; tokens counts the text token ids only (the markers are extra ids).
+     */
+    fun encodeFileParallel(ctx: Context, input: File, outFile: File, codeDomain: Boolean,
+                           onProgress: (Long, Long) -> Unit): JSONObject {
+        val vocab = vocabFile(ctx)
+        if (!vocab.exists()) return JSONObject().put("ok", false).put("error", "vocabulary not built")
+        val threads = minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
+        val cb = object : EncodeProgress {
+            override fun onProgress(read: Long, written: Long) { onProgress(read, written) }
+        }
+        fun cleanup() { runCatching { File(outFile.absolutePath + ".tmp").delete() } }
+        val raw = try {
+            TokNative.nativeEncodeFile(input.absolutePath, outFile.absolutePath, vocab.absolutePath, threads, "", codeDomain, 512, cb)
+        } catch (t: Throwable) {
+            cleanup()
+            return JSONObject().put("ok", false).put("error", t.message ?: t.toString())
+        }
+        val r = runCatching { JSONObject(raw) }.getOrElse {
+            cleanup()
+            return JSONObject().put("ok", false).put("error", "native encoder returned unreadable JSON")
+        }
+        if (!r.optBoolean("ok")) {
+            cleanup()
+            return JSONObject().put("ok", false).put("error", r.optString("error", "encode failed"))
+        }
+        return JSONObject().put("ok", true).put("bytes", r.optLong("bytesRead")).put("tokens", r.optLong("tokens"))
+            .put("ms", r.optDouble("ms", 0.0)).put("threads", r.optInt("threads", threads)).put("file", outFile.absolutePath)
     }
 }
 

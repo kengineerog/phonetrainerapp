@@ -5,6 +5,202 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.10.0: the app calls the parallel Rust file encoder
+
+### 1. What problem or opportunity was identified
+
+* The v1.9.0 priorities list left open (item 4): "call the parallel tokenizer from the UI". The
+  Rust library and JNI have had `nativeEncodeFile` since v1.1.0 (`docs/FEATURES.md` marked it
+  Partial), but no screen called it: "Tokenize raw file…" and the Automatic prototype ran the
+  single-thread Kotlin loop (`Tokenizer.tokenizeStream`).
+* A parallel encoder is only useful if its output is the stream the engine already expects. The
+  Kotlin encoder writes `<bos>`, an `<eos>` after every 512 text tokens, `<|code|>` / `<|/code|>`
+  for code-domain files and a final `<eos>`; the engine derives ACL scope and boundary hints from
+  those `<eos>` markers. The old native encoder wrote plain text ids only (host CLI format), so
+  calling it as-is would have changed training streams.
+
+### 2. What was investigated
+
+* `tokenizer/src/lib.rs` `encode_file_streaming`: reads 1 MiB pieces, cuts at whitespace, encodes
+  pieces on `threads.clamp(1, 8)` scoped threads, writes ids only, renames `output.tmp`. The JNI
+  wrapper took `(input, output, vocab, threads, cpus)` and returned `{ok, bytesRead, tokens, ms,
+  vocabHash}` with a no-op progress closure.
+* `Core.kt` `Tokenizer.encodeTo` (Kotlin): 256 KiB reads, pending buffer cut at whitespace,
+  `emitIds` inserts id 2 after each 512 emitted ids; `special()` writes `<bos>` / `<|code|>` /
+  `<|/code|>` / `<eos>` without counting them in the token total.
+* Pretokenization in the Rust `Vocab::encode` splits runs of spaces/tabs/CR, runs of letters,
+  runs of digits and single other bytes, and BPE merges only inside a pretoken, so cutting the
+  file at whitespace (before or after the whitespace run) does not change the token ids.
+* `ScreensA.kt` `TrainingScreen.tokenizeRaw`: internal raw files (app external files `raw/` and
+  imported text) and SAF raw files; output is a SAF document when a storage folder is set,
+  otherwise an internal `.tokens` file. `Auto.kt` `tokenize` has the same two target branches;
+  an internal `Src.file` is always an internal raw file.
+* `ScreensA.kt` `refreshTokens` kept the previous spinner selection by name, so after a
+  tokenization the new stream was listed but not selected.
+* Toolchain: Rust 1.100.1 with `x86_64-linux-android` and `aarch64-linux-android` targets, NDK
+  28.2 clang wrappers (`*-linux-android29-clang.cmd`) as Cargo linkers; `llvm-strip` and
+  `llvm-nm` in the NDK toolchain.
+
+### 3. What changes were implemented
+
+* `tokenizer/src/lib.rs`:
+  * Added `StreamFormat { markers, code_domain, eos_every }` and `encode_file_streaming_fmt`.
+    With `markers` it writes id 1, then id 7 if `code_domain`, text ids with id 2 inserted after
+    every `eos_every` text tokens, id 8 if `code_domain`, id 2 at the end. `written` and the
+    progress callback count text ids only. On error the `.tmp` file is removed. `encode_file_streaming`
+    is now a wrapper with `markers=false, code_domain=false, eos_every=0` (host CLI unchanged).
+  * JNI `nativeEncodeFile(input, output, vocab, threads, cpus, codeDomain, eosEvery, progress)`
+    uses the formatted encoder and calls `progress.onProgress(read, written)` with `call_method`
+    on the calling thread after each batch (an error clears the pending exception); the JSON
+    adds `threads`, `markers`, `eosEvery`. No progress callback is invoked from the scoped
+    worker threads.
+  * Host tests `stream_tests`: `formatted_stream_matches_kotlin_layout` trains a 420-token
+    vocabulary on a ~220 KB sample, then encodes a > 9 MiB input (nine 1 MiB pieces) with
+    `code_domain` false/true and 1/2/4 threads, so multi-piece cuts, the parallel batches of 2 and
+    4 pieces, the `<eos>` carry across pieces, output order and per-piece progress reports are
+    compared byte-for-byte with the reference Kotlin layout (and the plain CLI output with ids
+    only); `failed_encode_removes_stale_tmp` checks that a failed encode removes a stale `.tmp`.
+* `Native.kt`: `interface EncodeProgress { fun onProgress(read: Long, written: Long) }` and the new
+  `nativeEncodeFile` signature.
+* `Core.kt`: `Tokenizer.encodeFileParallel(ctx, input, outFile, codeDomain, onProgress)` — checks
+  the vocabulary file, threads = `min(4, availableProcessors)`, calls the JNI method, removes the
+  `.tmp` file on failure, returns `{ok, bytes, tokens, ms, threads, file}`.
+* `ScreensA.kt`: `tokenizeRaw` internal-output branch: internal `srcFile` → `encodeFileParallel`
+  (code domain flag, progress updates `stateText`), SAF `srcDoc` → `tokenizeStream` as before;
+  the completion block adds ` · parallel, N threads, X ms` to the toast and to a persistent
+  `tokenizeNote` on the "State:" line while the engine is idle, and calls
+  `refreshTokens(outName)` so the new stream is selected. `refreshTokens(prefer: String? = null)`
+  now prefers that name.
+* `Auto.kt`: `tokenize` internal-target branch uses `encodeFileParallel` when `src.file != null`
+  (progress text `... (parallel)`), else the Kotlin stream (SAF raw input).
+* Native libraries: rebuilt `libima_tokenizer.so` for `x86_64-linux-android` and
+  `aarch64-linux-android`, stripped with `llvm-strip --strip-unneeded`, copied to
+  `app/src/main/jniLibs/`.
+* `app/build.gradle.kts`: versionName 1.10.0, versionCode 18.
+
+### 4. Files and components affected
+
+* `tokenizer/src/lib.rs` (new formatted encoder, JNI signature, host tests).
+* `app/src/main/jniLibs/x86_64/libima_tokenizer.so` (605,584 bytes) and
+  `app/src/main/jniLibs/arm64-v8a/libima_tokenizer.so` (548,896 bytes; final, after the review
+  pass). `libima_engine.so`
+  unchanged.
+* `app/src/main/java/com/iqmax/ima/Native.kt`, `Core.kt`, `ScreensA.kt` (`TrainingScreen`),
+  `Auto.kt` (`AutoPrototype.tokenize`).
+* `app/build.gradle.kts`; docs README, CHANGELOG, DEVELOPMENT_LOG, ARCHITECTURE, FEATURES,
+  PROJECT_STATUS, TESTING; `dist/IMA-Trainer-1.10.0.apk`.
+
+### 5. Why the chosen implementation was appropriate
+
+* The format logic lives in one Rust function used by both the JNI method and the host tests, so
+  the layout can be checked byte-for-byte against a reference of the Kotlin encoder without a
+  phone. Keeping the old `encode_file_streaming` output for the CLI avoids changing host tooling.
+* The progress callback runs on the calling Java thread between batches, so no JNIEnv is shared
+  across Rust threads and the Kotlin callback can post to the UI thread safely.
+* The parallel path is limited to internal files because the native encoder reads and writes
+  filesystem paths; SAF documents need the Kotlin streaming path. Existing streams, vocabulary
+  and checkpoint formats do not change.
+
+### 6. What tests or checks were performed
+
+* Host (build 43 tree): `cd tokenizer && cargo test --release` → 2 passed, 0 failed (1.28 s).
+  Host (build 44 tree, after the review pass): 2 passed, 0 failed (19.81 s); the layout test now
+  encodes a > 9 MiB input (nine 1 MiB pieces) with 1, 2 and 4 threads and both code-domain
+  values and checks at least 9 strictly increasing per-piece progress calls ending at the full
+  totals.
+* Android library builds: build 43 tree x86_64 22.46 s, aarch64 22.93 s; build 44 tree x86_64
+  21.76 s, aarch64 21.65 s; final stripped sizes 605,584 (x86_64) / 548,896 (arm64-v8a) bytes;
+  `llvm-nm -D` shows 11 `Java_com_iqmax_ima_TokNative_*` exports including `nativeEncodeFile`.
+* Release build 43 (first verified build): `gradle --no-daemon assembleRelease` → BUILD
+  SUCCESSFUL in 4m 7s; APK 11,676,964 bytes, SHA-256
+  `c0754503c19fb76f9edf863174a37201594f3e1356e41b571cbbe81fb019e5d1`; `aapt2 dump badging`:
+  versionCode 18, versionName 1.10.0, native-code `arm64-v8a` + `x86_64`, tokenizer library sizes
+  548,720 / 606,008; `apksigner verify --print-certs`: certificate SHA-256 `ee3194a2…`.
+* Release build 44 (final APK after the review pass): BUILD SUCCESSFUL in 3m 19s; APK
+  11,677,064 bytes, SHA-256
+  `4cc133883640f6223ede5b6e9296ee4a981cb7bbc3b5bc734b7f4f3d22c3aa9c`; versionCode 18,
+  versionName 1.10.0, native-code `arm64-v8a` + `x86_64`, tokenizer library sizes 548,896 /
+  605,584; same certificate `ee3194a2…`.
+* Emulator API 37 x86_64, build 43 installed over the v1.9.0 data (checkpoint
+  `PROTO_1225_034336`, vocabulary 11,262 tokens, hash `69afe6f2…`, raw `input.txt` 1,115,394
+  bytes, no microSD folder): Training → "Tokenize raw file…" → `[internal] input.txt (1.1 MB)`
+  created `input.txt_83218.tokens (1.8 MB · ~480812 tokens)`; a second run created
+  `input.txt_80669.tokens (1.8 MB · ~480812 tokens)` and selected it in the picker. The Run
+  control line showed `State: idle · tokenized 479873 tokens · parallel, 4 threads, 1443 ms`.
+  479,873 text tokens + 937 `<eos>` boundaries (one per 512 text tokens) + `<bos>` + final
+  `<eos>` = 480,812 ids = 1,923,248 bytes; the single-thread Kotlin stream from the same raw
+  file and vocabulary recorded earlier (`auto_1224_195847.tokens`, 480,812 tokens in
+  `docs/TESTING.md`) held the same 480,812 ids.
+* Build 43 training on the new stream (4 chunks × 16 tokens, default settings): `State: running`
+  → `State: done` in 43.7 s wall time with UI dumps; checkpoint `RUN_1225_091941 · VALID LAYOUT`
+  64.1 MB (`tokens: 64 · steps: 64 · last NLL: 13.8365 · flips: 7049516 · vocab lock: 69afe…`),
+  engine session `64 steps / 64 tokens`; the test checkpoint was deleted afterwards (only
+  `PROTO_1225_034336` left).
+* Emulator build 44 (final APK) installed over the build 43 data:
+  * `big_shakespeare.txt` (3,346,182 bytes = 3 × `input.txt`) was written into
+    `raw/Trelis_tiny-shakespeare/` with `adb shell "cat > …"` (`adb push` reported success on
+    this emulator image but the file did not appear in `ls`; a shell `echo`/`cat` write did).
+    Picking `[internal] big_shakespeare.txt (3.2 MB)`: token picker selected `[internal]
+    big_shakespeare.txt_35035.tokens (5.5 MB · ~1442432 tokens)`; Run control `State: idle ·
+    tokenized 1439619 tokens · parallel, 4 threads, 3344 ms`. 1,439,619 = 3 × 479,873 text
+    tokens; + 2,811 `<eos>` + `<bos>` + final `<eos>` = 1,442,432 ids = 5,769,728 bytes. This run
+    used the multi-piece path (four 1 MiB pieces).
+  * Picking `[internal] input.txt (1.1 MB)` next: Run control `State: idle · tokenized 479873
+    tokens · parallel, 4 threads, 1311 ms`; token picker selected `[internal]
+    input.txt_82186.tokens (1.8 MB · ~480812 tokens)`.
+  * Training on the selected new stream (4 chunks × 16 tokens): checkpoint `RUN_1225_094709 ·
+    VALID LAYOUT` 64.1 MB (`tokens: 64 · steps: 64 · last NLL: 13.8365 · cycles(last): 4 · flips:
+    7049516 / vocab lock: 69afe6f26e40759a…`). The test checkpoint was deleted; only
+    `PROTO_1225_034336` remains. Cleanup: `big_shakespeare.txt` removed from `raw/`; a stale
+    `ima_ckpt_proto_1225_034336.zip` entry in the emulated internal `Download` folder removed;
+    night mode `no`, `font_scale` 1.0, `always_finish_activities` 0.
+* No `FATAL EXCEPTION` from `com.iqmax.ima` in logcat; the `FATAL EXCEPTION: main` lines in
+  logcat are system processes from the 07:19 reboot and the `uiautomator dump` command at
+  08:57:35 (UiAutomation already registered during an `events` capture).
+
+### 7. Results
+
+* The parallel stream has the same id count and size as the old single-thread stream (480,812
+  ids, 1,923,248 bytes for 1.1 MB; 1,442,432 ids for the 3 × input.txt file) and the engine
+  trains on it (64 steps, valid checkpoint with the current vocabulary lock). The emulator
+  measured 1,311 ms for 1.1 MB and 3,344 ms for 3.2 MB (four pieces) with 4 threads on build 44
+  (build 43: 1,443 ms for 1.1 MB); no single-thread time was measured on the same build, so no
+  speedup figure is claimed.
+
+### 8. What remains unresolved
+
+* SAF (microSD) raw inputs and microSD token outputs still use the single-thread Kotlin encoder.
+* Tokenization has no cancel button; progress arrives once per encoded 1 MiB piece (after each
+  batch of up to the thread count).
+* Not exercised on the emulator: the Automatic prototype's parallel branch (it reuses an existing
+  token stream; a fresh state with no `.tokens` file is needed), a code-domain raw file (the host
+  layout test covers the code markers), and a physical phone (arm64 library not run).
+* Dataset manifest config/split recording (priority 4 remainder) is still open.
+
+### 9. Review pass on build 43 (before the release)
+
+* The audit of the build 43 tree found: progress was reported once per batch (up to `threads`
+  pieces), not per 1 MiB piece, while the docs said "about 1 MiB"; the host layout test used a
+  252 KB sample, so it never reached the parallel branch or the piece-boundary `<eos>` carry,
+  while the docs said it tested 1/2/4 threads; the failure test failed before `.tmp` existed;
+  one citation of a test token stream (480,812 ids) was not recorded, so it was removed; the website
+  Tokenization bullet and three small mono label sizes needed a fix; the Automatic prototype's
+  unexercised parallel branch was missing from the CHANGELOG limits.
+* Fixes in build 44: `encode_file_streaming_fmt` calls `progress` once per encoded piece (after
+  each batch of up to `threads` pieces); the layout test encodes > 9 MiB and asserts at least 9
+  strictly increasing progress calls ending at the full totals plus byte equality with the
+  reference for 1, 2 and 4 threads and both code-domain values; `failed_encode_removes_stale_tmp`
+  checks `.tmp` cleanup; the `.tmp` cleanup in `encodeFileParallel` is one local function;
+  comments on both encoders state that they must change together; the docs describe per-piece
+  progress and the multi-piece test, cite only the recorded `auto_1224_195847.tokens`, and list
+  the Auto branch as not exercised; the website feature bullet and `.tag`, `.payload-scale`,
+  `.spec-table th` sizes were updated (0.72rem).
+* Verified on build 44: host tests (2 passed, 19.81 s), both library builds, release build,
+  emulator tokenization of the 1.1 MB and 3.2 MB raw files with the expected token and marker
+  counts, training on the new stream to a valid 64-step checkpoint, cleanup.
+* Left open: SAF tokenization, the Automatic prototype's parallel branch (fresh state), a
+  code-domain file on the emulator, cancel, physical phone, dataset manifest config/split.
+
 ## 2026-12-25 — v1.9.0: checkpoint job state survives activity recreation
 
 ### 1. What problem or opportunity was identified

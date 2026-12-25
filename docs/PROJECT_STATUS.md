@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-25 (v1.9.0).
+Updated: 2026-12-25 (v1.10.0).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.9.0 (versionCode 17) |
+| Current version | 1.10.0 (versionCode 18) |
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1, v1.5.0, v1.6.0, v1.7.0, v1.8.0 or v1.9.0) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (unchanged since v1.1.0; no engine source changes in v1.2.0–v1.10.0) and `libima_tokenizer.so` (rebuilt from `tokenizer/src` in v1.10.0: formatted parallel encoder, progress callback, host tests; no native source changes in v1.2.0–v1.9.0) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256), and Checkpoints `Import .zip…` (duplicate name, junk archive, manifest mismatch, valid archive under a new name, engine Verify/load of the imported checkpoint), and activity-recreation handling of the picker flows (process killed while the picker was open: import valid archive and duplicate refusal, export, cancel, Vocabulary text import, Settings and Datasets storage-folder tree pickers, Training token import; font-scale relaunch keeps the tab) verified on v1.8.0 builds 38 and 39, and checkpoint job state across an activity relaunch on v1.9.0 builds 40 and 42 (import and export during a night-mode or font-scale relaunch: progress/result shown on the restored Checkpoints tab, a second job refused while the job runs; export archives passed `unzip -t`; Verify 512 steps / 512 tokens; build 42: tab switch kept the verify line and job results, an activity relaunch cleared only the verify line, the Export tap after the job opened the picker) (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256), and Checkpoints `Import .zip…` (duplicate name, junk archive, manifest mismatch, valid archive under a new name, engine Verify/load of the imported checkpoint), and activity-recreation handling of the picker flows (process killed while the picker was open: import valid archive and duplicate refusal, export, cancel, Vocabulary text import, Settings and Datasets storage-folder tree pickers, Training token import; font-scale relaunch keeps the tab) verified on v1.8.0 builds 38 and 39, and checkpoint job state across an activity relaunch on v1.9.0 builds 40 and 42 (import and export during a night-mode or font-scale relaunch: progress/result shown on the restored Checkpoints tab, a second job refused while the job runs; export archives passed `unzip -t`; Verify 512 steps / 512 tokens; build 42: tab switch kept the verify line and job results, an activity relaunch cleared only the verify line, the Export tap after the job opened the picker), and the parallel tokenizer on v1.10.0 builds 43 and 44 (internal raw `input.txt` 1.1 MB → 479,873 text tokens + 939 markers = 480,812 ids, 1.8 MB, `parallel, 4 threads, 1443 ms` on build 43 and `1311 ms` on build 44, new stream selected in the picker; build 44: 3.2 MB raw `big_shakespeare.txt` (3 × `input.txt`) → 1,439,619 text tokens + 2,813 markers = 1,442,432 ids, 5.5 MB, `parallel, 4 threads, 3344 ms`; 4-chunk training runs on the new streams saved valid checkpoints `RUN_1225_091941` (build 43) and `RUN_1225_094709` (build 44), 64 steps / 64 tokens, both deleted) (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -26,7 +26,9 @@ Updated: 2026-12-25 (v1.9.0).
 * **Generation**: greedy decoding masked to the built vocabulary `[16, vocabSize)`, ACL boundary
   stop, MTP draft check under the same mask.
 * **Tokenizer**: pure-Rust byte-level BPE (16 specials + 256 byte tokens + up to 255,728 merges),
-  vocabulary lock hash, streaming int32 LE token streams.
+  vocabulary lock hash, streaming int32 LE token streams. Internal raw files are tokenized by the
+  parallel Rust encoder (up to 4 threads, same `<bos>` / `<eos>` / code-marker layout); SAF paths
+  use the single-thread streaming encoder.
 * **Automatic prototype** (Dashboard): one tap runs data → vocabulary → tokenize → starting weights
   → train → checkpoint → 3 masked samples (best first) → automatic checks, with a state chip,
   progress bar, live loss chart, saved result, "vs previous run" comparison, manual check box. The
@@ -82,7 +84,9 @@ Updated: 2026-12-25 (v1.9.0).
   backend. Vulkan is probe only.
 * Experiment 7 (binary vs higher-precision reference) is not run in-app; it needs an external
   floating-point reference.
-* Parallel tokenizer encoding (`nativeEncodeFile`) is not called by the UI.
+* SAF (microSD) raw inputs and microSD token outputs still use the single-thread Kotlin streaming
+  encoder; tokenization has no cancel button (progress arrives once per encoded 1 MiB piece,
+  after each batch of up to the thread count).
 * Dataset manifest does not record config/split names.
 * The token stream, raw source and experiment file selections kept across tab switches live in
   memory only; a new app process starts from the first item. If a selected file disappears, the
@@ -139,7 +143,7 @@ Updated: 2026-12-25 (v1.9.0).
    `Wherein` and stopped at the ACL boundary; the loss stays near the uniform-guess value.
 3. Train the remaining declared tensors or remove them from the learned count with a documented
    decision (spec change must be explicit).
-4. Record config/split in the dataset manifest and call the parallel tokenizer from the UI.
+4. Record config/split in the dataset manifest.
 5. Split the large Kotlin files (`ScreensA.kt` for four screens, `Core.kt` for six objects) when
    they are next touched, and trim `docs/ARCHITECTURE.md` where it repeats the README.
 
@@ -158,7 +162,11 @@ document-picker results and the current tab survive activity recreation or proce
 picker is open (pending request and tab saved in the instance state, dispatched to
 `Screen.onPick`). Done in v1.9.0: checkpoint import/export job state (progress, result, busy
 flags) moved to the process-wide `CheckpointJobs` object; a recreated activity shows a running
-job and refuses a second import or export until it ends.
+job and refuses a second import or export until it ends. Done in v1.10.0: the app calls the
+parallel Rust file encoder (`nativeEncodeFile`, rebuilt `libima_tokenizer.so`) for internal raw
+files in Training "Tokenize raw file…" and in the Automatic prototype tokenize step, with the
+same stream layout as the Kotlin encoder; the new stream becomes the selected token stream and
+the last tokenization result stays on the Training Run control line while idle.
 
 ## Important outstanding issues
 
@@ -196,6 +204,16 @@ job and refuses a second import or export until it ends.
   switch kept the verify line and job results, an activity relaunch cleared only the verify
   line, the Export tap after the job opened the picker, cancel kept the status, duplicate
   import refused.
+* v1.10.0 paths not exercised on the emulator: the Automatic prototype's parallel branch (it
+  reuses an existing token stream; a fresh state with no `.tokens` file is needed), a code-domain
+  raw file (the host layout test covers `<|code|>` / `<|/code|>`), SAF/microSD raw input or
+  microSD token output (unchanged single-thread path), cancel during tokenization (none
+  exists), and the arm64 library on a physical phone. Verified on build 43 (see
+  `docs/TESTING.md`): host tokenizer tests (multi-piece > 9 MiB input, 1/2/4 threads, code
+  domain on/off, per-piece progress), Training "Tokenize raw file…" for internal `input.txt`
+  (480,812 ids, 1.8 MB, `parallel, 4 threads, 1311 ms`) and a 3.2 MB raw file (1,442,432 ids,
+  5.5 MB, 3344 ms, four 1 MiB pieces), new stream selected in the picker, and 4-chunk training
+  runs on the new streams (valid checkpoints, 64 steps / 64 tokens).
 * v1.8.0 paths not triggered on the emulator: the Datasets download-dialog folder picker and
   its download continuation after a recreation, export when the checkpoint vanished while the
   picker was open (and the `(partial file removed)` text), and the `always_finish_activities`

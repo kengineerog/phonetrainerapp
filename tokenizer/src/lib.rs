@@ -583,6 +583,148 @@ impl Trainer {
     }
 }
 
+pub const BOS_ID: u32 = 1;
+pub const EOS_ID: u32 = 2;
+pub const CODE_OPEN_ID: u32 = 7;
+pub const CODE_CLOSE_ID: u32 = 8;
+
+/// Stream layout for `encode_file_streaming_fmt`. The app uses the same layout as the Kotlin
+/// streaming encoder (`Tokenizer.encodeTo` in `Core.kt`; change both together): `<bos>`, optional
+/// `<|code|>`, an `<eos>` after every `eos_every` text tokens, `<|/code|>` (code domain only) and
+/// a final `<eos>`. Text token ids are counted in the returned token total; the inserted
+/// markers are not. `progress` is called once per encoded piece (after each batch of up to
+/// `threads` pieces), with cumulative bytes and text tokens.
+pub struct StreamFormat {
+    pub markers: bool,
+    pub code_domain: bool,
+    pub eos_every: usize,
+}
+
+pub fn encode_file_streaming_fmt(
+    input: &str,
+    output: &str,
+    vocab: &Vocab,
+    threads: usize,
+    fmt: &StreamFormat,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(u64, u64), String> {
+    // Streaming tokenization with bounded memory: read 1 MiB pieces, cut at
+    // whitespace so no pretoken is split, and encode pieces in parallel.
+    let tmp = format!("{}.tmp", output);
+    let res = (|| -> Result<(u64, u64), String> {
+        let mut fin = File::open(input).map_err(|e| format!("open {}: {}", input, e))?;
+        let fout = File::create(&tmp).map_err(|e| format!("create {}: {}", tmp, e))?;
+        let mut w = BufWriter::new(fout);
+        let nthreads = threads.clamp(1, 8);
+        let piece_max = 1usize << 20;
+        let mut pending: Vec<u8> = Vec::new();
+        let mut batch: Vec<Vec<u8>> = Vec::new();
+        let mut read_total = 0u64;
+        let mut written = 0u64;
+        let mut bytes_done = 0u64;
+        let mut since_eos = 0usize;
+        let mut buf = vec![0u8; piece_max];
+        if fmt.markers {
+            w.write_all(&BOS_ID.to_le_bytes()).map_err(|e| format!("write: {}", e))?;
+        }
+        if fmt.code_domain {
+            w.write_all(&CODE_OPEN_ID.to_le_bytes()).map_err(|e| format!("write: {}", e))?;
+        }
+        loop {
+            let n = fin.read(&mut buf).map_err(|e| format!("read: {}", e))?;
+            let eof = n == 0;
+            if n > 0 {
+                read_total += n as u64;
+                pending.extend_from_slice(&buf[..n]);
+            }
+            loop {
+                if pending.len() < piece_max && !eof {
+                    break;
+                }
+                let cut = if eof {
+                    pending.len()
+                } else {
+                    let mut c = piece_max;
+                    while c > 0 && !pending[c - 1].is_ascii_whitespace() {
+                        c -= 1;
+                    }
+                    if c == 0 {
+                        piece_max
+                    } else {
+                        c
+                    }
+                };
+                let piece: Vec<u8> = pending.drain(..cut).collect();
+                if !piece.is_empty() {
+                    batch.push(piece);
+                }
+                if eof {
+                    break;
+                }
+            }
+            if !batch.is_empty() && (batch.len() >= nthreads || eof) {
+                let mut results: Vec<Vec<i32>> = Vec::new();
+                if nthreads <= 1 || batch.len() == 1 {
+                    for b in &batch {
+                        results.push(vocab.encode(b));
+                    }
+                } else {
+                    let per = batch.len().div_ceil(nthreads);
+                    let chunks: Vec<Vec<Vec<u8>>> = batch.chunks(per).map(|c| c.to_vec()).collect();
+                    let parts: Vec<Vec<Vec<i32>>> = std::thread::scope(|s| {
+                        let mut hs = Vec::new();
+                        for ch in &chunks {
+                            hs.push(s.spawn(move || ch.iter().map(|b| vocab.encode(b)).collect::<Vec<_>>()));
+                        }
+                        hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+                    });
+                    for p in parts {
+                        results.extend(p);
+                    }
+                }
+                let mut bytes: Vec<u8> = Vec::new();
+                let piece_lens: Vec<usize> = batch.iter().map(|b| b.len()).collect();
+                for (idx, ids) in results.into_iter().enumerate() {
+                    bytes.clear();
+                    for v in &ids {
+                        bytes.extend_from_slice(&v.to_le_bytes());
+                        written += 1;
+                        if fmt.eos_every > 0 {
+                            since_eos += 1;
+                            if since_eos >= fmt.eos_every {
+                                bytes.extend_from_slice(&EOS_ID.to_le_bytes());
+                                since_eos = 0;
+                            }
+                        }
+                    }
+                    w.write_all(&bytes).map_err(|e| format!("write: {}", e))?;
+                    bytes_done += piece_lens.get(idx).copied().unwrap_or(0) as u64;
+                    progress(bytes_done, written);
+                }
+                batch.clear();
+            }
+            if eof {
+                break;
+            }
+        }
+        if fmt.code_domain {
+            w.write_all(&CODE_CLOSE_ID.to_le_bytes()).map_err(|e| format!("write: {}", e))?;
+        }
+        if fmt.markers {
+            w.write_all(&EOS_ID.to_le_bytes()).map_err(|e| format!("write: {}", e))?;
+        }
+        w.flush().map_err(|e| format!("flush: {}", e))?;
+        std::fs::rename(&tmp, output).map_err(|e| format!("rename: {}", e))?;
+        let _ = Path::new(output);
+        Ok((read_total, written))
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}
+
+/// Plain encoder kept for the host CLI (`ima_tok encode`): token ids only, no stream markers.
 pub fn encode_file_streaming(
     input: &str,
     output: &str,
@@ -590,91 +732,8 @@ pub fn encode_file_streaming(
     threads: usize,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(u64, u64), String> {
-    // Streaming tokenization with bounded memory: read 1 MiB pieces, cut at
-    // whitespace so no pretoken is split, and encode pieces in parallel.
-    let mut fin = File::open(input).map_err(|e| format!("open {}: {}", input, e))?;
-    let tmp = format!("{}.tmp", output);
-    let fout = File::create(&tmp).map_err(|e| format!("create {}: {}", tmp, e))?;
-    let mut w = BufWriter::new(fout);
-    let nthreads = threads.clamp(1, 8);
-    let piece_max = 1usize << 20;
-    let mut pending: Vec<u8> = Vec::new();
-    let mut batch: Vec<Vec<u8>> = Vec::new();
-    let mut read_total = 0u64;
-    let mut written = 0u64;
-    let mut buf = vec![0u8; piece_max];
-    loop {
-        let n = fin.read(&mut buf).map_err(|e| format!("read: {}", e))?;
-        let eof = n == 0;
-        if n > 0 {
-            read_total += n as u64;
-            pending.extend_from_slice(&buf[..n]);
-        }
-        loop {
-            if pending.len() < piece_max && !eof {
-                break;
-            }
-            let cut = if eof {
-                pending.len()
-            } else {
-                let mut c = piece_max;
-                while c > 0 && !pending[c - 1].is_ascii_whitespace() {
-                    c -= 1;
-                }
-                if c == 0 {
-                    piece_max
-                } else {
-                    c
-                }
-            };
-            let piece: Vec<u8> = pending.drain(..cut).collect();
-            if !piece.is_empty() {
-                batch.push(piece);
-            }
-            if eof {
-                break;
-            }
-        }
-        if !batch.is_empty() && (batch.len() >= nthreads || eof) {
-            let mut results: Vec<Vec<i32>> = Vec::new();
-            if nthreads <= 1 || batch.len() == 1 {
-                for b in &batch {
-                    results.push(vocab.encode(b));
-                }
-            } else {
-                let per = batch.len().div_ceil(nthreads);
-                let chunks: Vec<Vec<Vec<u8>>> = batch.chunks(per).map(|c| c.to_vec()).collect();
-                let parts: Vec<Vec<Vec<i32>>> = std::thread::scope(|s| {
-                    let mut hs = Vec::new();
-                    for ch in &chunks {
-                        hs.push(s.spawn(move || ch.iter().map(|b| vocab.encode(b)).collect::<Vec<_>>()));
-                    }
-                    hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
-                });
-                for p in parts {
-                    results.extend(p);
-                }
-            }
-            let mut bytes: Vec<u8> = Vec::new();
-            for ids in results {
-                bytes.clear();
-                for v in &ids {
-                    bytes.extend_from_slice(&v.to_le_bytes());
-                    written += 1;
-                }
-                w.write_all(&bytes).map_err(|e| format!("write: {}", e))?;
-            }
-            batch.clear();
-            progress(read_total, written);
-        }
-        if eof {
-            break;
-        }
-    }
-    w.flush().map_err(|e| format!("flush: {}", e))?;
-    std::fs::rename(&tmp, output).map_err(|e| format!("rename: {}", e))?;
-    let _ = Path::new(output);
-    Ok((read_total, written))
+    let fmt = StreamFormat { markers: false, code_domain: false, eos_every: 0 };
+    encode_file_streaming_fmt(input, output, vocab, threads, &fmt, progress)
 }
 
 // ---------------------------------------------------------------------------
@@ -689,8 +748,8 @@ mod android_stubs {}
 
 mod jni_api {
     use super::*;
-    use jni::objects::{JByteArray, JClass, JIntArray, JObject, JString};
-    use jni::sys::{jbyteArray, jint, jintArray, jlong, jstring};
+    use jni::objects::{JByteArray, JClass, JIntArray, JObject, JString, JValue};
+    use jni::sys::{jboolean, jbyteArray, jint, jintArray, jlong, jstring};
     use jni::JNIEnv;
 
     fn jstr(env: &mut JNIEnv, s: &JString) -> String {
@@ -880,6 +939,9 @@ mod jni_api {
         vocab_path: JString,
         threads: jint,
         _cpus: JString,
+        code_domain: jboolean,
+        eos_every: jint,
+        progress: JObject,
     ) -> jstring {
         let inp = jstr(&mut env, &input_path);
         let outp = jstr(&mut env, &output_path);
@@ -889,20 +951,32 @@ mod jni_api {
             Err(e) => return new_jstr(&mut env, &format!("{{\"ok\":false,\"error\":\"{}\"}}", e.replace('"', "'"))),
         };
         let t0 = Instant::now();
-        let mut cb = |_r: u64, _w: u64| {};
-        match encode_file_streaming(&inp, &outp, &vocab, threads.max(1) as usize, &mut cb) {
-            Ok((rb, wt)) => {
-                let out = format!(
-                    "{{\"ok\":true,\"bytesRead\":{},\"tokens\":{},\"ms\":{},\"vocabHash\":\"{}\"}}",
-                    rb,
-                    wt,
-                    t0.elapsed().as_secs_f64() * 1000.0,
-                    vocab.hash_hex
-                );
-                new_jstr(&mut env, &out)
-            }
-            Err(e) => new_jstr(&mut env, &format!("{{\"ok\":false,\"error\":\"{}\"}}", e.replace('"', "'"))),
-        }
+        let nthreads = threads.clamp(1, 8) as usize;
+        let eos = eos_every.max(0) as usize;
+        let fmt = StreamFormat { markers: true, code_domain: code_domain != 0, eos_every: eos };
+        let result = {
+            // The callback runs on the calling Java thread between parallel batches.
+            let mut cb = |r: u64, w: u64| {
+                let args = [JValue::Long(r as i64), JValue::Long(w as i64)];
+                if env.call_method(&progress, "onProgress", "(JJ)V", &args).is_err() {
+                    let _ = env.exception_clear();
+                }
+            };
+            encode_file_streaming_fmt(&inp, &outp, &vocab, nthreads, &fmt, &mut cb)
+        };
+        let out = match result {
+            Ok((rb, wt)) => format!(
+                "{{\"ok\":true,\"bytesRead\":{},\"tokens\":{},\"ms\":{},\"vocabHash\":\"{}\",\"threads\":{},\"markers\":true,\"eosEvery\":{}}}",
+                rb,
+                wt,
+                t0.elapsed().as_secs_f64() * 1000.0,
+                vocab.hash_hex,
+                nthreads,
+                eos
+            ),
+            Err(e) => format!("{{\"ok\":false,\"error\":\"{}\"}}", e.replace('"', "'")),
+        };
+        new_jstr(&mut env, &out)
     }
 
     #[allow(dead_code)]
@@ -912,3 +986,135 @@ mod jni_api {
 }
 
 pub use jni_api::*;
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn tmp_path(tag: &str) -> String {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let mut p = std::env::temp_dir();
+        p.push(format!("ima_tok_test_{}_{}_{}", std::process::id(), nanos, tag));
+        p.to_string_lossy().into_owned()
+    }
+
+    /// The stream written by the app's Kotlin encoder (`Tokenizer.encodeTo`): <bos>, optional
+    /// <|code|>, text ids with <eos> after every 512 ids, <|/code|> (code only), final <eos>.
+    fn reference_stream(text: &[u8], vocab: &Vocab, code_domain: bool) -> Vec<u32> {
+        let mut out = vec![BOS_ID];
+        if code_domain {
+            out.push(CODE_OPEN_ID);
+        }
+        let mut since = 0usize;
+        for id in vocab.encode(text) {
+            out.push(id as u32);
+            since += 1;
+            if since >= 512 {
+                out.push(EOS_ID);
+                since = 0;
+            }
+        }
+        if code_domain {
+            out.push(CODE_CLOSE_ID);
+        }
+        out.push(EOS_ID);
+        out
+    }
+
+    fn read_u32(path: &str) -> Vec<u32> {
+        let data = fs::read(path).unwrap();
+        assert_eq!(data.len() % 4, 0, "stream is not a whole number of u32 ids");
+        data.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    }
+
+    #[test]
+    fn formatted_stream_matches_kotlin_layout() {
+        let train_path = tmp_path("train_sample.txt");
+        let vocab_path = tmp_path("vocab.imavocab");
+        let unit = "the quick brown fox jumps over the lazy dog. the lazy dog sleeps while the fox runs. ";
+        let sample = unit.repeat(3000);
+        fs::write(&train_path, sample.as_bytes()).unwrap();
+        let mut t = Trainer::new(&train_path, 420, sample.len() as u64);
+        for _ in 0..200 {
+            let p = t.step(1000);
+            if p.contains("\"done\":true") {
+                break;
+            }
+        }
+        let fin = t.finish(&vocab_path);
+        assert!(fin.contains("\"ok\":true"), "vocab training failed: {}", fin);
+        let vocab = Vocab::load(&vocab_path).unwrap();
+        // More than 9 MiB: the 1 MiB piece loop runs several batches on 2 and 4 threads, so the
+        // parallel branch, piece-boundary <eos> carry, output order and per-piece progress are
+        // all compared with the reference.
+        let big = unit.repeat((9 * 1024 * 1024 / unit.len()) + 50);
+        assert!(big.len() > 9 * 1024 * 1024);
+        let big_path = tmp_path("big_input.txt");
+        fs::write(&big_path, big.as_bytes()).unwrap();
+        let text_ids = vocab.encode(big.as_bytes());
+        assert!(text_ids.len() > 40_000, "unexpected token count: {}", text_ids.len());
+        let expected_plain: Vec<u32> = text_ids.iter().map(|&v| v as u32).collect();
+        for code_domain in [false, true] {
+            let expected = reference_stream(big.as_bytes(), &vocab, code_domain);
+            for threads in [1usize, 2, 4] {
+                let outp = tmp_path(&format!("out_{}_{}.tokens", code_domain, threads));
+                let mut calls = 0u32;
+                let mut last = (0u64, 0u64);
+                let mut increasing = true;
+                let mut cb = |r: u64, w: u64| {
+                    calls += 1;
+                    if r <= last.0 {
+                        increasing = false;
+                    }
+                    last = (r, w);
+                };
+                let fmt = StreamFormat { markers: true, code_domain, eos_every: 512 };
+                let (rb, wt) = encode_file_streaming_fmt(&big_path, &outp, &vocab, threads, &fmt, &mut cb).unwrap();
+                assert_eq!(rb, big.len() as u64, "bytes read");
+                assert_eq!(wt as usize, text_ids.len(), "text token count");
+                assert!(calls >= 9, "expected one progress report per ~1 MiB piece, got {}", calls);
+                assert!(increasing, "progress reports must increase");
+                assert_eq!(last, (big.len() as u64, text_ids.len() as u64), "last progress report");
+                let ids = read_u32(&outp);
+                assert_eq!(ids, expected, "stream mismatch (code_domain={}, threads={})", code_domain, threads);
+                assert_eq!(ids.len(), text_ids.len() + 2 + (text_ids.len() / 512) + if code_domain { 2 } else { 0 });
+                // Plain CLI encoder: ids only, unchanged format.
+                let plain = tmp_path(&format!("plain_{}_{}.tokens", code_domain, threads));
+                let mut nocb = |_r: u64, _w: u64| {};
+                let (prb, pwt) = encode_file_streaming(&big_path, &plain, &vocab, threads, &mut nocb).unwrap();
+                assert_eq!((prb, pwt as usize), (big.len() as u64, text_ids.len()));
+                assert_eq!(read_u32(&plain), expected_plain, "plain stream mismatch");
+                for p in [outp, plain] {
+                    let _ = fs::remove_file(&p);
+                    assert!(!Path::new(&format!("{}.tmp", p)).exists(), ".tmp left behind");
+                }
+            }
+        }
+        let _ = fs::remove_file(&train_path);
+        let _ = fs::remove_file(&big_path);
+        let _ = fs::remove_file(&vocab_path);
+    }
+
+    #[test]
+    fn failed_encode_removes_stale_tmp() {
+        let input = tmp_path("missing_input.txt");
+        let outp = tmp_path("never.tokens");
+        let stale = format!("{}.tmp", outp);
+        fs::write(&stale, b"stale partial stream").unwrap();
+        let vocab = Vocab {
+            tokens: Vec::new(),
+            merges: Vec::new(),
+            ranks: HashMap::new(),
+            hash_hex: String::new(),
+            trained_merges: 0,
+        };
+        let mut cb = |_r: u64, _w: u64| {};
+        let fmt = StreamFormat { markers: true, code_domain: false, eos_every: 512 };
+        let r = encode_file_streaming_fmt(&input, &outp, &vocab, 2, &fmt, &mut cb);
+        assert!(r.is_err());
+        assert!(!Path::new(&outp).exists());
+        assert!(!Path::new(&stale).exists(), "stale .tmp left behind");
+    }
+}

@@ -462,7 +462,11 @@ object AutoPrototype {
             }
         }
         val f = File(Engine.tokenizedDir(), name)
-        val r = openInput().use { i ->
+        val srcFile = src.file
+        val r = if (srcFile != null) {
+            // Internal raw file: parallel native encoder (same stream layout, up to 4 threads).
+            Tokenizer.encodeFileParallel(ctx, srcFile, f, false) { b, tk -> onProg("${fmtBytes(b)} → $tk tokens (parallel)") }
+        } else openInput().use { i ->
             Tokenizer.tokenizeStream(i, f, Tokenizer.handle, false, { b, tk -> onProg("${fmtBytes(b)} → $tk tokens") })
         }
         if (!r.optBoolean("ok")) throw RuntimeException(r.optString("error"))

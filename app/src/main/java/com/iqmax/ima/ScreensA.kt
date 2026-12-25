@@ -1080,6 +1080,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private var lastTokenScan = 0L
     /** Name of the token stream chosen in the spinner; kept while that file still exists. */
     private var selectedTokenName: String? = null
+    /** Result of the last raw-file tokenization, shown on the Run control line while idle. */
+    private var tokenizeNote = ""
 
     override fun build(): View {
         // build() makes new views on every tab switch: clear the token-file cache so the first
@@ -1178,8 +1180,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         return act.screenScroll(c)
     }
 
-    private fun refreshTokens() {
-        val prevKey = selectedTokenName ?: tokenFiles.getOrNull(tokenSpinner.selectedItemPosition)?.name
+    private fun refreshTokens(prefer: String? = null) {
+        val prevKey = prefer ?: selectedTokenName ?: tokenFiles.getOrNull(tokenSpinner.selectedItemPosition)?.name
         val prevPos = tokenSpinner.selectedItemPosition
         val picks = ArrayList<TokenPick>()
         val files = Engine.tokenizedDir().listFiles()?.filter { it.name.endsWith(".tokens") }?.sortedByDescending { it.lastModified() } ?: emptyList()
@@ -1270,11 +1272,19 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                             throw t
                         }
                     } else {
-                        outFile = File(Engine.tokenizedDir(), outName)
+                        val of = File(Engine.tokenizedDir(), outName)
+                        outFile = of
                         outDoc = null
-                        val ins = (if (srcDoc != null) act.contentResolver.openInputStream(srcDoc.uri) else FileInputStream(srcFile!!))
-                            ?: throw RuntimeException("cannot open $srcName")
-                        res = ins.use { i -> Tokenizer.tokenizeStream(i, outFile, Tokenizer.handle, codeDomain, progress) }
+                        if (srcFile != null) {
+                            // Parallel native encoder: internal raw file to internal .tokens file.
+                            res = Tokenizer.encodeFileParallel(act, srcFile, of, codeDomain) { b, tk ->
+                                act.runOnUiThread { stateText.text = "Tokenizing $srcName: ${fmtBytes(b)} → $tk tokens" }
+                            }
+                        } else {
+                            val ins = act.contentResolver.openInputStream(srcDoc!!.uri)
+                                ?: throw RuntimeException("cannot open $srcName")
+                            res = ins.use { i -> Tokenizer.tokenizeStream(i, of, Tokenizer.handle, codeDomain, progress) }
+                        }
                         if (!res.optBoolean("ok")) throw RuntimeException(res.optString("error"))
                     }
                     // Record token count and tokenized file location in the manifest for this raw file.
@@ -1287,7 +1297,13 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                         }
                     }
                     Datasets.saveManifest(act, manifest)
-                    act.runOnUiThread { act.toast("Tokenized: ${res.optLong("tokens")} tokens → $outName" + (if (outDoc != null) " on " + safTarget.label else "")); refreshTokens(); stateText.text = "State: idle · tokenized ${res.optLong("tokens")} tokens" }
+                    act.runOnUiThread {
+                        val via = if (res.has("threads")) String.format(" · parallel, %d threads, %.0f ms", res.optInt("threads"), res.optDouble("ms", 0.0)) else ""
+                        tokenizeNote = " · tokenized ${res.optLong("tokens")} tokens$via"
+                        act.toast("Tokenized: ${res.optLong("tokens")} tokens → $outName$via" + (if (outDoc != null) " on " + safTarget.label else ""))
+                        refreshTokens(outName)
+                        stateText.text = "State: idle$tokenizeNote"
+                    }
                 } catch (t: Throwable) { act.runOnUiThread { act.toast("Tokenization failed: ${t.message}") } }
             }
         }.setNegativeButton("Cancel", null)
@@ -1407,7 +1423,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         if (tokenFiles.isEmpty() && (lastTokenScan == 0L || android.os.SystemClock.elapsedRealtime() - lastTokenScan > 5000)) refreshTokens()
         val st = Engine.refreshStatus()
         val state = st.optString("state", "idle")
-        stateText.text = "State: $state" + (if (st.optBoolean("paused")) " (paused)" else "") + (if (st.optString("error").isNotEmpty()) "\nerror: ${st.optString("error")}" else "")
+        stateText.text = "State: $state" + (if (st.optBoolean("paused")) " (paused)" else "") + (if (st.optString("error").isNotEmpty()) "\nerror: ${st.optString("error")}" else "") + (if (state == "idle") tokenizeNote else "")
         kvs["State"]?.set(state + (if (Engine.training) " · service active" else ""))
         kvs["Chunks"]?.set("${st.optLong("chunksDone")} / ${if (st.optLong("chunksTarget") > 0) st.optLong("chunksTarget") else "∞"} (total ${st.optLong("chunksTotal")})")
         kvs["Tokens (run)"]?.set("${st.optLong("tokensThisRun")} (model ${st.optLong("modelProcessedTokens")})")

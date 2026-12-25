@@ -28,6 +28,11 @@ object Native {
     external fun benchCpu(ptr: Long, rows: Int, cols: Int, iters: Int): String
 }
 
+/** Progress callback for the parallel Rust file encoder: bytes read, text tokens written. */
+interface EncodeProgress {
+    fun onProgress(read: Long, written: Long)
+}
+
 /** JNI bridge to the Rust tokenizer (libima_tokenizer.so). */
 object TokNative {
     init { System.loadLibrary("ima_tokenizer") }
@@ -42,5 +47,6 @@ object TokNative {
     external fun nativeTrainerStep(h: Long, merges: Int): String
     external fun nativeTrainerFinish(h: Long, outPath: String): String
     external fun nativeTrainerFree(h: Long)
-    external fun nativeEncodeFile(inputPath: String, outputPath: String, vocabPath: String, threads: Int, cpus: String): String
+    external fun nativeEncodeFile(inputPath: String, outputPath: String, vocabPath: String, threads: Int, cpus: String,
+                                  codeDomain: Boolean, eosEvery: Int, progress: EncodeProgress): String
 }

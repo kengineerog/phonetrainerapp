@@ -10,11 +10,13 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Release build | Kotlin compile, resources, lint vital, signing, APK packaging | `gradle --no-daemon assembleRelease` (or `./gradlew assembleRelease`) |
 | Host engine harness | Spec validation, micro-training, checkpoint roundtrip | `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`, then `./ima_host` (or the CMake host build) |
 | Tokenizer host CLI | BPE training, vocabulary info, encode, roundtrip | `cargo run --release --bin ima_tok -- <train/info/encode/roundtrip> ...` in `tokenizer/` |
+| Tokenizer host tests | Formatted parallel encoder stream layout, `.tmp` cleanup | `cargo test --release` in `tokenizer/` (added in v1.10.0) |
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-There are no unit-test suites inside the Android app module and no `#[test]` functions in the
-tokenizer crate; verification relies on the build, the host harness/CLI, and emulator runs.
+There are no unit-test suites inside the Android app module. The tokenizer crate has two host
+tests (`cargo test --release` in `tokenizer/`, added in v1.10.0); other verification relies on the
+build, the host harness/CLI, and emulator runs.
 
 ## Build commands (Windows host, Git Bash)
 
@@ -700,6 +702,82 @@ Final v1.7.0 APK (build 37): 11,627,428 bytes, SHA-256
 badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build 36 (first
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
+
+### v1.10.0 parallel tokenizer in the app (emulator API 37, x86_64)
+
+* Host tokenizer tests (`cd tokenizer && cargo test --release`): 2 passed, 0 failed in 19.81 s
+  (build 44 tree, after the review fixes; the build 43 tree ran the same two tests in 1.28 s).
+  `stream_tests::formatted_stream_matches_kotlin_layout` trains a 420-token vocabulary on a
+  ~220 KB sample, then encodes a > 9 MiB input (nine 1 MiB pieces) with `code_domain` false and
+  true and 1, 2 and 4 threads, so multiple pieces, the parallel batches of 2 and 4 pieces, the
+  `<eos>` carry across pieces, output order and the per-piece progress reports (at least 9
+  strictly increasing calls ending at the full byte and text-token totals) are compared
+  byte-for-byte with the Kotlin-layout reference (`<bos>`, optional `<|code|>`, text ids, `<eos>`
+  after every 512 ids, `<|/code|>` for the code domain, final `<eos>`); the plain
+  `encode_file_streaming` output stays ids-only. `stream_tests::failed_encode_removes_stale_tmp`
+  checks that a failed encode leaves no `.tmp` file.
+* Android library builds (NDK 28.2 clang, Android 29): build 43 tree x86_64 22.46 s, aarch64
+  22.93 s; build 44 tree (per-piece progress) x86_64 21.76 s, aarch64 21.65 s; stripped with
+  `llvm-strip --strip-unneeded`: x86_64 605,584 bytes, arm64-v8a 548,896 bytes; `llvm-nm -D`
+  lists 11 `Java_com_iqmax_ima_TokNative_*` exports including `nativeEncodeFile`.
+* Release build 43 (first verified build; `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL
+  in 4m 7s): 11,676,964 bytes, SHA-256
+  `c0754503c19fb76f9edf863174a37201594f3e1356e41b571cbbe81fb019e5d1`. Build 44 (review-pass
+  fixes: progress per encoded piece, multi-piece host test, stale-`.tmp` test; `gradle --no-daemon
+  assembleRelease` → BUILD SUCCESSFUL in 3m 19s) is the final APK: 11,677,064 bytes, SHA-256
+  `4cc133883640f6223ede5b6e9296ee4a981cb7bbc3b5bc734b7f4f3d22c3aa9c`, versionCode 18,
+  versionName 1.10.0; `aapt2 dump badging`: `arm64-v8a` + `x86_64`, tokenizer library sizes in
+  the APK 548,896 and 605,584; `apksigner verify --print-certs`: certificate SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853` (same release key). `dist/`
+  holds only this APK. The checks below are from build 43 unless marked build 44.
+* Installed over the v1.9.0 state (checkpoint `PROTO_1225_034336`, vocabulary 11,262 tokens, lock
+  hash `69afe6f2…`, 232.5 KB, internal raw `raw/Trelis_tiny-shakespeare/input.txt` 1,115,394
+  bytes, no microSD storage folder). Emulator settings: night mode `no`, font scale 1.0.
+* Build 43: Training → `Tokenize raw file…` → `[internal] input.txt (1.1 MB)` (internal raw →
+  internal output, parallel path): the token picker then held `[internal] input.txt_83218.tokens
+  (1.8 MB · ~480812 tokens)`; a second run created `input.txt_80669.tokens (1.8 MB · ~480812 tokens)` and
+  the top of the Training tab showed it selected. Run control line: `State: idle · tokenized
+  479873 tokens · parallel, 4 threads, 1443 ms`. Check: 479,873 text tokens + 937 `<eos>`
+  boundaries (one per 512 text tokens) + `<bos>` + final `<eos>` = 480,812 ids = 1,923,248 bytes;
+  the single-thread Kotlin stream from the same raw file and vocabulary recorded earlier
+  (`auto_1224_195847.tokens`, 480,812 tokens) held 480,812 ids, so the parallel stream has the
+  same id count and size.
+* Build 43: Training on the parallel stream (`input.txt_80669.tokens` selected, default 4 chunks ×
+  16 tokens): `State: running` at 6.8 s → `State: done` at 43.7 s; checkpoint `RUN_1225_091941 ·
+  VALID LAYOUT` 64.1 MB (`optimizer: IMA-Diode · tokens: 64 · steps: 64 / last NLL: 13.8365 ·
+  cycles(last): 4 · flips: 7049516 · vocab lock: 69afe…`); engine session `64 steps / 64
+  tokens`. The test checkpoint was deleted; Checkpoints shows only `PROTO_1225_034336 · VALID
+  LAYOUT`.
+* Build 44 (final APK), installed over the build 43 data (checkpoint `PROTO_1225_034336`,
+  vocabulary 11,262 tokens):
+  * A 3.2 MB raw file `big_shakespeare.txt` (3,346,182 bytes = 3 × `input.txt`) was written to
+    `raw/Trelis_tiny-shakespeare/` with `adb shell "cat > …"` (`adb push` reported success on
+    this emulator image but the file did not appear in `ls`; a shell `echo`/`cat` write did).
+    `Tokenize raw file…` listed `[internal] input.txt (1.1 MB)` and `[internal]
+    big_shakespeare.txt (3.2 MB)`. Picking the 3.2 MB file: token picker selected `[internal]
+    big_shakespeare.txt_35035.tokens (5.5 MB · ~1442432 tokens)`; Run control `State: idle ·
+    tokenized 1439619 tokens · parallel, 4 threads, 3344 ms`. Check: 1,439,619 = 3 × 479,873 text
+    tokens; + 2,811 `<eos>` (one per 512 text tokens) + `<bos>` + final `<eos>` = 1,442,432 ids =
+    5,769,728 bytes (5.5 MB). This run took the multi-piece path (four 1 MiB pieces).
+  * Picking `[internal] input.txt (1.1 MB)` next: Run control `State: idle · tokenized 479873
+    tokens · parallel, 4 threads, 1311 ms`; token picker selected `[internal]
+    input.txt_82186.tokens (1.8 MB · ~480812 tokens)`.
+  * Training on the selected new stream (default 4 chunks × 16 tokens): checkpoint
+    `RUN_1225_094709 · VALID LAYOUT` 64.1 MB (`optimizer: IMA-Diode · tokens: 64 · steps: 64 /
+    last NLL: 13.8365 · cycles(last): 4 · flips: 7049516 / vocab lock: 69afe6f26e40759a…`). The
+    test checkpoint was deleted; Checkpoints shows only `PROTO_1225_034336 · VALID LAYOUT`.
+  * Cleanup: `big_shakespeare.txt` removed from `raw/` (only `input.txt` left); a stale
+    `ima_ckpt_proto_1225_034336.zip` entry in the emulated internal `Download` folder was removed
+    (`/sdcard/Download` empty); night mode `no`, `font_scale` 1.0, `always_finish_activities` 0;
+    no app `FATAL EXCEPTION`.
+* No `FATAL EXCEPTION` from `com.iqmax.ima` in logcat; the `FATAL EXCEPTION: main` lines are
+  system processes from the 07:19 reboot incident and the `uiautomator dump` command itself at
+  08:57:35 (UiAutomation already registered during an `events` capture), not the app.
+* Not exercised: the Automatic prototype's parallel branch (it reuses an existing token stream;
+  a fresh app state with no `.tokens` file is needed), SAF/microSD raw input and microSD token
+  output (unchanged single-thread Kotlin path), a code-domain raw file on the emulator (the host
+  layout test covers `<|code|>` / `<|/code|>`), cancel during tokenization (none exists), and a
+  physical phone (arm64 library not run).
 
 ### v1.9.0 checkpoint job state across activity recreation (emulator API 37, x86_64)
 

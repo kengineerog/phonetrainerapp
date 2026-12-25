@@ -2,7 +2,65 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0 and v1.10.0 work).
+
+## v1.10.0 — 2026-12-25
+
+**Changed**
+- **The parallel Rust file encoder now tokenizes internal raw files in the app.** `nativeEncodeFile`
+  existed in the Rust/JNI library since v1.1.0 but no screen called it, so tokenization in the app
+  ran on one core. The encoder now writes the same stream layout as the Kotlin streaming encoder
+  (the engine still gets its ACL boundary markers) and the Training screen and the Automatic
+  prototype call it for internal raw files.
+  * `tokenizer/src/lib.rs`: new `encode_file_streaming_fmt` writes `<bos>` (1), optional `<|code|>`
+    (7), an `<eos>` (2) after every 512 text tokens, `<|/code|>` (8) for the code domain and a
+    final `<eos>`; the returned token total counts text tokens only, markers are extra ids. A
+    failed encode deletes its incomplete `.tmp` file. `encode_file_streaming` (host CLI) keeps the
+    ids-only output. JNI `nativeEncodeFile` takes `codeDomain` and `eosEvery` and an
+    `EncodeProgress.onProgress(read, written)` callback (same thread, after each encoded piece);
+    its JSON adds `threads`, `markers`, `eosEvery`.
+  * `Native.kt`: `EncodeProgress` interface; new `nativeEncodeFile` signature.
+  * `Core.kt`: `Tokenizer.encodeFileParallel` checks the vocabulary file, uses
+    `min(4, availableProcessors)` threads (Rust clamps 1..8), deletes the `.tmp` file on failure
+    and returns `{ok, bytes, tokens, ms, threads, file}`.
+  * `ScreensA.kt`: `tokenizeRaw` uses the parallel encoder for an internal raw file when the
+    storage target is internal; the completion toast and the Run control line show
+    `parallel, N threads, X ms`; the new stream becomes the selected token stream
+    (`refreshTokens(outName)`); the last tokenization result stays on the "State:" line while the
+    engine is idle. SAF (microSD) raw inputs and microSD token outputs still use the Kotlin
+    streaming encoder.
+  * `Auto.kt`: `tokenize` uses the parallel encoder for an internal raw file (progress text adds
+    `(parallel)`).
+- `app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_tokenizer.so`: rebuilt from `tokenizer/src`
+  (stripped: arm64-v8a 548,896 bytes, x86_64 605,584 bytes). `libima_engine.so` is unchanged.
+- `app/build.gradle.kts`: version 1.10.0, versionCode 18.
+
+**Why**
+- The token stream menu already tokenizes a 1.1 MB or larger raw file; on a multi-core phone the
+  single-thread Kotlin loop leaves cores idle. The Rust encoder splits the file into 1 MiB pieces
+  cut at whitespace and encodes them in parallel. The stream layout must match the Kotlin encoder
+  exactly: the engine derives ACL scope and boundary hints from the periodic `<eos>` markers.
+
+**Limits**
+- The parallel encoder reads and writes filesystem paths, so a raw file on the microSD card (SAF)
+  or a microSD token output still uses the single-thread Kotlin streaming encoder.
+- Tokenization has no cancel button (unchanged); progress arrives once per encoded 1 MiB piece
+  (after each batch of up to the thread count; a 1.1 MB file has one batch of two pieces).
+- On the emulator v1.10.0 exercised Training "Tokenize raw file…" for an internal raw file; the
+  Automatic prototype's parallel branch (fresh state with no token stream) and SAF/microSD
+  tokenization were not exercised.
+
+**Review pass (build 44, final APK)**
+- Progress is reported once per encoded 1 MiB piece (after each batch of up to the thread count)
+  instead of once per batch, so a multi-piece file shows several updates.
+- The host layout test now encodes a > 9 MiB input (nine 1 MiB pieces) with 1, 2 and 4 threads,
+  which exercises multi-piece cuts, the parallel batches, the `<eos>` carry across pieces, output
+  order and the per-piece progress calls; the failure test checks that a stale `.tmp` file is
+  removed. The tokenizer library was rebuilt (sizes above) and the release rebuilt: build 44 is
+  11,677,064 bytes, SHA-256
+  `4cc133883640f6223ede5b6e9296ee4a981cb7bbc3b5bc734b7f4f3d22c3aa9c`.
+- No tokenizer vocabulary, checkpoint or stream format change: existing vocabularies and `.tokens`
+  streams stay valid.
 
 ## v1.9.0 — 2026-12-25
 

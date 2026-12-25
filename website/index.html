@@ -1,0 +1,540 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a0f0d">
+  <title>IMA Trainer · 256M-parameter 1-bit transformer for Android</title>
+  <meta name="description" content="IMA Trainer (Iq-Max-Autocomplete) is an Android research trainer for a 256,000,000-parameter, strictly 1-bit recurrent-depth transformer: Kotlin UI, C++ engine, Rust tokenizer, JNI. Every persistent learned weight, optimizer bit and KV-cache entry is one bit.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230a0f0d'/%3E%3Cg fill='%236fe3b6'%3E%3Crect x='6' y='6' width='5' height='5'/%3E%3Crect x='13' y='6' width='5' height='5'/%3E%3Crect x='20' y='13' width='5' height='5'/%3E%3Crect x='13' y='20' width='5' height='5'/%3E%3Crect x='20' y='20' width='5' height='5'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="#top" aria-label="IMA Trainer, back to top">
+        <svg class="brand-mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true" focusable="false">
+          <rect x="0.5" y="0.5" width="27" height="27" rx="4" fill="none" stroke="currentColor" stroke-opacity="0.35"/>
+          <g fill="currentColor">
+            <rect x="5" y="5" width="4.5" height="4.5"/>
+            <rect x="11.75" y="5" width="4.5" height="4.5"/>
+            <rect x="18.5" y="11.75" width="4.5" height="4.5"/>
+            <rect x="11.75" y="18.5" width="4.5" height="4.5"/>
+            <rect x="18.5" y="18.5" width="4.5" height="4.5"/>
+          </g>
+        </svg>
+        <span class="brand-text">
+          <span class="brand-name">IMA Trainer</span>
+          <span class="brand-sub">Iq-Max-Autocomplete</span>
+        </span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <ul>
+          <li><a href="#model">Model</a></li>
+          <li><a href="#engine">Engine</a></li>
+          <li><a href="#app">App</a></li>
+          <li><a href="#limits">Limits</a></li>
+          <li><a href="#start">Get started</a></li>
+          <li><a href="#docs">Docs</a></li>
+          <li><a href="https://github.com/kengineerog/phonetrainerapp">GitHub</a></li>
+        </ul>
+      </nav>
+      <a class="btn btn-primary btn-small" href="https://github.com/kengineerog/phonetrainerapp/releases/latest">Download APK</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- =====================================================================
+         Hero
+         ===================================================================== -->
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">Android research trainer · RE-256 · 1-bit</p>
+          <h1 id="hero-title">256 million parameters.<br><span class="h1-accent">One bit each.</span><br>On a phone.</h1>
+          <p class="lede">IMA Trainer is an Android app for developing, training, monitoring and evaluating <strong>IMA (Iq-Max-Autocomplete)</strong>, a strictly 1-bit recurrent-depth transformer built on the RE-256 architecture. Kotlin UI, C++ engine, Rust tokenizer, JNI.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/kengineerog/phonetrainerapp/releases/latest">Download latest APK</a>
+            <a class="btn btn-secondary" href="https://github.com/kengineerog/phonetrainerapp">Source on GitHub</a>
+          </div>
+          <p class="honesty"><strong>Research honesty.</strong> The target pretraining campaign is 256 billion processed tokens. A phone is a development, preprocessing and experimental-training device, not a machine on which that run can finish. The app reports measured numbers only; nothing in the UI fabricates progress, sizes, licenses or results.</p>
+        </div>
+
+        <aside class="readout" aria-labelledby="readout-title">
+          <div class="readout-head">
+            <h2 class="readout-title" id="readout-title">Engine spec</h2>
+            <span class="tag tag-ok">Runtime validated</span>
+          </div>
+          <dl class="kv">
+            <dt>Total parameters</dt>
+            <dd>256,000,000</dd>
+            <dt>Packed payload</dt>
+            <dd>32,000,000 bytes</dd>
+            <dt>Tensors</dt>
+            <dd>190 · contiguous bit offsets, no row padding</dd>
+            <dt>Engram</dt>
+            <dd>64,000,000 · hashed n-grams 48M + associative 16M</dd>
+            <dt>Recurrent depth</dt>
+            <dd>1–4 cycles through 3 shared blocks</dd>
+            <dt>Vocabulary target</dt>
+            <dd>256,000 · 16 special + 256 byte + 255,728 merges</dd>
+            <dt>KV cache</dt>
+            <dd>1 bit per entry · 3,096,576-byte blob</dd>
+          </dl>
+          <p class="readout-note">Read from the engine's own spec table before a session starts (<code>spec.cpp</code>, <code>model.cpp</code>). Component totals and payload size are checked at runtime.</p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         01 Model
+         ===================================================================== -->
+    <section class="section" id="model" aria-labelledby="model-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow">01 / Model</p>
+          <h2 id="model-title">Exact by construction.</h2>
+          <p class="section-lede"><code>ModelSpec</code> builds the tensor table and checks every shape and component total before the engine starts. All 190 tensors sit at contiguous bit offsets with no row padding, so the packed payload is exactly 32,000,000 bytes.</p>
+        </header>
+
+        <div class="model-grid">
+          <figure class="payload">
+            <figcaption class="payload-cap">Payload share by component · 1 bit per parameter</figcaption>
+            <div class="payload-bar" role="img" aria-label="Payload share by component: transformer blocks 57.9 percent, Engram 25.0 percent, factorized token embeddings 12.8 percent, memory adapters and gates 2.1 percent, other learned components 1.1 percent, MTP heads 0.8 percent, ACL 0.2 percent, recurrent controller 0.1 percent.">
+              <span class="seg seg-blocks" style="flex-grow: 18512500"></span>
+              <span class="seg seg-engram" style="flex-grow: 8000000"></span>
+              <span class="seg seg-embed" style="flex-grow: 4096000"></span>
+              <span class="seg seg-adapters" style="flex-grow: 687500"></span>
+              <span class="seg seg-other" style="flex-grow: 347750"></span>
+              <span class="seg seg-mtp" style="flex-grow: 262500"></span>
+              <span class="seg seg-acl" style="flex-grow: 62500"></span>
+              <span class="seg seg-ctrl" style="flex-grow: 31250"></span>
+            </div>
+            <p class="payload-scale"><span>0 bytes</span><span>32,000,000 bytes</span></p>
+
+            <div class="table-wrap">
+              <table class="spec-table">
+                <caption class="sr-only">IMA model components, parameter counts and packed one-bit bytes</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Component</th>
+                    <th scope="col" class="num">Parameters</th>
+                    <th scope="col" class="num">Packed bytes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><span class="swatch sw-blocks" aria-hidden="true"></span>Transformer blocks<span class="cell-note">2 initial + 3 shared recurrent + 2 final</span></td>
+                    <td class="num">148,100,000</td>
+                    <td class="num">18,512,500</td>
+                  </tr>
+                  <tr>
+                    <td><span class="swatch sw-engram" aria-hidden="true"></span>Engram<span class="cell-note">hashed n-gram memory 48,000,000 + associative 16,000,000</span></td>
+                    <td class="num">64,000,000</td>
+                    <td class="num">8,000,000</td>
+                  </tr>
+                  <tr>
+                    <td><span class="swatch sw-embed" aria-hidden="true"></span>Factorized token embeddings<span class="cell-note">emb.codebook [256000, 128]</span></td>
+                    <td class="num">32,768,000</td>
+                    <td class="num">4,096,000</td>
+                  </tr>
+                  <tr>
+                    <td><span class="swatch sw-adapters" aria-hidden="true"></span>Memory adapters and gates</td>
+                    <td class="num">5,500,000</td>
+                    <td class="num">687,500</td>
+                  </tr>
+                  <tr>
+                    <td><span class="swatch sw-other" aria-hidden="true"></span>Other learned components</td>
+                    <td class="num">2,782,000</td>
+                    <td class="num">347,750</td>
+                  </tr>
+                  <tr>
+                    <td><span class="swatch sw-mtp" aria-hidden="true"></span>MTP heads<span class="cell-note">MTP-1..3 × 700,000</span></td>
+                    <td class="num">2,100,000</td>
+                    <td class="num">262,500</td>
+                  </tr>
+                  <tr>
+                    <td><span class="swatch sw-acl" aria-hidden="true"></span>ACL<span class="cell-note">scope 180,000 + boundary 100,000 + adapters 220,000</span></td>
+                    <td class="num">500,000</td>
+                    <td class="num">62,500</td>
+                  </tr>
+                  <tr>
+                    <td><span class="swatch sw-ctrl" aria-hidden="true"></span>Recurrent controller</td>
+                    <td class="num">250,000</td>
+                    <td class="num">31,250</td>
+                  </tr>
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td>Total</td>
+                    <td class="num">256,000,000</td>
+                    <td class="num">32,000,000</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </figure>
+
+          <div class="notes">
+            <div>
+              <h3>Strict 1-bit persistence</h3>
+              <p>Every persistent learned weight, optimizer momentum bit and KV-cache entry is one bit. Floating point exists only in transient arithmetic accumulators. The KV blobs <code>kvK_</code>/<code>kvV_</code> (7 × 2048 × 768 bits) and <code>kvGK_</code>/<code>kvGV_</code> (7 × 256 × 768 bits) total 3,096,576 bytes. A transient FP reference cache (last 128 positions) exists only for experiment 11 and is never persisted; checkpoint <code>kv.bin</code> is always the binary cache.</p>
+            </div>
+
+            <div>
+              <h3>Forward pass</h3>
+              <ol class="steps">
+                <li>Factorized embedding, RMSNorm, then Engram retrieval: two hash functions per n-gram order (bigrams, trigrams, 4-grams), 16-bit non-learned fingerprints and an associative memory over 10,000 key/value slots.</li>
+                <li>2 initial blocks with Engram-conditioned queries, then 1–4 recurrent cycles through 3 shared blocks. A learned controller halts by hidden-state cosine delta and its policy.</li>
+                <li>2 final blocks, an ACL scope controller with scope-conditioned adapters, and 4 residual output-mixing layers.</li>
+                <li>Tied factorized output head, a boundary predictor, and MTP-1..3 heads with a binary verifier over 992 features.</li>
+                <li>Attention is local, causal and binary over a 2,048-token window, plus 256 learned global summary slots reused across cycles. Similarity is binary popcount XNOR; values are binary.</li>
+              </ol>
+            </div>
+
+            <div>
+              <h3>Training objective</h3>
+              <code class="formula">L = L_next + α·L_MTP + β·L_halt + γ·L_ponder + δ·L_scope + ε·L_boundary</code>
+              <p>Next-token loss is full-vocabulary cross-entropy. Gradients use sign error vectors, fixed random feedback (feedback alignment) for deep credit assignment, true transpose feedback from the tied factorization for <code>emb.up</code>, and sampled softmax (target + top-16 + 16 random negatives) for the 256K codebook. Halting and draft verification use BCE; scope and boundary controllers use CE.</p>
+            </div>
+
+            <div>
+              <h3>Optimizers, generation and names</h3>
+              <p>Three 1-bit optimizers are implemented in IMA: <strong>IMA-Diode</strong> (sign-gradient flips gated by per-tensor conductance, an EMA of sign disagreement), <strong>IMA-PBF</strong> (probabilistic flipping that requires momentum agreement, with a threshold adapted from observed loss improvements and regressions) and <strong>IMA-SGDAT</strong> (threshold servoed toward a target flip rate per tensor). They are IMA's own implementations; the app does not claim equivalence to published methods.</p>
+              <p>Generation is greedy and masked to the built vocabulary <code>[16, vocabSize)</code>. ACL boundary stop and MTP draft verification use the same mask, so special tokens and ids above the vocabulary are never picked.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         02 Engine
+         ===================================================================== -->
+    <section class="section section-alt" id="engine" aria-labelledby="engine-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow">02 / Engine</p>
+          <h2 id="engine-title">Three languages, one pipeline.</h2>
+          <p class="section-lede">Kotlin owns the screens and the state. The C++ engine owns the model, the optimizers and the checkpoints. The Rust tokenizer owns the vocabulary and the token streams. JNI connects them.</p>
+        </header>
+
+        <ol class="pipeline">
+          <li class="stage">
+            <h3>Acquire</h3>
+            <p>Datasets talks to the Hugging Face API: search, metadata, license and revision, and a file tree with real sizes. Downloads resume from a <code>.part</code> file, are verified against size and SHA-256 (the LFS oid when present), then deduplicated by SHA-256 and recorded in a manifest.</p>
+          </li>
+          <li class="stage">
+            <h3>Tokenize</h3>
+            <p>The Rust tokenizer trains a byte-level BPE vocabulary (16 special tokens, 256 byte tokens, up to 255,728 merges) into an immutable <code>IMAVOCAB1</code> file with a SHA-256 lock hash. Streaming encoding writes int32 LE token ids with <code>&lt;bos&gt;</code>, an <code>&lt;eos&gt;</code> every 512 ids and code-domain markers; internal raw files use the parallel Rust encoder (up to 4 threads) with the same layout.</p>
+          </li>
+          <li class="stage">
+            <h3>Train</h3>
+            <p>The C++17 engine validates the 256M spec, runs the forward pass (recurrent blocks, Engram, ACL, MTP, binary KV), computes sign-gradient updates for the three 1-bit optimizers and trains in chunks streamed from a plain file or a SAF descriptor. Checkpoints are written atomically with a SHA-256 manifest.</p>
+          </li>
+          <li class="stage">
+            <h3>Observe and keep</h3>
+            <p>Kotlin screens show live loss, accuracy, depth, throughput and charts. A foreground service carries chunks, loss, ETA and pause, resume and stop actions. Reports, experiments, checkpoint export and import, and digest-verified updates close the loop.</p>
+          </li>
+        </ol>
+
+        <div class="engine-grid">
+          <div>
+            <p class="block-label">Repository map</p>
+<pre class="repo"><span class="k">engine/</span>     C++17 binary engine + JNI bridge, host harness
+  spec.cpp        exact tensor table: 190 tensors, 32,000,000 bytes
+  optimizer.cpp   IMA-Diode, IMA-PBF, IMA-SGDAT (1-bit state)
+  model*.cpp      forward, training objective, generation
+  checkpoint.cpp  atomic checkpoints + SHA-256 manifests
+  platform.cpp    CPU topology, affinity, telemetry
+  gpu.cpp         OpenCL / Vulkan probes + matvec experiment
+  jni.cpp         session, streaming training, checkpoints, JNI API
+<span class="k">tokenizer/</span>  pure-Rust byte-level BPE + JNI
+  src/lib.rs      trainer, vocabulary, lock hash, streaming encode
+  src/bin/ima_tok.rs   host CLI: train / info / encode / roundtrip
+<span class="k">app/</span>        Kotlin UI (8 screens), service, updater
+  src/main/jniLibs/    prebuilt libima_engine.so, libima_tokenizer.so
+<span class="k">docs/</span>       architecture, features, status, changelog, log, testing</pre>
+          </div>
+
+          <div>
+            <p class="block-label">Runtime facts</p>
+            <dl class="facts">
+              <dt>Native libraries</dt>
+              <dd><code>libima_engine.so</code> and <code>libima_tokenizer.so</code>, prebuilt for <code>arm64-v8a</code> and <code>x86_64</code></dd>
+              <dt>Platform</dt>
+              <dd>minSdk 29 (Android 10), compileSdk 36; release APK signed with APK Signature Scheme v2</dd>
+              <dt>CPU policy</dt>
+              <dd>P-cores are cores within 75% of the top frequency/capacity. Up to two P-cores become the primary tokenizer workers, the highest-numbered E-core is excluded from IMA affinity masks, and the training thread is pinned to the primary workers.</dd>
+              <dt>Checkpoint files</dt>
+              <dd><code>weights.bin</code> 32,000,000 B · <code>optimizer.bin</code> 32,000,000 B · <code>kv.bin</code> 3,096,576 B · <code>engram_index.bin</code> 125,008 B (magic <code>IMAEIDX1</code>) · <code>optimizer_meta.bin</code> 768 B · <code>state.json</code> · <code>manifest.sha256</code> written last</dd>
+              <dt>Tokenizer format</dt>
+              <dd><code>IMAVOCAB1</code> with a 32-byte SHA-256 trailer as the version lock; token ids are frozen once the vocabulary is saved</dd>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         03 App
+         ===================================================================== -->
+    <section class="section" id="app" aria-labelledby="app-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow">03 / App</p>
+          <h2 id="app-title">Inside the app.</h2>
+          <p class="section-lede">Eight screens cover the loop from raw text to a verified checkpoint. Feature labels below follow the repository's feature inventory: <strong>Implemented</strong> means it works and was checked; <strong>Experimental</strong> marks a research path with limited scope.</p>
+        </header>
+
+        <p class="block-label">The eight screens</p>
+        <ol class="screen-map">
+          <li><span class="num">01</span><span class="name">Dashboard</span><span class="purpose">Live session metrics and the one-tap prototype</span></li>
+          <li><span class="num">02</span><span class="name">Datasets</span><span class="purpose">Hugging Face search, verified downloads, manifest</span></li>
+          <li><span class="num">03</span><span class="name">Vocabulary</span><span class="purpose">BPE training, lock hash, roundtrip tests</span></li>
+          <li><span class="num">04</span><span class="name">Training</span><span class="purpose">Configuration, live charts, token streams, probe</span></li>
+          <li><span class="num">05</span><span class="name">Hardware</span><span class="purpose">CPU topology, benchmark, GPU probes, telemetry</span></li>
+          <li><span class="num">06</span><span class="name">Experiments</span><span class="purpose">Twelve controlled definitions, eleven runnable in-app</span></li>
+          <li><span class="num">07</span><span class="name">Checkpoints</span><span class="purpose">Verify, load, delete, export and import archives</span></li>
+          <li><span class="num">08</span><span class="name">Settings</span><span class="purpose">SAF storage, HF token, scheduler, storage, updates</span></li>
+        </ol>
+
+        <p class="block-label block-label-space">What the app does, stage by stage</p>
+        <div class="features">
+          <article class="feature-row">
+            <header class="feature-head">
+              <p class="feature-kicker">Data</p>
+              <h3>Downloads you can verify</h3>
+              <p class="tags"><span class="tag tag-ok">Implemented</span></p>
+            </header>
+            <ul class="feature-list">
+              <li>Search Hugging Face and inspect metadata, license and revision before any download.</li>
+              <li>Per-file tree listing with real sizes; pick individual shards and see the computed total.</li>
+              <li>Resumable HTTP Range downloads (<code>.part</code>) verified against size and SHA-256 (LFS oid when present), cross-dataset deduplication by SHA-256, and a manifest in app storage.</li>
+              <li>microSD through Android's SAF folder or app-internal storage; gated datasets use an optional read token stored in Settings; unknown licenses are flagged before download.</li>
+            </ul>
+          </article>
+
+          <article class="feature-row">
+            <header class="feature-head">
+              <p class="feature-kicker">Vocabulary</p>
+              <h3>A vocabulary that stops when the data does</h3>
+              <p class="tags"><span class="tag tag-ok">Implemented</span></p>
+            </header>
+            <ul class="feature-list">
+              <li>Byte-level BPE with 16 special tokens, 256 byte tokens and up to 255,728 merges: the 256,000-token target, trained incrementally from a raw source with a sample budget.</li>
+              <li>If the corpus runs out first, the trainer stops and reports the smaller size. Tiny Shakespeare (1.1 MB) yields 11,262 tokens; the app never relabels a smaller vocabulary as 256K.</li>
+              <li>Immutable <code>IMAVOCAB1</code> file with a SHA-256 version-lock hash, shown in the UI and stored beside checkpoints as <code>vocab.lock</code>.</li>
+              <li>Encode/decode roundtrip, fragmentation stats and SAF export.</li>
+            </ul>
+          </article>
+
+          <article class="feature-row">
+            <header class="feature-head">
+              <p class="feature-kicker">Tokenization</p>
+              <h3>Streams the engine can read</h3>
+              <p class="tags"><span class="tag tag-ok">Implemented</span></p>
+            </header>
+            <ul class="feature-list">
+              <li><strong>Tokenize raw file…</strong> in Training turns an internal or microSD raw file into a <code>.tokens</code> stream on the active storage target.</li>
+              <li>Bounded 256 KiB read buffers cut at whitespace so no pretoken is split. Output is int32 little-endian ids with <code>&lt;bos&gt;</code>, an <code>&lt;eos&gt;</code> every 512 ids, and <code>&lt;|code|&gt;</code>/<code>&lt;|/code|&gt;</code> markers for code-domain files. Internal raw files use the parallel Rust encoder (up to 4 threads) with the same layout; microSD (SAF) files use the streaming encoder.</li>
+              <li>The token count and stream location are recorded in the dataset manifest for the raw file.</li>
+            </ul>
+          </article>
+
+          <article class="feature-row">
+            <header class="feature-head">
+              <p class="feature-kicker">Training</p>
+              <h3>Manual runs and a one-tap prototype</h3>
+              <p class="tags"><span class="tag tag-ok">Implemented</span><span class="tag tag-exp">Experimental</span></p>
+            </header>
+            <ul class="feature-list">
+              <li>Manual runs configure optimizer (IMA-Diode, IMA-PBF, IMA-SGDAT), chunk size, max chunks, checkpoint interval and switches for recurrent depth, adaptive depth, Engram, MTP, ACL and binary KV.</li>
+              <li>A foreground service shows chunks, loss, next-token loss and ETA with pause, resume and stop actions. A chunk stops at EOS, so trained tokens can be fewer than chunks × chunk size; the UI reports the real count.</li>
+              <li><strong>Dashboard → Automatic prototype:</strong> one tap runs data → vocabulary → tokenize → starting weights → train → checkpoint → three masked samples → automatic checks on real files and values. Budgets: Quick 32 chunks (512 token steps), Standard 128 (2,048), Long 512 (8,192).</li>
+              <li>Start fresh weights (the same deterministic start each run) or continue from the latest valid checkpoint or a chosen valid one; missing, invalid or vocabulary-mismatched checkpoints are refused. Results are saved with a run history and a “vs previous run” line.</li>
+              <li>A manual check takes a typed prompt. A plain-text report (view, copy, share) prints the spec, the saved result, checks, samples, the last manual check and history.</li>
+            </ul>
+          </article>
+
+          <article class="feature-row">
+            <header class="feature-head">
+              <p class="feature-kicker">Experiments</p>
+              <h3>Comparisons on equal footing</h3>
+              <p class="tags"><span class="tag tag-ok">Implemented</span><span class="tag tag-exp">Experimental</span></p>
+            </header>
+            <ul class="feature-list">
+              <li>12 controlled experiments; every arm starts from a fresh deterministic model with the same seed. Results are saved with configurations, budgets, token files and measured metrics.</li>
+              <li>11 experiments run in-app. Experiment 7 (binary vs higher-precision reference) is not simulated in-app because the engine refuses to silently substitute floating-point weights; it needs an external floating-point reference.</li>
+              <li>Experiment 11 compares the binary KV cache with a transient FP reference path that is never persisted.</li>
+              <li>In-app budgets are small: treat comparisons as preliminary measurements, not architectural proof.</li>
+            </ul>
+          </article>
+
+          <article class="feature-row">
+            <header class="feature-head">
+              <p class="feature-kicker">Hardware</p>
+              <h3>Know the device you train on</h3>
+              <p class="tags"><span class="tag tag-ok">Implemented</span><span class="tag tag-exp">Experimental</span></p>
+            </header>
+            <ul class="feature-list">
+              <li>CPU topology classified at runtime (online cores, max frequency, capacity, cluster), P/E split, and one E-core kept out of IMA affinity masks.</li>
+              <li>Three scheduler profiles, a CPU binary-matvec Gbit-ops benchmark, an OpenCL probe that attempts a synthetic binary-matvec kernel, and a Vulkan availability probe. GPU paths are probes only; training and inference run on the CPU backend.</li>
+              <li>Live RAM, load, thermal and frequency telemetry; storage budgets and the active storage target.</li>
+              <li>A generation probe reports the vocabulary mask, ACL boundary stop, MTP draft statistics and every returned id.</li>
+            </ul>
+          </article>
+
+          <article class="feature-row">
+            <header class="feature-head">
+              <p class="feature-kicker">Checkpoints</p>
+              <h3>Portable and integrity-checked</h3>
+              <p class="tags"><span class="tag tag-ok">Implemented</span></p>
+            </header>
+            <ul class="feature-list">
+              <li>Atomic checkpoint directories with a SHA-256 manifest written last: <code>weights.bin</code>, <code>optimizer.bin</code>, <code>kv.bin</code>, <code>engram_index.bin</code>, <code>optimizer_meta.bin</code>, <code>state.json</code>, <code>manifest.sha256</code>.</li>
+              <li>List, verify, load and delete. Verify checks the manifest and blobs with the engine before loading.</li>
+              <li><strong>Export .zip…</strong> writes a valid checkpoint through Android's document picker. <strong>Import .zip…</strong> enforces the engine's load contract: one top folder, at most 32 files and 256 MB, exact manifest lines, SHA-256 of every listed file, blob sizes, magic <code>IMAEIDX1</code>, non-empty <code>state.json</code>. An existing name is refused, never overwritten.</li>
+              <li>Import and export progress, results and busy state survive activity recreation; a second job is refused while one runs.</li>
+            </ul>
+          </article>
+
+          <article class="feature-row">
+            <header class="feature-head">
+              <p class="feature-kicker">Updates</p>
+              <h3>Checked against the published digest</h3>
+              <p class="tags"><span class="tag tag-ok">Implemented</span></p>
+            </header>
+            <ul class="feature-list">
+              <li>Settings shows the installed version and checks the latest GitHub Release at app start and on <strong>Check now</strong>.</li>
+              <li>With “Auto-download new versions” on (the default), a newer release downloads in the background and a notification opens Settings to install it.</li>
+              <li>The download is verified against the release asset size and the SHA-256 digest GitHub publishes. Android's package installer always asks you to confirm and needs the one-time “Install unknown apps” permission.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         04 Honest limits
+         ===================================================================== -->
+    <section class="section section-limits" id="limits" aria-labelledby="limits-title">
+      <div class="wrap limits-layout">
+        <div class="limits-side">
+          <p class="eyebrow">04 / Honest limits</p>
+          <h2 id="limits-title">Read this before you run it.</h2>
+          <p class="section-lede">IMA Trainer is research software. These are the limits the repository documents, not footnotes.</p>
+          <p class="pledge">The app reports measured numbers only. It does not fabricate progress, sizes, licenses or results, and it does not simulate a training run that did not happen.</p>
+        </div>
+
+        <ol class="limits-list">
+          <li><strong>Not a pretraining run.</strong>The target campaign is 256 billion processed tokens. Full pretraining cannot finish on a phone; Settings shows the real time estimate from measured tokens/s. The binary checkpoint format and the token streams are portable, so a larger system can continue the exact same specification.</li>
+          <li><strong>Not a trained model yet.</strong>Prototype budgets are tiny: Quick is 32 chunks (about 512 token steps), Standard 128 (about 2,048), Long 512 (about 8,192). Loss stays high and sample text is short, readable gibberish. A chunk stops at EOS, so a run can train fewer tokens than chunks × chunk size.</li>
+          <li><strong>Not verified on a physical phone.</strong>No Redmi Note 7 Pro is available to the project. Device checks run on an Android emulator (API 37, x86_64); the arm64-v8a libraries are built from the same source but have not been run on ARM in this cycle. microSD SAF storage was verified with a virtual SD card on the emulator.</li>
+          <li><strong>Not GPU compute.</strong>OpenCL is a runtime probe plus a synthetic binary-matvec experiment; Vulkan is probe only. Training and inference run on the CPU backend.</li>
+          <li><strong>Not every declared tensor is trained.</strong>About 3.6M of the 256M parameters are initialized and fixed: the value head, memory projections, ACL adapter routers, summary slots, head gate, attention sink, cycle/scope/domain/boundary embeddings, byte embeddings and the char-class projection. They count in the exact budget and run in the forward pass. Rows 1–3 of the 4-output recurrent policy head are not trained yet.</li>
+          <li><strong>Not an in-app background updater.</strong>Updates are checked at app start and on “Check now” only, through the unauthenticated GitHub API (60 requests per hour per IP). Install always needs confirmation in Android's dialog.</li>
+          <li><strong>Not a finished interface for everything.</strong>Some items in the repository's feature inventory are marked Experimental, Partial or Planned. File choices survive a tab switch in memory only (a new app process starts from the first item), and the dataset manifest does not record config/split names yet.</li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         05 Get started
+         ===================================================================== -->
+    <section class="section section-alt" id="start" aria-labelledby="start-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow">05 / Get started</p>
+          <h2 id="start-title">Install it, or build it.</h2>
+          <p class="section-lede">The APK is published on GitHub Releases with a size and SHA-256 digest. The source builds with Gradle, CMake and Cargo.</p>
+        </header>
+
+        <div class="start-grid">
+          <div class="start-col">
+            <h3>Install on a phone</h3>
+            <ul>
+              <li>Download the latest <code>IMA-Trainer-*.apk</code> from GitHub Releases. Every release publishes its size and SHA-256 digest; the in-app updater reads the latest release.</li>
+              <li>Package <code>com.iqmax.ima</code>, minSdk 29 (Android 10), release build signed with APK Signature Scheme v2, native code for <code>arm64-v8a</code> and <code>x86_64</code>.</li>
+              <li>Copy the APK to the phone, allow install from unknown sources and open it, or run <code>adb install -r IMA-Trainer-&lt;version&gt;.apk</code>. Newer releases install as updates over older ones and keep app data, because they share one signing key.</li>
+              <li>Versions 1.0.1 and later check GitHub Releases inside the app. Version 1.0.0 has no updater and needs one manual install.</li>
+            </ul>
+            <div class="actions">
+              <a class="btn btn-primary" href="https://github.com/kengineerog/phonetrainerapp/releases/latest">Download latest APK</a>
+              <a class="btn btn-secondary" href="https://github.com/kengineerog/phonetrainerapp/releases">All releases and digests</a>
+            </div>
+          </div>
+
+          <div class="start-col">
+            <h3>Build from source</h3>
+            <p>Requirements: Android SDK platform 36, NDK 28.2.13676358, CMake 3.31.6, JDK 17+, and Rust with the <code>aarch64-linux-android</code> and <code>x86_64-linux-android</code> targets. Prebuilt <code>libima_engine.so</code> and <code>libima_tokenizer.so</code> for both ABIs are in <code>app/src/main/jniLibs/</code>; rebuild them from <code>engine/</code> (CMake) and <code>tokenizer/</code> (Cargo) when you change native code.</p>
+<pre class="code"><span class="cm"># Android APK (from the repository root)</span>
+./gradlew assembleDebug     <span class="cm"># debug build</span>
+./gradlew assembleRelease   <span class="cm"># signed release build</span>
+
+<span class="cm"># Engine host validation harness</span>
+cmake -S engine -B build/host -DIMA_BUILD_HOST=ON
+cmake --build build/host
+
+<span class="cm"># Tokenizer host CLI: train / info / encode / roundtrip</span>
+cd tokenizer &amp;&amp; cargo run --release --bin ima_tok -- info &lt;vocab&gt;</pre>
+            <p class="fine">Release builds are signed with a local release key. Keep <code>keystore/ima-release.jks</code> and <code>keystore.properties</code> private and unchanged: Android rejects an update signed with a different key.</p>
+          </div>
+        </div>
+
+        <div class="docs" id="docs">
+          <h3>Documentation</h3>
+          <ul class="docs-list">
+            <li><a href="https://github.com/kengineerog/phonetrainerapp/blob/main/docs/ARCHITECTURE.md">Architecture</a><span>Modules, JNI interface, storage, threading and data flow</span></li>
+            <li><a href="https://github.com/kengineerog/phonetrainerapp/blob/main/docs/FEATURES.md">Features</a><span>Inventory with Implemented, Experimental, Partial and Planned labels</span></li>
+            <li><a href="https://github.com/kengineerog/phonetrainerapp/blob/main/docs/PROJECT_STATUS.md">Project status</a><span>Build status, known limitations, outstanding issues and priorities</span></li>
+            <li><a href="https://github.com/kengineerog/phonetrainerapp/blob/main/docs/TESTING.md">Testing</a><span>Test suites, build commands, emulator results and unexercised paths</span></li>
+            <li><a href="https://github.com/kengineerog/phonetrainerapp/blob/main/docs/CHANGELOG.md">Changelog</a><span>What changed in each version and why</span></li>
+            <li><a href="https://github.com/kengineerog/phonetrainerapp/blob/main/docs/DEVELOPMENT_LOG.md">Development log</a><span>Task-by-task engineering journal</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="#top" aria-label="IMA Trainer, back to top">
+            <svg class="brand-mark" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true" focusable="false">
+              <rect x="0.5" y="0.5" width="27" height="27" rx="4" fill="none" stroke="currentColor" stroke-opacity="0.35"/>
+              <g fill="currentColor">
+                <rect x="5" y="5" width="4.5" height="4.5"/>
+                <rect x="11.75" y="5" width="4.5" height="4.5"/>
+                <rect x="18.5" y="11.75" width="4.5" height="4.5"/>
+                <rect x="11.75" y="18.5" width="4.5" height="4.5"/>
+                <rect x="18.5" y="18.5" width="4.5" height="4.5"/>
+              </g>
+            </svg>
+            <span class="brand-text">
+              <span class="brand-name">IMA Trainer</span>
+              <span class="brand-sub">Iq-Max-Autocomplete</span>
+            </span>
+          </a>
+          <p>An Android research trainer for IMA (Iq-Max-Autocomplete), a 256,000,000-parameter, strictly 1-bit recurrent-depth transformer. Open source under the MIT License.</p>
+        </div>
+        <nav class="footer-links" aria-label="Footer">
+          <a href="https://github.com/kengineerog/phonetrainerapp">GitHub</a>
+          <a href="https://github.com/kengineerog/phonetrainerapp/releases/latest">Releases</a>
+          <a href="https://github.com/kengineerog/phonetrainerapp#readme">README</a>
+          <a href="https://github.com/kengineerog/phonetrainerapp/tree/main/docs">Docs</a>
+          <a href="https://github.com/kengineerog/phonetrainerapp/blob/main/LICENSE">MIT License</a>
+        </nav>
+      </div>
+      <div class="footer-note">
+        <span>Claims and numbers follow the repository's specification and test records.</span>
+        <span>Static HTML and CSS. No trackers, cookies or external requests.</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

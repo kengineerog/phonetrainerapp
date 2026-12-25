@@ -233,7 +233,12 @@ catalogue of 23 curated datasets.
 `encode`, `decode`, `info`. `tokenizeStream` / `tokenizeStreamTo` write int32 LE token ids: `<bos>`
 (1) first, `<eos>` (2) every 512 emitted ids, `<eos>` at the end, optional `<|code|>` (7) and
 `<|/code|>` (8) for code-domain streams. Input is processed in 256 KiB chunks, split at whitespace
-so a word is not split across chunks.
+so a word is not split across chunks. `encodeFileParallel(ctx, input, outFile, codeDomain,
+progress)` is the parallel path for internal files: it calls `TokNative.nativeEncodeFile` with
+`min(4, availableProcessors)` threads and `eosEvery = 512`; the Rust encoder writes the same stream
+layout and calls `EncodeProgress.onProgress(read, written)` on the calling thread after each
+encoded piece (pieces are returned in batches of up to the thread count). It returns `{ok, bytes,
+tokens, ms, threads, file}` and removes the `.tmp` file on failure. SAF documents cannot be passed as paths, so those streams use `tokenizeStreamTo`.
 
 ### Experiments (Core.kt)
 
@@ -371,13 +376,22 @@ and merges the most frequent pair in a loop, with a bounded unique-word table; i
 when the sample is exhausted before the target. The vocabulary file (`IMAVOCAB1`) ends with a
 SHA-256 trailer, exposed as the lock hash. JNI entry points: `nativeLoad`, `nativeFree`, `nativeInfo`,
 `nativeEncode`, `nativeDecode`, `nativePinThread`, `nativeTrainerCreate`, `nativeTrainerStep`,
-`nativeTrainerFinish`, `nativeTrainerFree`, `nativeEncodeFile`.
+`nativeTrainerFinish`, `nativeTrainerFree`, `nativeEncodeFile`. The parallel file encoder
+(`encode_file_streaming_fmt`, 1 MiB pieces cut at whitespace, up to 8 threads) writes the app
+stream layout when called from JNI: `<bos>` (1), optional `<|code|>` (7), an `<eos>` (2) after
+every `eosEvery` text tokens, `<|/code|>` (8) for the code domain and a final `<eos>`; the token
+total counts text ids only. `nativeEncodeFile(input, output, vocab, threads, cpus, codeDomain,
+eosEvery, progress)` calls `progress.onProgress(read, written)` on the calling thread once per
+encoded 1 MiB piece (after each batch of up to the thread count). The host CLI
+`encode_file_streaming` keeps ids-only output. Host tests `stream_tests` in `tokenizer/src/lib.rs`
+check the layout against the Kotlin reference on a > 9 MiB input for 1, 2 and 4 threads and both
+code-domain values, the per-piece progress calls and the `.tmp` cleanup.
 
 ## Data flow: automatic prototype
 
 ```
 raw file / HF download ──► tokenizer trainer ──► vocab file (filesDir/vocab/ima_256k.imavocab)
-raw file ──► streaming encoder ──► .tokens stream (internal or SAF ima/tokenized/)
+raw file ──► streaming (SAF) or parallel (internal) encoder ──► .tokens stream (internal or SAF ima/tokenized/)
 .tokens ──► jni trainSession ──► binary model session ──► checkpoint (filesDir/checkpoints/proto_*)
 model session ──► generate with mask [16, vocabSize) ──► 3 samples (best first)
 result + checks + per-chunk loss curves ──► filesDir/experiments/prototype.json

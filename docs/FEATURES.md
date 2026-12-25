@@ -36,7 +36,7 @@ or has limited scope), **Partial** (some parts missing or not wired), **Planned*
 | Streaming tokenization to int32 LE `.tokens` | Implemented | 256 KiB buffers, whitespace split-safe, `<bos>`, `<eos>` every 512 ids, `<|code|>`/`<|/code|>` for code domain |
 | Token count / roundtrip / fragmentation info | Implemented | Vocabulary screen |
 | MicroSD raw sources for vocabulary training | Implemented | Copies at most the sample budget to app cache, then deletes it |
-| Parallel file encoding (`nativeEncodeFile`) | Partial | Exposed in the Rust/JNI library and host CLI; the app UI does not call it |
+| Parallel file encoding (`nativeEncodeFile`) | Implemented | Training "Tokenize raw file…" for an internal raw file with internal storage, and the Automatic prototype tokenize step for an internal raw file; up to 4 threads; same stream layout (`<bos>`, `<eos>` every 512 text tokens, code markers); progress after each encoded 1 MiB piece (returned in batches of up to the thread count); a SAF/microSD raw input or microSD token output stays on the single-thread streaming encoder |
 
 ## Android app
 
