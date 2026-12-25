@@ -118,6 +118,11 @@ files, why, checks, results, and what remains open.
   `FATAL EXCEPTION`.
 * Final APK (build 37): 11,627,428 bytes, SHA-256
   `47622621d4aff842abab8819f4724e2fe4ed03182927a58711b466941e074d6c`.
+* In-app updater after the v1.7.0 release was published: Settings → Check now reported
+  `Installed: v1.7.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.7.0
+  (latest release: v1.7.0).`, `Last check: 2026-12-25 05:39:16`. GitHub API `/releases/latest`: tag
+  `v1.7.0`, release id 497361323, asset `IMA-Trainer-1.7.0.apk` 11,627,428 bytes, digest
+  `sha256:47622621…`; the README on main holds the same size and hash.
 
 ### 7. What results were observed
 

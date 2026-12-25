@@ -687,6 +687,12 @@ assembleRelease` → BUILD SUCCESSFUL in 3m 38s) is the final APK. The checks be
     non-zip file, a picker cancel, an `engram_index.bin` magic mismatch, and a manifest over
     64 KB. The intermediate `import: reading archive…` progress text was not captured in the UI
     dumps.
+* In-app updater after the v1.7.0 release was published: Settings → Check now reported
+  `Installed: v1.7.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.7.0
+  (latest release: v1.7.0).`, `Last check: 2026-12-25 05:39:16`. The GitHub API `/releases/latest`
+  returned tag `v1.7.0`, release id 497361323, asset `IMA-Trainer-1.7.0.apk` 11,627,428 bytes
+  with digest `sha256:47622621…`; the README on main (API contents endpoint) holds the same
+  hash and size.
 
 Final v1.7.0 APK (build 37): 11,627,428 bytes, SHA-256
 `47622621d4aff842abab8819f4724e2fe4ed03182927a58711b466941e074d6c`, versionCode 15, versionName
