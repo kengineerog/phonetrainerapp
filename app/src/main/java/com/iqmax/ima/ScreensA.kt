@@ -23,6 +23,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.Locale
 import kotlin.concurrent.thread
 
 fun Spinner.onSelect(f: (Int) -> Unit) {
@@ -62,8 +63,14 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private lateinit var kExperiments: TextView
     private lateinit var autoSpinner: Spinner
     private lateinit var autoStartSpinner: Spinner
+    private lateinit var autoCkptSpinner: Spinner
     private lateinit var autoStartHint: TextView
     private var startHintKey = ""
+    /** Names of the valid checkpoints in the Continue selector (spinner position minus 1), newest first. */
+    private var ckptChoiceNames: List<String> = emptyList()
+    /** Checkpoint chosen for Continue, or null for "latest valid". Kept while that checkpoint still exists. */
+    private var selectedCkpt: String? = null
+    private var ckptSig = ""
     private lateinit var autoBadge: TextView
     private lateinit var autoDetail: TextView
     private lateinit var autoProgress: ProgressBar
@@ -93,8 +100,22 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
         autoSpinner = act.darkSpinner(AutoPrototype.BUDGETS.map { it.first })
         auto.addV(autoSpinner)
-        autoStartSpinner = act.darkSpinner(listOf("Start: fresh weights", "Start: continue from latest checkpoint"))
+        autoStartSpinner = act.darkSpinner(listOf("Start: fresh weights", "Start: continue from a checkpoint"))
         auto.addV(autoStartSpinner)
+        // Checkpoint for Continue: "Latest valid: <name>" or one entry per valid checkpoint. Off for fresh weights.
+        autoCkptSpinner = act.darkSpinner(mutableListOf("Latest valid checkpoint"))
+        autoCkptSpinner.isEnabled = false
+        autoCkptSpinner.alpha = 0.45f
+        auto.addV(autoCkptSpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = act.dp(4f) })
+        autoStartSpinner.onSelect { pos ->
+            autoCkptSpinner.isEnabled = pos == 1
+            autoCkptSpinner.alpha = if (pos == 1) 1f else 0.45f
+            startHintKey = ""
+        }
+        autoCkptSpinner.onSelect { pos ->
+            val name = if (pos <= 0) null else ckptChoiceNames.getOrNull(pos - 1)
+            if (name != selectedCkpt) { selectedCkpt = name; refreshAuto() }
+        }
         autoStartHint = act.label("", 10.5f, Palette.dim)
         auto.addV(autoStartHint)
         auto.addRow(
@@ -324,17 +345,26 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 }
             }
         }
-        // The hint only changes when a run changes state or a checkpoint directory appears/disappears, so the
-        // checkpoint scan is skipped on most ticks (no per-tick walk over every checkpoint file).
+        // The hint and the Continue checkpoint selector only change when a run changes state, a checkpoint
+        // directory changes or the user changes a selection, so the checkpoint scan is skipped on most ticks
+        // (no per-tick walk over every checkpoint file).
         val hintKey = cs.state + "|" + Engine.checkpointsDir().lastModified() +
-            "|" + (if (cs.state == "running") "" else cs.detail.hashCode())
+            "|" + (if (cs.state == "running") "" else cs.detail.hashCode()) +
+            "|" + autoStartSpinner.selectedItemPosition + "|" + (selectedCkpt ?: "-")
         if (hintKey != startHintKey) {
             startHintKey = hintKey
-            val latest = AutoPrototype.latestValidCheckpoint(act)
-            autoStartHint.text = if (latest == null)
+            val valid = AutoPrototype.validCheckpoints(act)
+            showCkptChoices(valid)
+            val latest = valid.firstOrNull()
+            val chosen = selectedCkpt?.let { n -> valid.firstOrNull { it.name == n } }
+            val load = chosen ?: latest
+            autoStartHint.text = if (load == null)
                 "Fresh: reset the session to the same deterministic weights before training. Continue: no valid checkpoint yet, so run once with fresh weights first."
-            else
-                "Fresh: reset the session to the same deterministic weights before training. Continue: load ${latest.name} (${latest.summary.optString("processedTokens", "?")} tokens trained) first, then train the selected budget again from the start of the token stream."
+            else {
+                val which = if (chosen != null) "chosen checkpoint" else "latest valid checkpoint"
+                val toks = if (load.summary.has("processedTokens")) String.format(Locale.US, "%,d", load.summary.optLong("processedTokens")) + " tokens trained" else "trained token count unknown"
+                "Fresh: reset the session to the same deterministic weights before training. Continue ($which): load ${load.name} ($toks) first, then train the selected budget again from the start of the token stream."
+            }
         }
         val sSig = cs.samples.joinToString("|") { "${it.best}:${it.prompt}:${it.text}:${it.meta}" }
         if (cs.samples.isEmpty()) {
@@ -407,8 +437,27 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         if (Engine.training) { act.toast("A training run is already active. Stop it first."); return }
         val chunks = AutoPrototype.BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, AutoPrototype.BUDGETS.size - 1)].second
         val cont = autoStartSpinner.selectedItemPosition == 1
-        AutoPrototype.start(act, chunks, cont)
+        AutoPrototype.start(act, chunks, cont, if (cont) selectedCkpt else null)
         refreshAuto()
+    }
+
+    /** Rebuild the Continue checkpoint selector: "Latest valid: <name>" plus one line per valid checkpoint. */
+    private fun showCkptChoices(valid: List<CheckpointStore.Info>) {
+        val items = ArrayList<String>()
+        items.add(valid.firstOrNull()?.let { "Latest valid: ${it.name}" } ?: "Latest valid checkpoint")
+        for (v in valid) items.add(AutoPrototype.checkpointChoiceLabel(v))
+        val sig = items.joinToString("|")
+        if (sig == ckptSig) return
+        ckptSig = sig
+        ckptChoiceNames = valid.map { it.name }
+        @Suppress("UNCHECKED_CAST")
+        val ad = autoCkptSpinner.adapter as android.widget.ArrayAdapter<String>
+        ad.clear()
+        ad.addAll(items)
+        ad.notifyDataSetChanged()
+        val want = if (selectedCkpt != null && ckptChoiceNames.contains(selectedCkpt)) ckptChoiceNames.indexOf(selectedCkpt) + 1 else 0
+        autoCkptSpinner.setSelection(want.coerceIn(0, items.size - 1), false)
+        if (selectedCkpt != null && !ckptChoiceNames.contains(selectedCkpt)) selectedCkpt = null
     }
 }
 

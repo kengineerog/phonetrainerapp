@@ -293,10 +293,64 @@ Final v1.3.1 APK after the audit fixes: 11,588,184 bytes, SHA-256
 1.3.1, same key (`apksigner verify --print-certs`: `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`);
 `aapt2 dump badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
 
+### v1.4.0 checkpoint choice for Continue (emulator API 37, x86_64)
+
+Build (`gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 34s), installed over the
+v1.3.1 data (saved continue result and 5-run history).
+
+* Saved v1.3.1 result rendered READY. Under `Start: fresh weights` the checkpoint spinner was
+  disabled and showed `Latest valid: proto_1225_005343`; the hint read `Fresh: reset the session to
+  the same deterministic weights before training. Continue (latest valid checkpoint): load
+  proto_1225_005343 (512 tokens trained) first, then train the selected budget again from the start
+  of the token stream.`
+* Start mode → `Start: continue from a checkpoint` enabled the selector. Its list: `Latest valid:
+  proto_1225_005343` plus 12 valid checkpoints: `proto_1225_005343 · 512 tokens`,
+  `proto_1224_235410 · 7,968 tokens`, `proto_1224_235013 · 512 tokens`,
+  `run_1224_233140 · 1,168 tokens`, `proto_1224_232712 · 1,024 tokens`,
+  `proto_1224_232348 · 512 tokens`, `proto_1224_230457 · 512 tokens`,
+  `proto_1224_230135 · 1,024 tokens`, `proto_1224_225802 · 512 tokens`,
+  `proto_1224_221711 · 2,004 tokens`, `proto_1224_215348 · 2,004 tokens`,
+  `proto_1224_204006 · 512 tokens`.
+* Chose `proto_1224_232348 · 512 tokens` (an older checkpoint, not the latest): the spinner showed
+  it and the hint changed to `Continue (chosen checkpoint): load proto_1224_232348 (512 tokens
+  trained) first, then train the selected budget again from the start of the token stream.`
+* Quick, continue with the chosen checkpoint (checkpoint-name time 01:14:24, READY read at 01:17:50,
+  `proto_1225_011424`): `start: continued from proto_1224_232348 (512 tokens trained before this
+  run)` — not the latest `proto_1225_005343`; 32 chunks · 512 tokens of max 512 · 3.03 tok/s ·
+  5337 ms/chunk; loss EMA 18.719 (next-token 12.041, MTP 8.461, ACL scope 6.437, boundary 5.517,
+  halt 0.913, ponder 0.578); top-1 2.1% · MTP 0.0% · scope 0.4% · boundary 0.0% · Engram hit 43.8%;
+  2.31 cycles · flip rate 1.11e-03 · Engram confidence 0.434; `vs previous Quick run (32 chunks):
+  next-token loss +0.029 · loss EMA +0.191 · top-1 accuracy +0.6% · speed +0.24 tok/s`;
+  `AUTOMATIC CHECKS 6 / 6 passed` (training 32 / 32 chunks · 512 tokens of max 512; checkpoint
+  `proto_1225_011424` · 64.1 MB · weights 32,000,000 B + manifest ok; mask 3 / 3; samples 3 / 3
+  readable).
+* `RUN HISTORY — newest first (5 runs)` showed `#1 12-25 01:17 · Quick 32 chunks · from
+  proto_1224_232348 (512 tokens before)` / `512 tokens · EMA 18.719 · next 12.041 · top-1 2.1%` /
+  `3.03 tok/s · proto_1225_011424`; #2 the Quick fresh run (`proto_1225_005343`); #3 the Long run
+  (`proto_1224_235410`); then the two older runs.
+* After the run the selector still showed the chosen `proto_1224_232348 · 512 tokens` and the hint
+  stayed on it. Reopened, the list had `Latest valid: proto_1225_011424` and `proto_1225_011424 ·
+  1,024 tokens` at the top (the new checkpoint). Chose `Latest valid: proto_1225_011424`: the
+  spinner showed it and the hint changed to `Continue (latest valid checkpoint): load
+  proto_1225_011424 (1,024 tokens trained) first, …`.
+* Back to `Start: fresh weights`: the selector was disabled (dimmed), the hint returned to the
+  latest-valid text, the READY result stayed, the app process stayed alive and logcat showed no
+  `FATAL EXCEPTION`.
+* Not exercised: a chosen checkpoint that becomes invalid or is deleted before Start (`The chosen
+  checkpoint … is not valid or no longer exists…`), the vocabulary-lock mismatch error with a
+  chosen checkpoint, and the `Latest valid` Continue path on this build (unchanged code; verified
+  on v1.3.0 and v1.3.1).
+
+Final v1.4.0 APK: 11,591,644 bytes, SHA-256
+`1039d411015855ce7afbba3f0a74a1cdf8530c1fc523980a1423cf965af8cbfe`, versionCode 11, versionName
+1.4.0, same key (`apksigner verify --print-certs`:
+`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump badging`:
+native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
+
 ## Known failures
 
-* None in the final v1.3.1 build (versionCode 10). On the first v1.3.1 build the history header read
-  `RUN HISTORY — newest first (last 1 runs)`; fixed to `(1 run)` and rebuilt. Two failures were
+* None in the final v1.4.0 build (versionCode 11). On the first v1.3.1 build the history header
+  read `RUN HISTORY — newest first (last 1 runs)`; fixed to `(1 run)` and rebuilt. Two failures were
   found and fixed during v1.2.0: (1) the first
   Standard run reported the `training` check as failed because the rule required exactly
   `chunks × 16` tokens (chunks stop at EOS); (2) the audit found that a manual check on a fresh

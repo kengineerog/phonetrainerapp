@@ -5,6 +5,134 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.4.0: choose the checkpoint for Continue
+
+### 1. What problem or opportunity was identified
+
+* Continue (v1.3.0) always loaded the latest valid checkpoint. After any run the newest checkpoint
+  is the run just made, so continuing from a known earlier base checkpoint was not possible from
+  the Dashboard. This was priority 5 in `docs/PROJECT_STATUS.md`.
+* The run history (v1.3.1) made the different runs and their checkpoints visible, and made the
+  missing choice clear: the history names each checkpoint, but the card could not load an older
+  one.
+
+### 2. What was investigated
+
+* `AutoPrototype.start(ctx, maxChunks, continueFromCheckpoint)` called `latestValidCheckpoint(ctx)`
+  inside `run()`; `CheckpointStore.list(ctx)` returns all checkpoint directories (valid and
+  invalid), newest first by directory mtime, each with its `summary` (`processedTokens`) and
+  `vocabLock`. There was no way to pass a chosen name.
+* On the emulator there are now 15 valid checkpoints (16 after the test run). A dropdown of the
+  valid ones is small enough to scan without paging.
+
+### 3. What changes were implemented
+
+* `Auto.kt`:
+  * `start(context, maxChunks, continueFromCheckpoint = false, fromCheckpoint: String? = null)`
+    passes `fromCheckpoint` to `run()`.
+  * In `run()` step 4, Continue resolves the checkpoint from `validCheckpoints(ctx)`: the latest
+    valid one when `fromCheckpoint` is null, else the valid checkpoint with that name. A missing or
+    invalid chosen name fails with `The chosen checkpoint <name> is not valid or no longer exists.
+    Pick another checkpoint or use fresh weights.` The vocabulary-lock error now names the
+    checkpoint: `The checkpoint <name> was saved with a different vocabulary. Pick another
+    checkpoint or use fresh weights.` Result fields are unchanged (`startWeights`, `resumedFrom`,
+    `resumedTokens`).
+  * New `validCheckpoints(ctx)` (all valid checkpoints, newest first) and
+    `checkpointChoiceLabel(info)` (`<name> · <n> tokens` from the summary). `latestValidCheckpoint`
+    now calls `validCheckpoints`.
+* `ScreensA.kt`:
+  * Start-mode spinner text: `Start: fresh weights` / `Start: continue from a checkpoint`.
+  * New checkpoint spinner under it: disabled (dimmed) while fresh weights are selected; items
+    `Latest valid: <name>` (or `Latest valid checkpoint` when none) plus one `<name> · <n> tokens`
+    line per valid checkpoint. The items and the selection are rebuilt only when the run state,
+    the checkpoints directory or the selection changes (same trigger as the hint scan, so no
+    per-tick scan). The chosen name is kept while that checkpoint exists and falls back to
+    `Latest valid` when it does not.
+  * Hint: `Continue (latest valid checkpoint): load <name> (<n> tokens trained) first, …` or
+    `Continue (chosen checkpoint): load <name> …`.
+  * `startAuto()` passes the chosen name when Continue is selected.
+* `app/build.gradle.kts`: version 1.4.0, versionCode 11.
+
+### 4. Files and components affected
+
+`app/src/main/java/com/iqmax/ima/Auto.kt`, `ScreensA.kt`, `app/build.gradle.kts`, `README.md`,
+`docs/*`. No native library changes.
+
+### 5. Why the implementation was appropriate
+
+* One extra optional parameter: latest-valid stays the default, so the earlier behavior and its
+  checks still apply.
+* The selector shares the cached checkpoint scan of the hint, so the 1.5 s ticker does no extra IO.
+* The chosen checkpoint is checked again in `run()`, so a deleted or invalid checkpoint gives a
+  clear error instead of a silent fallback.
+* The selection lives in memory only: a new app process starts with fresh weights and
+  `Latest valid`, which is the safe default.
+
+### 6. What tests or checks were performed
+
+* Build (`gradle --no-daemon assembleRelease`, BUILD SUCCESSFUL in 3m 34s); `aapt2 dump badging`:
+  versionCode 11, versionName 1.4.0, native-code arm64-v8a + x86_64; `apksigner verify
+  --print-certs`: certificate `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`.
+* Installed over the v1.3.1 data (saved continue result and 5-run history). Saved result rendered
+  READY. Under `Start: fresh weights` the checkpoint spinner was disabled and showed `Latest
+  valid: proto_1225_005343`; the hint named it with 512 tokens trained.
+* Start mode → `Start: continue from a checkpoint` enabled the selector. Its list: `Latest valid:
+  proto_1225_005343` plus 12 valid checkpoints, from `proto_1225_005343 · 512 tokens` and
+  `proto_1224_235410 · 7,968 tokens` down to `proto_1224_215348 · 2,004 tokens` and
+  `proto_1224_204006 · 512 tokens`.
+* Chose `proto_1224_232348 · 512 tokens` (an older checkpoint, not the latest): the spinner showed
+  it and the hint changed to `Continue (chosen checkpoint): load proto_1224_232348 (512 tokens
+  trained) first, …`.
+* Quick, continue with the chosen checkpoint (checkpoint-name time 01:14:24, READY read at 01:17:50,
+  `proto_1225_011424`): `start: continued from proto_1224_232348 (512 tokens trained before this
+  run)` — not the latest `proto_1225_005343`. 32 chunks · 512 tokens of max 512 · 3.03 tok/s ·
+  5337 ms/chunk; loss EMA 18.719 (next-token 12.041, MTP 8.461, ACL scope 6.437, boundary 5.517,
+  halt 0.913, ponder 0.578); top-1 2.1% · MTP 0.0% · scope 0.4% · boundary 0.0% · Engram hit 43.8%;
+  2.31 cycles · flip rate 1.11e-03 · Engram confidence 0.434; `vs previous Quick run (32 chunks):
+  next-token loss +0.029 · loss EMA +0.191 · top-1 accuracy +0.6% · speed +0.24 tok/s`;
+  `AUTOMATIC CHECKS 6 / 6 passed` (training 32 / 32 chunks · 512 tokens of max 512; checkpoint
+  `proto_1225_011424` · 64.1 MB · weights 32,000,000 B + manifest ok; mask 3 / 3; samples 3 / 3
+  readable).
+* `RUN HISTORY — newest first (5 runs)` showed `#1 12-25 01:17 · Quick 32 chunks · from
+  proto_1224_232348 (512 tokens before)` / `512 tokens · EMA 18.719 · next 12.041 · top-1 2.1%` /
+  `3.03 tok/s · proto_1225_011424`; #2 the Quick fresh run (`proto_1225_005343`); #3 the Long run
+  (`proto_1224_235410`); then the two older runs.
+* After the run the selector still showed the chosen `proto_1224_232348 · 512 tokens` and the hint
+  stayed on it. Reopened, the list had `Latest valid: proto_1225_011424` and `proto_1225_011424 ·
+  1,024 tokens` at the top (the new checkpoint). Chose `Latest valid: proto_1225_011424`: the
+  spinner showed it and the hint changed to `Continue (latest valid checkpoint): load
+  proto_1225_011424 (1,024 tokens trained) first, …`.
+* Back to `Start: fresh weights`: the selector was disabled (dimmed), the hint returned to the
+  latest-valid text, the READY result stayed, the app process stayed alive (pid unchanged) and
+  logcat showed no `FATAL EXCEPTION`.
+
+### 7. What results were observed
+
+* Selecting an older valid checkpoint makes Continue load that checkpoint, and the result and the
+  run history record it (`start: continued from proto_1224_232348 (512 tokens trained before this
+  run)`; history `from proto_1224_232348 (512 tokens before)`).
+* The continue values on this build: loss EMA 18.719, next-token 12.041, top-1 2.1%, Engram hit
+  43.8%, 2.31 cycles. (The v1.3.0 Quick continue run from the same base gave EMA 18.757, next-token
+  12.069, top-1 1.4%, Engram hit 43.8%, 2.31 cycles; it ran on a different build, so the values
+  are recorded as shown on each card and are not compared further.)
+* The new checkpoint `proto_1225_011424` (1,024 trained tokens) appeared as `Latest valid` in the
+  selector after the run finished; the chosen older checkpoint stayed selected.
+* All 6 automatic checks passed; no crashes.
+
+### 8. What remains unresolved
+
+* Not triggered on the emulator: a chosen checkpoint that becomes invalid or is deleted before
+  Start, and the vocabulary-lock mismatch error for a chosen checkpoint (the emulator build is
+  not rootable, so checkpoint files cannot be changed or deleted without wiping app data). Those
+  code paths were only read.
+* The `Latest valid` Continue path on this build was not run again (same code as v1.3.0 and
+  v1.3.1, verified there).
+* The selection is not saved across app restarts (by design; fresh weights and Latest valid on a
+  new process).
+* No physical Redmi Note 7 Pro (arm64 not run).
+
+---
+
 ## 2026-12-25 — v1.3.1: run history on the Dashboard card; Long budget run measured
 
 ### 1. What problem or opportunity was identified

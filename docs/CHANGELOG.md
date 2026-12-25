@@ -1,7 +1,42 @@
 # IMA Trainer — Changelog
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
-history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0 and v1.3.1 work).
+history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1 and v1.4.0
+work).
+
+## v1.4.0 — 2026-12-25
+
+**Changed**
+- Choose the checkpoint for Continue on the Dashboard card. The start-mode spinner now reads
+  `Start: fresh weights` / `Start: continue from a checkpoint`. A second spinner below it (off
+  while fresh weights are selected) lists `Latest valid: <name>` (the default) and one line per valid
+  checkpoint: `<name> · <n> tokens` (newest first, from the checkpoint summary).
+- The hint under the spinners states which checkpoint Continue will load: `Continue (latest valid
+  checkpoint): load <name> (<n> tokens trained) first, …` or `Continue (chosen checkpoint): load
+  <name> …`. The chosen checkpoint stays selected while it still exists (also after a run adds a new
+  checkpoint); if it disappears, the selector falls back to `Latest valid`.
+- `AutoPrototype.start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint)`: `fromCheckpoint
+  null` loads the latest valid checkpoint (as before); a name loads that valid checkpoint. A chosen
+  checkpoint that is not valid or no longer exists fails with `The chosen checkpoint <name> is not
+  valid or no longer exists. Pick another checkpoint or use fresh weights.`; a vocabulary-lock
+  mismatch fails with `The checkpoint <name> was saved with a different vocabulary. Pick another
+  checkpoint or use fresh weights.` The result records `resumedFrom` / `resumedTokens` as before,
+  and the `start:` line and run history show the chosen checkpoint.
+- New helpers: `AutoPrototype.validCheckpoints(ctx)` (all valid checkpoints, newest first; also
+  used by `latestValidCheckpoint`) and `AutoPrototype.checkpointChoiceLabel(info)`.
+- Version 1.4.0, versionCode 11.
+
+**Why**
+- Continue always loaded the newest valid checkpoint, which is often the result of the run just
+  made; experiments that continue from a known base checkpoint were not possible from the card.
+  This was open priority 5 in `docs/PROJECT_STATUS.md`.
+
+**Affected files**: `app/src/main/java/com/iqmax/ima/Auto.kt`, `ScreensA.kt`, `app/build.gradle.kts`,
+`docs/*`, `README.md`.
+
+**Compatibility**: no native library changes; checkpoint format, saved results and the history
+file are unchanged. The spinner selection is not saved: a new app process starts with fresh weights
+and `Latest valid`.
 
 ## v1.3.1 — 2026-12-25
 

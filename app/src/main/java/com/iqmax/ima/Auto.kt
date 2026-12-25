@@ -15,9 +15,10 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * One-tap prototype pipeline: get data -> build vocabulary -> tokenize -> set the starting weights
- * (fresh deterministic weights, or continue from the latest valid checkpoint) -> train -> save a
- * checkpoint -> generate sample completions masked to the built vocabulary, so the picked ids
- * always decode to text bytes. The start mode is recorded in the result (startWeights).
+ * (fresh deterministic weights, or continue from the latest valid checkpoint or a chosen valid
+ * checkpoint) -> train -> save a checkpoint -> generate sample completions masked to the built
+ * vocabulary, so the picked ids always decode to text bytes. The start mode is recorded in the
+ * result (startWeights, resumedFrom).
  * Every step acts on real files and reports real counts and measurements; nothing is pre-filled.
  */
 object AutoPrototype {
@@ -95,9 +96,10 @@ object AutoPrototype {
     /**
      * Starts one automatic run. [continueFromCheckpoint] false (default): the session is reset to
      * fresh deterministic weights first, so every fresh run starts from the same weights.
-     * true: the latest valid checkpoint is loaded first and training continues from it.
+     * true: a valid checkpoint is loaded first and training continues from it: the latest valid one
+     * when [fromCheckpoint] is null, else the valid checkpoint with that name.
      */
-    fun start(context: Context, maxChunks: Int, continueFromCheckpoint: Boolean = false) {
+    fun start(context: Context, maxChunks: Int, continueFromCheckpoint: Boolean = false, fromCheckpoint: String? = null) {
         if (running) return
         val ctx = context.applicationContext
         // Keep the key numbers of the last finished run, so the new result can show a comparison line.
@@ -119,7 +121,7 @@ object AutoPrototype {
         persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks).put("time", System.currentTimeMillis()))
         Thread {
             val out = try {
-                run(ctx, maxChunks, continueFromCheckpoint)
+                run(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint)
             } catch (e: Cancelled) {
                 JSONObject().put("status", "stopped").put("time", System.currentTimeMillis()).put("budgetChunks", maxChunks)
                     .put("note", "Stopped by user at step: $step")
@@ -140,7 +142,7 @@ object AutoPrototype {
 
     private fun setStep(what: String, text: String) { step = what; progress = text }
 
-    private fun run(ctx: Context, maxChunks: Int, continueFromCheckpoint: Boolean): JSONObject {
+    private fun run(ctx: Context, maxChunks: Int, continueFromCheckpoint: Boolean, fromCheckpoint: String?): JSONObject {
         if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
         if (Storage.safTree(ctx) != null && !Storage.target(ctx).ok) {
             throw RuntimeException("The microSD folder permission is missing. Pick the folder again in Settings.")
@@ -203,20 +205,27 @@ object AutoPrototype {
         checkCancel()
 
         // 4. Starting weights, always recorded in the result:
-        //    fresh     = reset the session to fresh deterministic weights (same start every run);
-        //    checkpoint = load the latest valid checkpoint and continue training from it.
+        //    fresh      = reset the session to fresh deterministic weights (same start every run);
+        //    checkpoint = load a valid checkpoint and continue training from it: the latest valid
+        //                 one (fromCheckpoint null) or the chosen valid checkpoint by name.
         if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
         if (continueFromCheckpoint) {
-            val latest = latestValidCheckpoint(ctx)
-                ?: throw RuntimeException("Continue from checkpoint was selected, but no valid checkpoint exists yet. Use fresh weights for the first run.")
+            val valid = validCheckpoints(ctx)
+            val chosen: CheckpointStore.Info = if (fromCheckpoint == null) {
+                valid.firstOrNull()
+                    ?: throw RuntimeException("Continue from checkpoint was selected, but no valid checkpoint exists yet. Use fresh weights for the first run.")
+            } else {
+                valid.firstOrNull { it.name == fromCheckpoint }
+                    ?: throw RuntimeException("The chosen checkpoint $fromCheckpoint is not valid or no longer exists. Pick another checkpoint or use fresh weights.")
+            }
             val vhash = vinfo.optString("hash")
-            if (latest.vocabLock.isNotEmpty() && vhash.isNotEmpty() && latest.vocabLock != vhash)
-                throw RuntimeException("The latest valid checkpoint (${latest.name}) was saved with a different vocabulary. Use fresh weights or delete that checkpoint.")
-            setStep("start", "Loading checkpoint ${latest.name}…")
+            if (chosen.vocabLock.isNotEmpty() && vhash.isNotEmpty() && chosen.vocabLock != vhash)
+                throw RuntimeException("The checkpoint ${chosen.name} was saved with a different vocabulary. Pick another checkpoint or use fresh weights.")
+            setStep("start", "Loading checkpoint ${chosen.name}…")
             checkCancel()
-            val lr = Engine.loadCheckpoint(latest.dir.absolutePath)
-            if (!lr.optBoolean("ok")) throw RuntimeException("Could not load checkpoint ${latest.name}: ${lr.optString("error").ifEmpty { "unknown error" }}")
-            res.put("startWeights", "checkpoint").put("resumedFrom", latest.name)
+            val lr = Engine.loadCheckpoint(chosen.dir.absolutePath)
+            if (!lr.optBoolean("ok")) throw RuntimeException("Could not load checkpoint ${chosen.name}: ${lr.optString("error").ifEmpty { "unknown error" }}")
+            res.put("startWeights", "checkpoint").put("resumedFrom", chosen.name)
                 .put("resumedTokens", Engine.refreshStatus().optLong("modelProcessedTokens", 0))
         } else {
             setStep("start", "Resetting the session to fresh deterministic weights…")
@@ -581,8 +590,17 @@ object AutoPrototype {
         return out
     }
 
+    /** All checkpoints with a valid layout, newest first. Shared by Continue, the checkpoint selector and the hint. */
+    fun validCheckpoints(ctx: Context): List<CheckpointStore.Info> = CheckpointStore.list(ctx).filter { it.valid }
+
     /** The newest checkpoint with a valid layout, or null. Shared by Continue, the manual check and the Dashboard hint. */
-    fun latestValidCheckpoint(ctx: Context): CheckpointStore.Info? = CheckpointStore.list(ctx).firstOrNull { it.valid }
+    fun latestValidCheckpoint(ctx: Context): CheckpointStore.Info? = validCheckpoints(ctx).firstOrNull()
+
+    /** One spinner line for a valid checkpoint: name and trained tokens from its summary. */
+    fun checkpointChoiceLabel(info: CheckpointStore.Info): String {
+        val toks = if (info.summary.has("processedTokens")) String.format(Locale.US, "%,d", info.summary.optLong("processedTokens")) + " tokens" else "tokens unknown"
+        return "${info.name} · $toks"
+    }
 
     /** File with the last manual check result. */
     fun manualCheckFile(ctx: Context): File = File(Engine.logsDir(), "manual_check.json")

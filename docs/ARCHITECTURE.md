@@ -101,14 +101,21 @@ The one-tap pipeline lives in `AutoPrototype`:
 2. **Vocabulary**: reuse the loaded vocabulary file `filesDir/vocab/ima_256k.imavocab`, else train
    one from the raw source with `TokNative.nativeTrainer*` (sample budget 32 MB).
 3. **Tokenize**: stream raw → `auto_<date>_<time>.tokens` on the active storage target.
-4. **Starting weights**: `start(ctx, maxChunks, continueFromCheckpoint)` records the mode.
-   Fresh (default): `Engine.resetSession()` replaces the session with fresh deterministic weights.
-   Continue: the latest valid checkpoint (`AutoPrototype.latestValidCheckpoint(ctx)`) is loaded
-   with `Engine.loadCheckpoint`; if no valid checkpoint exists or its `vocab.lock` differs from the
-   loaded vocabulary hash, the run fails with a clear error. `Engine.training` is checked before
-   choosing the starting weights. The result stores
-   `startWeights` (`fresh` / `checkpoint`) and, for a continued run, `resumedFrom` and
-   `resumedTokens` (the model's `modelProcessedTokens` after the load).
+4. **Starting weights**: `start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint = null)`
+   records the mode. Fresh (default): `Engine.resetSession()` replaces the session with fresh
+   deterministic weights. Continue: a valid checkpoint (`AutoPrototype.validCheckpoints(ctx)`,
+   newest first) is loaded with `Engine.loadCheckpoint`: the latest valid one when `fromCheckpoint`
+   is null, else the valid checkpoint with that name. If no valid checkpoint exists, the chosen
+   name is not valid or no longer exists, or its `vocab.lock` differs from the loaded vocabulary
+   hash, the run fails with a clear error. `Engine.training` is checked before choosing the
+   starting weights. The result stores `startWeights` (`fresh` / `checkpoint`) and, for a continued
+   run, `resumedFrom` and `resumedTokens` (the model's `modelProcessedTokens` after the load).
+   On the Dashboard the start-mode spinner chooses fresh weights or Continue; while Continue is
+   selected, a second spinner lists `Latest valid: <name>` plus one line per valid checkpoint
+   (`<name> · <n> tokens`, `AutoPrototype.checkpointChoiceLabel`). The list is rebuilt only when the
+   run state, the checkpoint directory or the selection changes; the chosen name is kept while
+   that checkpoint exists and falls back to `Latest valid` when it does not. The hint under the
+   spinners names the checkpoint Continue will load.
 5. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram with
    n-gram and associative memory, MTP, ACL, binary KV), run `Engine.startTraining` with chunk 16
    and the selected budget (Quick 32 / Standard 128 / Long 512 chunks) from the start of the token
