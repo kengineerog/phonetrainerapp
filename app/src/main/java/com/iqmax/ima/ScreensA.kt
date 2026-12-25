@@ -225,7 +225,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             "raw storage: ${u.optString("targetLabel")}" + (if (u.optBoolean("targetSaf")) " (SAF)" else " (internal)")
         val results = Experiments.loadResults(act)
         kExperiments.text = "Experiment results recorded: ${results.length()} · tokenizer: " + (if (Tokenizer.info(act).optBoolean("loaded")) "loaded" else "not built yet")
-        refreshAuto()
+        refreshAuto(st)
     }
 
     private fun f3(v: Double) = if (v < 0) "–" else String.format("%.3f", v)
@@ -246,9 +246,9 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         else -> Palette.chip
     }
 
-    private fun refreshAuto() {
+    private fun refreshAuto(live: JSONObject? = null) {
         if (!::autoDetail.isInitialized) return
-        val cs = AutoPrototype.cardState(act)
+        val cs = AutoPrototype.cardState(act, live)
         setChip(autoBadge, cs.badge, chipFg(cs.state), chipBg(cs.state))
         autoDetail.text = cs.detail
         if (cs.state == "running") {
@@ -1107,7 +1107,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                 act.runOnUiThread {
                     genOut.text = "completion: $text\n" +
                         "tokens: ${arr.joinToString(" ")}\n" +
-                        "vocab mask: [${r.optInt("vocabMin")}, ${r.optInt("vocabMax")}) (byte tokens + merges)\n" +
+                        "vocab mask: [${r.optInt("vocabMin")}, ${r.optInt("vocabMax")}) " + (if (r.optInt("vocabMin") > 0 && r.optInt("vocabMax") > r.optInt("vocabMin")) "(byte tokens + merges)" else "(all 256,000 ids; no vocabulary loaded)") + "\n" +
                         "scope: ${scopeName(r.optInt("scope"))} · boundary: ${boundaryName(r.optInt("boundary"))} · cycles: ${r.optInt("cycles")}\n" +
                         "draft checks: ${r.optInt("draftChecks")} · accepted: ${r.optInt("acceptedDrafts")} · acceptance: ${String.format("%.1f%%", r.optDouble("acceptanceRate", 0.0) * 100)}\n" +
                         "stopped by boundary: ${r.optBoolean("stoppedByBoundary")} · ${String.format("%.0f ms", r.optDouble("ms", 0.0))}"

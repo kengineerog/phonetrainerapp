@@ -176,15 +176,19 @@ object AutoPrototype {
         val st = train(ctx, tk, maxChunks, ckptName)
         val state = st.optString("state", Engine.phase)
         if (state != "done") {
-            return res.put("status", "stopped").put("note", "Training ended with state '$state'" +
-                (if (st.optString("error").isNotEmpty()) ": ${st.optString("error")}" else ""))
-                .put("chunksDone", st.optLong("chunksDone")).put("trainedTokens", st.optLong("tokensThisRun"))
+            res.put("chunksDone", st.optLong("chunksDone")).put("trainedTokens", st.optLong("tokensThisRun"))
                 .put("chunkTokens", CHUNK_TOKENS)
                 .put("loss", st.optDouble("loss", -1.0)).put("lossNext", st.optDouble("lossNext", -1.0))
                 .put("lossMtp", st.optDouble("lossMtp", -1.0)).put("lossHalt", st.optDouble("lossHalt", -1.0))
                 .put("lossPonder", st.optDouble("lossPonder", -1.0)).put("lossScope", st.optDouble("lossScope", -1.0))
                 .put("lossBoundary", st.optDouble("lossBoundary", -1.0)).put("sessionMs", st.optDouble("sessionMs", 0.0))
                 .put("lossNextSeries", st.optJSONArray("lossNextSeries") ?: JSONArray())
+            if (state == "error") {
+                // A native training error is a failed run, not a user stop.
+                return res.put("status", "error").put("error", st.optString("error").ifEmpty { "training ended with state 'error'" })
+            }
+            return res.put("status", "stopped").put("note", "Training ended with state '$state'" +
+                (if (st.optString("error").isNotEmpty()) ": ${st.optString("error")}" else ""))
         }
         res.put("checkpoint", ckptName).put("chunks", maxChunks).put("chunkTokens", CHUNK_TOKENS)
             .put("trainedTokens", st.optLong("tokensThisRun")).put("chunksDone", st.optLong("chunksDone"))
@@ -438,13 +442,10 @@ object AutoPrototype {
             .put("stoppedByBoundary", b.optBoolean("stoppedByBoundary", false)).put("candidates", all)
     }
 
-    /** Text for the Dashboard card: live step while running, last result otherwise (details only). */
-    fun statusText(ctx: Context): String = cardState(ctx).detail
-
-    /** State, badge, progress, loss curve, detail text and sample for the Dashboard card. */
-    fun cardState(ctx: Context): CardState {
+    /** State, badge, progress, loss curve, detail text and sample for the Dashboard card. [live] is an optional fresh status JSON while running. */
+    fun cardState(ctx: Context, live: JSONObject? = null): CardState {
         if (running) {
-            val st = runCatching { Engine.refreshStatus() }.getOrNull()
+            val st = live ?: runCatching { Engine.refreshStatus() }.getOrNull()
             val series = floats(st?.optJSONArray("lossNextSeries"))
             return CardState("running", "RUNNING", progressPm, series, "step: $step\n$progress", "", "", "")
         }
@@ -517,7 +518,7 @@ object AutoPrototype {
                 "note: the model emitted only whitespace or control bytes at this small budget. Pick Standard or Long for more training tokens."
         }
         val vmax = r.optInt("sampleVocabMax", 0)
-        val mask = if (vmax > 0) " · mask ${r.optInt("sampleVocabMin", SAMPLE_VOCAB_MIN)}..$vmax" else ""
+        val mask = if (vmax > 0) " · mask [${r.optInt("sampleVocabMin", SAMPLE_VOCAB_MIN)}, $vmax)" else ""
         return "$tokens tokens$mask · stopped by boundary: $boundary"
     }
 

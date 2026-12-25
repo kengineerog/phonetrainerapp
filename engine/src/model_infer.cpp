@@ -68,7 +68,13 @@ GenerationResult Model::generate(const std::vector<int>& prompt, const CursorHin
         if (cfg_.mtpEnabled && mtpCached_) {
             int k = step % kMtpPositions;
             res.draftChecks++;
-            if (lastMtpTop1_[k] == next) res.acceptedDrafts++;
+            // Measure the draft under the same vocabulary mask as the greedy pick.
+            int draft = lastMtpTop1_[k];
+            if (lo != 0 || hi != kVocab) {
+                const float* lg = lastMtpLogits_.data() + static_cast<size_t>(k) * kVocab;
+                draft = lo + argmax(lg + lo, hi - lo);
+            }
+            if (draft == next) res.acceptedDrafts++;
         }
         res.tokens.push_back(next);
         forwardToken(next, hints);
