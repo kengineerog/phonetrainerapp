@@ -283,6 +283,10 @@ Final build (`versionCode 10`, `versionName 1.3.1`) installed over the v1.3.0 da
 * Not exercised: the seed-persist change (history file missing, then a stopped/error run); `adb
   root` is refused on this production build, so the history file cannot be removed without wiping
   app data. A stopped or error run appending nothing was not re-triggered on this build.
+* In-app updater after the v1.3.1 release was published: Settings → Check now reported
+  `Up to date: v1.3.1 (latest release: v1.3.1).` (`Last check: 2026-12-25 01:01:08`). The GitHub
+  API `/releases/latest` returned tag `v1.3.1`, release id 497132391, asset `IMA-Trainer-1.3.1.apk`
+  11,588,184 bytes with digest `sha256:5d62bef8…`; the raw README on main holds the same hash.
 
 Final v1.3.1 APK after the audit fixes: 11,588,184 bytes, SHA-256
 `5d62bef80b707a613bc8f0b11f35b000ce8bd925aaf1e1f67241e674c541f938`, versionCode 10, versionName
