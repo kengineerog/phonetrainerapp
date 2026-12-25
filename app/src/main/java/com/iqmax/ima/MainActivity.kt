@@ -21,6 +21,8 @@ abstract class Screen(val act: MainActivity) {
     abstract val title: String
     abstract fun build(): View
     open fun refresh() {}
+    /** Result of a document picker opened by this screen; [uri] is null when the user cancels. */
+    open fun onPick(action: String, uri: Uri?, arg: String) {}
 }
 
 class MainActivity : AppCompatActivity() {
@@ -30,9 +32,9 @@ class MainActivity : AppCompatActivity() {
     private val tabButtons = ArrayList<TextView>()
     private var current = 0
     private val handler = Handler(Looper.getMainLooper())
-    private var pendingOpen: ((Uri?) -> Unit)? = null
-    private var pendingTree: ((Uri?) -> Unit)? = null
-    private var pendingCreate: ((Uri?) -> Unit)? = null
+    /** A document-picker request in flight; kept in the saved instance state so the result reaches its screen after an activity recreation. */
+    private data class PickRequest(val code: Int, val tab: Int, val action: String, val arg: String)
+    private var pendingPick: PickRequest? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -104,9 +106,28 @@ class MainActivity : AppCompatActivity() {
             tabBar.addView(b, lp)
             tabButtons.add(b)
         }
-        val openTab = intent?.getIntExtra(EXTRA_OPEN_TAB, 0) ?: 0
-        selectTab(if (openTab in screens.indices) openTab else 0)
+        val savedPick = savedInstanceState?.getStringArray(KEY_PICK)
+        if (savedPick != null && savedPick.size == 4) {
+            val code = savedPick[0].toIntOrNull()
+            val tab = savedPick[1].toIntOrNull()
+            if (code != null && tab != null && tab in screens.indices) pendingPick = PickRequest(code, tab, savedPick[2], savedPick[3])
+        }
+        // A recreated activity stays on the tab it showed; otherwise the notification extra (open_tab) picks the tab.
+        val savedTab = savedInstanceState?.getInt(KEY_TAB, -1) ?: -1
+        val openTab = intent?.getIntExtra(EXTRA_OPEN_TAB, -1) ?: -1
+        val tab = when {
+            savedTab in screens.indices -> savedTab
+            openTab in screens.indices -> openTab
+            else -> 0
+        }
+        selectTab(tab)
         Updates.autoStart(this)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_TAB, current)
+        pendingPick?.let { outState.putStringArray(KEY_PICK, arrayOf(it.code.toString(), it.tab.toString(), it.action, it.arg)) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -151,8 +172,10 @@ class MainActivity : AppCompatActivity() {
         android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    fun pickOpenFile(mime: String = "*/*", onUri: (Uri?) -> Unit) {
-        pendingOpen = onUri
+    /** Opens the system document picker; the result goes to [screen].onPick(action, uri, arg). */
+    fun pickOpenFile(screen: Screen, action: String, mime: String = "*/*", arg: String = "") {
+        if (screens.indexOf(screen) !in screens.indices) return
+        pendingPick = PickRequest(REQ_OPEN, screens.indexOf(screen), action, arg)
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime
@@ -161,13 +184,15 @@ class MainActivity : AppCompatActivity() {
         @Suppress("DEPRECATION") startActivityForResult(i, REQ_OPEN)
     }
 
-    fun pickTree(onUri: (Uri?) -> Unit) {
-        pendingTree = onUri
+    fun pickTree(screen: Screen, action: String, arg: String = "") {
+        if (screens.indexOf(screen) !in screens.indices) return
+        pendingPick = PickRequest(REQ_TREE, screens.indexOf(screen), action, arg)
         @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE)
     }
 
-    fun createDoc(name: String, mime: String = "application/octet-stream", onUri: (Uri?) -> Unit) {
-        pendingCreate = onUri
+    fun createDoc(name: String, screen: Screen, action: String, arg: String = "", mime: String = "application/octet-stream") {
+        if (screens.indexOf(screen) !in screens.indices) return
+        pendingPick = PickRequest(REQ_CREATE, screens.indexOf(screen), action, arg)
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime
@@ -185,11 +210,12 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             } catch (e: Exception) { /* not persistable: fine for one-shot reads */ }
         }
-        when (requestCode) {
-            REQ_OPEN -> { pendingOpen?.invoke(uri); pendingOpen = null }
-            REQ_TREE -> { pendingTree?.invoke(uri); pendingTree = null }
-            REQ_CREATE -> { pendingCreate?.invoke(uri); pendingCreate = null }
-        }
+        if (requestCode != REQ_OPEN && requestCode != REQ_TREE && requestCode != REQ_CREATE) return
+        val p = pendingPick
+        pendingPick = null
+        if (p == null || p.code != requestCode || p.tab !in screens.indices) return
+        if (current != p.tab) selectTab(p.tab)
+        screens[p.tab].onPick(p.action, uri, p.arg)
     }
 
     companion object {
@@ -197,5 +223,7 @@ class MainActivity : AppCompatActivity() {
         const val REQ_TREE = 1002
         const val REQ_CREATE = 1003
         const val EXTRA_OPEN_TAB = "open_tab"
+        private const val KEY_TAB = "ima_tab"
+        private const val KEY_PICK = "ima_pick"
     }
 }

@@ -5,6 +5,178 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.8.0: picker results and the current tab survive activity recreation
+
+### 1. What problem or opportunity was identified
+
+* The v1.7.0 review pass left open: "`pendingOpen`/`pendingCreate` stay Activity fields, so an
+  activity recreated while a picker is open loses the callback". Every document-picker flow
+  (checkpoint import and export, vocabulary text import and export, token import, SAF folder
+  choice, microSD folder choice before a dataset download) kept its callback lambda in a
+  `MainActivity` field. If Android destroyed and recreated the activity while the system picker
+  was on top (low memory, a configuration change), the result arrived at a new activity whose
+  fields were null and was silently dropped; the recreated activity also always reopened on the
+  Dashboard tab because `onCreate` read only the notification `open_tab` intent extra.
+* This is a bounded fix with no native code: the pending request and the current tab can be saved
+  in the activity instance state and dispatched to a method on the target screen.
+
+### 2. What was investigated
+
+* `MainActivity.kt`: `pendingOpen`, `pendingTree`, `pendingCreate` lambda fields; `pickOpenFile`,
+  `pickTree`, `createDoc`; `onActivityResult` invoked the matching lambda and cleared the field;
+  `onCreate` chose the tab only from `intent.getIntExtra(EXTRA_OPEN_TAB, 0)`.
+* Call sites (8 in 5 screens): Datasets (`Storage folder (SAF)`, `Choose microSD folder` in the
+  download dialog), Vocabulary (`Import text via SAF`, `Export…`), Training (`Import .tokens via
+  SAF`), Checkpoints (`Import .zip…`, `Export .zip…`), Settings (`Choose storage folder`).
+* Emulator behavior (API 37, x86_64): `settings put global always_finish_activities 1` (the
+  "Don't keep activities" option) did not destroy the activity on this image — after returning
+  from a picker the same activity record (`ActivityRecord{2002428 …}`) and the same screen
+  instance (previous import/verify lines still in the status text) were still there — and plain
+  `am kill` did not kill the process while the picker was on top. `am kill-all` with DocumentsUI
+  on top did kill the process (pid gone) and the system recreated the activity with its saved
+  instance state before delivering the picker result; `settings put system font_scale 1.2`
+  relaunched the activity in-process (logcat `WindowManager: finishDrawing of relaunch: Window{…
+  com.iqmax.ima/com.iqmax.ima.MainActivity} 1411ms`).
+
+### 3. What changes were implemented
+
+* `MainActivity.kt`:
+  * `Screen` base class: new `open fun onPick(action: String, uri: Uri?, arg: String) {}` (`uri` is
+    null when the user cancels).
+  * `private data class PickRequest(val code: Int, val tab: Int, val action: String, val arg:
+    String)` and `private var pendingPick: PickRequest?`; the three lambda fields are removed.
+  * `onSaveInstanceState` stores the current tab under `ima_tab` and, when a picker is open,
+    `ima_pick` = `[code, tab, action, arg]` as a string array.
+  * `onCreate` restores `pendingPick` from `ima_pick` (when the code and tab parse and the tab is
+    in range) and selects the tab: saved tab first, then the `open_tab` extra, else 0; then
+    `Updates.autoStart`.
+  * `pickOpenFile(screen, action, mime = "*/*", arg = "")`, `pickTree(screen, action, arg = "")`,
+    `createDoc(name, screen, action, arg = "", mime = "application/octet-stream")` record
+    `PickRequest(code, screens.indexOf(screen), action, arg)` and start the picker; a screen that
+    is not in `screens` records nothing and starts nothing.
+  * `onActivityResult` persists the URI permission as before; for the three picker request codes
+    it takes `pendingPick`, clears it, checks the code and tab, selects the tab when needed and
+    calls `screens[p.tab].onPick(p.action, uri, p.arg)`.
+* `ScreensA.kt`:
+  * `DatasetsScreen`: `Storage folder (SAF)` calls `act.pickTree(this, "storage_folder")`; the
+    download dialog's `Choose microSD folder` calls `act.pickTree(this, "download_folder")`.
+    `onPick` sets the SAF tree, toasts and updates the manifest text for both; `download_folder`
+    continues `startDownload()` only when the dataset is still inspected and files are selected
+    (after a recreation the screen is fresh, so the folder is saved and the user picks the files
+    again).
+  * `VocabularyScreen`: `importText()` / `exportVocab()` validate and call `pickOpenFile` /
+    `createDoc` with actions `import_text` / `export_vocab`. `onPick` runs the previous worker
+    bodies: `import_text` copies the picked document to `filesDir/imported/imported_<millis>.txt`,
+    then refreshes sources and selects the new source (guarded by `::sourceSpinner.isInitialized`);
+    `export_vocab` re-checks the vocabulary file and copies it to the document.
+  * `TrainingScreen`: `importTokens()` calls `act.pickOpenFile(this, "import_tokens")`; `onPick`
+    runs the previous worker (copies to `tokenized/imported_<millis>.tokens`, toasts and refreshes
+    the token list; guarded by `::tokenSpinner.isInitialized`).
+* `ScreensB.kt`:
+  * `CheckpointsScreen`: `importCheckpoint()` / `exportCheckpoint(info)` validate and open the
+    picker (`import` / `export`, arg = checkpoint name). `onPick` resets the busy flag on cancel
+    or calls `runImport(uri)` / `runExport(uri, name)`; both runners set `importing` /
+    `exporting` at the start (a recreated screen starts idle) and keep the previous worker body.
+    `runExport` re-reads `CheckpointStore.list` after the picker and fails with
+    `export: failed — checkpoint <name> is no longer complete` when the checkpoint is gone or
+    incomplete.
+  * `SettingsScreen`: `Choose storage folder` calls `act.pickTree(this, "storage_folder")`;
+    `onPick` saves the tree, toasts and calls `show()`.
+* `app/build.gradle.kts`: version 1.8.0, versionCode 16.
+
+### 4. Which files and components were affected
+
+* `app/src/main/java/com/iqmax/ima/MainActivity.kt` (Screen base class, picker dispatch, saved
+  instance state, tab restore).
+* `app/src/main/java/com/iqmax/ima/ScreensA.kt` (DatasetsScreen, VocabularyScreen,
+  TrainingScreen: picker call sites and `onPick` handlers).
+* `app/src/main/java/com/iqmax/ima/ScreensB.kt` (CheckpointsScreen import/export split into
+  picker + runner, `onPick`; SettingsScreen storage folder).
+* `app/build.gradle.kts` (version 1.8.0, versionCode 16), `dist/IMA-Trainer-1.8.0.apk`,
+  documentation.
+
+### 5. Why the chosen implementation was appropriate
+
+* The saved instance state is the only data Android guarantees to keep for an activity that is
+  recreated while another activity (the picker) is in front, including after process death. It
+  cannot hold lambdas, so the request is described by data (request code, tab index, action name,
+  argument) and the screen reconstructs the behavior in `onPick`. No new dependencies, no
+  persisted settings, and the data is dropped as soon as the result is delivered.
+* Dispatching through the `Screen` base class keeps the existing ownership: each screen still
+  handles its own picked URI, and a screen that is not the current tab is rebuilt with
+  `selectTab` first, so `onPick` always runs against built views.
+* The busy flags moved into the runners so they are set in the recreated screen as well (the old
+  screen's flag died with the old instance).
+
+### 6. What tests or checks were performed
+
+* Build 38: `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 22s; APK 11,629,152
+  bytes, SHA-256 `2bc8b6653a24960616bc6743e575e1be62573f1767da3a606c79406a3f2c500f`, versionCode 16,
+  versionName 1.8.0, native-code `arm64-v8a` + `x86_64`, same certificate (`ee3194a2…`).
+* Installed on the emulator over the v1.7.0 state (checkpoint `proto_1225_034336`, 2-run history).
+  Test files on the SD card: `import_new.zip` (valid deflated archive of `imp_test_1225`),
+  `import_dup.zip` (top folder `proto_1225_034336`), `note.txt`.
+* Process killed with `am kill-all` while DocumentsUI was on top (pid → none, picker still on
+  top):
+  * Import: `Import .zip…` → `import_new.zip` → new process 9056, activity recreated on the
+    Checkpoints tab, `import: imp_test_1225 · 64.1 MB · 8 files · 14181 ms`; cards
+    `IMP_TEST_1225 · VALID LAYOUT`, `PROTO_1225_034336 · VALID LAYOUT`.
+  * Export: `Export .zip…` on `imp_test_1225` → SAVE → new process 9306, Checkpoints tab,
+    `export: writing ima_ckpt_imp_test_1225.zip: 59.9 MB / 64.1 MB` → `export:
+    ima_ckpt_imp_test_1225.zip · 64.1 MB · 8 files · 10203 ms`; the saved file (67,224,389 bytes)
+    was pulled; `unzip -t` reported `No errors detected`; 9 entries (folder `imp_test_1225/` +
+    8 files).
+  * Cancel: Back in the import picker after a kill → new process 9506 recreated on Checkpoints
+    with no `import:` line; a second `Import .zip…` opened the picker again.
+  * Vocabulary: `Import text via SAF` → `note.txt` → new process 9827; the source list showed
+    `[imported] imported_1798207567179.txt (94 B)`.
+  * Settings: `Choose storage folder` → tree picker → folder `ima180` created on the SD card →
+    USE THIS FOLDER → ALLOW → new process 10735, Settings tab restored, `Storage target:
+    microSD (SDCARD) · free 345.4 MB of 510.0 MB / SAF root:
+    content://com.android.externalstorage.documents/tree/0000-0000%3Aima180 / … ✓ Datasets and
+    tokenized streams are written to microSD`; `Use internal storage` then showed `Storage
+    target: internal app storage`.
+* In-process relaunch: on the Settings tab, `font_scale 1.2` (relaunch logged) and back to `1.0`:
+  the app stayed on the Settings tab after both relaunches (`Choose storage folder` visible).
+* Without recreation: Back in the import picker returned to Checkpoints with no import line; a
+  second tap opened the picker; `import_dup.zip` → `import: failed — a checkpoint named
+  proto_1225_034336 already exists — delete it first` (t≈6 s); cards unchanged; `Verify` on
+  `IMP_TEST_1225` loaded it (`512 steps / 512 tokens`).
+* Cleanup: the imported card was deleted; test zips, `note.txt`, the exported zip and `ima180`
+  were removed from the SD card (Download empty, 504 MB free); `always_finish_activities` set
+  back to 0 and `font_scale` to 1.0. Logcat held one old `FATAL EXCEPTION` from 2026-12-24 21:38
+  (the `uiautomator` dump tool, not the app); no new `FATAL EXCEPTION`.
+* Final APK (build 38): 11,629,152 bytes, SHA-256
+  `2bc8b6653a24960616bc6743e575e1be62573f1767da3a606c79406a3f2c500f`.
+
+### 7. What results were observed
+
+* With the process killed while the picker was open, every exercised result still arrived: the
+  new process restored the tab the picker was opened from and ran the import, export, cancel,
+  Vocabulary text import and SAF folder handler. The old code would have dropped these results
+  because the lambda fields were null in the new activity.
+* A 64.1 MB export started after a process death wrote a complete 67,224,389-byte archive that
+  passed `unzip -t`.
+* A font-scale relaunch (in-process recreation) kept the app on the Settings tab instead of
+  resetting to Dashboard.
+* Normal in-process picker behavior did not change: cancel returns to the screen with the busy
+  flag cleared, a second tap opens the picker again, and a duplicate import fails as before.
+
+### 8. What remains unresolved
+
+* Not exercised on the emulator: Training `Import .tokens via SAF`, Datasets `Storage folder
+  (SAF)` and the download-dialog folder picker (and its download continuation) after a
+  recreation, export when the checkpoint vanished while the picker was open, and the
+  `always_finish_activities` developer option (it did not trigger activity destruction on this
+  emulator image; recreation was tested with `am kill-all` and a font-scale relaunch).
+* After a recreation, in-memory screen choices are fresh (inspected dataset and selected files,
+  chosen token stream/raw source, chosen Continue checkpoint), and the download-dialog folder
+  picker saves the folder without resuming the download.
+* Export and import still share the same worker pattern without a common runner; the files
+  above remain large (`ScreensA.kt`, `Core.kt`).
+
+---
+
 ## 2026-12-25 — v1.7.0: checkpoint import from a zip archive (SAF)
 
 ### 1. What problem or opportunity was identified

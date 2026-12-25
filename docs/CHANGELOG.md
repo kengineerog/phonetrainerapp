@@ -2,7 +2,59 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0 and v1.7.0 work).
+v1.5.0, v1.6.0, v1.7.0 and v1.8.0 work).
+
+## v1.8.0 — 2026-12-25
+
+**Fixed**
+- **Document-picker results and the current tab survive activity recreation.** When Android
+  destroys and recreates `MainActivity` while a system picker is open (low memory or a
+  configuration change), the result used to arrive at a new activity whose callback lambda fields
+  (`pendingOpen`, `pendingTree`, `pendingCreate`) were null, so the picked file was silently
+  dropped; the recreated activity also always reopened on the Dashboard tab.
+  * `MainActivity.kt`: the three lambda fields are replaced by one `PickRequest(code, tab, action,
+    arg)` stored in `pendingPick`. `onSaveInstanceState` writes the current tab (`ima_tab`) and,
+    when a picker is open, the request (`ima_pick`: code, tab, action, arg). `onCreate` restores
+    both before `selectTab`; a restored tab wins over the notification `open_tab` extra.
+    `onActivityResult` checks the request code, selects the request's tab when needed and calls
+    `Screen.onPick(action, uri, arg)` on that screen (new open method on the `Screen` base class;
+    `uri` is null when the user cancels).
+  * Picker helpers take the target screen and an action name instead of a lambda:
+    `pickOpenFile(screen, action, mime = "*/*", arg = "")`, `pickTree(screen, action, arg = "")`,
+    `createDoc(name, screen, action, arg = "", mime = "application/octet-stream")`. A request is
+    recorded only when the screen belongs to the activity.
+  * `DatasetsScreen.onPick`: `storage_folder` sets the SAF tree, toasts and redraws the manifest
+    text; `download_folder` does the same and continues `startDownload()` only when the dataset is
+    still inspected and files are selected (after a recreation the screen is fresh, so the folder
+    is saved and the user picks the files again).
+  * `VocabularyScreen.onPick`: `import_text` copies the picked document to
+    `files/imported/imported_<millis>.txt`, refreshes the sources and selects the new source;
+    `export_vocab` re-checks the vocabulary file and copies it to the chosen document.
+  * `TrainingScreen.onPick`: `import_tokens` copies the picked document to
+    `tokenized/imported_<millis>.tokens` and refreshes the token list.
+  * `CheckpointsScreen`: `importCheckpoint` / `exportCheckpoint` only validate and open the picker
+    now (`import` / `export`, arg = checkpoint name); `onPick` clears the busy flag on cancel or
+    calls `runImport(uri)` / `runExport(uri, name)`, which set the busy flag themselves (a
+    recreated screen starts idle). `runExport` re-reads the checkpoint directory after the picker
+    and reports `export: failed — checkpoint <name> is no longer complete` when the checkpoint is
+    gone or incomplete.
+  * `SettingsScreen.onPick`: `storage_folder` saves the tree, toasts and redraws.
+- `app/build.gradle.kts`: version 1.8.0, versionCode 16.
+
+**Why**
+- A dropped picker result looks like a broken button: the user repeats the action and gets no
+  error. The app already rebuilds screens on tab switches, and Android can recreate the activity
+  at any time, so the picker path must not depend on a lambda that lives only in the old activity
+  instance. Saving the pending request and the current tab also covers process death while the
+  picker is in front and keeps the user on the same tab after a configuration change.
+
+**Affected files**: `app/src/main/java/com/iqmax/ima/MainActivity.kt`,
+`app/src/main/java/com/iqmax/ima/ScreensA.kt` (Datasets, Vocabulary, Training),
+`app/src/main/java/com/iqmax/ima/ScreensB.kt` (Checkpoints, Settings), `app/build.gradle.kts`,
+`docs/*`, `README.md`.
+
+**Compatibility**: no native library, checkpoint, vocabulary or saved-result format changes. No
+new permissions and no new dependencies. Version 1.8.0, versionCode 16.
 
 ## v1.7.0 — 2026-12-25
 

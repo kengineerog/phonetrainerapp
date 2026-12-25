@@ -58,14 +58,20 @@ dist/                       current release APK
 
 `MainActivity` owns a header, an 8-cell `GridLayout` tab bar (Dashboard, Datasets, Vocabulary,
 Training, Hardware, Experiments, Checkpoints, Settings) and a content `FrameLayout`. Each tab is a
-`Screen` subclass with `build()` and `refresh()`. `selectTab(i)` rebuilds the screen and starts a
-1.5 s ticker (`Handler`) that calls `refresh()` on the current tab; `onPause` stops the ticker and
-`onResume` restarts it. SAF folder/file pickers use `startActivityForResult` with persistable URI
-  permissions; `createDoc(name, mime, onUri)` handles `ACTION_CREATE_DOCUMENT` (vocabulary export
-  uses the default `application/octet-stream`, checkpoint export uses `application/zip`), and
-  `pickOpenFile(mime, onUri)` handles `ACTION_OPEN_DOCUMENT` (default `*/*`; checkpoint import
-  passes `application/zip`).
-  Notification permission is requested on API 33+.
+`Screen` subclass with `build()`, `refresh()` and an optional `onPick(action, uri, arg)` for
+document-picker results. `selectTab(i)` rebuilds the screen and starts a 1.5 s ticker (`Handler`)
+that calls `refresh()` on the current tab; `onPause` stops the ticker and `onResume` restarts it.
+SAF folder/file pickers use `startActivityForResult` with persistable URI permissions.
+`createDoc(name, screen, action, arg, mime)` handles `ACTION_CREATE_DOCUMENT` (vocabulary export
+uses the default `application/octet-stream`, checkpoint export uses `application/zip`),
+`pickOpenFile(screen, action, mime, arg)` handles `ACTION_OPEN_DOCUMENT` (default `*/*`;
+checkpoint import passes `application/zip`) and `pickTree(screen, action, arg)` handles
+`ACTION_OPEN_DOCUMENT_TREE`. The request in flight (`PickRequest(code, tab, action, arg)`) and the
+current tab are stored in the saved instance state (`onSaveInstanceState`: `ima_pick`, `ima_tab`),
+so after an activity recreation or process death while a picker is open, `onCreate` restores the
+tab (a saved tab wins over the notification `open_tab` extra) and `onActivityResult` selects the
+request's tab if needed and calls `Screen.onPick` on it (`uri` is null when the user cancels).
+Notification permission is requested on API 33+.
 
 `build()` runs again on every tab switch and creates new views, so per-view caches are reset at the
 start of `build()` (or the view is redrawn from a long-lived field) and the next `refresh()` refills
@@ -240,10 +246,13 @@ folder entry `<name>/` plus one `STORED` entry `<name>/<file>` per regular file 
 CRC32 computed before each entry), with the archive size counted through a private `CountingOut`
 stream. It snapshots the directory listing (name, size, timestamp) before writing and checks it
 again before returning `ok`, so a checkpoint rewritten during the export is reported as an error.
-`CheckpointsScreen.exportCheckpoint` re-reads the list on tap, runs `exportZip` on a worker thread
-after `createDoc("ima_ckpt_<name>.zip", "application/zip")`, updates `exportProgress` /
-`exportResult` and, when the result is not ok, asks `DocumentsContract.deleteDocument` to remove
-the partial document and appends whether that succeeded. Export ticks call
+`CheckpointsScreen.exportCheckpoint` re-reads the list on tap and opens `createDoc("ima_ckpt_<name>.zip",
+this, "export", name, mime = "application/zip")`; `onPick("export", uri, name)` calls `runExport`,
+which re-reads the checkpoint directory (and reports `checkpoint <name> is no longer complete` if
+it vanished while the picker was open), runs `exportZip` on a worker thread, updates
+`exportProgress` / `exportResult` and, when the result is not ok, asks
+`DocumentsContract.deleteDocument` to remove the partial document and appends whether that
+succeeded. Export ticks call
 `updateStatus(refreshEngine = false)`, which reuses the cached engine session line instead of
 calling `Engine.refreshStatus()`.
 
@@ -258,9 +267,11 @@ entries, SHA-256 of every listed file, the blobs `weights.bin` 32,000,000, `opti
 32,000,000, `kv.bin` 3,096,576, `engram_index.bin` 125,008 (magic `IMAEIDX1`) and
 `optimizer_meta.bin` 768 with those exact sizes, and a listed non-empty `state.json`. On success
 the temp folder is renamed to `<name>`; on any error it is deleted. `CheckpointStore.list` skips
-directories that start with `.`. `CheckpointsScreen.importCheckpoint` calls it from the document
-picker on a worker thread, shows `import: reading archive…` / `import: reading archive: <size>`
-and the result in the status line, and refreshes the card list on success.
+directories that start with `.`. `CheckpointsScreen.importCheckpoint` opens the picker
+(`pickOpenFile(this, "import", mime = "application/zip")`); `onPick("import", uri, arg)` calls
+`runImport`, which runs `importZip` on a worker thread, shows `import: reading archive…` /
+`import: reading archive: <size>` and the result in the status line, and refreshes the card list
+on success.
 
 ### TrainingService and Update
 

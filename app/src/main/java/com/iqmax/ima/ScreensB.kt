@@ -1,5 +1,6 @@
 package com.iqmax.ima
 
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -546,38 +547,48 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
     private fun importCheckpoint() {
         if (importing) { act.toast("A checkpoint import is already running"); return }
         importing = true
-        act.pickOpenFile("application/zip") { uri ->
-            if (uri == null) { importing = false; return@pickOpenFile }
-            importProgress = "reading archive…"
-            importResult = ""
-            main.post { updateStatus(false) }
-            thread {
-                try {
-                    var lastPost = 0L
-                    val r = CheckpointStore.importZip({ act.contentResolver.openInputStream(uri) }) { done ->
-                        val now = System.currentTimeMillis()
-                        if (now - lastPost >= 350) {
-                            lastPost = now
-                            importProgress = "reading archive: ${fmtBytes(done)}"
-                            main.post { updateStatus(false) }
-                        }
+        act.pickOpenFile(this, "import", mime = "application/zip")
+    }
+
+    /** Picker results for checkpoint import and export (also delivered after an activity recreation). */
+    override fun onPick(action: String, uri: Uri?, arg: String) {
+        when (action) {
+            "import" -> if (uri == null) importing = false else runImport(uri)
+            "export" -> if (uri == null) exporting = false else runExport(uri, arg)
+        }
+    }
+
+    private fun runImport(uri: Uri) {
+        importing = true
+        importProgress = "reading archive…"
+        importResult = ""
+        main.post { updateStatus(false) }
+        thread {
+            try {
+                var lastPost = 0L
+                val r = CheckpointStore.importZip({ act.contentResolver.openInputStream(uri) }) { done ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastPost >= 350) {
+                        lastPost = now
+                        importProgress = "reading archive: ${fmtBytes(done)}"
+                        main.post { updateStatus(false) }
                     }
-                    importProgress = ""
-                    if (r.optBoolean("ok")) {
-                        val name = r.optString("name")
-                        importResult = "$name · ${fmtBytes(r.optLong("bytes"))} · ${r.optInt("files")} files · ${r.optLong("ms")} ms"
-                        main.post { updateStatus(false); act.toast("Imported checkpoint $name"); refresh() }
-                    } else {
-                        importResult = "failed — ${r.optString("error")}"
-                        main.post { updateStatus(false); act.toast("Import failed: ${r.optString("error")}") }
-                    }
-                } catch (t: Throwable) {
-                    importProgress = ""
-                    importResult = "failed — ${t.message}"
-                    main.post { updateStatus(false); act.toast("Import failed: ${t.message}") }
-                } finally {
-                    importing = false
                 }
+                importProgress = ""
+                if (r.optBoolean("ok")) {
+                    val name = r.optString("name")
+                    importResult = "$name · ${fmtBytes(r.optLong("bytes"))} · ${r.optInt("files")} files · ${r.optLong("ms")} ms"
+                    main.post { updateStatus(false); act.toast("Imported checkpoint $name"); refresh() }
+                } else {
+                    importResult = "failed — ${r.optString("error")}"
+                    main.post { updateStatus(false); act.toast("Import failed: ${r.optString("error")}") }
+                }
+            } catch (t: Throwable) {
+                importProgress = ""
+                importResult = "failed — ${t.message}"
+                main.post { updateStatus(false); act.toast("Import failed: ${t.message}") }
+            } finally {
+                importing = false
             }
         }
     }
@@ -590,13 +601,29 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
         val cur = CheckpointStore.list(act).firstOrNull { it.name == info.name }
         if (cur == null || !cur.valid) { act.toast("Export needs a complete checkpoint (manifest.sha256 + 32,000,000-byte weights.bin)"); return }
         exporting = true
+        act.createDoc("ima_ckpt_${cur.name}.zip", this, "export", cur.name, mime = "application/zip")
+    }
+
+    /** Writes the checkpoint named [name] to the document [uri] chosen in the save picker. */
+    private fun runExport(uri: Uri, name: String) {
+        // Re-read after the picker: the card was drawn on an earlier tick and an activity recreation
+        // rebuilt the screen, so the checkpoint may have changed while the picker was open.
+        val cur = CheckpointStore.list(act).firstOrNull { it.name == name && it.valid }
+        if (cur == null) {
+            exporting = false
+            val msg = "checkpoint $name is no longer complete"
+            exportProgress = ""
+            exportResult = "failed — $msg"
+            updateStatus(false)
+            act.toast("Export failed: $msg")
+            return
+        }
+        exporting = true
         val fileName = "ima_ckpt_${cur.name}.zip"
-        act.createDoc(fileName, "application/zip") { uri ->
-            if (uri == null) { exporting = false; return@createDoc }
-            exportProgress = "writing $fileName…"
-            exportResult = ""
-            main.post { updateStatus(false) }
-            thread {
+        exportProgress = "writing $fileName…"
+        exportResult = ""
+        main.post { updateStatus(false) }
+        thread {
                 fun fail(msg: String) {
                     val deleted = runCatching {
                         android.provider.DocumentsContract.deleteDocument(act.contentResolver, uri)
@@ -627,7 +654,6 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
                 } finally {
                     exporting = false
                 }
-            }
         }
     }
 }
@@ -654,14 +680,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         safText = act.label("", 12f, Palette.text, mono = true)
         stor.addV(safText)
         stor.addRow(
-            act.button("Choose storage folder", primary = true) { act.pickTree { uri ->
-                if (uri != null) {
-                    Storage.setSafTree(act, uri)
-                    val t = Storage.target(act)
-                    act.toast("Storage folder saved: " + t.label + (if (t.removable) "" else " (not removable storage)"))
-                    show()
-                }
-            } },
+            act.button("Choose storage folder", primary = true) { act.pickTree(this, "storage_folder") },
             act.button("Use internal storage") { Storage.setSafTree(act, null); show(); act.toast("Datasets now go to internal app storage") }
         )
         c.addView(stor)
@@ -706,6 +725,15 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         about.addV(status)
         c.addView(about)
         return act.screenScroll(c)
+    }
+
+    /** Result of the storage-folder picker (also after an activity recreation). */
+    override fun onPick(action: String, uri: Uri?, arg: String) {
+        if (action != "storage_folder" || uri == null) return
+        Storage.setSafTree(act, uri)
+        val t = Storage.target(act)
+        act.toast("Storage folder saved: " + t.label + (if (t.removable) "" else " (not removable storage)"))
+        show()
     }
 
     private fun show() {

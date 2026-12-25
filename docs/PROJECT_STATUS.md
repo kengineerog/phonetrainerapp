@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-25 (v1.7.0).
+Updated: 2026-12-25 (v1.8.0).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.7.0 (versionCode 15) |
+| Current version | 1.8.0 (versionCode 16) |
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1, v1.5.0, v1.6.0 or v1.7.0) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1, v1.5.0, v1.6.0, v1.7.0 or v1.8.0) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256), and Checkpoints `Import .zip…` (duplicate name, junk archive, manifest mismatch, valid archive under a new name, engine Verify/load of the imported checkpoint) verified (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256), and Checkpoints `Import .zip…` (duplicate name, junk archive, manifest mismatch, valid archive under a new name, engine Verify/load of the imported checkpoint), and activity-recreation handling of all picker flows (process killed with `am kill-all` while the picker was open: import, export, cancel, Vocabulary text import, SAF storage-folder tree picker; font-scale relaunch keeps the tab) verified on v1.8.0 (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -51,7 +51,10 @@ Updated: 2026-12-25 (v1.7.0).
   A tab switch rebuilds a screen; lists and descriptions refill from disk or the screen cache
   (Training token streams, Vocabulary raw sources, Experiments file pickers and description,
   Hardware GPU probe and last benchmark) and the chosen files stay selected while they exist. The
-  Checkpoints card list redraws only when a checkpoint changed.
+  Checkpoints card list redraws only when a checkpoint changed. Document-picker results reach the
+  screen that opened the picker even when Android recreated the activity or killed the app
+  process while the picker was open: the pending request and the current tab are saved in the
+  instance state and dispatched to `Screen.onPick(action, uri, arg)`.
 * **Updates**: in-app GitHub Releases check, background download, size + SHA-256 verification,
   installer intent.
 * **Documentation**: README plus `docs/` (architecture, features, status, changelog, development
@@ -107,6 +110,11 @@ Updated: 2026-12-25 (v1.7.0).
   archive under a new name (imported in 15,958 ms, then verified and loaded by the engine: 512
   steps / 512 tokens). Not exercised: path traversal, duplicate or truncated archive entries, a
   non-zip file, picker cancel, a magic mismatch, and a manifest over 64 KB.
+* If Android recreates the activity while a system picker is open, the pending request and the
+  current tab are restored and the result is delivered (verified by killing the app process with
+  the picker on top). In-memory screen state is rebuilt fresh (inspected dataset and selected
+  files, chosen token stream or raw source, chosen Continue checkpoint), and the Datasets
+  download-dialog folder picker saves the folder without resuming the download.
 * App updates are checked at app start and on "Check now" only.
 * microSD SAF storage was verified on the emulator with a virtual SD card, not on a physical phone;
   the permission-lost path and the stats-failure path were not exercised on a device.
@@ -137,7 +145,10 @@ source list, Experiments file pickers and description, Hardware GPU probe and be
 Checkpoints list no longer redraws on every 1.5 s tick. Done in v1.5.0: plain-text Dashboard
 report (view, copy, share). Done in v1.6.0: checkpoint export as a zip archive through Android's
 document picker, and corrected Settings About text. Done in v1.7.0: checkpoint import from a zip
-archive (document picker, manifest and size checks, existing name refused).
+archive (document picker, manifest and size checks, existing name refused). Done in v1.8.0:
+document-picker results and the current tab survive activity recreation or process death while a
+picker is open (pending request and tab saved in the instance state, dispatched to
+`Screen.onPick`).
 
 ## Important outstanding issues
 
@@ -162,6 +173,15 @@ archive (document picker, manifest and size checks, existing name refused).
   in under 2 s, too fast to switch tabs into). The empty Checkpoints message after a rebuild, the
   Training token list during an active run and the Checkpoints redraw after a new checkpoint were
   verified on the final build (see `docs/TESTING.md`).
+* v1.8.0 paths not triggered on the emulator: Training `Import .tokens via SAF`, Datasets
+  `Storage folder (SAF)` and the download-dialog folder picker (and its download continuation)
+  after a recreation, export when the checkpoint vanished while the picker was open, and the
+  `always_finish_activities` developer option (it did not destroy the activity on this emulator
+  image; recreation was tested with `am kill-all` and a font-scale relaunch). Verified on the
+  final build (see `docs/TESTING.md`): process killed while the picker was open → import, export,
+  cancel, Vocabulary text import and SAF storage-folder tree picker all delivered on the restored
+  tab; font-scale relaunch kept the Settings tab; in-process cancel and duplicate import worked
+  as before.
 * v1.7.0 paths not triggered on the emulator: path traversal and duplicate archive entries, a
   truncated archive, a non-zip file, picker cancel, an `engram_index.bin` magic mismatch, and a
   manifest larger than 64 KB. Verified on the final build (see `docs/TESTING.md`): duplicate-name
