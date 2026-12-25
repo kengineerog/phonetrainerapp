@@ -420,12 +420,16 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
     private lateinit var statusText: TextView
     private val main = Handler(Looper.getMainLooper())
     private var verifyResult = ""
+    /** Last export result and live export progress, kept across tab switches and shown in the status text. */
+    @Volatile private var exportResult = ""
+    @Volatile private var exportProgress = ""
+    @Volatile private var exporting = false
     /** Signature of the checkpoint cards currently in listBox; null until the list was drawn once. */
     private var listSig: String? = null
 
     override fun build(): View {
         val c = act.vbox()
-        c.addView(act.card("Checkpoints & crash recovery", "Each checkpoint directory holds weights.bin (32 MB binary weights), optimizer.bin (32 MB binary momentum), kv.bin (binary KV cache), engram_index.bin, optimizer_meta.bin, state.json and a manifest.sha256 written last. Loading verifies the manifest before accepting any file."))
+        c.addView(act.card("Checkpoints & crash recovery", "Each checkpoint directory holds weights.bin (32 MB binary weights), optimizer.bin (32 MB binary momentum), kv.bin (binary KV cache), engram_index.bin, optimizer_meta.bin, state.json and a manifest.sha256 written last. Loading verifies the manifest before accepting any file. Export .zip writes the whole directory as a zip archive (entries stored byte for byte, top folder = checkpoint name) through Android's document picker."))
         val top = act.card("Actions")
         top.addRow(
             act.button("Refresh") { refresh() },
@@ -486,12 +490,14 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
                             val msg = if (r.optBoolean("ok")) "${info.name}: manifest + blobs verified, loaded" else "${info.name}: verification failed — ${r.optString("error")}"
                             main.post {
                                 verifyResult = msg
-                                val st = Engine.refreshStatus()
-                                statusText.text = "verify: $msg\ndirectory: ${Engine.checkpointsDir().absolutePath}\nengine: current session has ${st.optInt("modelSteps", 0)} steps / ${st.optLong("modelProcessedTokens", 0)} tokens"
+                                updateStatus()
                                 act.toast(msg)
                             }
                         }
-                    },
+                    }
+                )
+                card.addRow(
+                    act.button("Export .zip…") { exportCheckpoint(info) },
                     act.button("Delete") {
                         android.app.AlertDialog.Builder(act).setTitle("Delete ${info.name}?").setMessage("This removes the checkpoint directory permanently.")
                             .setPositiveButton("Delete") { _, _ -> info.dir.deleteRecursively(); refresh() }
@@ -501,9 +507,64 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
                 listBox.addView(card)
             }
         }
+        updateStatus()
+    }
+
+    /** Status text: verify result, export progress or last export, checkpoint directory and engine session. */
+    private fun updateStatus() {
+        if (!::statusText.isInitialized) return
         val st = Engine.refreshStatus()
-        statusText.text = (if (verifyResult.isNotEmpty()) "verify: $verifyResult\n" else "") +
+        val ex = when {
+            exportProgress.isNotEmpty() -> "export: $exportProgress\n"
+            exportResult.isNotEmpty() -> "export: $exportResult\n"
+            else -> ""
+        }
+        statusText.text = (if (verifyResult.isNotEmpty()) "verify: $verifyResult\n" else "") + ex +
             "directory: ${Engine.checkpointsDir().absolutePath}\nengine: current session has ${st.optInt("modelSteps", 0)} steps / ${st.optLong("modelProcessedTokens", 0)} tokens"
+    }
+
+    /** Saves a complete checkpoint as a zip archive (stored entries, top folder = checkpoint name) through the document picker. */
+    private fun exportCheckpoint(info: CheckpointStore.Info) {
+        if (exporting) { act.toast("A checkpoint export is already running"); return }
+        if (!info.valid) { act.toast("Export needs a complete checkpoint (manifest.sha256 + 32,000,000-byte weights.bin)"); return }
+        exporting = true
+        val fileName = "ima_ckpt_${info.name}.zip"
+        act.createDoc(fileName, "application/zip") { uri ->
+            if (uri == null) { exporting = false; return@createDoc }
+            exportProgress = "writing $fileName…"
+            exportResult = ""
+            main.post { updateStatus() }
+            thread {
+                try {
+                    var lastPost = 0L
+                    val r = CheckpointStore.exportZip(info, { act.contentResolver.openOutputStream(uri) }) { done, total ->
+                        val now = System.currentTimeMillis()
+                        if (now - lastPost >= 350) {
+                            lastPost = now
+                            exportProgress = "writing $fileName: ${fmtBytes(done)} / ${fmtBytes(total)}"
+                            main.post { updateStatus() }
+                        }
+                    }
+                    if (r.optBoolean("ok")) {
+                        exportProgress = ""
+                        exportResult = "$fileName · ${fmtBytes(r.optLong("bytes"))} · ${r.optInt("files")} files · ${r.optLong("ms")} ms"
+                        main.post { updateStatus(); act.toast("Exported $fileName (${fmtBytes(r.optLong("bytes"))})") }
+                    } else {
+                        runCatching { android.provider.DocumentsContract.deleteDocument(act.contentResolver, uri) }
+                        exportProgress = ""
+                        exportResult = "failed — ${r.optString("error")}"
+                        main.post { updateStatus(); act.toast("Export failed: ${r.optString("error")}") }
+                    }
+                } catch (t: Throwable) {
+                    runCatching { android.provider.DocumentsContract.deleteDocument(act.contentResolver, uri) }
+                    exportProgress = ""
+                    exportResult = "failed — ${t.message}"
+                    main.post { updateStatus(); act.toast("Export failed: ${t.message}") }
+                } finally {
+                    exporting = false
+                }
+            }
+        }
     }
 }
 
@@ -627,7 +688,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             "Engine build: C++17 (NDK 28.2), tokenizer Rust (port of Gigatoken-style byte-level BPE; the upstream Python/PyO3 package cannot run on Android).\n" +
             "GPU: OpenCL/Vulkan are probed at runtime; training and inference in v1 run on the CPU backend with honest fallback reporting.\n" +
             "Optimizers are experimental implementations (IMA-Diode, IMA-PBF, IMA-SGDAT); they are not claimed to reproduce published methods.\n" +
-            "Full 256B-token pretraining is not achievable on the Redmi Note 7 Pro. Use the external-scale export (binary checkpoint + tokenized shards) for larger systems.\n" + est
+            "Full 256B-token pretraining is not achievable on the Redmi Note 7 Pro. Checkpoints → Export .zip writes a binary checkpoint (weights, optimizer, KV cache, manifest) as a zip archive for backup or a larger system; tokenized streams stay in the selected storage target.\n" + est
         status.text = "RAM in engine: ${fmtBytes(st.optLong("ramBytes", 0))} · native ptr fallback: session ${if (Engine.ptr != 0L) "active" else "not created"}"
     }
 }

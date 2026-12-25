@@ -29,6 +29,9 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /** Global engine controller: owns the native session pointer and training thread. */
 object Engine {
@@ -949,4 +952,73 @@ object CheckpointStore {
     }
 
     fun fmtTime(ms: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(ms))
+
+    /** Counts the bytes written through to the wrapped stream (the archive size after ZipOutputStream closes). */
+    private class CountingOut(out: java.io.OutputStream) : java.io.FilterOutputStream(out) {
+        var count = 0L
+        override fun write(b: Int) { out.write(b); count++ }
+        override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); count += len }
+    }
+
+    /**
+     * Writes a complete checkpoint directory as a zip archive to [openOut]: every regular file in
+     * the directory, stored byte for byte (no compression), under a top-level folder named after
+     * the checkpoint. Size and CRC32 are computed before each entry, so a damaged archive is
+     * detected when it is extracted. Blocking: call off the UI thread. Returns ok, bytes (archive
+     * size), files (entry count, without the folder entry), sourceBytes, ms; or ok=false and error.
+     */
+    fun exportZip(info: Info, openOut: () -> OutputStream?, onProgress: (Long, Long) -> Unit = { _, _ -> }): JSONObject {
+        val t0 = System.currentTimeMillis()
+        if (!info.valid) return JSONObject().put("ok", false)
+            .put("error", "checkpoint layout is incomplete (needs manifest.sha256 and 32,000,000-byte weights.bin)")
+        val files = info.dir.listFiles()?.filter { it.isFile }?.sortedBy { it.name } ?: emptyList()
+        if (files.none { it.name == "weights.bin" } || files.none { it.name == "manifest.sha256" }) {
+            return JSONObject().put("ok", false).put("error", "checkpoint files are missing")
+        }
+        val total = files.sumOf { it.length() }
+        var done = 0L
+        return try {
+            val os = openOut() ?: return JSONObject().put("ok", false).put("error", "cannot open the export file")
+            val co = CountingOut(BufferedOutputStream(os, 1 shl 16))
+            ZipOutputStream(co).use { zos ->
+                val buf = ByteArray(1 shl 16)
+                zos.putNextEntry(ZipEntry(info.name + "/").apply {
+                    method = ZipEntry.STORED
+                    size = 0L
+                    compressedSize = 0L
+                    crc = 0L
+                })
+                zos.closeEntry()
+                for (f in files) {
+                    val len = f.length()
+                    val crc32 = CRC32()
+                    FileInputStream(f).use { ins ->
+                        while (true) { val n = ins.read(buf); if (n <= 0) break; crc32.update(buf, 0, n) }
+                    }
+                    zos.putNextEntry(ZipEntry(info.name + "/" + f.name).apply {
+                        method = ZipEntry.STORED
+                        size = len
+                        compressedSize = len
+                        crc = crc32.value
+                    })
+                    var lastReport = 0L
+                    FileInputStream(f).use { ins ->
+                        while (true) {
+                            val n = ins.read(buf); if (n <= 0) break
+                            zos.write(buf, 0, n)
+                            done += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastReport >= 350) { lastReport = now; onProgress(done, total) }
+                        }
+                    }
+                    zos.closeEntry()
+                    onProgress(done, total)
+                }
+            }
+            JSONObject().put("ok", true).put("bytes", co.count).put("files", files.size)
+                .put("sourceBytes", total).put("ms", System.currentTimeMillis() - t0)
+        } catch (t: Throwable) {
+            JSONObject().put("ok", false).put("error", t.message ?: t.toString())
+        }
+    }
 }

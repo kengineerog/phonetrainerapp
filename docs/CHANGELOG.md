@@ -1,8 +1,51 @@
 # IMA Trainer — Changelog
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
-history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1
-and v1.5.0 work).
+history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
+v1.5.0 and v1.6.0 work).
+
+## v1.6.0 — 2026-12-25
+
+**Added**
+- **Checkpoint export as a zip archive**: every valid card on the Checkpoints screen now has an
+  `Export .zip…` button (the card buttons are two rows: `Load` / `Verify`, `Export .zip…` /
+  `Delete`). It opens Android's document picker (`ACTION_CREATE_DOCUMENT`, MIME `application/zip`,
+  default name `ima_ckpt_<name>.zip`), writes the whole checkpoint directory on a worker thread as
+  a zip archive, and shows progress in the status line (`export: writing <file>: <done> / <total>`);
+  the finished line reads `export: <file> · <size> · <n> files · <ms> ms` and stays after a tab
+  switch. On failure the partial document is deleted and the status line and toast report the
+  error. A second tap while an export is in progress shows a toast and opens nothing; cancelling
+  the picker resets the in-progress flag.
+  * `CheckpointStore.exportZip(info, openOut, onProgress)` (Core.kt): refuses an invalid checkpoint
+    (`manifest.sha256` and a 32,000,000-byte `weights.bin` are needed), lists every regular file
+    in the directory (sorted, including `vocab.lock`), and writes a folder entry `<name>/` plus
+    one `STORED` entry `<name>/<file>` per file (size and CRC32 computed before each entry, no
+    compression), so extraction verifies every byte. Returns `ok`, `bytes` (archive size, counted
+    through the output stream), `files`, `sourceBytes`, `ms`; or `ok=false` and `error`. Blocking:
+    called off the UI thread.
+  * `MainActivity.createDoc(name, mime = "application/octet-stream", onUri)` accepts a MIME type;
+    the vocabulary export keeps the default.
+  * Checkpoints card text names the export; `exportResult` and `exportProgress` are `@Volatile`
+    fields drawn by `updateStatus()`, so the 1.5 s ticker does not wipe them.
+- **Corrected Settings About text**: the About block no longer names an "external-scale export
+  (binary checkpoint + tokenized shards)" that did not exist as an action; it now names
+  Checkpoints → Export .zip and says that tokenized streams stay in the selected storage target.
+- `app/build.gradle.kts`: version 1.6.0, versionCode 14.
+
+**Why**
+- Checkpoints were trapped in app-private storage: there was no way to back one up, move it to
+  another device or inspect it off the phone, and the About text promised an export the UI did
+  not offer. A zip archive (stored, with the SHA-256 manifest inside) is portable, verifiable
+  with any unzip tool, and uses Android's document picker so the user picks the destination
+  (internal storage, SD card, cloud provider) without new permissions.
+
+**Affected files**: `app/src/main/java/com/iqmax/ima/Core.kt` (`CheckpointStore.exportZip`,
+`CountingOut`), `app/src/main/java/com/iqmax/ima/ScreensB.kt` (`CheckpointsScreen`: Export button,
+`exportCheckpoint`, `updateStatus`; Settings About text), `app/src/main/java/com/iqmax/ima/MainActivity.kt`
+(`createDoc` MIME parameter), `app/build.gradle.kts`, `docs/*`, `README.md`.
+
+**Compatibility**: no native library, checkpoint, vocabulary or saved-result format changes. No
+new permissions and no new dependencies. Version 1.6.0, versionCode 14.
 
 ## v1.5.0 — 2026-12-25
 

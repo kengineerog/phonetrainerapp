@@ -166,11 +166,11 @@ class MainActivity : AppCompatActivity() {
         @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE)
     }
 
-    fun createDoc(name: String, onUri: (Uri?) -> Unit) {
+    fun createDoc(name: String, mime: String = "application/octet-stream", onUri: (Uri?) -> Unit) {
         pendingCreate = onUri
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/octet-stream"
+            type = mime
             putExtra(Intent.EXTRA_TITLE, name)
         }
         @Suppress("DEPRECATION") startActivityForResult(i, REQ_CREATE)

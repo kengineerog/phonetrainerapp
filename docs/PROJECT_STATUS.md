@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-25 (v1.5.0).
+Updated: 2026-12-25 (v1.6.0).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.5.0 (versionCode 13) |
+| Current version | 1.6.0 (versionCode 14) |
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1 or v1.5.0) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1, v1.5.0 or v1.6.0) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share) and a fresh-state Quick run on v1.4.1 verified (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256) verified (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -47,7 +47,7 @@ Updated: 2026-12-25 (v1.5.0).
 * **Screens**: Dashboard, Datasets (HF API, verified downloads, dedup), Vocabulary, Training
   (metrics, charts, histograms, causal/mask explanation, probe), Hardware (CPU topology,
   scheduler, benchmark, GPU probe, telemetry), Experiments (12 definitions; 11 runnable), Checkpoints
-  (list, verify, load, delete), Settings (SAF storage folder, HF token, scheduler, storage, updates).
+  (list, verify, load, delete, export .zip), Settings (SAF storage folder, HF token, scheduler, storage, updates).
   A tab switch rebuilds a screen; lists and descriptions refill from disk or the screen cache
   (Training token streams, Vocabulary raw sources, Experiments file pickers and description,
   Hardware GPU probe and last benchmark) and the chosen files stay selected while they exist. The
@@ -88,6 +88,12 @@ Updated: 2026-12-25 (v1.5.0).
   Share. A report of an `error` or `interrupted` result and a report with more than 6 saved runs
   were not exercised (they use the same `otherDetail` text as the card and format every entry of
   the loaded history array).
+* Checkpoint export writes a stored (uncompressed) zip of the checkpoint directory (about 64 MB
+  per prototype run) through Android's document picker. Verified on the emulator: the archive was
+  saved to the virtual SD card's Download folder, passed `unzip -t`, and all six manifest entries
+  matched `sha256sum -c`. Not exercised: export of an incomplete checkpoint (refused before the
+  picker), a write failure (partial document deletion and failure text), and saving over an
+  existing name.
 * App updates are checked at app start and on "Check now" only.
 * microSD SAF storage was verified on the emulator with a virtual SD card, not on a physical phone;
   the permission-lost path and the stats-failure path were not exercised on a device.
@@ -116,7 +122,8 @@ choose the checkpoint for Continue (latest valid or a chosen valid checkpoint fr
 Done in v1.4.1: loaded screen data restored after a tab switch (Training token list, Vocabulary
 source list, Experiments file pickers and description, Hardware GPU probe and benchmark), and the
 Checkpoints list no longer redraws on every 1.5 s tick. Done in v1.5.0: plain-text Dashboard
-report (view, copy, share).
+report (view, copy, share). Done in v1.6.0: checkpoint export as a zip archive through Android's
+document picker, and corrected Settings About text.
 
 ## Important outstanding issues
 
@@ -141,6 +148,11 @@ report (view, copy, share).
   in under 2 s, too fast to switch tabs into). The empty Checkpoints message after a rebuild, the
   Training token list during an active run and the Checkpoints redraw after a new checkpoint were
   verified on the final build (see `docs/TESTING.md`).
+* v1.6.0 paths not triggered on the emulator: export of an incomplete checkpoint (the button
+  refuses before opening the picker), a write failure (partial document deletion and failure
+  text), and saving over an existing name in the picker. Picker cancel, re-export after cancel,
+  progress, final result, tab-switch persistence and archive integrity were verified on the final
+  build (see `docs/TESTING.md`).
 * v1.5.0 paths not triggered on the emulator: report of an `error` or `interrupted` run and a
   history with more than 6 saved runs; the Clipboard toast text was not visible in the UI dump
   (the clipboard content itself was verified by pasting it into the Datasets search field). The

@@ -538,9 +538,62 @@ Final v1.5.0 APK (build 31): 11,603,532 bytes, SHA-256
 1.5.0, same key (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump
 badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
 
+### v1.6.0 checkpoint export (emulator API 37, x86_64)
+
+Build 32 (`gradle --no-daemon assembleRelease`) failed to compile: inside `ZipEntry(...).apply`
+the local `crc` (`CRC32`) was shadowed by `ZipEntry.crc`. The local was renamed `crc32`; build 33
+(`gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 49s) is the final APK. The checks
+below are from build 33, installed over the v1.5.0 state (checkpoints `proto_1225_033349` and
+`proto_1225_034336`, 2-run history, no manual check).
+
+* Checkpoints screen: card description ended `... Export .zip writes the whole directory as a zip
+  archive (entries stored byte for byte, top folder = checkpoint name) through Android's document
+  picker.` Each `PROTO_… · VALID LAYOUT` card showed two button rows: `Load` (66–523) / `Verify`
+  (540–997) and `Export .zip…` (66–523) / `Delete` (540–997).
+* `Export .zip…` on `proto_1225_034336` opened the system document picker (`DocumentsUI`) with the
+  name field `ima_ckpt_proto_1225_034336.zip` and a `SAVE` button. In this emulator the picker's
+  `SDCARD` root is the virtual SD card `0000-0000`.
+* Cancel path: Back in the picker returned to the Checkpoints screen; `Export .zip…` tapped again
+  opened the picker again with the same default name (the in-progress flag was reset, no stuck
+  toast), and Back closed it again back to the app.
+* Export: after choosing `Download` and tapping `SAVE`, the picker closed and the status line
+  showed `export: writing ima_ckpt_proto_1225_034336.zip: 186.1 KB / 64.1 MB` (t+7 s), `3.1 MB /
+  64.1 MB` (t+12 s), `49.3 MB / 64.1 MB` (t+19 s), then `export:
+  ima_ckpt_proto_1225_034336.zip · 64.1 MB · 8 files · 18168 ms` (t+24 s). After a Dashboard →
+  Checkpoints tab round trip the status line still showed the same export line. (Toasts were not
+  visible in the UI dumps.)
+* Saved file: `/storage/0000-0000/Download/ima_ckpt_proto_1225_034336.zip` = 67,224,461 bytes
+  (`ls -l`; the MediaStore row reported a stale `_size` 52,781,056 while `is_pending=0`). `adb
+  pull` copied 67,224,461 bytes at 9.9 MB/s; host `sha256sum`
+  `6e7cbf92f5bf755be046e50dfa73c838e3438df84b7fdefd622c356970be3ccc`. `unzip -l`: folder entry
+  `proto_1225_034336/` and 8 files — `engram_index.bin` 125,008, `kv.bin` 3,096,576,
+  `manifest.sha256` 476, `optimizer.bin` 32,000,000, `optimizer_meta.bin` 768, `state.json` 340,
+  `vocab.lock` 65, `weights.bin` 32,000,000 (67,223,233 bytes total). `unzip -t`: `No errors
+  detected in compressed data of ima_ckpt_proto_1225_034336.zip.` After `unzip -q`,
+  `sha256sum -c manifest.sha256` reported `OK` for `weights.bin`, `optimizer.bin`, `kv.bin`,
+  `engram_index.bin`, `optimizer_meta.bin` and `state.json` (exit 0); `state.json` tag
+  `proto_1225_034336`, processedTokens 512, parameter bits 256,000,000, Engram bits 64,000,000;
+  `vocab.lock` = `69afe6f26e40759ade4b43bc4a525a89aff60b546d669702f68376c2449ef08b` (the hash shown
+  on the card).
+* Settings → About (after scrolling): `Full 256B-token pretraining is not achievable on the Redmi
+  Note 7 Pro. Checkpoints → Export .zip writes a binary checkpoint (weights, optimizer, KV cache,
+  manifest) as a zip archive for backup or a larger system; tokenized streams stay in the selected
+  storage target.`
+* No new `FATAL EXCEPTION` in logcat; the app process stayed alive. The exported test file was
+  removed from the emulator afterwards (`rm /storage/0000-0000/Download/ima_ckpt_…zip`; the folder
+  was empty again).
+* Not exercised: export of an incomplete checkpoint (the button refuses before the picker), a
+  write failure (partial document deleted through `DocumentsContract.deleteDocument`, failure text
+  in the status line and toast), and saving over an existing file name in the picker.
+
+Final v1.6.0 APK (build 33): 11,613,736 bytes, SHA-256
+`2c637c47ed81bfd52ea633a9b14ff9b1128b4db1d6cf198342a8f780b07276d8`, versionCode 14, versionName
+1.6.0, same key (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump
+badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
+
 ## Known failures
 
-* None in the final v1.5.0 build (versionCode 13). Four pre-existing tab-switch defects were
+* None in the final v1.6.0 build (versionCode 14). Four pre-existing tab-switch defects were
   reproduced on the v1.4.0 release build and fixed in v1.4.1 (Training token stream spinner,
   Vocabulary source spinner, Experiments file pickers and description, Hardware GPU probe text).
   On the first v1.3.1 build the history header

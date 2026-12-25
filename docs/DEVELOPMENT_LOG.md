@@ -5,6 +5,129 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.6.0: checkpoint export as a zip archive (SAF)
+
+### 1. What problem or opportunity was identified
+
+* Checkpoints live in app-private storage (`files/checkpoints/<name>/`), which is not reachable
+  without root on a phone. The Checkpoints screen could verify, load and delete a checkpoint, but
+  there was no way to back one up, move it to another device or inspect it off the phone, even
+  though checkpoints are the one artifact meant to be portable to larger systems.
+* The Settings About text claimed an "external-scale export (binary checkpoint + tokenized
+  shards)" that did not exist as an action (found in the v1.5.0 round and left open). Adding the
+  checkpoint export closes that gap and lets the About text name a real action.
+* The remaining priorities in `docs/PROJECT_STATUS.md` need physical hardware, native engine work
+  or larger refactors; export is a bounded, useful addition to checkpoint management.
+
+### 2. What was investigated
+
+* `CheckpointStore` (Core.kt): `Info(dir, name, valid, summary, bytes, modified, vocabLock)`;
+  `valid` means `manifest.sha256` exists and `weights.bin` is exactly 32,000,000 bytes. A
+  checkpoint directory holds 8 files: `weights.bin`, `optimizer.bin`, `kv.bin`,
+  `engram_index.bin`, `optimizer_meta.bin`, `state.json`, `vocab.lock` and `manifest.sha256`
+  (about 64.1 MB), with the manifest written last.
+* `CheckpointsScreen` (ScreensB.kt): one card per checkpoint with a `Load` / `Verify` / `Delete`
+  button row; `refresh()` every 1.5 s redraws cards only when `listSig` changes and otherwise
+  rewrites `statusText` from `verifyResult` and the engine session.
+* `MainActivity.createDoc(name, onUri)` (MainActivity.kt): `ACTION_CREATE_DOCUMENT` with type
+  `application/octet-stream` and `EXTRA_TITLE`; the Vocabulary export uses it. `DocumentsContract`
+  provides `deleteDocument` for a partly written document.
+* Emulator: the document picker's `SDCARD` root is the virtual SD card `0000-0000`; the file is
+  written under `/storage/0000-0000/Download/` and can be pulled with `adb`.
+
+### 3. What changes were implemented
+
+* `Core.kt`: `CheckpointStore.exportZip(info, openOut, onProgress = …): JSONObject` and a private
+  `CountingOut` filter stream. It refuses an invalid checkpoint (`checkpoint layout is
+  incomplete …`), lists the regular files in the directory sorted by name (including
+  `vocab.lock`), and writes a `STORED` zip: a folder entry `<name>/` (size 0, CRC 0) and one
+  entry `<name>/<file>` per file. Size and CRC32 are computed in a first read of each file and
+  the file is streamed in a second read, so every entry is stored byte for byte with a valid
+  CRC. Archive bytes are counted through `CountingOut`; the result is `ok`, `bytes`, `files`,
+  `sourceBytes`, `ms`, or `ok=false` and `error`. Progress is reported at most every 350 ms.
+* `MainActivity.kt`: `createDoc(name, mime = "application/octet-stream", onUri)`; the intent type
+  uses `mime` (default unchanged for the Vocabulary export).
+* `ScreensB.kt`:
+  * Checkpoints card: buttons split into `Load` / `Verify` and `Export .zip…` / `Delete`; card
+    description names the export.
+  * `exportCheckpoint(info)`: refuses while an export is running or for an invalid checkpoint;
+    sets `exporting`, opens `createDoc("ima_ckpt_<name>.zip", "application/zip")`, and on a
+    worker thread calls `CheckpointStore.exportZip`, updating `exportProgress` during the write
+    and `exportResult` at the end (`<file> · <size> · <n> files · <ms> ms`). On failure it
+    deletes the created document with `DocumentsContract.deleteDocument` and reports `failed —
+    <error>` in the status line and toast. Cancelling the picker resets `exporting`. The fields
+    are `@Volatile`; `updateStatus()` draws verify result, export progress or result, directory
+    and engine session, and is used by `refresh()`, Verify and the export callbacks, so the 1.5 s
+    ticker does not wipe the export line.
+  * Settings About: the external-scale sentence now reads `Checkpoints → Export .zip writes a
+    binary checkpoint (weights, optimizer, KV cache, manifest) as a zip archive for backup or a
+    larger system; tokenized streams stay in the selected storage target.`
+* `app/build.gradle.kts`: version 1.6.0, versionCode 14.
+
+### 4. Which files and components were affected
+
+* `app/src/main/java/com/iqmax/ima/Core.kt` (`CheckpointStore.exportZip`, `CountingOut`, zip
+  imports), `app/src/main/java/com/iqmax/ima/MainActivity.kt` (`createDoc` MIME parameter),
+  `app/src/main/java/com/iqmax/ima/ScreensB.kt` (`CheckpointsScreen`, `SettingsScreen`),
+  `app/build.gradle.kts`, `README.md`, `docs/*`.
+
+### 5. Why the chosen implementation is appropriate
+
+* Stored (uncompressed) zip entries: the payload is mostly packed 1-bit weights and optimizer
+  blobs, which do not compress; storing avoids a slow deflate pass on the phone while keeping a
+  standard archive that any unzip tool verifies with CRC32 and that carries `manifest.sha256`
+  inside for SHA-256 checks after extraction. Precomputing size/CRC satisfies the ZIP format for
+  `STORED` entries without buffering whole files in memory.
+* SAF `ACTION_CREATE_DOCUMENT` lets the user pick any destination (internal storage, SD card,
+  cloud provider) without storage permissions, and the existing single-pending-callback picker
+  flow in `MainActivity` is reused with a MIME parameter.
+* Running the write on a worker thread keeps the 1.5 s ticker responsive; progress goes to the
+  existing status line; deleting the partial document on failure avoids leaving a corrupt `.zip`
+  that looks complete.
+
+### 6. What tests or checks were performed
+
+* Release build: build 32 failed to compile (local `crc` shadowed by `ZipEntry.crc` inside
+  `apply`); renamed the local to `crc32`. Build 33: `gradle --no-daemon assembleRelease` →
+  BUILD SUCCESSFUL in 3m 49s. `aapt2 dump badging`: package `com.iqmax.ima`, versionCode 14,
+  versionName 1.6.0, native-code `arm64-v8a` + `x86_64`; `apksigner verify --print-certs`:
+  certificate SHA-256 `ee3194a2…40853` (same key).
+* Emulator (API 37, x86_64), build 33 installed over the v1.5.0 state; details in
+  `docs/TESTING.md`:
+  * Checkpoints cards showed `Load` / `Verify` and `Export .zip…` / `Delete`.
+  * `Export .zip…` opened the picker with `ima_ckpt_proto_1225_034336.zip`; Back cancelled and
+    returned to Checkpoints; a second `Export .zip…` opened the picker again (flag reset).
+  * Saving into `Download` showed progress (`186.1 KB` → `3.1 MB` → `49.3 MB` of 64.1 MB) and
+    `export: ima_ckpt_proto_1225_034336.zip · 64.1 MB · 8 files · 18168 ms`; the line survived a
+    Dashboard → Checkpoints tab round trip.
+  * `adb pull` of `/storage/0000-0000/Download/ima_ckpt_proto_1225_034336.zip` (67,224,461
+    bytes): `unzip -l` showed the folder entry and 8 files, `unzip -t` reported no errors, and
+    `sha256sum -c manifest.sha256` reported OK for all six manifest entries after extraction.
+  * Settings About showed the new sentence; no new `FATAL EXCEPTION` in logcat.
+* Final APK (build 33): 11,613,736 bytes, SHA-256
+  `2c637c47ed81bfd52ea633a9b14ff9b1128b4db1d6cf198342a8f780b07276d8`.
+
+### 7. What results were observed
+
+* The exported archive is byte-for-byte complete: 67,224,461 bytes = 67,223,233 bytes of file
+  data plus the folder entry and zip headers; all manifest hashes verify on the extracted files.
+* Export took 18,168 ms on the emulator for 64.1 MB (about 3.6 MB/s). The MediaStore row reported
+  a stale `_size` for the saved file until it is rescanned; the file on disk has the full size.
+* Cancel and re-export worked; the status line kept the result across tab switches.
+
+### 8. What remains unresolved
+
+* Priorities in `docs/PROJECT_STATUS.md` remain: physical phone verification, prototype sample
+  quality, declared fixed tensors, dataset manifest config/split and parallel tokenizer in the UI,
+  splitting large Kotlin files.
+* Not exercised on the emulator: export of an incomplete checkpoint (button guard), a write
+  failure (partial document deletion and failure text), saving over an existing name in the
+  picker, and a cloud-provider destination.
+* Checkpoint export is a manual action; there is no import of a checkpoint archive back into the
+  app yet, and no automatic pruning of old checkpoints (each is about 64 MB).
+
+---
+
 ## 2026-12-25 — v1.5.0: Dashboard report (view, copy, share)
 
 ### 1. What problem or opportunity was identified

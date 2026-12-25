@@ -60,7 +60,8 @@ or has limited scope), **Partial** (some parts missing or not wired), **Planned*
 | microSD storage via SAF | Implemented (emulator verified) | Raw files and `.tokens` on the picked tree; internal fallback; permission-loss error path exists; not tested on a physical phone |
 | Vocabulary screen | Implemented | Build from internal or microSD raw source, progress, freeze, lock hash, roundtrip, export |
 | 12 controlled experiments | Implemented (experiments 1–6, 8–12); 7 not run in-app | Fresh deterministic session per arm; results in `logs/results.json`; small budgets |
-| Checkpoints screen | Implemented | List, size, validity, state summary, NLL, vocab lock, verify/load/delete |
+| Checkpoints screen | Implemented | List, size, validity, state summary, NLL, vocab lock, verify/load/delete, export .zip |
+| Checkpoint export (.zip via SAF) | Implemented (emulator verified) | Valid checkpoints → `Export .zip…` → document picker (`ima_ckpt_<name>.zip`); stored entries under folder `<name>/` with the manifest inside; progress and result in the status line; partial document deleted on failure; invalid checkpoint refused before the picker. Not exercised: invalid-checkpoint guard, write failure, existing name |
 | Hardware screen | Implemented | CPU topology, scheduler profiles, matvec benchmark, GPU probe, telemetry |
 | Settings | Implemented | Storage folder (SAF), Hugging Face token, scheduler, storage budgets, app updates |
 | In-app updates from GitHub Releases | Implemented | Check on start / Check now; auto-download; size + SHA-256 digest verification; installer flow |

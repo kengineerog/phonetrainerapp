@@ -61,7 +61,9 @@ Training, Hardware, Experiments, Checkpoints, Settings) and a content `FrameLayo
 `Screen` subclass with `build()` and `refresh()`. `selectTab(i)` rebuilds the screen and starts a
 1.5 s ticker (`Handler`) that calls `refresh()` on the current tab; `onPause` stops the ticker and
 `onResume` restarts it. SAF folder/file pickers use `startActivityForResult` with persistable URI
-  permissions. Notification permission is requested on API 33+.
+  permissions; `createDoc(name, mime, onUri)` handles `ACTION_CREATE_DOCUMENT` (vocabulary export
+  uses the default `application/octet-stream`, checkpoint export uses `application/zip`).
+  Notification permission is requested on API 33+.
 
 `build()` runs again on every tab switch and creates new views, so per-view caches are reset at the
 start of `build()` (or the view is redrawn from a long-lived field) and the next `refresh()` refills
@@ -70,7 +72,8 @@ by path/URI, `lastSourceScan` 5 s throttle), Training (token stream list; chosen
 file name), Experiments (token file A/B and the definition description; chosen files kept by
 path/URI), Hardware (GPU probe text redrawn when `hwShownOn !== gpuText`; last benchmark in
 `benchLast`), Checkpoints (list signature over name/modified/bytes/valid; `listSig` is null until
-the first draw, so the empty-directory message is drawn too; cards rebuilt only when it changes).
+the first draw, so the empty-directory message is drawn too; cards rebuilt only when it changes;
+the last export result and live progress live in `@Volatile` fields drawn by `updateStatus()`).
 The three restored lists share `restoreIndex(items, key, prevKey, prevPos)` (ScreensA.kt): the item
 whose key matches `prevKey` if it still exists, else `prevPos` clamped (0 when empty). Datasets
 detail view and generated text are transient and not restored.
@@ -230,6 +233,12 @@ external floating-point reference.
 
 Lists checkpoint directories with validity (`manifest.sha256` present and `weights.bin` =
 32,000,000 bytes), total bytes, `state.json` summary and `vocab.lock`.
+`exportZip(info, openOut, onProgress)` writes a valid checkpoint directory as a zip archive: a
+folder entry `<name>/` plus one `STORED` entry `<name>/<file>` per regular file (sorted; size and
+CRC32 computed before each entry), with the archive size counted through a private `CountingOut`
+stream. `CheckpointsScreen.exportCheckpoint` runs it on a worker thread after
+`createDoc("ima_ckpt_<name>.zip", "application/zip")`, updates `exportProgress` / `exportResult`
+and deletes the partial document when the result is not ok.
 
 ### TrainingService and Update
 
