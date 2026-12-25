@@ -474,6 +474,37 @@ object AutoPrototype {
     }
 
     /**
+     * One masked completion with the current session (used by the automatic samples, the manual
+     * check and the Training-tab probe, so all three take the same path). Picks are limited to
+     * [lo, hi) by the native engine. Returns tokens, cleaned text, readable count, mask bounds,
+     * inMask, boundary stop, scope/boundary/cycles, draft stats, acceptance rate and ms.
+     * Blocking: call off the UI thread.
+     */
+    fun maskedCompletion(promptIds: IntArray, maxTokens: Int, lo: Int, hi: Int, scope: Int = 0, domain: Int = 0): JSONObject {
+        val r = Engine.generate(promptIds, maxTokens, scope, domain, lo, hi)
+        val arr = r.optJSONArray("tokens") ?: JSONArray()
+        val out = IntArray(arr.length()) { arr.optInt(it) }
+        val (text, readable) = cleanText(out)
+        val mlo = r.optInt("vocabMin", lo)
+        val mhi = r.optInt("vocabMax", hi)
+        val inMask = out.isNotEmpty() && mhi > mlo && out.all { it >= mlo && it < mhi }
+        return JSONObject()
+            .put("tokens", JSONArray().apply { for (v in out) put(v) })
+            .put("text", text).put("readable", readable)
+            .put("maskMin", mlo).put("maskMax", mhi).put("inMask", inMask)
+            .put("stoppedByBoundary", r.optBoolean("stoppedByBoundary", false))
+            .put("scope", r.optInt("scope")).put("boundary", r.optInt("boundary")).put("cycles", r.optInt("cycles"))
+            .put("draftChecks", r.optInt("draftChecks", 0)).put("acceptedDrafts", r.optInt("acceptedDrafts", 0))
+            .put("acceptanceRate", r.optDouble("acceptanceRate", 0.0)).put("ms", r.optDouble("ms", 0.0))
+    }
+
+    /** All token ids of a completion as one space-separated string. */
+    private fun idsText(a: JSONArray?): String {
+        if (a == null) return ""
+        return (0 until a.length()).joinToString(" ") { a.optInt(it).toString() }
+    }
+
+    /**
      * Generates short completions for three prompts with the trained session and decodes them with the
      * vocabulary. Picks are masked to [SAMPLE_VOCAB_MIN, vocabSize), i.e. raw byte tokens and learned
      * merges, so every generated id decodes to text. Candidates are sorted best first: most readable
@@ -485,17 +516,12 @@ object AutoPrototype {
         val cands = ArrayList<JSONObject>()
         for (p in PROMPTS) {
             checkCancel()
-            val ids = intArrayOf(1) + Tokenizer.encode(p)
-            val r = Engine.generate(ids, SAMPLE_TOKENS, 0, 0, SAMPLE_VOCAB_MIN, vocabSize)
-            val arr = r.optJSONArray("tokens") ?: JSONArray()
-            val out = IntArray(arr.length()) { arr.optInt(it) }
-            val (text, readable) = cleanText(out)
-            val lo = r.optInt("vocabMin", SAMPLE_VOCAB_MIN)
-            val hi = r.optInt("vocabMax", vocabSize)
-            val inMask = out.isNotEmpty() && hi > lo && out.all { it >= lo && it < hi }
-            cands.add(JSONObject().put("prompt", p).put("text", text).put("tokens", out.size)
-                .put("ids", out.take(12).joinToString(" ")).put("stoppedByBoundary", r.optBoolean("stoppedByBoundary", false))
-                .put("maskMin", lo).put("maskMax", hi).put("inMask", inMask).put("readable", readable))
+            val c = maskedCompletion(intArrayOf(1) + Tokenizer.encode(p), SAMPLE_TOKENS, SAMPLE_VOCAB_MIN, vocabSize)
+            val toks = c.optJSONArray("tokens") ?: JSONArray()
+            cands.add(JSONObject().put("prompt", p).put("text", c.optString("text")).put("tokens", toks.length())
+                .put("ids", idsText(toks.mid(12))).put("stoppedByBoundary", c.optBoolean("stoppedByBoundary", false))
+                .put("maskMin", c.optInt("maskMin")).put("maskMax", c.optInt("maskMax"))
+                .put("inMask", c.optBoolean("inMask")).put("readable", c.optInt("readable")))
         }
         cands.sortWith(compareByDescending<JSONObject> { it.optInt("readable", 0) }.thenByDescending { it.optString("text").length })
         val all = JSONArray()
@@ -504,6 +530,13 @@ object AutoPrototype {
         return JSONObject().put("text", b.optString("text")).put("prompt", b.optString("prompt"))
             .put("tokens", b.optInt("tokens")).put("ids", b.optString("ids"))
             .put("stoppedByBoundary", b.optBoolean("stoppedByBoundary", false)).put("candidates", all)
+    }
+
+    /** First [n] entries of a JSON array of ids. */
+    private fun JSONArray.mid(n: Int): JSONArray {
+        val out = JSONArray()
+        for (i in 0 until minOf(n, length())) out.put(optInt(i))
+        return out
     }
 
     /** File with the last manual check result. */
@@ -515,9 +548,11 @@ object AutoPrototype {
     }.getOrNull()
 
     /**
-     * Manual check (on demand): one masked completion with the current session model and the prompt
-     * typed by the user. Uses the same vocabulary mask as the automatic samples. It does not change the
-     * saved automatic prototype result. Blocking: call off the UI thread.
+     * Manual check (on demand): one masked completion with a prompt typed by the user, through the
+     * same helper as the automatic samples. A new app process starts from fresh weights, so when the
+     * session has not trained yet the latest valid checkpoint is loaded first; the result records
+     * which session was used. It does not change the saved automatic prototype result.
+     * Blocking: call off the UI thread.
      */
     fun manualCheck(ctx: Context, prompt: String, maxTokens: Int = SAMPLE_TOKENS): JSONObject {
         if (running || Engine.training) return JSONObject().put("ok", false).put("error", "A training run is active. Wait for it to end, then check.")
@@ -525,25 +560,38 @@ object AutoPrototype {
         if (Tokenizer.handle == 0L) return JSONObject().put("ok", false).put("error", "No vocabulary loaded yet. Run the automatic prototype first.")
         val vocabSize = Tokenizer.info(ctx).optInt("vocabSize", 0)
         if (vocabSize <= SAMPLE_VOCAB_MIN) return JSONObject().put("ok", false).put("error", "The vocabulary is too small for a masked check.")
+        val session: String
+        val st = Engine.refreshStatus()
+        if (st.optLong("modelProcessedTokens", 0) <= 0) {
+            val latest = CheckpointStore.list(ctx).firstOrNull { it.valid }
+            if (latest != null) {
+                val lr = Engine.loadCheckpoint(latest.dir.absolutePath)
+                if (!lr.optBoolean("ok")) return JSONObject().put("ok", false)
+                    .put("error", "Could not load checkpoint ${latest.name}: ${lr.optString("error").ifEmpty { "unknown error" }}")
+                session = "loaded checkpoint ${latest.name}"
+            } else {
+                session = "current session (untrained: 0 tokens processed, no checkpoint yet)"
+            }
+        } else {
+            session = "current session (${st.optLong("modelProcessedTokens")} tokens processed)"
+        }
         val text = prompt.ifEmpty { "The " }
-        val ids = intArrayOf(1) + Tokenizer.encode(text)
-        val r = Engine.generate(ids, maxTokens.coerceIn(1, 64), 0, 0, SAMPLE_VOCAB_MIN, vocabSize)
-        val arr = r.optJSONArray("tokens") ?: JSONArray()
-        val out = IntArray(arr.length()) { arr.optInt(it) }
-        val (cleaned, readable) = cleanText(out)
-        val lo = r.optInt("vocabMin", SAMPLE_VOCAB_MIN)
-        val hi = r.optInt("vocabMax", vocabSize)
-        val inMask = out.isNotEmpty() && hi > lo && out.all { it >= lo && it < hi }
+        val c = maskedCompletion(intArrayOf(1) + Tokenizer.encode(text), maxTokens.coerceIn(1, 64), SAMPLE_VOCAB_MIN, vocabSize)
+        val toks = c.optJSONArray("tokens") ?: JSONArray()
         val jo = JSONObject().put("ok", true).put("time", System.currentTimeMillis())
-            .put("prompt", text).put("text", cleaned).put("readable", readable)
-            .put("tokens", out.size).put("ids", out.take(16).joinToString(" "))
-            .put("maskMin", lo).put("maskMax", hi).put("inMask", inMask)
-            .put("stoppedByBoundary", r.optBoolean("stoppedByBoundary", false))
-            .put("ms", r.optDouble("ms", 0.0)).put("draftChecks", r.optInt("draftChecks", 0))
-            .put("acceptedDrafts", r.optInt("acceptedDrafts", 0))
+            .put("prompt", text).put("session", session)
+            .put("text", c.optString("text")).put("readable", c.optInt("readable"))
+            .put("tokens", toks.length()).put("ids", idsText(toks))
+            .put("maskMin", c.optInt("maskMin")).put("maskMax", c.optInt("maskMax")).put("inMask", c.optBoolean("inMask"))
+            .put("stoppedByBoundary", c.optBoolean("stoppedByBoundary", false))
+            .put("ms", c.optDouble("ms", 0.0)).put("draftChecks", c.optInt("draftChecks", 0))
+            .put("acceptedDrafts", c.optInt("acceptedDrafts", 0))
         runCatching { manualCheckFile(ctx).writeText(jo.toString(1)) }
         return jo
     }
+
+    @Volatile private var cardCacheFor: JSONObject? = null
+    @Volatile private var cardCacheValue: CardState? = null
 
     /** State, badge, progress, loss curve, detail text and sample for the Dashboard card. [live] is an optional fresh status JSON while running. */
     fun cardState(ctx: Context, live: JSONObject? = null): CardState {
@@ -554,8 +602,10 @@ object AutoPrototype {
         }
         val r = load(ctx) ?: return CardState("none", "NOT RUN YET", 0, emptyList(),
             "No prototype run yet.\nPick a budget, then press Start.")
+        // The ticker calls this every 1.5 s; build the card once per saved result object.
+        cardCacheValue?.let { if (cardCacheFor === r) return it }
         val series = floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
-        return when (r.optString("status")) {
+        val cs = when (r.optString("status")) {
             "ready" -> CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r))
             "error" -> CardState("error", "ERROR", 0, series,
                 "Last automatic run failed: ${r.optString("error")}\nPress Start to try again.")
@@ -567,6 +617,9 @@ object AutoPrototype {
             else -> CardState("none", "NOT RUN YET", 0, emptyList(),
                 "No prototype run yet.\nPick a budget, then press Start.")
         }
+        cardCacheFor = r
+        cardCacheValue = cs
+        return cs
     }
 
     private fun budgetName(chunks: Int): String = when (chunks) {

@@ -336,6 +336,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         }
         val text = jo.optString("text").ifEmpty { "(no printable text)" }
         manualOut.text = "prompt: \"" + jo.optString("prompt").replace("\n", "\\n") + "\"\n" +
+            "session: " + jo.optString("session").ifEmpty { "current session" } + "\n" +
             "completion: $text\n" +
             "tokens: ${jo.optInt("tokens")} · ids: ${jo.optString("ids")}\n" +
             "mask: [${jo.optInt("maskMin")}, ${jo.optInt("maskMax")}) · all ids inside: ${jo.optBoolean("inMask")} · readable chars: ${jo.optInt("readable")}\n" +
@@ -1199,20 +1200,19 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                 val promptIds: IntArray = if (Tokenizer.handle != 0L) intArrayOf(1) + Tokenizer.encode(prompt) else IntArray(0) { (prompt.toByteArray().getOrNull(it)?.toInt()?.and(0xFF) ?: 0) + 16 }
                 val vmax = if (Tokenizer.handle != 0L) Tokenizer.info(act).optInt("vocabSize", 0) else 0
                 val vmin = if (vmax > 16) 16 else 0
-                val r = Engine.generate(promptIds, maxTok, scope, domain, vmin, vmax)
-                val ids = r.optJSONArray("tokens") ?: JSONArray()
+                val c = AutoPrototype.maskedCompletion(promptIds, maxTok, vmin, vmax, scope, domain)
+                val ids = c.optJSONArray("tokens") ?: JSONArray()
                 val arr = IntArray(ids.length()) { ids.optInt(it) }
-                val text = if (Tokenizer.handle != 0L) Tokenizer.decode(arr) else arr.joinToString(" ")
-                val mlo = r.optInt("vocabMin"); val mhi = r.optInt("vocabMax")
-                val inMask = arr.isNotEmpty() && mhi > mlo && arr.all { it >= mlo && it < mhi }
+                val text = if (Tokenizer.handle != 0L) c.optString("text") else arr.joinToString(" ")
+                val mlo = c.optInt("maskMin"); val mhi = c.optInt("maskMax")
                 act.runOnUiThread {
                     genOut.text = "completion: $text\n" +
                         "tokens: ${arr.joinToString(" ")}\n" +
                         "vocab mask: [$mlo, $mhi) " + (if (mlo > 0 && mhi > mlo) "(byte tokens + merges)" else "(all 256,000 ids; no vocabulary loaded)") + "\n" +
-                        "all ids inside mask: $inMask\n" +
-                        "scope: ${scopeName(r.optInt("scope"))} · boundary: ${boundaryName(r.optInt("boundary"))} · cycles: ${r.optInt("cycles")}\n" +
-                        "draft checks: ${r.optInt("draftChecks")} · accepted: ${r.optInt("acceptedDrafts")} · acceptance: ${String.format("%.1f%%", r.optDouble("acceptanceRate", 0.0) * 100)}\n" +
-                        "stopped by boundary: ${r.optBoolean("stoppedByBoundary")} · ${String.format("%.0f ms", r.optDouble("ms", 0.0))}"
+                        "all ids inside mask: ${c.optBoolean("inMask")}\n" +
+                        "scope: ${scopeName(c.optInt("scope"))} · boundary: ${boundaryName(c.optInt("boundary"))} · cycles: ${c.optInt("cycles")}\n" +
+                        "draft checks: ${c.optInt("draftChecks")} · accepted: ${c.optInt("acceptedDrafts")} · acceptance: ${String.format("%.1f%%", c.optDouble("acceptanceRate", 0.0) * 100)}\n" +
+                        "stopped by boundary: ${c.optBoolean("stoppedByBoundary")} · ${String.format("%.0f ms", c.optDouble("ms", 0.0))}"
                 }
             } catch (t: Throwable) { act.runOnUiThread { genOut.text = "Generation error: ${t.message}" } }
         }

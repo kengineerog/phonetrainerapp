@@ -1,7 +1,7 @@
 # IMA Trainer — Changelog
 
-Chronological record of meaningful application changes. Dates are from the commit history
-(2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for 1.2.0).
+Chronological record of meaningful application changes. Dates are UTC dates from the commit
+history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0 work).
 
 ## v1.2.0 — 2026-12-25
 
@@ -14,10 +14,15 @@ Chronological record of meaningful application changes. Dates are from the commi
   truncated at EOS (real trained token count ≤ chunks × chunk size).
 - Training detail line now reports trained tokens "of max N (chunks stop at EOS)" instead of a
   misleading "chunks × size = tokens" equation.
-- Manual check box on the Dashboard: type a prompt, press Check now; runs one masked completion with
-  the current session, shows prompt, completion, tokens, ids, mask, in-mask flag, readable count,
-  boundary flag and time. Result is saved to `logs/manual_check.json`; refused during training; does
-  not change the automatic result.
+- Manual check box on the Dashboard: type a prompt, press Check now; runs one masked completion
+  with the current session, shows prompt, session used, completion, tokens, all returned ids, mask,
+  in-mask flag, readable count, boundary flag and time. When the app process has no trained tokens
+  yet (for example right after a restart), it first loads the latest valid checkpoint, so the check
+  uses the last trained model, not fresh random weights; the result names the checkpoint. Result is
+  saved to `logs/manual_check.json`; refused during training; does not change the automatic result.
+- One shared `AutoPrototype.maskedCompletion` helper is used by the automatic samples, the manual
+  check and the Training-tab probe (same mask, cleaning, in-mask rule and stats). The Dashboard card
+  state is cached per saved result instead of being rebuilt on every ticker tick.
 - "vs previous run" line in the result: next-token loss, loss EMA, top-1 accuracy and speed deltas
   against the last finished ready run.
 - Training tab: new "Causal training and masked generation" card; generation probe shows

@@ -29,7 +29,9 @@ Updated: 2026-12-25 (v1.2.0).
   vocabulary lock hash, streaming int32 LE token streams.
 * **Automatic prototype** (Dashboard): one tap runs data → vocabulary → tokenize → train →
   checkpoint → 3 masked samples (best first) → automatic checks, with a state chip, progress bar,
-  live loss chart, saved result, "vs previous run" comparison, manual check box.
+  live loss chart, saved result, "vs previous run" comparison, manual check box. The manual check
+  loads the latest valid checkpoint when the app process has no trained tokens yet, and shows the
+  session it used.
 * **Screens**: Dashboard, Datasets (HF API, verified downloads, dedup), Vocabulary, Training
   (metrics, charts, histograms, causal/mask explanation, probe), Hardware (CPU topology,
   scheduler, benchmark, GPU probe, telemetry), Experiments (12 definitions; 11 runnable), Checkpoints
@@ -77,6 +79,8 @@ Updated: 2026-12-25 (v1.2.0).
    decision (spec change must be explicit).
 5. Add a checkpoint resume flow for the automatic prototype (continue from a chosen checkpoint).
 6. Record config/split in the dataset manifest and call the parallel tokenizer from the UI.
+7. Split the large Kotlin files (`ScreensA.kt` for four screens, `Core.kt` for six objects) when
+   they are next touched, and trim `docs/ARCHITECTURE.md` where it repeats the README.
 
 ## Important outstanding issues
 

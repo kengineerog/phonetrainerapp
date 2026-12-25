@@ -136,6 +136,37 @@ The repository also had no `docs/` directory, so the development history lived o
   second Standard run it compared Standard with Standard. The Standard-vs-Quick comparison was
   recorded from run 1 and is kept in `docs/TESTING.md`.
 
+### 8. Audit findings and fixes (single audit pass)
+
+The auditor reviewed commit `dc7345c` and exercised the app on the emulator. Findings and actions:
+
+1. **Manual check on a fresh process used fresh random weights** while the card still showed the
+   READY trained samples (the audit force-stopped the app, relaunched and pressed Check now: it
+   returned `lazy`, 1 token). Fix: `manualCheck` reads `modelProcessedTokens`; when it is 0 it
+   loads the latest valid checkpoint (`CheckpointStore.list`, `Engine.loadCheckpoint`) and records
+   the session; the Dashboard shows `session: ...`. Verified on a fresh process: it loaded
+   `proto_1224_221711` and returned `abhor Mercutio` (24 tokens, all ids inside mask) in 1054 ms.
+2. **Manual check printed only the first 16 of 24 ids.** Fix: all returned ids are stored and shown
+   (24 ids: 48 × 18, 4029, 48, 2941, 48).
+3. **Masked completion logic was copied three times** (sample, manual check, probe). Fix: one
+   `AutoPrototype.maskedCompletion` helper is used by all three; the probe still passes scope and
+   domain, and its output was re-checked (8 tokens id 48, mask [16, 11262), all ids inside mask
+   true, 1057 ms).
+4. **`cardState` rebuilt strings on every 1.5 s tick.** Fix: the built `CardState` is cached
+   against the saved result object.
+5. **Release and documentation gaps**: the dist APK, Releases table row and v1.2.0 measured row were
+   added in the release step (see `docs/TESTING.md` and README); CHANGELOG dates are marked UTC;
+   the run #2 time in TESTING is worded as start time and READY-read time.
+
+Not changed in this pass: splitting `ScreensA.kt`/`Core.kt` and trimming `docs/ARCHITECTURE.md`
+(judged lower value for this release; listed in `docs/PROJECT_STATUS.md` priorities).
+
+Final build after these fixes: `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (3m04s),
+`dist/IMA-Trainer-1.2.0.apk` 11,577,532 bytes, SHA-256
+`0cfab60973afa5c5490960e1efa7ba6424ef40251009448a4b245d32767285ba`, versionCode 8, versionName
+1.2.0, native code `arm64-v8a` + `x86_64`, same signing certificate
+`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`.
+
 ---
 
 ## 2026-12-24 — v1.1.0: readable prototype sample, more training details, new Dashboard

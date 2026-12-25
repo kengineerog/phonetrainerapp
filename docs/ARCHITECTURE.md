@@ -92,11 +92,12 @@ The one-tap pipeline lives in `AutoPrototype`:
    n-gram and associative memory, MTP, ACL, binary KV), run `Engine.startTraining` with chunk 16
    and the selected budget (Quick 32 / Standard 128 / Long 512 chunks), checkpoint only at the end
    as `proto_<date>_<time>`.
-5. **Sample**: three prompts (`"The "`, `"First Citizen:\n"`, `"All:\n"`), each generated with
-   `Engine.generate(promptIds, 24, 0, 0, 16, vocabSize)` so every picked id is in the built
-   vocabulary. Text is cleaned (control bytes become `·`, newlines become spaces), readable
-   characters (letters and digits) are counted, and the three candidates are sorted best first
-   (readable characters, then text length).
+5. **Sample**: three prompts (`"The "`, `"First Citizen:\n"`, `"All:\n"`), each generated through
+   `maskedCompletion(promptIds, 24, 16, vocabSize)` so every picked id is in the built vocabulary.
+   The helper calls `Engine.generate`, cleans the text (control bytes become `·`, newlines become
+   spaces), counts readable characters (letters and digits) and computes `inMask` (all returned ids
+   inside `[maskMin, maskMax)`). The three candidates are sorted best first (readable characters,
+   then text length). The manual check and the Training-tab probe call the same helper.
 6. **Checks**: `buildChecks` records measured checks: data, vocabulary, training, checkpoint, mask
    and samples. See "Automatic checks" below.
 7. **Save**: `filesDir/experiments/prototype.json` holds the result (including per-chunk loss
@@ -106,15 +107,21 @@ The one-tap pipeline lives in `AutoPrototype`:
 stores them as `previous`, and the Dashboard builds the "vs previous run" line from them.
 A run interrupted by process death is reported as `interrupted` on the next load.
 
-`manualCheck(ctx, prompt, maxTokens=24)` runs one masked completion with the current session and the
-typed prompt, stores it in `filesDir/experiments/manual_check.json`, and returns text, ids, mask
-bounds, in-mask flag, readable count, boundary flag and time. It refuses to run while
+`manualCheck(ctx, prompt, maxTokens=24)` runs one masked completion through `maskedCompletion` with
+the typed prompt, stores it in `filesDir/experiments/manual_check.json`, and returns the prompt, the
+session used, text, all returned ids, mask bounds, in-mask flag, readable count, boundary flag and
+time. A new app process starts with fresh weights: when `Engine.refreshStatus()` reports 0
+`modelProcessedTokens`, `manualCheck` loads the latest valid checkpoint (`CheckpointStore.list`,
+`Engine.loadCheckpoint`) first and records `session = "loaded checkpoint <name>"`; with no valid
+checkpoint it records `current session (untrained: ...)`. It refuses to run while
 `AutoPrototype.running` or `Engine.training` is true, and never changes `prototype.json`.
 
 `cardState(ctx, live)` converts the saved result (or live status while running) into a `CardState`:
-state, badge, progress, loss series, detail text, sample rows, sample summary and check rows. Saved
-results from v1.1.0 (no `inMask`/`readable` candidate fields, no `checks`) are shown with the
-v1.1.0 ranking rule (longest text first) and a note that the mask was not re-checked.
+state, badge, progress, loss series, detail text, sample rows, sample summary and check rows. The
+built state is cached against the saved result object, so the 1.5 s Dashboard ticker does not
+rebuild strings every tick. Saved results from v1.1.0 (no `inMask`/`readable` candidate fields, no
+`checks`) are shown with the v1.1.0 ranking rule (longest text first) and a note that the mask was
+not re-checked.
 
 ### Storage (Core.kt)
 

@@ -70,7 +70,7 @@ MTP 8.406, ACL scope 5.957, boundary 5.244, halt 1.155, ponder 0.788) · top-1 1
 · scope 1.0% · boundary 1.0% · Engram hit 10.0% · 3.53 cycles · flip rate 1.11e-03 · Engram
 confidence 0.499.
 
-### Standard run #2 after the check fix (fresh process 22:17:11–22:28:14, build with the fixed check)
+### Standard run #2 after the check fix (fresh process started 22:17:11; READY read at 22:28:14; build with the fixed check)
 
 | Item | Result |
 |---|---|
@@ -93,6 +93,25 @@ confidence 0.499.
   stopped by boundary false, 1300 ms, draft checks 24, accepted 0. Saved to
   `logs/manual_check.json` and shown again when the Dashboard is rebuilt. On the final build
   after the check fix, the same manual check returned the same completion in 1280 ms.
+* Fresh-process manual check (after the audit fix): see "Audit-fix verification" below.
+
+### Audit-fix verification (final v1.2.0 build, fresh process)
+
+After the audit fix (manual check loads the latest valid checkpoint when the session has no trained
+tokens, shows the session used and all returned ids; one shared `maskedCompletion` helper):
+* Installed the final build (`versionCode 8`) over the app data and launched a fresh process
+  (pid 13678); the saved Standard result rendered READY with `AUTOMATIC CHECKS 6 / 6 passed`.
+* Manual check on the fresh process with prompt `The `: `session: loaded checkpoint
+  proto_1224_221711`; completion `abhor Mercutio`; tokens 24 · ids 48 × 18, 4029, 48, 2941, 48
+  (all 24 ids shown); mask [16, 11262) · all ids inside: true · readable chars: 13; stopped by
+  boundary: false · 1054 ms · draft checks: 24 · accepted: 0. Before this fix the audit found the
+  same action returned a fresh-weight completion (`lazy`, 1 token) because a new process starts
+  with fresh weights.
+* Training-tab probe after the refactor (prompt `The quick brown fox`): tokens 48 × 8, vocab mask
+  [16, 11262) (byte tokens + merges), `all ids inside mask: true`, scope phrase, boundary paragraph,
+  cycles 1, draft checks 8, accepted 0, stopped by boundary false, 1057 ms.
+* Not repeated on this final build: a full Standard run (the training/engine path is unchanged from
+  run #2; the saved Standard result is shown and was used by the manual check).
 
 ### Training tab probe and causal card
 
@@ -134,5 +153,9 @@ confidence 0.499.
 
 ## Known failures
 
-* None in the final v1.2.0 build. The first v1.2.0 Standard run reported the `training` check as
-  failed; the check rule was wrong (EOS-truncated chunks) and was fixed (run #2 passed 6/6 checks).
+* None in the final v1.2.0 build. Two failures were found and fixed during v1.2.0: (1) the first
+  Standard run reported the `training` check as failed because the rule required exactly
+  `chunks × 16` tokens (chunks stop at EOS); (2) the audit found that a manual check on a fresh
+  process used fresh random weights while the card showed the READY trained samples. Both fixes
+  were rebuilt and verified (run #2: 6/6 checks; fresh-process manual check loaded the latest
+  checkpoint and returned `abhor Mercutio`).
