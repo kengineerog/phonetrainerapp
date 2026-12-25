@@ -1,0 +1,239 @@
+# IMA Trainer — Iq-Max-Autocomplete
+
+Standalone Android app (Kotlin UI, C++ engine, Rust tokenizer, JNI) for developing, training,
+monitoring and evaluating **IMA (Iq-Max-Autocomplete)**, a 256,000,000-parameter, strictly 1-bit
+recurrent-depth transformer built on the RE-256 architecture.
+
+> Research honesty: the target pretraining campaign is 256 billion processed tokens. A Redmi
+> Note 7 Pro (Snapdragon 675, Adreno 612, 4 GB RAM, Android 10) is a development, preprocessing and
+> experimental-training device, not a machine on which that run can finish. The app reports measured
+> numbers only. Nothing in the UI fabricates progress, sizes, licenses or results.
+
+## What is in this repository
+
+```
+engine/                     C++17 binary engine + JNI bridge
+  include/ima/              spec, bitpack, rng, optimizer, model, platform, gpu
+  src/
+    spec.cpp                exact tensor table: 190 tensors, 256,000,000 bits, 32,000,000 bytes
+    optimizer.cpp           IMA-Diode, IMA-PBF, IMA-SGDAT (1-bit weights + 1-bit momentum)
+    model.cpp               forward: recurrent blocks, hybrid attention, binary KV, Engram, ACL, MTP
+    model_train.cpp         sign-gradient training objective, sampled softmax head, monitoring
+    model_infer.cpp         generation with ACL boundary stop and MTP draft verification
+    checkpoint.cpp          atomic checkpoints + SHA-256 manifests + integrity-checked load
+    platform.cpp            runtime CPU topology, scheduler profiles, affinity, telemetry
+    gpu.cpp                 OpenCL/Vulkan runtime probes + OpenCL binary-matvec kernel experiment
+    jni.cpp                 session, streaming training loop, checkpoints, generation, JNI API
+  host/host_main.cpp        desktop validation harness (spec, micro-training, checkpoint roundtrip)
+tokenizer/                  pure-Rust byte-level BPE (Android-portable Gigatoken-compatible design)
+  src/lib.rs                trainer, vocabulary format + version-lock hash, streaming encode, JNI
+  src/bin/ima_tok.rs        host CLI (train / info / encode / roundtrip)
+app/                        Android application (Kotlin, AGP 9.5, built-in Kotlin, compileSdk 36, minSdk 29)
+  src/main/java/com/iqmax/ima/
+    Native.kt Core.kt Ui.kt MainActivity.kt ScreensA.kt ScreensB.kt TrainingService.kt
+  src/main/jniLibs/         prebuilt libima_engine.so + libima_tokenizer.so (arm64-v8a, x86_64)
+tools/device_probe.sh       adb hardware/software probe for the Redmi (no root)
+```
+
+## Model specification (validated at runtime)
+
+`ModelSpec` builds the tensor table and checks every shape and component total before the engine
+starts. The Dashboard shows `Native.specJson()`:
+
+| Component | Parameters |
+|---|---:|
+| Factorized token embeddings (`emb.codebook [256000,128]`) | 32,768,000 |
+| Engram: hashed n-gram memory 48,000,000 + associative memory 16,000,000 | 64,000,000 |
+| Transformer: 2 initial + 3 shared recurrent + 2 final blocks | 148,100,000 |
+| MTP heads (MTP-1..3 × 700,000) | 2,100,000 |
+| Recurrent controller | 250,000 |
+| Memory adapters and gates | 5,500,000 |
+| Other learned components | 2,782,000 |
+| ACL: scope 180,000 + boundary 100,000 + adapters 220,000 | 500,000 |
+| **Total** | **256,000,000** (32,000,000 packed bytes) |
+
+* Every persistent learned parameter, optimizer bit (momentum), and KV-cache entry is one bit.
+  Floating point exists only in transient arithmetic accumulators.
+* Tensor bit offsets are contiguous with no row padding, so the payload is exactly 32,000,000 bytes.
+* KV blobs: `kvK_`/`kvV_` 7 × 2048 × 768 bits, `kvGK_`/`kvGV_` 7 × 256 × 768 bits (3,096,576 bytes total).
+  An optional transient FP reference cache (last 128 positions, `binaryKvCache=false`) exists only for
+  experiment 11; it is never persisted and checkpoint `kv.bin` is always the binary cache.
+
+## Binary engine
+
+* **Forward**: factorized embedding → `emb.up` → RMSNorm → Engram retrieval (two independent hash
+  functions per n-gram order for bigrams/trigrams/4-grams, 16-bit non-learned fingerprints for
+  collision detection, associative memory over 10,000 key/value slots with 64-bit gates) → 2 initial
+  blocks (Engram-conditioned queries) → 1–4 recurrent cycles through 3 shared blocks with a learned
+  controller (halting by hidden-state cosine delta + controller policy) → 2 final blocks → ACL scope
+  controller + scope-conditioned adapters → 4 residual output-mixing layers → tied factorized output
+  head (`emb.codebook` × `sign(emb.upᵀ sign(h))`) → boundary predictor → MTP-1..3 heads (780→128
+  projections, tied output head, binary verifier over 992 features).
+* **Attention**: local causal binary attention over a 2,048-token window, 256 learned global summary
+  slots compressed and reused across cycles, and Engram-conditioned queries. Similarity is binary
+  popcount XNOR; values are binary.
+* **Training objective**:
+  `L = L_next + α·L_MTP + β·L_halt + γ·L_ponder + δ·L_scope + ε·L_boundary`.
+  Next-token loss is full-vocabulary cross-entropy; gradients are computed with sign error vectors,
+  fixed random feedback (feedback alignment) for deep credit assignment, true transpose feedback
+  from the tied factorization for `emb.up`, sampled softmax (target + top-16 + 16 random negatives)
+  for the 256K codebook, sampled NLL for MTP, BCE for halting/draft verification, CE for scope and
+  boundary controllers. Halted controller calls receive a usefulness target based on the actual
+  hidden-state delta across cycles.
+* **Recurrent controller training**: every adaptive-depth decision records its input (800 bits),
+  hidden layer (299 bits) and logit. `L_halt` is the BCE of that logit against the usefulness
+  target (`hidden delta > 0.1`). The sign error updates `ctrl.w_policy` row 0, `ctrl.b_policy`
+  and, through sign feedback (`e_out XOR w_policy[0]`), the 800→299 `ctrl.w_in` with the same
+  1-bit optimizer. Rows 1..3 of the 4-output policy head and the 32-output value head are not
+  trained yet.
+* **Optimizers** (experimental, 1-bit state):
+  * **IMA-Diode**: sign-gradient flips gated by per-tensor conductance (EMA of sign disagreement) with
+    a per-tensor base flip threshold.
+  * **IMA-PBF**: probabilistic binary flipping requiring momentum agreement, with the threshold
+    adapted from observed loss improvements/regressions.
+  * **IMA-SGDAT**: adaptive threshold servoed toward a target flip rate per tensor.
+  These are IMA's own implementations; the app does not claim equivalence to published methods.
+
+## Tokenizer (Gigatoken integration)
+
+`https://github.com/tarekziade/gigatoken` is not reachable (404); the real project is
+`github.com/marcelroed/gigatoken`, a Rust + PyO3 crate whose Python extension cannot be installed on
+Android. IMA ships a pure-Rust port of the same ideas in `tokenizer/`:
+
+* byte-level BPE: 16 special tokens + 256 byte tokens + up to 255,728 merges = **256,000** tokens;
+* word-frequency training with incremental pair priority queues, skip-file style streaming ingest,
+  bounded unique-word table; the trainer **stops and says so** when the sample is exhausted before
+  256K (it never relabels a smaller vocabulary as 256K);
+* immutable vocabulary file `IMAVOCAB1` with a SHA-256 trailer = version lock hash (`vocab.lock`);
+* bounded-memory streaming encoding (256 KiB buffers, split at whitespace, int32 LE token stream)
+  and parallel file encoding; JNI methods for Android plus a host CLI (`ima_tok`).
+
+## Android app
+
+Eight screens: Dashboard, Datasets, Vocabulary, Training, Hardware, Experiments, Checkpoints,
+Settings. Dark technical UI, compact charts (loss curve, recurrent depth histogram, ACL scope
+histogram), foreground training service with notification actions (pause/resume/stop).
+
+* **Datasets**: Hugging Face search, metadata/license/revision inspection via the HF API, per-file
+  tree listing with real sizes, individual shard selection, resumable HTTP Range downloads
+  (`.part` + append), size and SHA-256 verification (LFS `oid` when present), cross-dataset
+  deduplication by SHA-256, manifest in app storage, storage budgets (100/20/15/10/25 GB) with free
+  space checks. Raw storage can be an SAF tree (microSD) with persistent URI permission or the app
+  external files directory. Gated datasets require a token saved in Settings; unknown licenses are
+  flagged before download.
+* **Vocabulary**: builds the 256K vocabulary incrementally from a raw text source with a sample
+  budget, shows merges/progress/elapsed/best-pair count, freezes the file and reloads it, shows the
+  lock hash, supports encode/decode roundtrip and fragmentation stats, and exports via SAF.
+* **Training**: optimizer/depth/engram/MTP/ACL/KV switches, chunk length, max chunks, checkpoint
+  interval, tokenized stream picker (or tokenize a raw file), foreground service, live metrics,
+  checkpoint load/save, generation probe with scope/domain control.
+* **Hardware**: runtime CPU topology (online, max frequency, capacity, cluster) classified at
+  runtime, P/E split, one E-core excluded from IMA affinity, three scheduler profiles (tokenizer
+  priority, balanced, training priority), CPU binary-matvec Gbit-ops benchmark, OpenCL/Vulkan probe
+  (OpenCL kernel build/run/verify attempt; Vulkan probe only), live RAM/load/thermal/frequency
+  telemetry, storage budgets.
+* **Experiments**: the 12 required controlled experiments. Each arm starts from a fresh
+  deterministic model (same seed). Experiment 7 (binary vs higher-precision reference) is marked
+  **not run in-app** because the engine refuses to silently substitute floating-point weights;
+  experiment 11 covers the binary KV cache vs the transient FP reference KV path. Results are saved
+  with configurations, budgets, token files and measured metrics.
+* **Checkpoints**: atomic checkpoint directories (`weights.bin`, `optimizer.bin`, `kv.bin`,
+  `engram_index.bin`, `optimizer_meta.bin`, `state.json`, `manifest.sha256` written last), verified
+  load, per-checkpoint load/verify/delete.
+
+## CPU allocation policy
+
+Linux CPU ids are discovered from `/sys/devices/system/cpu` (frequency, capacity, cluster). P-cores
+are those within 75% of the top frequency/capacity; up to two P-cores become the primary tokenizer
+(Gigatoken-style) workers; the highest-numbered E-core is excluded from IMA affinity masks (reserved
+for Android — the app cannot enforce exclusive ownership without root); remaining E-cores form the
+dynamic support pool split by the active scheduler profile. The training thread is pinned to the
+primary workers via `sched_setaffinity`; the result is reported (`pinOk`).
+
+## Build
+
+Requirements: Android SDK with platform 36, NDK 28.2.13676358, CMake 3.31.6, JDK 17+ (Android
+Studio JBR works), Rust with `aarch64-linux-android` and `x86_64-linux-android` targets.
+
+```bash
+# 1. Engine (per ABI)
+cmake -S engine -B build/arm64 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release
+cmake --build build/arm64
+cp build/arm64/libima_engine.so app/src/main/jniLibs/arm64-v8a/
+
+# 2. Tokenizer (per ABI)
+cd tokenizer
+CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android29-clang.cmd \
+  cargo build --release --lib --target aarch64-linux-android
+cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniLibs/arm64-v8a/
+
+# 3. APK
+./gradlew assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease   # signed with keystore/ima-release.jks (passwords in keystore.properties)
+```
+
+Installable build for the phone: `dist/IMA-Trainer-1.0.0.apk`
+([download from GitHub](https://github.com/kengineerog/phonetrainerapp/raw/main/dist/IMA-Trainer-1.0.0.apk))
+(release build, signed with APK
+Signature Scheme v2, package `com.iqmax.ima`, version 1.0.0, minSdk 29, native code for
+`arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
+or run `adb install -r dist/IMA-Trainer-1.0.0.apk`. Uninstall any earlier IMA build first: a debug
+APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
+are local files: keep them if you want future builds to install as updates over this one, and do
+not share the passwords.
+
+Desktop harness: `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`
+or `cmake -S engine -B build/host -DIMA_BUILD_HOST=ON && cmake --build build/host`.
+
+## Measured so far (real runs, not claims)
+
+| Check | Result |
+|---|---|
+| Spec validation (host + emulator Dashboard) | 256,000,000 params, 32,000,000 payload bytes, Engram 64,000,000, all 8 component totals exact |
+| Host micro-training, 8-token repeating toy pattern, 64-token chunks, IMA-Diode, 1 fixed cycle | next-token NLL ≈ 12.7–13.4 → **11.72** after 4 rounds (~300 steps); per-token ~165–190 ms on the desktop CPU used |
+| Host checkpoint roundtrip | save + load + byte-identical 32 MB weights and 32 MB optimizer blobs |
+| Tokenizer host CLI | trained 2,079-token BPE on 97 KB sample, roundtrip exact, 46,735 tokens encoded from 97 KB |
+| Host adaptive-depth controller check (`ima_host ctrl 48 3`) | 3 rounds × 47 steps with adaptive depth: 12,141 of 250,000 controller bits changed from initialisation; `lossHalt` 0.0182 → 4.8e-5 → 0.080; avg cycles 3.96 → 4.0 |
+| Emulator (x86_64 API 37, 4 cores, 2 GB, software GPU), 4 chunks × 16 tokens, adaptive depth | runs completed: before controller training 64 tokens at 3.59 and 4.13 tok/s (1.16 tok/s in the first heavily loaded run), flips 7,035,495; after controller training 64 tokens at 4.52 tok/s (221.4 ms/step), loss EMA 17.31 (next-token 12.87, MTP 6.72, halt 0.0071, ponder 1.0, scope 2.96, boundary 2.32), avg depth 4.0 cycles, 7,044,823 flips; checkpoint files written with `weights.bin` = 32,000,000 bytes, `lastNll` 13.4824 in `state.json`, `vocab.lock` sidecar = tokenizer lock hash |
+| Emulator Checkpoints screen | lists per-run checkpoints with last NLL, last cycles, flips and vocab lock; Verify re-hashed `manifest.sha256` against all blobs and loaded the checkpoint; the loaded session then reported the restored 64 steps / 64 tokens from `state.json` |
+| Emulator Datasets screen | inspected `HuggingFaceFW/fineweb` from the live HF API: revision/license card and real tree of 19,885 files with sizes and LFS sha256 markers; no download started automatically |
+| Emulator Experiments screen | experiment 1 (Recurrent vs non-recurrent), 4 chunks × 16 tokens per arm, finished and saved `files/experiments/results.json`; Recurrent arm: next-token loss 12.67, avg cycles 3.80, 4.13 tok/s, 64 steps |
+| GPU probe | run on device at runtime; Android 10 usually has no app-visible OpenCL |
+
+No physical Redmi Note 7 Pro was connected during this build. Run `bash tools/device_probe.sh` with
+the phone attached (USB debugging) to capture its real topology, thermal zones, storage and GPU
+loader availability; the app repeats the same discovery at runtime.
+
+## Known limits
+
+* Full 256B-token pretraining cannot complete on a phone. At the emulator's best measured 4.52 tok/s,
+  256B tokens would take ~1,800 years of continuous compute (longer under load); the Settings screen computes this
+  estimate from the device's own last measured throughput.
+* In-app experiments use small token budgets (a few chunks); treat differences as preliminary
+  measurements, not validated architectural conclusions.
+* The 256K vocabulary requires a large diverse corpus. On a small sample the trainer stops when no
+  pair occurs twice and reports that the target was not reached.
+* Dataset position on resume is approximated at chunk boundaries (a resumed run continues from the
+  start of the token file with loaded weights unless the caller provides a token offset).
+* OpenCL GPU compute is experimental (probe + synthetic binary-matvec kernel); training and
+  inference run on the CPU backend with honest fallback reporting. Vulkan is probe-only in v1.
+* Experiment 7 needs an external floating-point research reference; it is not simulated in-app.
+* Other declared tensors are initialised random and fixed (no update rule yet): `ctrl.w_value` and
+  `ctrl.b_value`, memory summary/bridge/Engram-gate projections (`mem.*`), ACL adapter routers,
+  summary slots and head gate, attention sink, cycle/scope/domain/boundary embedding tables, byte
+  embeddings and the char-class projection (about 3.6M parameters). They count in the exact 256M
+  budget and run in the forward pass, but they are not trained.
+* Scheduler profiles change the reported policy and affinity target only; the training thread is
+  pinned to the primary workers in every profile. Tokenization in the app is single-threaded; the
+  Rust library exposes parallel file encoding through JNI but the UI does not call it yet.
+* The dataset manifest records repository id, path, real size, SHA-256 and status; configuration
+  and split names are not recorded yet.
+
+## External-scale pretraining
+
+The binary checkpoint format (`weights.bin` 32,000,000 bytes, `optimizer.bin`, `kv.bin`,
+`state.json`, `manifest.sha256`) plus the tokenized int32 LE streams are portable. A larger system can
+load the exact same 256M-parameter binary model and continue training without changing the IMA
+specification.

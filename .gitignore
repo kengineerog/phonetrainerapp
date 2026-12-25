@@ -1,0 +1,16 @@
+# Local build output and machine-specific files
+.gradle/
+.kotlin/
+build/
+app/build/
+tokenizer/target/
+local.properties
+
+# Signing material: never commit
+keystore/
+keystore.properties
+
+# IDE / OS noise
+.idea/
+*.iml
+.DS_Store

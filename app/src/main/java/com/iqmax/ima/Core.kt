@@ -1,0 +1,738 @@
+package com.iqmax.ima
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.StatFs
+import android.system.Os
+import android.system.OsConstants
+import androidx.documentfile.provider.DocumentFile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Global engine controller: owns the native session pointer and training thread. */
+object Engine {
+    lateinit var app: Context
+    @Volatile var ptr: Long = 0L
+    @Volatile var training = false
+    @Volatile var statusJson: String = "{}"
+    @Volatile var phase: String = "idle"
+    private val main = Handler(Looper.getMainLooper())
+    var onTrainingEnd: ((String) -> Unit)? = null
+
+    fun init(ctx: Context) {
+        app = ctx.applicationContext
+        ensure()
+        val p = Storage.prefs(app)
+        Native.setSchedulerProfile(ptr, p.getInt("sched_profile", 1))
+        val ex = p.getInt("excluded_core", -1)
+        if (ex != -1) Native.schedulerRefresh(ptr, ex)
+    }
+
+    @Synchronized
+    fun ensure(): Long {
+        if (ptr == 0L) ptr = Native.create()
+        return ptr
+    }
+
+    fun refreshStatus(): JSONObject {
+        return try { JSONObject(Native.statusJson(ensure())) } catch (e: Exception) { JSONObject().put("state", "idle") }
+    }
+
+    fun setConfig(json: String): Boolean = Native.setConfig(ensure(), json)
+
+    fun configJson(): JSONObject = try { JSONObject(Native.configJson(ensure())) } catch (e: Exception) { JSONObject() }
+
+    fun checkpointsDir(): File = File(app.filesDir, "checkpoints").apply { mkdirs() }
+    fun checkpointRunDir(name: String): File = File(checkpointsDir(), name).apply { mkdirs() }
+    fun tokenizedDir(): File = File(app.filesDir, "tokenized").apply { mkdirs() }
+    fun logsDir(): File = File(app.filesDir, "experiments").apply { mkdirs() }
+
+    /** Records the frozen tokenizer lock hash next to a checkpoint (sidecar, not part of the native manifest). */
+    fun writeVocabLock(dir: File) {
+        runCatching {
+            val hash = Tokenizer.info(app).optString("hash", "")
+            if (hash.isNotEmpty()) File(dir, "vocab.lock").writeText(hash + "\n")
+        }
+    }
+
+    fun saveCheckpoint(name: String): JSONObject {
+        val dir = checkpointRunDir(name)
+        val r = JSONObject(Native.saveCheckpoint(ensure(), dir.absolutePath, name))
+        if (r.optBoolean("ok")) writeVocabLock(dir)
+        return r
+    }
+
+    fun loadCheckpoint(dir: String): JSONObject = JSONObject(Native.loadCheckpoint(ensure(), dir))
+
+    fun generate(prompt: IntArray, maxTokens: Int, scope: Int, domain: Int): JSONObject =
+        JSONObject(Native.generate(ensure(), prompt, maxTokens, scope, 0, domain))
+
+    fun applyScheduler(profile: Int, excludedCore: Int) {
+        Storage.prefs(app).edit().putInt("sched_profile", profile).putInt("excluded_core", excludedCore).apply()
+        Native.setSchedulerProfile(ensure(), profile)
+        Native.schedulerRefresh(ensure(), excludedCore)
+        Native.setSchedulerProfile(ensure(), profile)
+    }
+
+    fun startTraining(tokenFile: File, maxChunks: Int, chunkTokens: Int, ckptEvery: Int,
+                      resumeTokens: Long, name: String, onDone: (JSONObject) -> Unit) {
+        if (training) return
+        training = true
+        phase = "starting"
+        val p = ensure()
+        val ckptDir = checkpointRunDir(name).absolutePath
+        Thread {
+            var result = "{}"
+            try {
+                val pfd = ParcelFileDescriptor.open(tokenFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                if (resumeTokens > 0) Os.lseek(pfd.fileDescriptor, resumeTokens * 4L, OsConstants.SEEK_SET)
+                val fd = pfd.detachFd()
+                result = Native.trainSession(p, fd, maxChunks, chunkTokens, ckptEvery, ckptDir, name)
+            } catch (t: Throwable) {
+                result = JSONObject().put("state", "error").put("error", t.message ?: t.toString()).toString()
+            }
+            statusJson = result
+            phase = try { JSONObject(result).optString("state", "done") } catch (e: Exception) { "done" }
+            training = false
+            if (phase == "done" || phase == "stopped") writeVocabLock(File(ckptDir))
+            main.post {
+                val jo = try { JSONObject(result) } catch (e: Exception) { JSONObject() }
+                onDone(jo)
+                onTrainingEnd?.invoke(result)
+            }
+        }.start()
+    }
+
+    fun pause(pause: Boolean) { Native.requestPause(ensure(), pause) }
+    fun stop() { Native.requestStop(ensure()) }
+}
+
+/** Storage budgets, SAF root and settings. */
+object Storage {
+    const val GB = 1024L * 1024L * 1024L
+    val BUDGETS: List<Pair<String, Long>> = listOf(
+        "Training datasets" to 100L * GB,
+        "Checkpoints & weights" to 20L * GB,
+        "Tokenization & preprocessing" to 15L * GB,
+        "Experiments & logs" to 10L * GB,
+        "Reserved" to 25L * GB
+    )
+
+    fun prefs(ctx: Context) = ctx.getSharedPreferences("ima_settings", Context.MODE_PRIVATE)
+
+    fun safTree(ctx: Context): Uri? = prefs(ctx).getString("saf_tree", null)?.let { runCatching { Uri.parse(it) }.getOrNull() }
+
+    fun setSafTree(ctx: Context, uri: Uri?) {
+        prefs(ctx).edit().apply {
+            if (uri == null) remove("saf_tree") else putString("saf_tree", uri.toString())
+        }.apply()
+    }
+
+    fun hfToken(ctx: Context): String = prefs(ctx).getString("hf_token", "") ?: ""
+
+    fun appRawDir(ctx: Context, datasetId: String): File =
+        File((ctx.getExternalFilesDir(null) ?: ctx.filesDir), "raw/${datasetId.replace('/', '_')}").apply { mkdirs() }
+
+    fun freeBytes(ctx: Context): Pair<Long, Long> {
+        val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+        return try {
+            val st = StatFs(dir.absolutePath)
+            Pair(st.availableBytes, st.totalBytes)
+        } catch (e: Exception) { Pair(0L, 0L) }
+    }
+
+    fun usage(ctx: Context): JSONObject {
+        val (free, total) = freeBytes(ctx)
+        val m = Datasets.loadManifest(ctx)
+        var dsBytes = 0L
+        val files = m.optJSONArray("files") ?: JSONArray()
+        for (i in 0 until files.length()) {
+            val f = files.getJSONObject(i)
+            if (f.optString("status") == "verified") dsBytes += f.optLong("size", 0)
+        }
+        val ckptBytes = Engine.checkpointsDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val prepBytes = Engine.tokenizedDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val logBytes = Engine.logsDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        return JSONObject()
+            .put("freeBytes", free).put("totalBytes", total)
+            .put("datasetsBytes", dsBytes).put("checkpointsBytes", ckptBytes)
+            .put("prepBytes", prepBytes).put("logsBytes", logBytes)
+            .put("saf", Storage.safTree(ctx)?.toString() ?: "")
+    }
+}
+
+/** Hugging Face dataset catalogue, API access, resumable verified downloads and manifest. */
+object Datasets {
+    data class Entry(val id: String, val category: String, val note: String)
+
+    val CATALOG: List<Entry> = listOf(
+        Entry("HuggingFaceFW/fineweb", "Language", "Web text; prefer individual shards"),
+        Entry("HuggingFaceFW/fineweb-edu", "Language", "Derived from FineWeb: check overlap before adding"),
+        Entry("data-is-better-together/fineweb2-sample", "Language", "Multilingual sample"),
+        Entry("allenai/dolma", "Language", "Curated corpus; large shards"),
+        Entry("wikimedia/wikipedia", "Language", "Wikipedia by language config"),
+        Entry("HuggingFaceTB/cosmopedia", "Language", "Synthetic educational text"),
+        Entry("how2everything/WildChat-4.8M", "Conversation", "Large; overlaps allenai/WildChat"),
+        Entry("allenai/WildChat", "Conversation", "Check overlap with WildChat-4.8M"),
+        Entry("lmsys/lmsys-chat-1m", "Conversation", "May be gated"),
+        Entry("OpenAssistant/oasst1", "Conversation", "Human + synthetic"),
+        Entry("anezatra/dailydialog", "Conversation", "Daily dialogue"),
+        Entry("lmsys/chatbot_arena_conversations", "Conversation", "Arena conversations"),
+        Entry("codeparrot/codeparrot-clean", "Code", "Python code"),
+        Entry("claudios/code_search_net", "Code", "Multilingual code"),
+        Entry("bigcode/commitpackft", "Code", "Commit messages + diffs"),
+        Entry("codeparrot/github-jupyter-text-code-pairs", "Code", "Notebook text/code pairs"),
+        Entry("Nan-Do/code-search-net-javascript", "Code", "JavaScript"),
+        Entry("EB-Sky/python-domain-10gb", "Code", "Python"),
+        Entry("codeparrot/github-code", "Code", "Inspect per-repo licenses"),
+        Entry("allenai/math_qa", "Math", "Math word problems"),
+        Entry("microsoft/orca-math-word-problems-200k", "Math", "Synthetic math"),
+        Entry("tatsu-lab/alpaca", "Math", "Instruction data")
+    )
+
+    fun manifestFile(ctx: Context): File = File(ctx.filesDir, "datasets/manifest.json").apply { parentFile?.mkdirs() }
+
+    fun loadManifest(ctx: Context): JSONObject {
+        val f = manifestFile(ctx)
+        return if (f.exists()) runCatching { JSONObject(f.readText()) }.getOrElse { JSONObject().put("files", JSONArray()) }
+        else JSONObject().put("files", JSONArray())
+    }
+
+    fun saveManifest(ctx: Context, jo: JSONObject) {
+        manifestFile(ctx).writeText(jo.toString(1))
+    }
+
+    private fun get(ctx: Context, url: String, token: String? = null): Triple<Int, String, String?> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 20000
+        c.readTimeout = 40000
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", "IMA-Trainer/1.0 (Android)")
+        c.setRequestProperty("Accept", "application/json")
+        val t = token ?: Storage.hfToken(ctx)
+        if (t.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $t")
+        val code = c.responseCode
+        val s = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        val link = c.getHeaderField("Link")
+        c.disconnect()
+        return Triple(code, s, link)
+    }
+
+    fun search(ctx: Context, query: String): JSONArray {
+        val (code, body, _) = get(ctx, "https://huggingface.co/api/datasets?search=" + URLEncoder.encode(query, "UTF-8") + "&limit=20&sort=downloads&direction=-1")
+        val out = JSONArray()
+        if (code == 200) {
+            runCatching {
+                val arr = JSONArray(body)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    out.put(JSONObject().put("id", o.optString("id")).put("downloads", o.optInt("downloads")).put("likes", o.optInt("likes")))
+                }
+            }
+        }
+        return out
+    }
+
+    fun fetchMeta(ctx: Context, id: String): JSONObject {
+        val (code, body, _) = get(ctx, "https://huggingface.co/api/datasets/$id")
+        if (code != 200) {
+            return JSONObject().put("ok", false).put("error", if (code == 401 || code == 403) "gated or unauthorized (HTTP $code): add a read token in Settings" else "HTTP $code")
+        }
+        return runCatching {
+            val o = JSONObject(body)
+            val card = o.optJSONObject("cardData") ?: JSONObject()
+            val license = card.optString("license", "") + (if (card.optJSONArray("license_name") != null) "" else "")
+            JSONObject()
+                .put("ok", true).put("id", id).put("sha", o.optString("sha", o.optString("lastModified", "")))
+                .put("license", if (license.isEmpty()) "(not declared in cardData)" else license)
+                .put("gated", o.optString("gated", "false"))
+                .put("lastModified", o.optString("lastModified", ""))
+                .put("downloads", o.optInt("downloads", 0))
+        }.getOrElse { JSONObject().put("ok", false).put("error", "parse error") }
+    }
+
+    /** Lists files with real sizes from the Hugging Face tree API (never invented). */
+    fun fetchTree(ctx: Context, id: String, rev: String): Pair<JSONArray, String?> {
+        val out = JSONArray()
+        var next: String? = "https://huggingface.co/api/datasets/$id/tree/$rev?recursive=true"
+        var guard = 0
+        while (next != null && guard < 20) {
+            guard++
+            val (code, body, link) = get(ctx, next)
+            if (code != 200) return Pair(out, "HTTP $code" + if (code == 401 || code == 403) " (gated: add token)" else "")
+            runCatching {
+                val arr = JSONArray(body)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    if (o.optString("type") != "file") continue
+                    val lfs = o.optJSONObject("lfs")
+                    out.put(JSONObject()
+                        .put("path", o.optString("path"))
+                        .put("size", lfs?.optLong("size", o.optLong("size", 0)) ?: o.optLong("size", 0))
+                        .put("sha256", lfs?.optString("oid", "") ?: "")
+                        .put("lfs", lfs != null))
+                }
+            }
+            next = null
+            if (link != null) {
+                for (part in link.split(",")) {
+                    if (part.contains("rel=\"next\"")) {
+                        val m = Regex("<([^>]+)>").find(part)
+                        if (m != null) next = m.groupValues[1]
+                    }
+                }
+            }
+        }
+        return Pair(out, null)
+    }
+
+    fun sha256File(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        FileInputStream(f).use { ins ->
+            val buf = ByteArray(1 shl 16)
+            while (true) {
+                val n = ins.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Find a manifest entry with the same sha256 (cross-dataset dedup). */
+    fun findDuplicate(m: JSONObject, sha: String, selfPath: String, selfId: String): String? {
+        if (sha.isEmpty()) return null
+        val arr = m.optJSONArray("files") ?: return null
+        for (i in 0 until arr.length()) {
+            val f = arr.getJSONObject(i)
+            if (f.optString("status") != "verified") continue
+            if (f.optString("sha256") == sha) {
+                val tag = f.optString("id") + "/" + f.optString("path")
+                if (tag != "$selfId/$selfPath") return tag
+            }
+        }
+        return null
+    }
+
+    fun upsertEntry(m: JSONObject, entry: JSONObject) {
+        val arr = m.optJSONArray("files") ?: JSONArray().also { m.put("files", it) }
+        for (i in 0 until arr.length()) {
+            val f = arr.getJSONObject(i)
+            if (f.optString("id") == entry.optString("id") && f.optString("path") == entry.optString("path")) {
+                arr.put(i, entry)
+                return
+            }
+        }
+        arr.put(entry)
+    }
+
+    /**
+     * Resumable download with size + SHA-256 verification. Uses the SAF tree when
+     * configured (microSD), otherwise the app's external files directory.
+     */
+    fun download(ctx: Context, id: String, rev: String, path: String, expectedSize: Long, expectedSha: String,
+                 category: String, license: String, onProgress: (Long, Long) -> Unit): JSONObject {
+        val token = Storage.hfToken(ctx)
+        val encPath = path.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        val url = "https://huggingface.co/datasets/$id/resolve/$rev/$encPath"
+        val safeName = path.replace('/', '_')
+        val tree = Storage.safTree(ctx)
+        if (tree == null) {
+            return downloadToFile(ctx, url, token, id, rev, path, expectedSize, expectedSha, category, license, onProgress)
+        }
+        return runCatching {
+            val root = DocumentFile.fromTreeUri(ctx, tree) ?: return JSONObject().put("ok", false).put("error", "SAF tree unavailable")
+            var dir = root.findFile("ima") ?: root.createDirectory("ima") ?: return JSONObject().put("ok", false).put("error", "cannot create ima dir")
+            val dsDirName = "raw_" + id.replace('/', '_')
+            dir = dir.findFile(dsDirName) ?: dir.createDirectory(dsDirName) ?: return JSONObject().put("ok", false).put("error", "cannot create dataset dir")
+            var part = dir.findFile("$safeName.part") ?: dir.createFile("application/octet-stream", "$safeName.part")
+            if (part == null) return JSONObject().put("ok", false).put("error", "cannot create .part file")
+            var have = part.length()
+            if (have > expectedSize && expectedSize > 0) { part.delete(); part = dir.createFile("application/octet-stream", "$safeName.part")!!; have = 0 }
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 20000; conn.readTimeout = 60000; conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent", "IMA-Trainer/1.0 (Android)")
+            if (token.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $token")
+            if (have > 0) conn.setRequestProperty("Range", "bytes=$have-")
+            val code = conn.responseCode
+            if (code == 401 || code == 403) { conn.disconnect(); return JSONObject().put("ok", false).put("error", "gated/unauthorized (HTTP $code)") }
+            if (code != 200 && code != 206) { conn.disconnect(); return JSONObject().put("ok", false).put("error", "HTTP $code") }
+            var total = have
+            if (code == 200) have = 0
+            if (code == 206) {
+                val cr = conn.getHeaderField("Content-Range") ?: ""
+                val m = Regex("/(\\d+)$").find(cr)
+                if (m != null) total = m.groupValues[1].toLong()
+            } else {
+                total = conn.contentLengthLong.takeIf { it > 0 } ?: expectedSize
+            }
+            val pfd = ctx.contentResolver.openFileDescriptor(part.uri, "rw")
+            if (pfd == null) { conn.disconnect(); return JSONObject().put("ok", false).put("error", "cannot open SAF file") }
+            FileOutputStream(pfd.fileDescriptor).use { fos ->
+                val ch = fos.channel
+                ch.position(have)
+                conn.inputStream.use { ins ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        fos.write(buf, 0, n)
+                        have += n
+                        onProgress(have, expectedSize)
+                    }
+                }
+                fos.flush()
+            }
+            pfd.close()
+            conn.disconnect()
+            if (expectedSize > 0 && have != expectedSize) return JSONObject().put("ok", false).put("error", "size mismatch: got $have expected $expectedSize")
+            // Verify SHA-256 by reading the SAF document back.
+            val md = MessageDigest.getInstance("SHA-256")
+            ctx.contentResolver.openInputStream(part.uri)?.use { ins ->
+                val buf = ByteArray(1 shl 16)
+                while (true) { val n = ins.read(buf); if (n <= 0) break; md.update(buf, 0, n) }
+            }
+            val sha = md.digest().joinToString("") { "%02x".format(it) }
+            val finalName = safeName
+            var finalDoc = dir.findFile(finalName)
+            if (finalDoc != null) finalDoc.delete()
+            var renamed = part.renameTo(finalName)
+            if (!renamed) {
+                finalDoc = dir.createFile("application/octet-stream", finalName)
+                if (finalDoc != null) {
+                    ctx.contentResolver.openOutputStream(finalDoc.uri)?.use { o ->
+                        ctx.contentResolver.openInputStream(part.uri)?.use { i -> i.copyTo(o) }
+                    }
+                    part.delete(); renamed = true
+                }
+            }
+            val manifest = loadManifest(ctx)
+            val entry = JSONObject()
+                .put("id", id).put("revision", rev).put("path", path).put("size", have)
+                .put("expectedSha256", expectedSha).put("sha256", sha)
+                .put("category", category).put("license", license)
+                .put("storage", "saf").put("uri", finalDoc?.uri?.toString() ?: part.uri.toString())
+                .put("file", "saf:ima/raw_${id.replace('/', '_')}/$safeName")
+                .put("status", if (expectedSha.isNotEmpty() && !expectedSha.equals(sha, true)) "sha-mismatch" else "verified")
+                .put("downloadedAt", System.currentTimeMillis())
+            val dup = findDuplicate(manifest, sha, path, id)
+            entry.put("dedup", dup?.let { "duplicate:$it" } ?: "unique")
+            entry.put("tokens", 0)
+            upsertEntry(manifest, entry)
+            saveManifest(ctx, manifest)
+            JSONObject().put("ok", entry.optString("status") == "verified").put("sha256", sha).put("dedup", entry.optString("dedup"))
+                .put("error", if (entry.optString("status") == "verified") "" else "SHA-256 mismatch against LFS oid")
+        }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: it.toString()) }
+    }
+
+    private fun downloadToFile(ctx: Context, url: String, token: String, id: String, rev: String, path: String,
+                               expectedSize: Long, expectedSha: String, category: String, license: String,
+                               onProgress: (Long, Long) -> Unit): JSONObject {
+        return runCatching {
+            val dir = Storage.appRawDir(ctx, id)
+            val safeName = path.replace('/', '_')
+            val part = File(dir, "$safeName.part")
+            val finalF = File(dir, safeName)
+            var have = if (part.exists()) part.length() else 0L
+            if (have > expectedSize && expectedSize > 0) { part.delete(); have = 0 }
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 20000; conn.readTimeout = 60000; conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent", "IMA-Trainer/1.0 (Android)")
+            if (token.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $token")
+            if (have > 0) conn.setRequestProperty("Range", "bytes=$have-")
+            val code = conn.responseCode
+            if (code == 401 || code == 403) { conn.disconnect(); return JSONObject().put("ok", false).put("error", "gated/unauthorized (HTTP $code)") }
+            if (code != 200 && code != 206) { conn.disconnect(); return JSONObject().put("ok", false).put("error", "HTTP $code") }
+            if (code == 200) { have = 0 }
+            java.io.RandomAccessFile(part, "rw").use { raf ->
+                raf.seek(have)
+                conn.inputStream.use { ins ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        raf.write(buf, 0, n)
+                        have += n
+                        onProgress(have, expectedSize)
+                    }
+                }
+            }
+            conn.disconnect()
+            if (expectedSize > 0 && have != expectedSize) return JSONObject().put("ok", false).put("error", "size mismatch: got $have expected $expectedSize")
+            val sha = sha256File(part)
+            if (finalF.exists()) finalF.delete()
+            if (!part.renameTo(finalF)) return JSONObject().put("ok", false).put("error", "rename failed")
+            val manifest = loadManifest(ctx)
+            val entry = JSONObject()
+                .put("id", id).put("revision", rev).put("path", path).put("size", have)
+                .put("expectedSha256", expectedSha).put("sha256", sha)
+                .put("category", category).put("license", license)
+                .put("storage", "app").put("uri", "")
+                .put("file", finalF.absolutePath)
+                .put("status", if (expectedSha.isNotEmpty() && !expectedSha.equals(sha, true)) "sha-mismatch" else "verified")
+                .put("downloadedAt", System.currentTimeMillis())
+            val dup = findDuplicate(manifest, sha, path, id)
+            entry.put("dedup", dup?.let { "duplicate:$it" } ?: "unique")
+            entry.put("tokens", 0)
+            upsertEntry(manifest, entry)
+            saveManifest(ctx, manifest)
+            JSONObject().put("ok", entry.optString("status") == "verified").put("sha256", sha).put("dedup", entry.optString("dedup"))
+                .put("error", if (entry.optString("status") == "verified") "" else "SHA-256 mismatch against LFS oid")
+        }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: it.toString()) }
+    }
+}
+
+/** Tokenizer handle management and bounded-memory streaming tokenization. */
+object Tokenizer {
+    @Volatile var handle: Long = 0L
+
+    fun vocabFile(ctx: Context): File = File(ctx.filesDir, "vocab/ima_256k.imavocab").apply { parentFile?.mkdirs() }
+
+    @Synchronized
+    fun load(ctx: Context): Boolean {
+        val f = vocabFile(ctx)
+        if (!f.exists()) return false
+        if (handle != 0L) { TokNative.nativeFree(handle); handle = 0L }
+        handle = TokNative.nativeLoad(f.absolutePath)
+        return handle != 0L
+    }
+
+    fun info(ctx: Context): JSONObject {
+        if (handle == 0L) load(ctx)
+        if (handle == 0L) return JSONObject().put("loaded", false)
+        return runCatching { JSONObject(TokNative.nativeInfo(handle)) }.getOrElse { JSONObject().put("loaded", false) }
+    }
+
+    fun encode(text: String): IntArray = if (handle != 0L) TokNative.nativeEncode(handle, text.toByteArray(Charsets.UTF_8)) ?: IntArray(0) else IntArray(0)
+
+    fun decode(ids: IntArray): String = if (handle != 0L) String(TokNative.nativeDecode(handle, ids) ?: ByteArray(0), Charsets.UTF_8) else ""
+
+    private fun writeLe(buf: ByteArrayOutputStream, v: Int) {
+        buf.write(v and 0xFF); buf.write((v ushr 8) and 0xFF); buf.write((v ushr 16) and 0xFF); buf.write((v ushr 24) and 0xFF)
+    }
+
+    /**
+     * Streaming tokenization: 256 KiB bounded read buffer, split at whitespace,
+     * emits int32 LE token ids with <bos> and periodic <eos> boundaries so the
+     * engine can derive ACL scope/boundary hints from document structure.
+     */
+    fun tokenizeStream(input: InputStream, outFile: File, vocab: Long, codeDomain: Boolean,
+                       onProgress: (Long, Long) -> Unit): JSONObject {
+        val tmp = File(outFile.absolutePath + ".tmp")
+        var bytesRead = 0L
+        var emitted = 0L
+        var sinceEos = 0
+        val pending = ByteArrayOutputStream()
+        fun emitIds(ids: IntArray, out: BufferedOutputStream) {
+            val b = ByteArrayOutputStream(ids.size * 4)
+            for (id in ids) {
+                writeLe(b, id)
+                emitted++
+                sinceEos++
+                if (sinceEos >= 512) { writeLe(b, 2); sinceEos = 0 }
+            }
+            out.write(b.toByteArray())
+        }
+        BufferedOutputStream(FileOutputStream(tmp), 1 shl 17).use { out ->
+            fun special(id: Int) { val b = ByteArrayOutputStream(); writeLe(b, id); out.write(b.toByteArray()) }
+            special(1) // <bos>
+            if (codeDomain) special(7) // <|code|>
+            val chunk = ByteArray(1 shl 18)
+            while (true) {
+                val n = input.read(chunk)
+                if (n <= 0) break
+                bytesRead += n
+                pending.write(chunk, 0, n)
+                if (pending.size() >= (1 shl 19)) {
+                    val arr = pending.toByteArray()
+                    var cut = arr.size - 1
+                    while (cut > 0 && !arr[cut].toInt().toChar().isWhitespace()) cut--
+                    if (cut <= 0) cut = arr.size
+                    val ids = TokNative.nativeEncode(vocab, arr.copyOfRange(0, cut)) ?: IntArray(0)
+                    emitIds(ids, out)
+                    pending.reset()
+                    pending.write(arr, cut, arr.size - cut)
+                    onProgress(bytesRead, emitted)
+                }
+            }
+            if (pending.size() > 0) {
+                val ids = TokNative.nativeEncode(vocab, pending.toByteArray()) ?: IntArray(0)
+                emitIds(ids, out)
+            }
+            if (codeDomain) special(8) // <|/code|>
+            special(2) // <eos>
+            out.flush()
+        }
+        if (outFile.exists()) outFile.delete()
+        tmp.renameTo(outFile)
+        return JSONObject().put("ok", true).put("bytes", bytesRead).put("tokens", emitted).put("file", outFile.absolutePath)
+    }
+}
+
+data class Arm(val label: String, val configJson: String, val useB: Boolean = false, val chunkTokens: Int? = null)
+data class ExperimentDef(val id: Int, val title: String, val question: String, val arms: List<Arm>, val note: String = "")
+
+/** The 12 controlled experiments with reproducible configurations. */
+object Experiments {
+    private fun cfg(vararg over: Pair<String, Any>): String {
+        val o = JSONObject()
+        o.put("optimizer", "diode").put("engramEnabled", true).put("engramNgramEnabled", true)
+            .put("engramAssocEnabled", true).put("recurrentEnabled", true).put("adaptiveDepth", true)
+            .put("fixedCycles", 2).put("maxCycles", 4).put("mtpEnabled", true).put("aclEnabled", true)
+            .put("binaryKvCache", true)
+        for ((k, v) in over) o.put(k, v)
+        return o.toString()
+    }
+
+    val DEFS: List<ExperimentDef> = listOf(
+        ExperimentDef(1, "Recurrent vs non-recurrent", "Does shared recurrent depth improve loss per token?", listOf(
+            Arm("Recurrent", cfg("recurrentEnabled" to true)),
+            Arm("Non-recurrent", cfg("recurrentEnabled" to false))
+        )),
+        ExperimentDef(2, "Engram vs no Engram", "Effect of the 64M-parameter Engram memory.", listOf(
+            Arm("Engram on", cfg("engramEnabled" to true)),
+            Arm("Engram off", cfg("engramEnabled" to false))
+        )),
+        ExperimentDef(3, "Hashed-only vs hybrid Engram", "Contribution of learned associative memory.", listOf(
+            Arm("Hybrid (hashed+assoc)", cfg("engramAssocEnabled" to true)),
+            Arm("Hashed-only", cfg("engramAssocEnabled" to false))
+        )),
+        ExperimentDef(4, "Adaptive vs fixed depth", "Controller-selected cycles vs always 4 cycles.", listOf(
+            Arm("Adaptive", cfg("adaptiveDepth" to true)),
+            Arm("Fixed depth 4", cfg("adaptiveDepth" to false, "fixedCycles" to 4))
+        )),
+        ExperimentDef(5, "MTP vs ordinary autoregressive", "Auxiliary multi-token prediction objective.", listOf(
+            Arm("MTP on", cfg("mtpEnabled" to true)),
+            Arm("MTP off", cfg("mtpEnabled" to false))
+        )),
+        ExperimentDef(6, "ACL vs fixed completion length", "Completion scope/boundary controllers enabled vs disabled.", listOf(
+            Arm("ACL on", cfg("aclEnabled" to true)),
+            Arm("ACL off", cfg("aclEnabled" to false))
+        )),
+        ExperimentDef(7, "Binary vs higher-precision reference", "Requires an external FP reference implementation.", emptyList(),
+            note = "Not run in-app: IMA never silently substitutes floating-point weights. Use the exported binary checkpoint with an external research reference; the binary KV-cache comparison is experiment 11."),
+        ExperimentDef(8, "Natural language vs programming", "Compare the same configuration on a language token file and a code token file.", listOf(
+            Arm("Language file (A)", cfg(), useB = false),
+            Arm("Code file (B)", cfg(), useB = true)
+        ), note = "Provide token file A from a natural-language dataset and token file B from a code dataset."),
+        ExperimentDef(9, "Single-line vs multi-line code completion", "Compare language-file vs code-file behaviour on ACL boundary/scope accuracy.", listOf(
+            Arm("A (single-line oriented)", cfg(), useB = false),
+            Arm("B (multi-line code)", cfg(), useB = true)
+        ), note = "Use a single-line code token file as A and a multi-line code token file as B; scope/boundary accuracy is derived from stream structure."),
+        ExperimentDef(10, "Short vs long context", "Same budget with 16-token vs 64-token context chunks.", listOf(
+            Arm("Short context (16)", cfg(), chunkTokens = 16),
+            Arm("Long context (64)", cfg(), chunkTokens = 64)
+        )),
+        ExperimentDef(11, "Binary KV cache vs reference KV cache", "Strict 1-bit KV cache vs transient FP reference attention window.", listOf(
+            Arm("Binary KV", cfg("binaryKvCache" to true)),
+            Arm("FP reference KV", cfg("binaryKvCache" to false))
+        )),
+        ExperimentDef(12, "IMA-Diode vs IMA-PBF vs IMA-SGDAT", "Compare the three experimental binary optimizers.", listOf(
+            Arm("IMA-Diode", cfg("optimizer" to "diode")),
+            Arm("IMA-PBF", cfg("optimizer" to "pbf")),
+            Arm("IMA-SGDAT", cfg("optimizer" to "sgdat"))
+        ))
+    )
+
+    @Volatile var cancelRequested = false
+
+    fun resultsFile(ctx: Context): File = File(Engine.logsDir(), "results.json")
+
+    fun loadResults(ctx: Context): JSONArray {
+        val f = resultsFile(ctx)
+        return if (f.exists()) runCatching { JSONArray(f.readText()) }.getOrElse { JSONArray() } else JSONArray()
+    }
+
+    fun appendResult(ctx: Context, r: JSONObject) {
+        val arr = loadResults(ctx)
+        arr.put(r)
+        resultsFile(ctx).writeText(arr.toString(1))
+    }
+
+    /** Runs both/three arms on fresh deterministic sessions; blocking (call off the UI thread). */
+    fun run(ctx: Context, def: ExperimentDef, tokenA: File?, tokenB: File?, chunks: Int, chunkTokens: Int,
+            profile: Int, onProgress: (String) -> Unit): JSONObject {
+        val res = JSONObject().put("time", System.currentTimeMillis()).put("expId", def.id).put("title", def.title)
+            .put("question", def.question).put("chunks", chunks).put("chunkTokens", chunkTokens)
+            .put("tokenA", tokenA?.name ?: "").put("tokenB", tokenB?.name ?: "")
+        if (def.arms.isEmpty()) {
+            res.put("status", "not-run").put("note", def.note)
+            appendResult(ctx, res)
+            return res
+        }
+        val arms = JSONObject()
+        for (arm in def.arms) {
+            if (cancelRequested) {
+                res.put("status", "cancelled").put("arms", arms).put("note", def.note)
+                appendResult(ctx, res)
+                return res
+            }
+            onProgress("${def.title}: ${arm.label}")
+            val tf = (if (arm.useB) tokenB else tokenA) ?: tokenA ?: tokenB
+            if (tf == null || !tf.exists()) {
+                res.put("status", "error").put("error", "No tokenized file selected for ${arm.label}")
+                appendResult(ctx, res)
+                return res
+            }
+            val p = Native.create()
+            if (p == 0L) { res.put("status", "error").put("error", "native session allocation failed"); appendResult(ctx, res); return res }
+            var st = JSONObject()
+            try {
+                Native.setSchedulerProfile(p, profile)
+                Native.setConfig(p, arm.configJson)
+                val pfd = ParcelFileDescriptor.open(tf, ParcelFileDescriptor.MODE_READ_ONLY)
+                val ct = arm.chunkTokens ?: chunkTokens
+                st = JSONObject(Native.trainSession(p, pfd.detachFd(), chunks, ct, 0, "", ""))
+                st.put("config", arm.configJson)
+                st.put("chunkTokens", ct)
+                st.put("tokenFile", tf.name)
+            } catch (t: Throwable) {
+                st = JSONObject().put("state", "error").put("error", t.message ?: t.toString())
+            } finally {
+                Native.destroy(p)
+            }
+            arms.put(arm.label, st)
+        }
+        res.put("status", "done").put("arms", arms).put("note", def.note)
+        appendResult(ctx, res)
+        return res
+    }
+}
+
+object CheckpointStore {
+    data class Info(val dir: File, val name: String, val valid: Boolean, val summary: JSONObject, val bytes: Long, val modified: Long, val vocabLock: String)
+
+    fun list(ctx: Context): List<Info> {
+        val root = Engine.checkpointsDir()
+        val out = ArrayList<Info>()
+        val dirs = root.listFiles()?.filter { it.isDirectory } ?: emptyList()
+        for (d in dirs) {
+            val state = File(d, "state.json")
+            val summary = if (state.exists()) runCatching { JSONObject(state.readText()) }.getOrElse { JSONObject() } else JSONObject()
+            val valid = File(d, "manifest.sha256").exists() && File(d, "weights.bin").length() == 32_000_000L
+            val bytes = d.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            val lock = File(d, "vocab.lock").let { if (it.exists()) it.readText().trim() else "" }
+            out.add(Info(d, d.name, valid, summary, bytes, d.lastModified(), lock))
+        }
+        return out.sortedByDescending { it.modified }
+    }
+
+    fun fmtTime(ms: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(ms))
+}

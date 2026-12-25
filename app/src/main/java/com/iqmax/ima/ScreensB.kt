@@ -1,0 +1,515 @@
+package com.iqmax.ima
+
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.Spinner
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import kotlin.concurrent.thread
+
+// ---------------------------------------------------------------------------
+// 5. Hardware
+// ---------------------------------------------------------------------------
+
+class HardwareScreen(act: MainActivity) : Screen(act) {
+    override val title = "Hardware"
+    private lateinit var cpuText: TextView
+    private lateinit var profileSpinner: Spinner
+    private lateinit var excludeSpinner: Spinner
+    private lateinit var schedStatus: TextView
+    private lateinit var gpuText: TextView
+    private lateinit var teleText: TextView
+    private lateinit var benchText: TextView
+    private lateinit var storageText: TextView
+    private var hw: JSONObject? = null
+    private var profiles: JSONArray? = null
+    private var eCores: List<Int> = emptyList()
+    @Volatile private var teleBusy = false
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun build(): View {
+        val c = act.vbox()
+        c.addView(act.card("Hardware discovery", "All topology, GPU and telemetry values are read on this device at runtime. Nothing about the Snapdragon 675 is hard-coded."))
+
+        val cpu = act.card("CPU topology & scheduler")
+        cpuText = act.label("Probing…", 12f, Palette.text, mono = true)
+        cpu.addV(cpuText)
+        cpu.addV(act.label("Scheduler profile", 11f, Palette.dim))
+        profileSpinner = act.darkSpinner(listOf("Tokenizer priority", "Balanced", "Training priority"), 1)
+        cpu.addV(profileSpinner)
+        cpu.addV(act.label("Excluded core (reserved for Android — cannot be enforced exclusively without root)", 11f, Palette.dim))
+        excludeSpinner = act.darkSpinner(listOf("Auto (last E-core)"))
+        cpu.addV(excludeSpinner)
+        cpu.addRow(act.button("Apply scheduler") { applyScheduler() }, act.button("Re-probe") { hw = null; loadHardware(); loadScheduler() })
+        schedStatus = act.label("", 11f, Palette.dim, mono = true)
+        cpu.addV(schedStatus)
+        c.addView(cpu)
+
+        val bench = act.card("CPU benchmark (binary matvec, 8192 × 768 packed bits)")
+        bench.addV(act.label("Measures the packed 1-bit dot-product kernel used by every forward pass. On this engine weights are 1 bit, so a MAC is a popcount-based XNOR.", 11f, Palette.dim))
+        bench.addV(act.button("Run CPU benchmark", primary = true) { runBench() })
+        benchText = act.label("Not measured yet.", 12f, Palette.text, mono = true)
+        bench.addV(benchText)
+        c.addView(bench)
+
+        val gpu = act.card("GPU compute probe (OpenCL / Vulkan)")
+        gpu.addV(act.button("Probe GPU") { hw = null; loadHardware() })
+        gpuText = act.label("Probing…", 12f, Palette.text, mono = true)
+        gpu.addV(gpuText)
+        c.addView(gpu)
+
+        val tele = act.card("Live telemetry")
+        teleText = act.label("…", 12f, Palette.text, mono = true)
+        tele.addV(teleText)
+        c.addView(tele)
+
+        val storage = act.card("Storage & budgets", "Initial budgets for ~170 GB of available removable storage. Budgets are guidance; downloads are checked against real free space.")
+        storageText = act.label("", 12f, Palette.text, mono = true)
+        storage.addV(storageText)
+        c.addView(storage)
+        return act.screenScroll(c)
+    }
+
+    private fun loadScheduler() {
+        runCatching {
+            val sj = JSONObject(Native.schedulerJson(Engine.ensure()))
+            val topo = sj.optJSONObject("topology") ?: return@runCatching
+            profiles = topo.optJSONArray("profiles")
+            val labels = ArrayList<String>()
+            if (profiles != null) for (i in 0 until profiles!!.length()) labels.add(profiles!!.getJSONObject(i).optString("label", "profile $i"))
+            profileSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, labels).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            profileSpinner.select(sj.optInt("activeProfile", 1))
+            val ec = topo.optJSONArray("eCores") ?: JSONArray()
+            eCores = (0 until ec.length()).map { ec.optInt(it) }
+            val exLabels = ArrayList<String>(); exLabels.add("Auto (last E-core)")
+            for (e in eCores) exLabels.add("CPU $e")
+            val prevEx = excludeSpinner.selectedItemPosition
+            excludeSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, exLabels).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            excludeSpinner.select(prevEx.coerceIn(0, exLabels.size - 1))
+            val s = StringBuilder()
+            s.append("soc: ${topo.optString("soc")}\nclassification: ${topo.optString("classification")} · possible ${topo.optInt("possibleCpus")} · online ${topo.optInt("onlineCpus")}\n")
+            s.append("P-cores: ${topo.optJSONArray("pCores")} · E-cores: ${topo.optJSONArray("eCores")}\n")
+            s.append("primary workers (Gigatoken): ${topo.optJSONArray("primaryWorkers")}\nsupport pool: ${topo.optJSONArray("supportCores")} · excluded: CPU ${topo.optInt("excludedCore")}\n")
+            val cores = topo.optJSONArray("cores") ?: JSONArray()
+            for (i in 0 until cores.length()) {
+                val o = cores.getJSONObject(i)
+                s.append(String.format("cpu%-2d %s  max %5d kHz  cap %4d  cluster %2d  %s%s\n", o.optInt("id"), if (o.optBoolean("online")) "on " else "off",
+                    o.optInt("maxFreqKHz"), o.optInt("capacity"), o.optInt("cluster"),
+                    if (o.optBoolean("performance")) "P" else "E", if (o.optBoolean("excluded")) " (reserved)" else ""))
+            }
+            cpuText.text = s.toString()
+            if (::schedStatus.isInitialized) {
+                val cur = profiles?.optJSONObject(sj.optInt("activeProfile", 0))
+                schedStatus.text = "active profile: ${cur?.optString("id")} · tokenizer primary ${cur?.optJSONArray("tokenizerPrimary")} · overflow ${cur?.optJSONArray("tokenizerOverflow")} · training support ${cur?.optJSONArray("trainingSupport")}\n" +
+                    "Note: Android does not grant exclusive ownership of a core; the excluded core is simply never placed in IMA affinity masks. Verification of the last pin: ${if (Engine.refreshStatus().optInt("pinOk", -1) == 1) "affinity call succeeded" else "not yet attempted"}."
+            }
+        }
+    }
+
+    private fun applyScheduler() {
+        val prof = profileSpinner.selectedItemPosition.coerceAtLeast(0)
+        val ex = excludeSpinner.selectedItemPosition
+        val exclCore = if (ex <= 0) -1 else eCores.getOrElse(ex - 1) { -1 }
+        Engine.applyScheduler(prof, exclCore)
+        loadScheduler()
+        act.toast("Scheduler applied: profile $prof, excluded core ${if (exclCore < 0) "auto" else exclCore.toString()}")
+    }
+
+    private fun loadHardware() {
+        thread {
+            val j = runCatching { JSONObject(Native.hardwareJson()) }.getOrNull()
+            main.post { hw = j; renderHw() }
+        }
+    }
+
+    private fun renderHw() {
+        val j = hw ?: return
+        val g = j.optJSONObject("gpu") ?: JSONObject()
+        val oc = g.optJSONObject("opencl") ?: JSONObject()
+        val vk = g.optJSONObject("vulkan") ?: JSONObject()
+        val s = StringBuilder()
+        s.append("selected backend: ${g.optString("selectedBackend")}\n")
+        s.append("OpenCL loader: ${oc.optBoolean("loader")} · device: ${oc.optBoolean("device")} ${oc.optString("deviceName")}\n")
+        if (oc.optBoolean("device")) s.append("  version: ${oc.optString("version")} · units: ${oc.optInt("computeUnits")} · mem: ${oc.optInt("globalMemMB")} MB\n")
+        s.append("  kernel build: ${oc.optBoolean("kernelBuild")} · ran: ${oc.optBoolean("kernelRan")} · correct: ${oc.optBoolean("kernelCorrect")} · matvec: ${String.format("%.2f", oc.optDouble("matvecMs", -1.0))} ms\n")
+        if (oc.optString("buildLog").isNotEmpty()) s.append("  log: ${oc.optString("buildLog").take(240)}\n")
+        s.append("Vulkan loader: ${vk.optBoolean("loader")} · devices: ${vk.optInt("devices")} ${vk.optString("deviceName")}\n")
+        s.append("Vulkan compute backend: ${vk.optBoolean("computeBackend")} (probe only in v1)\n")
+        s.append("note: ${g.optString("note")}")
+        gpuText.text = s.toString()
+    }
+
+    private fun runBench() {
+        benchText.text = "Running…"
+        thread {
+            val r = runCatching { JSONObject(Native.benchCpu(Engine.ensure(), 16384, 768, 40)) }.getOrElse { JSONObject().put("ok", false) }
+            val st = Engine.refreshStatus()
+            main.post {
+                benchText.text = if (r.optBoolean("ok"))
+                    String.format("rows %d × cols %d × %d iters: %.2f ms → %.2f Gbit-ops/s\nkernel acc=%d\nlast measured training throughput: %.4f tok/s",
+                        r.optInt("rows"), r.optInt("cols"), r.optInt("iters"), r.optDouble("ms"), r.optDouble("gops"), r.optInt("acc"), st.optDouble("tokensPerSec", 0.0))
+                else "benchmark failed"
+            }
+        }
+    }
+
+    override fun refresh() {
+        if (!::cpuText.isInitialized) return
+        if (hw == null) loadHardware()
+        loadScheduler()
+        val u = Storage.usage(act)
+        val s = StringBuilder()
+        s.append("raw storage: " + (if (u.optString("saf").isNotEmpty()) "SAF tree ${u.optString("saf").take(60)}" else "app external files dir") + "\n")
+        s.append("free ${fmtBytes(u.optLong("freeBytes"))} of ${fmtBytes(u.optLong("totalBytes"))}\n")
+        for ((name, budget) in Storage.BUDGETS) {
+            val used = when {
+                name.startsWith("Training") -> u.optLong("datasetsBytes")
+                name.startsWith("Checkpoints") -> u.optLong("checkpointsBytes")
+                name.startsWith("Tokenization") -> u.optLong("prepBytes")
+                name.startsWith("Experiments") -> u.optLong("logsBytes")
+                else -> 0L
+            }
+            s.append(String.format("%-30s %9s / %6.0f GB (%5.2f%%)\n", name, fmtBytes(used), budget / Storage.GB.toDouble(), used * 100.0 / budget))
+        }
+        if (u.optLong("freeBytes") < 5L * Storage.GB) s.append("⚠ Free space is below 5 GB: free storage before starting new downloads or training.\n")
+        storageText.text = s.toString()
+        if (!teleBusy) {
+            teleBusy = true
+            thread {
+                val t = runCatching { JSONObject(Native.telemetryJson()) }.getOrNull()
+                main.post {
+                    teleBusy = false
+                    if (t != null && ::teleText.isInitialized) {
+                        val freqs = t.optJSONArray("coreFreqKHz")
+                        teleText.text = "RAM total ${fmtBytes(t.optLong("memTotalKB") * 1024)} · available ${fmtBytes(t.optLong("memAvailKB") * 1024)}\n" +
+                            "CPU load ${if (t.optDouble("cpuLoad", -1.0) >= 0) String.format("%.1f%%", t.optDouble("cpuLoad") * 100) else "unavailable (sampling)"}\n" +
+                            "max SoC/CPU temp: ${if (t.optDouble("maxTempC", -1.0) > 0) String.format("%.1f °C", t.optDouble("maxTempC")) else "not exposed"} · battery: ${if (t.optDouble("batteryTempC", -1000.0) > -100) String.format("%.1f °C", t.optDouble("batteryTempC")) else "not exposed"}\n" +
+                            "core freq kHz: ${freqs ?: "[]"}"
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Experiments
+// ---------------------------------------------------------------------------
+
+class ExperimentsScreen(act: MainActivity) : Screen(act) {
+    override val title = "Experiments"
+    private lateinit var expSpinner: Spinner
+    private lateinit var descText: TextView
+    private lateinit var fileASpinner: Spinner
+    private lateinit var fileBSpinner: Spinner
+    private lateinit var chunksEdit: android.widget.EditText
+    private lateinit var chunkSpinner: Spinner
+    private lateinit var progressText: TextView
+    private lateinit var resultsBox: LinearLayout
+    private lateinit var chart: LineChartView
+    private var tokenFiles: List<File> = emptyList()
+    @Volatile private var running = false
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun build(): View {
+        val c = act.vbox()
+        c.addView(act.card("Controlled experiments", "Each arm starts from a fresh deterministic model (same seed). Budget = chunks × chunk tokens. Results are stored in experiments/results.json and are real measurements from this device."))
+
+        val setup = act.card("Run an experiment")
+        expSpinner = act.darkSpinner(Experiments.DEFS.map { "${it.id}. ${it.title}" })
+        setup.addV(expSpinner)
+        descText = act.label("", 12f, Palette.text)
+        setup.addV(descText)
+        setup.addV(act.label("Token file A", 11f, Palette.dim))
+        fileASpinner = act.darkSpinner(listOf("(none)"))
+        setup.addV(fileASpinner)
+        setup.addV(act.label("Token file B (for language/code and multi-line comparisons)", 11f, Palette.dim))
+        fileBSpinner = act.darkSpinner(listOf("(none)"))
+        setup.addV(fileBSpinner)
+        chunksEdit = act.edit("4", "4 chunks", numeric = true)
+        chunkSpinner = act.darkSpinner(listOf("8", "16", "24", "32"), 1)
+        setup.addRow(chunksEdit, chunkSpinner, act.button("Rescan") { refreshFiles() })
+        setup.addRow(
+            act.button("Run experiment", primary = true) { runExp() },
+            act.button("Cancel (after arm)") { Experiments.cancelRequested = true; progressText.text = "Cancel requested: stopping after the current arm…" }
+        )
+        progressText = act.label("Idle.", 11f, Palette.text, mono = true)
+        setup.addV(progressText)
+        expSpinner.onSelect { pos -> describe(pos) }
+        c.addView(setup)
+
+        val res = act.card("Latest result curves (loss next-token per chunk)")
+        chart = LineChartView(act).apply { title = "arm A" }
+        res.addV(chart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(120f)))
+        c.addView(res)
+
+        val hist = act.card("Recorded results (newest first)")
+        resultsBox = act.vbox()
+        hist.addV(resultsBox)
+        c.addView(hist)
+        return act.screenScroll(c)
+    }
+
+    private fun describe(pos: Int) {
+        if (!::descText.isInitialized) return
+        val d = Experiments.DEFS.getOrNull(pos) ?: return
+        val sb = StringBuilder()
+        sb.append("Q: ${d.question}\n")
+        if (d.arms.isNotEmpty()) {
+            sb.append("Arms:\n")
+            for (a in d.arms) sb.append("• ${a.label}: ${a.configJson}\n")
+        }
+        if (d.note.isNotEmpty()) sb.append("Note: ${d.note}")
+        descText.text = sb.toString()
+    }
+
+    private fun refreshFiles() {
+        tokenFiles = Engine.tokenizedDir().listFiles()?.filter { it.name.endsWith(".tokens") }?.sortedByDescending { it.lastModified() } ?: emptyList()
+        val names = if (tokenFiles.isEmpty()) listOf("(no tokenized files yet)") else tokenFiles.map { "${it.name} (${it.length() / 4} tokens)" }
+        fun upd(sp: Spinner) {
+            val prev = sp.selectedItemPosition
+            sp.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            sp.select(prev)
+        }
+        upd(fileASpinner); upd(fileBSpinner)
+    }
+
+    private fun runExp() {
+        if (running) { act.toast("Experiment already running"); return }
+        refreshFiles()
+        val def = Experiments.DEFS.getOrNull(expSpinner.selectedItemPosition) ?: return
+        val fa = tokenFiles.getOrNull(fileASpinner.selectedItemPosition)
+        val fb = tokenFiles.getOrNull(fileBSpinner.selectedItemPosition) ?: fa
+        if (def.arms.isNotEmpty() && fa == null) { act.toast("No tokenized file: tokenize a raw dataset first"); return }
+        if (def.id in listOf(8, 9) && fb == null) { act.toast("Experiment ${def.id} needs token files A and B"); return }
+        val chunks = (chunksEdit.text.toString().toIntOrNull() ?: 4).coerceIn(1, 64)
+        val chunkTokens = listOf(8, 16, 24, 32)[chunkSpinner.selectedItemPosition.coerceIn(0, 3)]
+        val profile = ProfileStore.current(act)
+        running = true; Experiments.cancelRequested = false
+        progressText.text = "Starting ${def.title}…"
+        thread {
+            val r = try {
+                Experiments.run(act, def, fa, fb, chunks, chunkTokens, profile) { msg -> main.post { progressText.text = msg } }
+            } catch (t: Throwable) { JSONObject().put("status", "error").put("error", t.message ?: t.toString()) }
+            main.post {
+                running = false
+                progressText.text = "Finished: ${r.optString("status")} · ${r.optString("title")}${if (r.optString("error").isNotEmpty()) " · ${r.optString("error")}" else ""}"
+                showResults()
+            }
+        }
+    }
+
+    private fun armSummary(label: String, o: JSONObject): String {
+        if (o.length() == 0) return "• $label: no data"
+        if (o.optString("state") == "error") return "• $label: error ${o.optString("error")}"
+        return String.format("• %s: loss %.4f · next %.4f · mtp %.4f · cycles %.2f · %.3f tok/s · flips %.2e\n   top1 %.1f%% · mtp-top1 %.1f%% · scope %.1f%% · boundary %.1f%% · chunks %d×%d · file %s",
+            label, o.optDouble("loss", -1.0), o.optDouble("lossNext", -1.0), o.optDouble("lossMtp", -1.0), o.optDouble("avgCycles", 0.0),
+            o.optDouble("tokensPerSec", 0.0), o.optDouble("flipRate", 0.0), o.optDouble("top1Acc", 0.0) * 100, o.optDouble("mtpTop1Acc", 0.0) * 100,
+            o.optDouble("scopeAcc", 0.0) * 100, o.optDouble("boundaryAcc", 0.0) * 100, o.optInt("chunksDone"), o.optInt("chunkTokens"), o.optString("tokenFile"))
+    }
+
+    private fun showResults() {
+        if (!::resultsBox.isInitialized) return
+        resultsBox.removeAllViews()
+        val arr = Experiments.loadResults(act)
+        var shown = 0
+        var firstSeries: List<Float>? = null
+        for (i in arr.length() - 1 downTo 0) {
+            if (shown >= 12) break
+            shown++
+            val r = arr.getJSONObject(i)
+            val box = act.vbox()
+            box.setBackground(act.panel())
+            box.setPadding(act.dp(10f), act.dp(8f), act.dp(10f), act.dp(8f))
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = act.dp(8f) }
+            box.layoutParams = lp
+            box.addView(act.label("#${r.optInt("expId")} ${r.optString("title")} · ${CheckpointStore.fmtTime(r.optLong("time"))} · ${r.optString("status")}", 12f, Palette.accent, bold = true))
+            val arms = r.optJSONObject("arms")
+            if (arms != null) {
+                val keys = arms.keys()
+                val sb = StringBuilder()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val a = arms.optJSONObject(k) ?: continue
+                    sb.append(armSummary(k, a)).append("\n")
+                    if (firstSeries == null && i == arr.length() - 1) {
+                        val s = a.optJSONArray("lossNextSeries")
+                        if (s != null && s.length() > 0) {
+                            val l = ArrayList<Float>()
+                            for (x in 0 until s.length()) l.add(s.optDouble(x, 0.0).toFloat())
+                            firstSeries = l
+                        }
+                    }
+                }
+                box.addView(act.label(sb.toString().trimEnd(), 11f, Palette.text, mono = true))
+                if (r.optString("tokenA").isNotEmpty()) box.addView(act.label("files: A=${r.optString("tokenA")} B=${r.optString("tokenB")} · budget ${r.optInt("chunks")}×${r.optInt("chunkTokens")}", 10f, Palette.dim, mono = true))
+            }
+            if (r.optString("note").isNotEmpty()) box.addView(act.label("note: ${r.optString("note")}", 10f, Palette.dim))
+            resultsBox.addView(box)
+        }
+        if (shown == 0) resultsBox.addView(act.label("No experiments recorded yet.", 12f, Palette.dim))
+        if (firstSeries != null) chart.series = firstSeries!!
+    }
+
+    override fun refresh() {
+        if (!::resultsBox.isInitialized) return
+        if (tokenFiles.isEmpty()) { refreshFiles(); describe(expSpinner.selectedItemPosition) }
+        if (!running) showResults()
+    }
+}
+
+object ProfileStore {
+    fun current(ctx: android.content.Context): Int = Storage.prefs(ctx).getInt("sched_profile", 1)
+}
+
+// ---------------------------------------------------------------------------
+// 7. Checkpoints
+// ---------------------------------------------------------------------------
+
+class CheckpointsScreen(act: MainActivity) : Screen(act) {
+    override val title = "Checkpoints"
+    private lateinit var listBox: LinearLayout
+    private lateinit var statusText: TextView
+    private val main = Handler(Looper.getMainLooper())
+    private var verifyResult = ""
+
+    override fun build(): View {
+        val c = act.vbox()
+        c.addView(act.card("Checkpoints & crash recovery", "Each checkpoint directory holds weights.bin (32 MB binary weights), optimizer.bin (32 MB binary momentum), kv.bin (binary KV cache), engram_index.bin, optimizer_meta.bin, state.json and a manifest.sha256 written last. Loading verifies the manifest before accepting any file."))
+        val top = act.card("Actions")
+        top.addRow(
+            act.button("Refresh") { refresh() },
+            act.button("Save checkpoint now", primary = true) {
+                if (Engine.training) { act.toast("Training is running: wait until it ends or stop it before saving"); return@button }
+                val name = "manual_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
+                thread {
+                    val r = Engine.saveCheckpoint(name)
+                    main.post { act.toast(if (r.optBoolean("ok")) "Saved $name" else "Save failed: ${r.optString("error")}"); refresh() }
+                }
+            }
+        )
+        statusText = act.label("", 11f, Palette.dim, mono = true)
+        top.addV(statusText)
+        c.addView(top)
+        listBox = act.vbox()
+        c.addView(listBox)
+        return act.screenScroll(c)
+    }
+
+    override fun refresh() {
+        if (!::listBox.isInitialized) return
+        listBox.removeAllViews()
+        val list = CheckpointStore.list(act)
+        if (list.isEmpty()) {
+            listBox.addView(act.label("No checkpoints yet. Start a training run; checkpoints are written every N chunks and at the end.", 12f, Palette.dim))
+        }
+        for (info in list) {
+            val card = act.card(info.name + (if (info.valid) " · valid layout" else " · INCOMPLETE"), CheckpointStore.fmtTime(info.modified) + " · " + fmtBytes(info.bytes))
+            val s = info.summary
+            val nll = s.optDouble("lastNll", 0.0)
+            val lock = if (info.vocabLock.isEmpty()) "not recorded" else info.vocabLock.take(16) + "…"
+            card.addV(act.label(
+                "optimizer: ${s.optString("optimizer", "?")} · tokens: ${s.optString("processedTokens", "?")} · steps: ${s.optString("steps", "?")}\n" +
+                    "last NLL: ${if (nll > 0.0) String.format("%.4f", nll) else "n/a"} · cycles(last): ${s.optString("lastCycles", "n/a")} · flips: ${s.optString("flipsTotal", "?")}\n" +
+                    "vocab lock: $lock",
+                11f, Palette.text, mono = true))
+            card.addRow(
+                act.button("Load", primary = true) {
+                    if (Engine.training) { act.toast("Training is running: wait until it ends or stop it before loading"); return@button }
+                    thread {
+                        val r = Engine.loadCheckpoint(info.dir.absolutePath)
+                        main.post { act.toast(if (r.optBoolean("ok")) "Loaded ${info.name}" else "Load failed: ${r.optString("error")}") }
+                    }
+                },
+                act.button("Verify") {
+                    if (Engine.training) { act.toast("Training is running: wait until it ends or stop it before verifying"); return@button }
+                    thread {
+                        val r = Engine.loadCheckpoint(info.dir.absolutePath)
+                        val msg = if (r.optBoolean("ok")) "${info.name}: manifest + blobs verified, loaded" else "${info.name}: verification failed — ${r.optString("error")}"
+                        main.post {
+                            verifyResult = msg
+                            val st = Engine.refreshStatus()
+                            statusText.text = "verify: $msg\ndirectory: ${Engine.checkpointsDir().absolutePath}\nengine: current session has ${st.optInt("modelSteps", 0)} steps / ${st.optLong("modelProcessedTokens", 0)} tokens"
+                            act.toast(msg)
+                        }
+                    }
+                },
+                act.button("Delete") {
+                    android.app.AlertDialog.Builder(act).setTitle("Delete ${info.name}?").setMessage("This removes the checkpoint directory permanently.")
+                        .setPositiveButton("Delete") { _, _ -> info.dir.deleteRecursively(); refresh() }
+                        .setNegativeButton("Cancel", null).show()
+                }
+            )
+            listBox.addView(card)
+        }
+        val st = Engine.refreshStatus()
+        statusText.text = (if (verifyResult.isNotEmpty()) "verify: $verifyResult\n" else "") +
+            "directory: ${Engine.checkpointsDir().absolutePath}\nengine: current session has ${st.optInt("modelSteps", 0)} steps / ${st.optLong("modelProcessedTokens", 0)} tokens"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. Settings
+// ---------------------------------------------------------------------------
+
+class SettingsScreen(act: MainActivity) : Screen(act) {
+    override val title = "Settings"
+    private lateinit var safText: TextView
+    private lateinit var tokenEdit: android.widget.EditText
+    private lateinit var aboutText: TextView
+    private lateinit var status: TextView
+
+    override fun build(): View {
+        val c = act.vbox()
+        val stor = act.card("Raw storage (microSD via SAF)", "Android 10 does not expose removable storage as a fixed filesystem path. IMA uses the Storage Access Framework with persistent URI permission for dataset downloads on the card.")
+        safText = act.label("", 12f, Palette.text, mono = true)
+        stor.addV(safText)
+        stor.addRow(
+            act.button("Choose storage folder", primary = true) { act.pickTree { uri -> if (uri != null) { Storage.setSafTree(act, uri); act.toast("SAF root saved") ; show() } } },
+            act.button("Clear (use app dir)") { Storage.setSafTree(act, null); show() }
+        )
+        c.addView(stor)
+
+        val hf = act.card("Hugging Face access", "Optional read token for gated datasets (e.g. lmsys). The token is stored in app-private preferences and only sent to huggingface.co.")
+        tokenEdit = act.edit(Storage.hfToken(act), "hf_… (optional)")
+        hf.addV(tokenEdit)
+        hf.addRow(act.button("Save token") { Storage.prefs(act).edit().putString("hf_token", tokenEdit.text.toString().trim()).apply(); act.toast("Saved") },
+            act.button("Clear token") { Storage.prefs(act).edit().remove("hf_token").apply(); tokenEdit.setText(""); act.toast("Cleared") })
+        c.addView(hf)
+
+        val about = act.card("About IMA Trainer & honest limits", "Iq-Max-Autocomplete · RE-256 · 256,000,000 binary parameters · Engram 64,000,000 · vocab 256,000 · 1–4 recurrent cycles · MTP-1..3 · ACL scope/boundary controllers.")
+        aboutText = act.label("", 11f, Palette.text, mono = true)
+        about.addV(aboutText)
+        status = act.label("", 11f, Palette.dim)
+        about.addV(status)
+        c.addView(about)
+        return act.screenScroll(c)
+    }
+
+    private fun show() {
+        val tree = Storage.safTree(act)
+        safText.text = if (tree != null) "SAF root: $tree\nDownloads and raw datasets go under ima/raw_<dataset>/ on this tree." else "SAF root: not set — app external files dir is used."
+    }
+
+    override fun refresh() {
+        if (!::aboutText.isInitialized) return
+        show()
+        val st = Engine.refreshStatus()
+        val tps = st.optDouble("tokensPerSec", 0.0)
+        val est = if (tps > 0) {
+            val years = 256e9 / tps / (365.25 * 86400.0)
+            String.format("At the last measured %.4f tok/s, 256B processed tokens would take %.0f years of continuous compute on this device.", tps, years)
+        } else "No throughput measured yet on this device. Start a training run and the estimate will use the measured tokens/s."
+        aboutText.text = "Model: 256,000,000 params = 32,000,000 bytes packed; optimizer state 1 bit/param (32,000,000 bytes); KV cache 1 bit/value (${fmtBytes(st.optLong("kvBytes", 3096576))}).\n" +
+            "Engine build: C++17 (NDK 28.2), tokenizer Rust (port of Gigatoken-style byte-level BPE; the upstream Python/PyO3 package cannot run on Android).\n" +
+            "GPU: OpenCL/Vulkan are probed at runtime; training and inference in v1 run on the CPU backend with honest fallback reporting.\n" +
+            "Optimizers are experimental implementations (IMA-Diode, IMA-PBF, IMA-SGDAT); they are not claimed to reproduce published methods.\n" +
+            "Full 256B-token pretraining is not achievable on the Redmi Note 7 Pro. Use the external-scale export (binary checkpoint + tokenized shards) for larger systems.\n" + est
+        status.text = "RAM in engine: ${fmtBytes(st.optLong("ramBytes", 0))} · native ptr fallback: session ${if (Engine.ptr != 0L) "active" else "not created"}"
+    }
+}

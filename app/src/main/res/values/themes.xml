@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ima_bg">#0B0F14</color>
+    <color name="ima_bar">#121821</color>
+    <color name="ima_accent">#34D399</color>
+    <style name="Theme.IMA" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/ima_bg</item>
+        <item name="android:statusBarColor">@color/ima_bar</item>
+        <item name="android:navigationBarColor">@color/ima_bar</item>
+        <item name="colorAccent">@color/ima_accent</item>
+        <item name="colorPrimary">@color/ima_bar</item>
+        <item name="colorPrimaryDark">@color/ima_bar</item>
+        <item name="android:textColorPrimary">#E6EDF3</item>
+        <item name="android:textColorSecondary">#8B98A9</item>
+        <item name="android:colorBackground">@color/ima_bg</item>
+    </style>
+</resources>

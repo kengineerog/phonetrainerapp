@@ -1,0 +1,282 @@
+package com.iqmax.ima
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+
+object Palette {
+    val bg = Color.parseColor("#0B0F14")
+    val card = Color.parseColor("#121821")
+    val cardStroke = Color.parseColor("#1F2A37")
+    val text = Color.parseColor("#E6EDF3")
+    val dim = Color.parseColor("#8B98A9")
+    val accent = Color.parseColor("#34D399")
+    val accentDim = Color.parseColor("#1E3A34")
+    val warn = Color.parseColor("#F59E0B")
+    val danger = Color.parseColor("#EF4444")
+    val blue = Color.parseColor("#60A5FA")
+    val purple = Color.parseColor("#A78BFA")
+}
+
+fun Context.dp(v: Float): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+
+fun Context.panel(stroke: Int = Palette.cardStroke, fill: Int = Palette.card, radius: Float = 10f): GradientDrawable =
+    GradientDrawable().apply {
+        cornerRadius = dp(radius).toFloat()
+        setColor(fill)
+        setStroke(dp(1f), stroke)
+    }
+
+fun Context.label(text: String, size: Float = 13f, color: Int = Palette.text, mono: Boolean = false, bold: Boolean = false): TextView =
+    TextView(this).apply {
+        this.text = text
+        textSize = size
+        setTextColor(color)
+        typeface = if (mono) Typeface.MONOSPACE else if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        setLineSpacing(0f, 1.15f)
+    }
+
+fun Context.button(text: String, primary: Boolean = false, onClick: () -> Unit): Button =
+    Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        textSize = 13f
+        setTextColor(if (primary) Color.parseColor("#052E22") else Palette.text)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(8f).toFloat()
+            setColor(if (primary) Palette.accent else Color.parseColor("#1B2430"))
+            setStroke(dp(1f), if (primary) Palette.accent else Palette.cardStroke)
+        }
+        setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+        minHeight = dp(38f)
+        minimumHeight = dp(38f)
+        setOnClickListener { onClick() }
+    }
+
+fun Context.edit(text: String = "", hintText: String = "", numeric: Boolean = false, mono: Boolean = true): EditText =
+    EditText(this).apply {
+        this.setText(text)
+        this.hint = hintText
+        textSize = 13f
+        setTextColor(Palette.text)
+        setHintTextColor(Palette.dim)
+        typeface = if (mono) Typeface.MONOSPACE else Typeface.DEFAULT
+        background = panel()
+        setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+        if (numeric) inputType = InputType.TYPE_CLASS_NUMBER
+    }
+
+fun Context.row(vararg views: View): LinearLayout =
+    LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        for (v in views) {
+            addView(v, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6f)
+            })
+        }
+    }
+
+fun Context.vbox(): LinearLayout = LinearLayout(this).apply {
+    orientation = LinearLayout.VERTICAL
+    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+}
+
+fun Context.card(title: String, subtitle: String? = null): LinearLayout {
+    val box = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = panel()
+        setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10f)
+        }
+    }
+    box.addView(label(title.uppercase(), 11f, Palette.accent, bold = true))
+    if (subtitle != null) {
+        box.addView(label(subtitle, 11f, Palette.dim).apply { setPadding(0, dp(2f), 0, dp(4f)) })
+    }
+    return box
+}
+
+fun LinearLayout.addV(v: View, lp: LinearLayout.LayoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)): View {
+    addView(v, lp)
+    return v
+}
+
+fun LinearLayout.addRow(vararg views: View): LinearLayout {
+    val r = context.row(*views)
+    addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        topMargin = context.dp(4f); bottomMargin = context.dp(4f)
+    })
+    return r
+}
+
+fun LinearLayout.spacer(h: Int = 6) {
+    addView(View(context), LinearLayout.LayoutParams(1, context.dp(h.toFloat())))
+}
+
+/** Monospace key/value line whose value can be updated in place. */
+class KV(ctx: Context, key: String, initial: String) {
+    val value: TextView = ctx.label(initial, 12f, Palette.text, mono = true)
+    private val keyView: TextView = ctx.label(key, 12f, Palette.dim)
+    init {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, ctx.dp(2f), 0, ctx.dp(2f))
+            addView(keyView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.42f))
+            addView(value, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.58f))
+        }
+    }
+    fun addTo(parent: LinearLayout) { parent.addView(rowView) }
+    val rowView: View get() = value.parent as View
+    fun set(v: String) { value.text = v }
+}
+
+fun Context.darkSpinner(items: List<String>, selected: Int = 0): Spinner =
+    Spinner(this).apply {
+        adapter = object : ArrayAdapter<String>(this@darkSpinner, android.R.layout.simple_spinner_item, items) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val tv = (super.getView(position, convertView, parent) as TextView)
+                tv.setTextColor(Palette.text)
+                tv.textSize = 13f
+                tv.setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
+                tv.background = panel()
+                return tv
+            }
+            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val tv = (super.getDropDownView(position, convertView, parent) as TextView)
+                tv.setTextColor(Palette.text)
+                tv.textSize = 13f
+                tv.setBackgroundColor(Palette.card)
+                tv.setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+                return tv
+            }
+        }
+        setSelection(selected.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
+        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {}
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+    }
+
+fun Context.screenScroll(content: LinearLayout): ScrollView =
+    ScrollView(this).apply {
+        setBackgroundColor(Palette.bg)
+        isFillViewport = true
+        setPadding(dp(12f), dp(10f), dp(12f), dp(24f))
+        clipToPadding = false
+        addView(content)
+    }
+
+fun fmtNum(v: Double, digits: Int = 3): String = when {
+    v.isNaN() -> "–"
+    kotlin.math.abs(v) >= 1e9 -> String.format("%.2fB", v / 1e9)
+    kotlin.math.abs(v) >= 1e6 -> String.format("%.2fM", v / 1e6)
+    kotlin.math.abs(v) >= 1e4 -> String.format("%.1fK", v / 1e3)
+    else -> String.format("%.${digits}f", v)
+}
+
+fun fmtBytes(b: Long): String = when {
+    b >= 1L shl 30 -> String.format("%.2f GB", b / 1073741824.0)
+    b >= 1L shl 20 -> String.format("%.1f MB", b / 1048576.0)
+    b >= 1024 -> String.format("%.1f KB", b / 1024.0)
+    else -> "$b B"
+}
+
+/** Compact line chart for loss curves. */
+class LineChartView(private val ctx: Context) : View(ctx) {
+    var series: List<Float> = emptyList()
+        set(value) { field = value; invalidate() }
+    var title: String = ""
+    var lineColor: Int = Palette.accent
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Palette.dim; textSize = ctx.dp(10f).toFloat() }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = ctx.dp(1f).toFloat()
+        paint.color = Palette.cardStroke
+        val left = ctx.dp(4f).toFloat()
+        val top = ctx.dp(14f).toFloat()
+        val right = w - ctx.dp(4f)
+        val bottom = h - ctx.dp(14f)
+        canvas.drawRect(left, top, right, bottom, paint)
+        if (series.isEmpty()) {
+            canvas.drawText("no data yet", left + 6, (top + bottom) / 2, textPaint)
+            return
+        }
+        var mn = series.minOrNull() ?: 0f
+        var mx = series.maxOrNull() ?: 1f
+        if (mx - mn < 1e-4f) { mx += 0.5f; mn -= 0.5f }
+        val n = series.size
+        paint.color = lineColor
+        paint.strokeWidth = ctx.dp(1.6f).toFloat()
+        paint.style = Paint.Style.STROKE
+        var px = left
+        var py = bottom
+        for (i in 0 until n) {
+            val x = left + (right - left) * (if (n == 1) 0.5f else i.toFloat() / (n - 1))
+            val y = bottom - (bottom - top) * ((series[i] - mn) / (mx - mn))
+            if (i > 0) canvas.drawLine(px, py, x, y, paint)
+            px = x; py = y
+        }
+        paint.color = lineColor
+        canvas.drawCircle(px, py, ctx.dp(2.5f).toFloat(), paint)
+        textPaint.color = Palette.dim
+        canvas.drawText(String.format("%.3f", mx), left + 2, top - 2, textPaint)
+        canvas.drawText(String.format("%.3f", mn), left + 2, h - 2, textPaint)
+        if (title.isNotEmpty()) canvas.drawText(title, w - textPaint.measureText(title) - 2, top - 2, textPaint)
+    }
+}
+
+/** Horizontal bar histogram (recurrent depth / scope distributions). */
+class BarHistView(private val ctx: Context) : View(ctx) {
+    var values: IntArray = IntArray(0)
+        set(value) { field = value; invalidate() }
+    var labels: List<String> = emptyList()
+    var barColor: Int = Palette.blue
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Palette.dim; textSize = ctx.dp(10f).toFloat() }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val n = values.size
+        if (n == 0) return
+        val total = values.sum().coerceAtLeast(1)
+        val rowH = height.toFloat() / n
+        for (i in 0 until n) {
+            val y = i * rowH + rowH * 0.2f
+            val bh = rowH * 0.6f
+            val labelW = ctx.dp(86f).toFloat()
+            canvas.drawText(labels.getOrElse(i) { "$i" }, 0f, y + bh * 0.8f, textPaint)
+            val barMax = width - labelW - ctx.dp(64f)
+            paint.color = Palette.cardStroke
+            canvas.drawRoundRect(RectF(labelW, y, labelW + barMax, y + bh), 4f, 4f, paint)
+            paint.color = barColor
+            val frac = values[i].toFloat() / total
+            canvas.drawRoundRect(RectF(labelW, y, labelW + barMax * frac, y + bh), 4f, 4f, paint)
+            textPaint.color = Palette.text
+            canvas.drawText(String.format("%d (%.0f%%)", values[i], frac * 100), labelW + barMax + 4f, y + bh * 0.85f, textPaint)
+            textPaint.color = Palette.dim
+        }
+    }
+}

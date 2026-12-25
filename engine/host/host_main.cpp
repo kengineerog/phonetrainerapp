@@ -1,0 +1,186 @@
+// Host validation and benchmark harness for the IMA binary engine.
+// Build (desktop): g++ -O2 -std=c++17 -I engine/include engine/src/*.cpp engine/host/host_main.cpp
+#include "ima/model.hpp"
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <iostream>
+#include <vector>
+
+using namespace ima;
+
+static std::vector<int> makeTokens(int n, int vocabSpan, uint64_t seed) {
+    Rng rng(seed);
+    std::vector<int> t(n);
+    for (int i = 0; i < n; ++i) t[i] = static_cast<int>(rng.next() % static_cast<uint64_t>(vocabSpan));
+    return t;
+}
+
+static std::vector<CursorHints> makeHints(int n) {
+    std::vector<CursorHints> h(n);
+    for (int i = 0; i < n; ++i) {
+        h[i].domain = 1;
+        h[i].scopeLabel = (i % 5);
+        h[i].boundaryLabel = (i % 7);
+        h[i].flags = 1 | 2 | ((i % 8 == 0) ? 8 : 0);
+    }
+    return h;
+}
+
+int main(int argc, char** argv) {
+    std::string mode = argc > 1 ? argv[1] : "selftest";
+    const ModelSpec& spec = ModelSpec::get();
+    if (!spec.report.valid) {
+        std::cerr << "SPEC INVALID: " << spec.report.toJson() << "\n";
+        return 1;
+    }
+    if (mode == "validate") {
+        std::cout << spec.report.toJson() << "\n";
+        return 0;
+    }
+    if (mode == "ctrl") {
+        // Adaptive-depth check: the halting controller is trained by L_halt while cycles are chosen at runtime.
+        int n = argc > 2 ? std::atoi(argv[2]) : 48;
+        int rounds = argc > 3 ? std::atoi(argv[3]) : 3;
+        ModelConfig cc;
+        cc.optimizer = OptimizerKind::Diode;
+        cc.adaptiveDepth = true;
+        cc.recurrentEnabled = true;
+        cc.maxCycles = 4;
+        cc.mtpEnabled = false;
+        cc.aclEnabled = false;
+        Model cm(2024);
+        cm.setConfig(cc);
+        int pattern[8] = {65, 130, 201, 77, 512, 33, 900, 1000};
+        std::vector<int> toks(n);
+        std::vector<CursorHints> hints(n);
+        for (int i = 0; i < n; ++i) { toks[i] = pattern[i % 8]; hints[i].domain = 0; }
+        auto ctrlBits = [&]() {
+            std::vector<uint8_t> v;
+            for (const auto& t : cm.spec().tensors) {
+                if (t.name.rfind("ctrl.", 0) != 0) continue;
+                for (uint64_t b = 0; b < t.bits(); ++b) v.push_back(cm.params().get(t.bitOffset + b) ? 1 : 0);
+            }
+            return v;
+        };
+        auto before = ctrlBits();
+        std::cout << "ctrl n=" << n << " rounds=" << rounds << " ctrlBits=" << before.size() << "\n";
+        for (int r = 0; r < rounds; ++r) {
+            auto agg = cm.runChunk(toks, hints, true, false);
+            auto now = ctrlBits();
+            size_t changed = 0;
+            for (size_t i = 0; i < before.size() && i < now.size(); ++i) changed += (before[i] != now[i]);
+            std::cout << "round " << r << " lossNext=" << agg.lossNext << " lossHalt=" << agg.lossHalt
+                      << " lossPonder=" << agg.lossPonder << " avgCycles=" << agg.avgCycles
+                      << " depthHist=" << agg.depthHist[1] << "," << agg.depthHist[2] << "," << agg.depthHist[3] << "," << agg.depthHist[4]
+                      << " ctrlChangedBits=" << changed << " ms=" << agg.ms << "\n" << std::flush;
+        }
+        return 0;
+    }
+
+    if (mode == "learn") {
+        int n = argc > 2 ? std::atoi(argv[2]) : 120;
+        int rounds = argc > 3 ? std::atoi(argv[3]) : 3;
+        std::string optName = argc > 4 ? argv[4] : "diode";
+        ModelConfig lc;
+        lc.optimizer = optimizerFromString(optName);
+        lc.adaptiveDepth = false;
+        lc.fixedCycles = 1;
+        lc.mtpEnabled = true;
+        lc.aclEnabled = true;
+        Model lm(2024);
+        lm.setConfig(lc);
+        int pattern[8] = {65, 130, 201, 77, 512, 33, 900, 1000};
+        std::vector<int> toks(n);
+        for (int i = 0; i < n; ++i) toks[i] = pattern[i % 8];
+        std::vector<CursorHints> hints(n);
+        for (int i = 0; i < n; ++i) {
+            hints[i].domain = 0;
+            hints[i].scopeLabel = i % 5;
+            hints[i].boundaryLabel = i % 7;
+        }
+        std::cout << "learn n=" << n << " rounds=" << rounds << " opt=" << optimizerName(lc.optimizer) << "\n";
+        for (int r = 0; r < rounds; ++r) {
+            auto agg = lm.runChunk(toks, hints, true, false);
+            std::cout << "round " << r << " lossNext=" << agg.lossNext << " loss=" << agg.loss
+                      << " flips=" << agg.flips << " flipRate=" << agg.flipRate
+                      << " top1=" << agg.top1Acc << " mtpTop1=" << agg.mtpTop1Acc
+                      << " avgCycles=" << agg.avgCycles << " ms=" << agg.ms << "\n" << std::flush;
+        }
+        std::cout << "evalNll=" << lm.evaluateChunk(toks, hints) << "\n";
+        std::cout << "flipsByGroup: " << lm.layerFlipJson() << "\n";
+        return 0;
+    }
+
+    ModelConfig cfg;
+    cfg.optimizer = OptimizerKind::Diode;
+    cfg.adaptiveDepth = true;
+    cfg.mtpEnabled = true;
+    cfg.aclEnabled = true;
+    Model model(12345);
+    model.setConfig(cfg);
+    std::cout << "spec ok: params=" << spec.report.totalParams
+              << " payload=" << spec.report.payloadBytes
+              << " engram=" << spec.report.engramParams << "\n";
+
+    // 1. Single-token forward latency.
+    {
+        auto t0 = std::chrono::steady_clock::now();
+        StepMetrics m = model.forwardToken(42, CursorHints{});
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::cout << "forwardToken ms=" << ms << " cycles=" << m.cycles << " top1=" << m.top1 << "\n";
+    }
+
+    // 2. Short training chunk with loss probe.
+    {
+        int n = argc > 2 ? std::atoi(argv[2]) : 24;
+        auto tokens = makeTokens(n, 4096, 777);
+        auto hints = makeHints(n);
+        auto agg = model.runChunk(tokens, hints, true, true);
+        std::cout << "train tokens=" << agg.tokens << " loss=" << agg.loss
+                  << " lossNext=" << agg.lossNext << " lossMtp=" << agg.lossMtp
+                  << " lossHalt=" << agg.lossHalt << " lossPonder=" << agg.lossPonder
+                  << " lossScope=" << agg.lossScope << " lossBoundary=" << agg.lossBoundary
+                  << " avgCycles=" << agg.avgCycles << " flips=" << agg.flips
+                  << " flipRate=" << agg.flipRate << " top1=" << agg.top1Acc
+                  << " mtpTop1=" << agg.mtpTop1Acc << " scopeAcc=" << agg.scopeAcc
+                  << " boundaryAcc=" << agg.boundaryAcc << " engramHit=" << agg.engramHitRate
+                  << " lossBefore=" << agg.lossBefore << " lossAfter=" << agg.lossAfter
+                  << " ms=" << agg.ms << "\n";
+        std::cout << "flipsByGroup: " << model.layerFlipJson() << "\n";
+    }
+
+    // 3. Checkpoint save/load round trip.
+    {
+        std::string dir = "C:/Users/uskmi/AppData/Local/Temp/ima_ckpt_test" ;
+        if (argc > 3) dir = argv[3];
+        std::string err;
+        bool ok = model.saveCheckpoint(dir, "selftest", &err);
+        std::cout << "saveCheckpoint=" << ok << (err.empty() ? "" : (" err=" + err)) << "\n";
+        if (!ok) return 2;
+        Model loaded(999);
+        loaded.setConfig(cfg);
+        std::string err2;
+        bool ok2 = loaded.loadCheckpoint(dir, &err2);
+        std::cout << "loadCheckpoint=" << ok2 << (err2.empty() ? "" : (" err=" + err2)) << "\n";
+        if (!ok2) return 3;
+        bool same = std::memcmp(model.params().raw(), loaded.params().raw(), 32000000) == 0 &&
+                    std::memcmp(model.optimizerState().raw(), loaded.optimizerState().raw(), 32000000) == 0;
+        std::cout << "checkpoint blobs identical=" << (same ? "yes" : "no") << "\n";
+        if (!same) return 4;
+    }
+
+    // 4. Generation with ACL + MTP.
+    {
+        auto prompt = makeTokens(8, 4096, 31);
+        CursorHints h;
+        h.domain = 1;
+        auto g = model.generate(prompt, h, 8);
+        std::cout << "generated=" << g.tokens.size() << " scope=" << g.scope
+                  << " boundary=" << g.boundary << " cycles=" << g.cycles
+                  << " draftAccept=" << g.acceptanceRate << " ms=" << g.ms
+                  << " stoppedByBoundary=" << (g.stoppedByBoundary ? "yes" : "no") << "\n";
+    }
+    std::cout << "metrics: " << model.metricsJson() << "\n";
+    return 0;
+}

@@ -1,0 +1,895 @@
+package com.iqmax.ima
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import androidx.appcompat.widget.SwitchCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import kotlin.concurrent.thread
+
+fun Spinner.onSelect(f: (Int) -> Unit) {
+    onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { f(position) }
+        override fun onNothingSelected(parent: AdapterView<*>?) {}
+    }
+}
+
+fun Spinner.select(pos: Int) {
+    setSelection(pos.coerceIn(0, (adapter?.count ?: 1) - 1))
+}
+
+// ---------------------------------------------------------------------------
+// 1. Dashboard
+// ---------------------------------------------------------------------------
+
+class DashboardScreen(act: MainActivity) : Screen(act) {
+    override val title = "Dashboard"
+    private lateinit var kParams: KV
+    private lateinit var kPayload: KV
+    private lateinit var kEngram: KV
+    private lateinit var kComponents: TextView
+    private lateinit var kState: KV
+    private lateinit var kTokens: KV
+    private lateinit var kLoss: KV
+    private lateinit var kSpeed: KV
+    private lateinit var kCycles: KV
+    private lateinit var kFlips: KV
+    private lateinit var kOpt: KV
+    private lateinit var kCkpt: KV
+    private lateinit var kRam: KV
+    private lateinit var kStorage: TextView
+    private lateinit var kExperiments: TextView
+    private var specLoaded = false
+
+    override fun build(): View {
+        val c = act.vbox()
+        val head = act.card("IMA — Iq-Max-Autocomplete", "RE-256 recurrent-depth binary transformer · 256,000,000 parameters · 1-bit weights, optimizer state and KV cache")
+        c.addView(head)
+
+        val spec = act.card("Model specification (validated natively)")
+        kParams = KV(act, "Parameters", "–"); kParams.addTo(spec)
+        kPayload = KV(act, "Packed payload", "–"); kPayload.addTo(spec)
+        kEngram = KV(act, "Engram", "–"); kEngram.addTo(spec)
+        kComponents = act.label("", 11f, Palette.dim, mono = true)
+        spec.addV(kComponents)
+        c.addView(spec)
+        specLoaded = false
+
+        val live = act.card("Current session")
+        kState = KV(act, "State", "idle"); kState.addTo(live)
+        kTokens = KV(act, "Tokens processed", "0"); kTokens.addTo(live)
+        kLoss = KV(act, "Loss (EMA, next-token)", "–"); kLoss.addTo(live)
+        kSpeed = KV(act, "Throughput", "– tok/s"); kSpeed.addTo(live)
+        kCycles = KV(act, "Avg recurrent depth", "–"); kCycles.addTo(live)
+        kFlips = KV(act, "Flip rate / step", "–"); kFlips.addTo(live)
+        kOpt = KV(act, "Optimizer", "–"); kOpt.addTo(live)
+        kCkpt = KV(act, "Checkpoints saved", "0"); kCkpt.addTo(live)
+        kRam = KV(act, "Engine memory", "–"); kRam.addTo(live)
+        live.addRow(
+            act.button("Open Training") { act.selectTab(3) },
+            act.button("Save checkpoint", primary = true) {
+                val name = "manual_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis())
+                thread {
+                    val r = Engine.saveCheckpoint(name.toString())
+                    act.runOnUiThread { act.toast(if (r.optBoolean("ok")) "Checkpoint saved: $name" else "Save failed: ${r.optString("error")}") }
+                }
+            }
+        )
+        c.addView(live)
+
+        val stor = act.card("Storage & experiments")
+        kStorage = act.label("", 12f, Palette.text, mono = true)
+        stor.addV(kStorage)
+        kExperiments = act.label("", 12f, Palette.dim)
+        stor.addV(kExperiments)
+        c.addView(stor)
+
+        val honest = act.card("Research honesty")
+        honest.addV(act.label(
+            "This device is a development and experimental training platform. A full 256B-token pretraining run needs far more compute than a phone provides. " +
+                "The training screen reports measured tokens/s and the real processed-token count. Experiments compare configurations on small token budgets; treat them as preliminary measurements, not architectural proof.",
+            11f, Palette.dim))
+        c.addView(honest)
+        return act.screenScroll(c)
+    }
+
+    override fun refresh() {
+        if (!specLoaded) {
+            runCatching {
+                val s = JSONObject(Native.specJson())
+                kParams.set("${s.optLong("totalParams")}")
+                kPayload.set("${s.optLong("payloadBytes")} bytes" + if (s.optBoolean("valid")) "  ✓ exact" else "  ✗ invalid")
+                kEngram.set("${s.optLong("engramParams")} (exact 64M)")
+                val comps = s.optJSONArray("components")
+                val sb = StringBuilder()
+                if (comps != null) for (i in 0 until comps.length()) {
+                    val o = comps.getJSONObject(i)
+                    sb.append(String.format("%-16s %,12d / %,12d  %s\n", o.optString("name"), o.optLong("actual"), o.optLong("target"),
+                        if (o.optLong("actual") == o.optLong("target")) "ok" else "MISMATCH"))
+                }
+                sb.append("vocab ${s.optInt("vocab")} · hidden ${s.optInt("hidden")} · heads ${s.optInt("heads")}×${s.optInt("headDim")}")
+                kComponents.text = sb.toString()
+                specLoaded = true
+            }
+        }
+        val st = Engine.refreshStatus()
+        val cfg = st.optJSONObject("config") ?: JSONObject()
+        kState.set(st.optString("state", "idle") + (if (st.optBoolean("paused")) " (paused)" else "") + (if (st.optString("error").isNotEmpty()) " · ${st.optString("error")}" else ""))
+        kTokens.set("${st.optLong("tokensThisRun")} (run) · ${st.optLong("tokensTotal")} (all runs) · model ${st.optLong("modelProcessedTokens")}")
+        val loss = st.optDouble("loss", -1.0)
+        val lnext = st.optDouble("lossNext", -1.0)
+        kLoss.set(if (loss < 0) "–" else String.format("%.4f  (next-token %.4f)", loss, lnext))
+        kSpeed.set(String.format("%.3f tok/s", st.optDouble("tokensPerSec", 0.0)))
+        kCycles.set(if (st.optLong("tokensThisRun") > 0) String.format("%.2f cycles", st.optDouble("avgCycles", 0.0)) else "–")
+        kFlips.set(String.format("%.2e", st.optDouble("flipRate", 0.0)))
+        kOpt.set(cfg.optString("optimizer", "–"))
+        kCkpt.set("${st.optInt("checkpointCount", 0)} · last: ${st.optString("lastCheckpoint", "–").substringAfterLast('/')}")
+        kRam.set(fmtBytes(st.optLong("ramBytes", 0)) + " (params 32 MB + optimizer 32 MB + KV " + fmtBytes(st.optLong("kvBytes", 0).toLong()) + ")")
+        val u = Storage.usage(act)
+        kStorage.text = "free ${fmtBytes(u.optLong("freeBytes"))} of ${fmtBytes(u.optLong("totalBytes"))}\n" +
+            "datasets ${fmtBytes(u.optLong("datasetsBytes"))} · checkpoints ${fmtBytes(u.optLong("checkpointsBytes"))} · tokenized ${fmtBytes(u.optLong("prepBytes"))} · logs ${fmtBytes(u.optLong("logsBytes"))}\n" +
+            "raw storage: " + (if (u.optString("saf").isNotEmpty()) "SAF tree (removable)" else "app external files dir")
+        val results = Experiments.loadResults(act)
+        kExperiments.text = "Experiment results recorded: ${results.length()} · tokenizer: " + (if (Tokenizer.info(act).optBoolean("loaded")) "loaded" else "not built yet")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Datasets
+// ---------------------------------------------------------------------------
+
+class DatasetsScreen(act: MainActivity) : Screen(act) {
+    override val title = "Datasets"
+    private lateinit var searchEdit: EditText
+    private lateinit var searchResults: LinearLayout
+    private lateinit var catalogBox: LinearLayout
+    private lateinit var detailBox: LinearLayout
+    private lateinit var rootScroll: ScrollView
+    private lateinit var statusText: TextView
+    private lateinit var manifestText: TextView
+    private var currentMeta: JSONObject? = null
+    private var currentId: String = ""
+    private var currentFiles: JSONArray? = null
+    private var selected: MutableSet<String> = mutableSetOf()
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun build(): View {
+        val c = act.vbox()
+        c.addView(act.card("Hugging Face Dataset Manager", "Search, inspect metadata/license/revision, pick individual shards, resumable download with size + SHA-256 verification, cross-dataset dedup and storage accounting."))
+
+        val search = act.card("Search Hugging Face")
+        searchEdit = act.edit("", "dataset query, e.g. fineweb")
+        search.addV(searchEdit)
+        search.addRow(
+            act.button("Search", primary = true) { doSearch() },
+            act.button("Add by ID") { inspect(searchEdit.text.toString().trim()) }
+        )
+        searchResults = act.vbox()
+        search.addV(searchResults)
+        c.addView(search)
+
+        val cat = act.card("IMA dataset catalogue", "Curated sources from the IMA specification. Inspect before downloading; never downloads automatically.")
+        catalogBox = act.vbox()
+        cat.addV(catalogBox)
+        c.addView(cat)
+        for (e in Datasets.CATALOG) {
+            val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, act.dp(4f), 0, act.dp(4f)) }
+            val box = act.vbox()
+            box.addView(act.label(e.id, 12f, Palette.text, mono = true))
+            box.addView(act.label("${e.category} · ${e.note}", 10f, Palette.dim))
+            row.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(act.button("Inspect") { inspect(e.id) })
+            catalogBox.addView(row)
+        }
+
+        detailBox = act.vbox()
+        c.addView(detailBox)
+
+        val st = act.card("Transfer status")
+        statusText = act.label("Idle.", 12f, Palette.text, mono = true)
+        st.addV(statusText)
+        manifestText = act.label("", 11f, Palette.dim, mono = true)
+        st.addV(manifestText)
+        st.addRow(
+            act.button("Refresh manifest") { updateManifestText() },
+            act.button("Storage folder (SAF)") { act.pickTree { uri -> if (uri != null) { Storage.setSafTree(act, uri); act.toast("SAF storage root set"); updateManifestText() } } }
+        )
+        c.addView(st)
+        rootScroll = act.screenScroll(c)
+        return rootScroll
+    }
+
+    private fun scrollToDetail() {
+        rootScroll.post { rootScroll.smoothScrollTo(0, detailBox.top) }
+    }
+
+    override fun refresh() { updateManifestText() }
+
+    private fun updateManifestText() {
+        if (!::manifestText.isInitialized) return
+        val m = Datasets.loadManifest(act)
+        val arr = m.optJSONArray("files") ?: JSONArray()
+        var verified = 0; var bytes = 0L; var dup = 0
+        val lines = StringBuilder()
+        for (i in 0 until arr.length()) {
+            val f = arr.getJSONObject(i)
+            if (f.optString("status") == "verified") { verified++; bytes += f.optLong("size") }
+            if (f.optString("dedup").startsWith("duplicate:")) dup++
+            if (lines.length < 600) lines.append("· ${f.optString("id")}/${f.optString("path")} — ${fmtBytes(f.optLong("size"))} — ${f.optString("status")} — ${f.optString("dedup")}\n")
+        }
+        manifestText.text = "SAF root: " + (Storage.safTree(act)?.toString() ?: "not set (using app external files dir)") +
+            "\nmanifest: $verified verified files · ${fmtBytes(bytes)} · $dup duplicates\n$lines"
+    }
+
+    private fun doSearch() {
+        val q = searchEdit.text.toString().trim()
+        if (q.isEmpty()) return
+        statusText.text = "Searching…"
+        thread {
+            val arr = Datasets.search(act, q)
+            main.post {
+                searchResults.removeAllViews()
+                if (arr.length() == 0) {
+                    searchResults.addView(act.label("No results or network unavailable.", 12f, Palette.dim))
+                } else {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                        row.addView(act.label("${o.optString("id")}\n↓${o.optInt("downloads")} · ♥${o.optInt("likes")}", 12f, Palette.text, mono = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                        row.addView(act.button("Inspect") { inspect(o.optString("id")) })
+                        searchResults.addView(row)
+                    }
+                }
+                statusText.text = "Search: ${arr.length()} results for \"$q\""
+            }
+        }
+    }
+
+    private fun inspect(id: String) {
+        if (id.isEmpty()) return
+        currentId = id
+        currentMeta = null; currentFiles = null; selected = mutableSetOf()
+        detailBox.removeAllViews()
+        statusText.text = "Fetching metadata for $id …"
+        thread {
+            val meta = Datasets.fetchMeta(act, id)
+            main.post {
+                if (!meta.optBoolean("ok")) {
+                    statusText.text = "$id: ${meta.optString("error")}"
+                    return@post
+                }
+                currentMeta = meta
+                renderMeta(meta)
+                loadTree(id, meta.optString("sha"))
+            }
+        }
+    }
+
+    private fun renderMeta(meta: JSONObject) {
+        detailBox.removeAllViews()
+        val card = act.card("Dataset: $currentId", "Inspection only; choose files below.")
+        val lic = meta.optString("license")
+        val gated = meta.optString("gated", "false")
+        card.addV(act.label("Revision: ${meta.optString("sha")}\nLicense: $lic\nGated: $gated\nLast modified: ${meta.optString("lastModified")}", 12f, Palette.text, mono = true))
+        if (lic.contains("not declared") || lic.isEmpty()) {
+            card.addV(act.label("⚠ License not declared in cardData. Check the dataset page before using it in training.", 11f, Palette.warn))
+        }
+        if (gated != "false" && gated != "False" && gated != "auto") {
+            card.addV(act.label("⚠ Gated dataset: add a Hugging Face read token in Settings to download.", 11f, Palette.warn))
+        }
+        detailBox.addView(card)
+        scrollToDetail()
+    }
+
+    private fun loadTree(id: String, rev: String) {
+        statusText.text = "Listing files of $id @ ${rev.take(10)} …"
+        thread {
+            val (arr, err) = Datasets.fetchTree(act, id, rev)
+            main.post {
+                if (err != null) { statusText.text = "Tree error for $id: $err"; return@post }
+                currentFiles = arr
+                val card = act.card("Files (${arr.length()})", "Real sizes from the HF tree API. Select individual shards; total is computed from selected files.")
+                val sorted = ArrayList<JSONObject>()
+                for (i in 0 until arr.length()) sorted.add(arr.getJSONObject(i))
+                sorted.sortBy { it.optLong("size") }
+                val limit = minOf(sorted.size, 60)
+                val total = act.label("Selected: 0 files · 0 B", 12f, Palette.accent, mono = true)
+                val checks = ArrayList<Pair<String, android.widget.CheckBox>>()
+                for (i in 0 until limit) {
+                    val f = sorted[i]
+                    val path = f.optString("path")
+                    val cb = android.widget.CheckBox(act).apply {
+                        text = "$path  ${fmtBytes(f.optLong("size"))}" + (if (f.optBoolean("lfs")) "  [LFS sha256]" else "  [git]")
+                        textSize = 11f
+                        setTextColor(Palette.text)
+                        typeface = android.graphics.Typeface.MONOSPACE
+                        setOnCheckedChangeListener { _, on -> if (on) selected.add(path) else selected.remove(path); updateSel(total) }
+                    }
+                    checks.add(Pair(path, cb))
+                    card.addV(cb)
+                }
+                if (sorted.size > limit) card.addV(act.label("Showing the $limit smallest files of ${sorted.size}. Use search / smaller subsets.", 10f, Palette.dim))
+                card.addV(total)
+                card.addRow(
+                    act.button("Download selected", primary = true) { startDownload() },
+                    act.button("Clear") { selected.clear(); for ((_, cb) in checks) cb.isChecked = false; updateSel(total) }
+                )
+                if (detailBox.childCount > 0) detailBox.removeViewAt(0)
+                detailBox.addView(card)
+                statusText.text = "Loaded ${arr.length()} files for $id"
+                scrollToDetail()
+            }
+        }
+    }
+
+    private fun updateSel(totalLabel: TextView) {
+        val arr = currentFiles ?: return
+        var bytes = 0L
+        for (i in 0 until arr.length()) {
+            val f = arr.getJSONObject(i)
+            if (selected.contains(f.optString("path"))) bytes += f.optLong("size")
+        }
+        totalLabel.text = "Selected: ${selected.size} files · ${fmtBytes(bytes)}"
+    }
+
+    private fun startDownload() {
+        val meta = currentMeta ?: return
+        val arr = currentFiles ?: return
+        if (selected.isEmpty()) { act.toast("Select at least one file"); return }
+        val files = ArrayList<JSONObject>()
+        for (i in 0 until arr.length()) {
+            val f = arr.getJSONObject(i)
+            if (selected.contains(f.optString("path"))) files.add(f)
+        }
+        val (free, _) = Storage.freeBytes(act)
+        val need = files.sumOf { it.optLong("size") }
+        if (need > free) { act.toast("Not enough free space: need ${fmtBytes(need)}, free ${fmtBytes(free)}"); return }
+        if (need > 180L * Storage.GB) { act.toast("A single acquisition above 180 GB is not allowed"); return }
+        val rev = meta.optString("sha")
+        val lic = meta.optString("license")
+        val id = currentId
+        thread {
+            var okCount = 0
+            for ((idx, f) in files.withIndex()) {
+                val path = f.optString("path")
+                main.post { statusText.text = "Downloading ${idx + 1}/${files.size}: $path\n0 B / ${fmtBytes(f.optLong("size"))}" }
+                var lastPost = 0L
+                val r = Datasets.download(act, id, rev, path, f.optLong("size"), f.optString("sha256"), categoryOf(id), lic) { have, total ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastPost > 120 || have == total) {
+                        lastPost = now
+                        main.post { statusText.text = "Downloading ${idx + 1}/${files.size}: $path\n${fmtBytes(have)} / ${fmtBytes(total)}" }
+                    }
+                }
+                if (r.optBoolean("ok")) okCount++ else main.post { statusText.text = "Failed $path: ${r.optString("error")}" }
+            }
+            main.post {
+                statusText.text = "Download finished: $okCount/${files.size} files verified."
+                updateManifestText()
+            }
+        }
+    }
+
+    private fun categoryOf(id: String): String {
+        Datasets.CATALOG.firstOrNull { it.id == id }?.let { return it.category }
+        return "Other"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Vocabulary Lab
+// ---------------------------------------------------------------------------
+
+class VocabularyScreen(act: MainActivity) : Screen(act) {
+    override val title = "Vocabulary"
+    private lateinit var infoText: TextView
+    private lateinit var sourceSpinner: Spinner
+    private lateinit var sampleSpinner: Spinner
+    private lateinit var progressBar: ProgressBar
+    private lateinit var progressText: TextView
+    private lateinit var buildBtn: android.widget.Button
+    private lateinit var testInput: EditText
+    private lateinit var testOut: TextView
+    private var sources: List<File> = emptyList()
+    private var trainerHandle = 0L
+    @Volatile private var building = false
+    @Volatile private var cancelBuild = false
+    private val main = Handler(Looper.getMainLooper())
+    private val sampleMB = listOf(8, 32, 64, 128)
+
+    override fun build(): View {
+        val c = act.vbox()
+        val info = act.card("Tokenizer version lock", "IAM byte-level BPE (Rust, Android NDK). Token ids are frozen after construction: any change to the vocabulary file breaks the SHA-256 trailer.")
+        infoText = act.label("", 12f, Palette.text, mono = true)
+        info.addV(infoText)
+        info.addRow(
+            act.button("Load / reload") { Tokenizer.load(act); showInfo() },
+            act.button("Export…") { exportVocab() }
+        )
+        c.addView(info)
+
+        val build = act.card("Construct vocabulary (256,000 tokens)", "Target is fixed at 256,000 (16 special + 256 byte tokens + 255,728 merges). Training is incremental and bounded by the sample budget.")
+        build.addV(act.label("Raw text source (from downloaded datasets or app files):", 11f, Palette.dim))
+        sourceSpinner = act.darkSpinner(listOf("(no raw text files found)"))
+        build.addV(sourceSpinner)
+        build.addRow(
+            act.button("Rescan sources") { refreshSources() },
+            act.button("Import text via SAF") { importText() }
+        )
+        build.addV(act.label("Sample budget:", 11f, Palette.dim))
+        sampleSpinner = act.darkSpinner(sampleMB.map { "$it MB" }, 1)
+        build.addV(sampleSpinner)
+        progressBar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
+        build.addV(progressBar)
+        progressText = act.label("Idle.", 11f, Palette.text, mono = true)
+        build.addV(progressText)
+        build.addRow(
+            act.button("Build vocabulary", primary = true) { startBuild() },
+            act.button("Cancel") { cancelBuild = true; progressText.text = "Cancelling…" }
+        )
+        val warn = act.label("Note: a 256K vocabulary needs a large, diverse corpus. With a small sample the trainer stops when no pair occurs twice and reports that the target was not reached. It never pretends the vocabulary is 256K when it is not.", 11f, Palette.warn)
+        build.addV(warn)
+        c.addView(build)
+
+        val test = act.card("Tokenization test & fragmentation", "Encode/decode roundtrip using the loaded vocabulary.")
+        testInput = act.edit("Hello, IMA! The recurrent controller decides when a sentence is complete. fn main() { let x = 42; }")
+        test.addV(testInput)
+        test.addRow(act.button("Encode / decode", primary = true) { runTest() }, act.button("Reload") { Tokenizer.load(act); showInfo() })
+        testOut = act.label("", 12f, Palette.text, mono = true)
+        test.addV(testOut)
+        c.addView(test)
+        return act.screenScroll(c)
+    }
+
+    override fun refresh() { showInfo() }
+
+    private fun showInfo() {
+        val info = Tokenizer.info(act)
+        infoText.text = if (info.optBoolean("loaded")) {
+            val js = info.optJSONArray("specialTokens")
+            "loaded: true\nvocab size: ${info.optInt("vocabSize")} (target 256000)\nmerges: ${info.optInt("merges")}\nbase tokens: ${info.optInt("baseTokens")}\nlock hash: ${info.optString("hash")}\nfile: ${Tokenizer.vocabFile(act).absolutePath} (${fmtBytes(Tokenizer.vocabFile(act).length())})\nspecials: $js"
+        } else "loaded: false — no vocabulary file yet at ${Tokenizer.vocabFile(act).absolutePath}"
+    }
+
+    private fun refreshSources() {
+        val list = ArrayList<File>()
+        val root = act.getExternalFilesDir(null) ?: act.filesDir
+        val raw = File(root, "raw")
+        if (raw.exists()) raw.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") && it.length() > 0 && it.length() < 900L * 1024 * 1024 }.forEach { list.add(it) }
+        val imported = File(act.filesDir, "imported").apply { mkdirs() }
+        imported.listFiles()?.filter { it.isFile }?.forEach { list.add(it) }
+        sources = list.sortedByDescending { it.length() }.take(80)
+        val names = if (sources.isEmpty()) listOf("(no raw text files found)") else sources.map { "${it.name} (${fmtBytes(it.length())})" }
+        sourceSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also {
+            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+    }
+
+    private fun importText() {
+        act.pickOpenFile { uri ->
+            if (uri == null) return@pickOpenFile
+            thread {
+                try {
+                    val dst = File(File(act.filesDir, "imported").apply { mkdirs() }, "imported_" + System.currentTimeMillis() + ".txt")
+                    act.contentResolver.openInputStream(uri)?.use { ins -> FileOutputStream(dst).use { ins.copyTo(it) } }
+                    main.post {
+                        act.toast("Copied ${fmtBytes(dst.length())} into app storage")
+                        refreshSources()
+                        val idx = sources.indexOfFirst { it.absolutePath == dst.absolutePath }
+                        if (idx >= 0) sourceSpinner.select(idx)
+                    }
+                } catch (t: Throwable) { main.post { act.toast("Import failed: ${t.message}") } }
+            }
+        }
+    }
+
+    private fun startBuild() {
+        if (building) { act.toast("Vocabulary build already running"); return }
+        if (sources.isEmpty()) { refreshSources(); if (sources.isEmpty()) { act.toast("No raw text source: download a dataset first"); return } }
+        val src = sources[sourceSpinner.selectedItemPosition.coerceIn(0, sources.size - 1)]
+        val budgetBytes = sampleMB[sampleSpinner.selectedItemPosition.coerceIn(0, sampleMB.size - 1)].toLong() * 1024 * 1024
+        building = true; cancelBuild = false
+        progressBar.progress = 0
+        buildBtn?.isEnabled = true
+        val out = Tokenizer.vocabFile(act)
+        thread {
+            try {
+                val h = TokNative.nativeTrainerCreate(src.absolutePath, 256000, budgetBytes)
+                trainerHandle = h
+                if (h == 0L) { main.post { progressText.text = "Trainer allocation failed" }; building = false; return@thread }
+                var last = JSONObject()
+                while (!cancelBuild) {
+                    val p = JSONObject(TokNative.nativeTrainerStep(h, 2000))
+                    last = p
+                    val merges = p.optInt("merges"); val target = 256000 - 272
+                    main.post {
+                        progressBar.progress = ((merges.toLong() * 1000) / target).toInt().coerceIn(0, 1000)
+                        progressText.text = "merges ${p.optInt("merges")} / $target · vocab ${p.optInt("vocabSize")} · unique words ${p.optInt("uniqueWords")}\nbytes read ${fmtBytes(p.optLong("bytesRead"))} of ${fmtBytes(p.optLong("maxBytes"))} · best pair count ${p.optLong("bestPairCount")} · elapsed ${String.format("%.1f", p.optDouble("elapsedMs") / 1000.0)} s"
+                    }
+                    if (p.optBoolean("done")) break
+                }
+                if (cancelBuild) {
+                    TokNative.nativeTrainerFree(h); trainerHandle = 0L
+                    main.post { progressText.text = "Build cancelled. Nothing was saved."; building = false }
+                    return@thread
+                }
+                val fin = JSONObject(TokNative.nativeTrainerFinish(h, out.absolutePath))
+                TokNative.nativeTrainerFree(h); trainerHandle = 0L
+                main.post {
+                    building = false
+                    if (fin.optBoolean("ok")) {
+                        Tokenizer.load(act)
+                        showInfo()
+                        val reached = fin.optBoolean("targetReached")
+                        progressText.text = (if (reached) "Vocabulary saved: ${fin.optInt("vocabSize")} tokens, target 256,000 reached.\n" else
+                            "⚠ Corpus exhausted: saved ${fin.optInt("vocabSize")} tokens — target 256,000 NOT reached (${fin.optInt("merges")} merges). Add more raw text and rebuild; the lock hash changed.\n") +
+                            "hash: ${fin.optString("hash")}\nlast progress: ${last.optString("bestPairCount")} best pair count"
+                        progressBar.progress = if (reached) 1000 else ((fin.optInt("vocabSize").toLong() * 1000) / 256000).toInt().coerceIn(0, 999)
+                    } else progressText.text = "Save failed: ${fin.optString("error")}"
+                }
+            } catch (t: Throwable) {
+                building = false
+                main.post { progressText.text = "Build error: ${t.message}" }
+            }
+        }
+    }
+
+    private fun runTest() {
+        if (Tokenizer.handle == 0L && !Tokenizer.load(act)) { testOut.text = "No vocabulary loaded."; return }
+        val text = testInput.text.toString()
+        val ids = Tokenizer.encode(text)
+        val back = Tokenizer.decode(ids)
+        val shown = ids.take(28).joinToString(" ")
+        testOut.text = "tokens: ${ids.size} · chars/token: ${String.format("%.2f", text.length.toFloat() / ids.size.coerceAtLeast(1))}\nids: $shown${if (ids.size > 28) " …" else ""}\nroundtrip: ${if (back == text) "exact match ✓" else "MISMATCH ✗"}\ndecoded: $back"
+    }
+
+    private fun exportVocab() {
+        val f = Tokenizer.vocabFile(act)
+        if (!f.exists()) { act.toast("No vocabulary file to export"); return }
+        act.createDoc("ima_256k.imavocab") { uri ->
+            if (uri == null) return@createDoc
+            thread {
+                try {
+                    act.contentResolver.openOutputStream(uri)?.use { out -> FileInputStream(f).use { it.copyTo(out) } }
+                    main.post { act.toast("Vocabulary exported") }
+                } catch (t: Throwable) { main.post { act.toast("Export failed: ${t.message}") } }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Training
+// ---------------------------------------------------------------------------
+
+class TrainingScreen(act: MainActivity) : Screen(act) {
+    override val title = "Training"
+    private lateinit var tokenSpinner: Spinner
+    private lateinit var optSpinner: Spinner
+    private lateinit var chunkSpinner: Spinner
+    private lateinit var cyclesSpinner: Spinner
+    private lateinit var ckptSpinner: Spinner
+    private lateinit var maxChunksEdit: EditText
+    private lateinit var swRecurrent: SwitchCompat
+    private lateinit var swAdaptive: SwitchCompat
+    private lateinit var swEngram: SwitchCompat
+    private lateinit var swNgram: SwitchCompat
+    private lateinit var swAssoc: SwitchCompat
+    private lateinit var swMtp: SwitchCompat
+    private lateinit var swAcl: SwitchCompat
+    private lateinit var swBinKv: SwitchCompat
+    private lateinit var startBtn: android.widget.Button
+    private lateinit var pauseBtn: android.widget.Button
+    private lateinit var stateText: TextView
+    private lateinit var chart: LineChartView
+    private lateinit var depthHist: BarHistView
+    private lateinit var scopeHist: BarHistView
+    private val kvs = LinkedHashMap<String, KV>()
+    private lateinit var kvBox: LinearLayout
+    private lateinit var genScope: Spinner
+    private lateinit var genDomain: Spinner
+    private lateinit var genMax: EditText
+    private lateinit var genPrompt: EditText
+    private lateinit var genOut: TextView
+    private var tokenFiles: List<File> = emptyList()
+
+    override fun build(): View {
+        val c = act.vbox()
+        c.addView(act.card("Training engine", "Pure 1-bit native engine (C++/JNI). Each step updates binary weights + binary momentum through the selected optimizer; checkpoints are written atomically with SHA-256 manifests."))
+
+        val data = act.card("Token stream")
+        data.addV(act.label("Tokenized file (.tokens, int32 LE):", 11f, Palette.dim))
+        tokenSpinner = act.darkSpinner(listOf("(no tokenized files yet)"))
+        data.addV(tokenSpinner)
+        data.addRow(act.button("Rescan files") { refreshTokens() }, act.button("Go to Vocabulary") { act.selectTab(2) })
+        data.addRow(act.button("Import .tokens via SAF") { importTokens() }, act.button("Tokenize raw file…") { tokenizeRaw() })
+        c.addView(data)
+
+        val cfg = act.card("Configuration")
+        cfg.addV(act.label("Optimizer", 11f, Palette.dim))
+        optSpinner = act.darkSpinner(listOf("IMA-Diode", "IMA-PBF", "IMA-SGDAT"))
+        cfg.addV(optSpinner)
+        cfg.addV(act.label("Chunk tokens (context per chunk)", 11f, Palette.dim))
+        chunkSpinner = act.darkSpinner(listOf("8", "16", "24", "32", "48", "64"), 1)
+        cfg.addV(chunkSpinner)
+        cfg.addV(act.label("Max chunks this run (0 = all available)", 11f, Palette.dim))
+        maxChunksEdit = act.edit("4", "4", numeric = true)
+        cfg.addV(maxChunksEdit)
+        cfg.addV(act.label("Fixed cycles (when adaptive depth is off)", 11f, Palette.dim))
+        cyclesSpinner = act.darkSpinner(listOf("1", "2", "3", "4"), 1)
+        cfg.addV(cyclesSpinner)
+        cfg.addV(act.label("Checkpoint every N chunks (0 = only at end)", 11f, Palette.dim))
+        ckptSpinner = act.darkSpinner(listOf("1", "2", "4", "8", "0"), 1)
+        cfg.addV(ckptSpinner)
+        fun sw(label: String, on: Boolean): SwitchCompat = SwitchCompat(act).apply {
+            text = label; textSize = 12f; setTextColor(Palette.text); isChecked = on
+        }
+        swRecurrent = sw("Recurrent depth (shared blocks)", true)
+        swAdaptive = sw("Adaptive depth (learned controller)", true)
+        swEngram = sw("Engram memory (64M)", true)
+        swNgram = sw("Engram hashed n-grams (48M)", true)
+        swAssoc = sw("Engram associative memory (16M)", true)
+        swMtp = sw("Multi-token prediction (MTP 1–3)", true)
+        swAcl = sw("ACL scope + boundary controllers", true)
+        swBinKv = sw("Strict binary KV cache (off = FP reference)", true)
+        for (s in listOf(swRecurrent, swAdaptive, swEngram, swNgram, swAssoc, swMtp, swAcl, swBinKv)) cfg.addV(s)
+        cfg.addRow(
+            act.button("Apply config") { Engine.setConfig(buildConfigJson()); act.toast("Configuration applied") },
+            act.button("Save as default", primary = false) { Engine.setConfig(buildConfigJson()) }
+        )
+        c.addView(cfg)
+
+        val ctl = act.card("Run control")
+        startBtn = act.button("Start training", primary = true) { startTraining() }
+        pauseBtn = act.button("Pause") { togglePause() }
+        ctl.addRow(startBtn, pauseBtn, act.button("Stop") { Engine.stop(); act.toast("Stop requested") })
+        ctl.addRow(act.button("Save checkpoint now") { saveNow() }, act.button("Load latest checkpoint") { loadLatest() })
+        stateText = act.label("State: idle", 12f, Palette.text, mono = true)
+        ctl.addV(stateText)
+        c.addView(ctl)
+
+        val live = act.card("Live metrics (measured on this device)")
+        kvBox = act.vbox()
+        for (key in listOf("State", "Chunks", "Tokens (run)", "Tokens/s", "Loss (EMA)", "Loss next-token", "Loss MTP", "Loss halt", "Loss ponder", "Loss scope", "Loss boundary", "Avg recurrent depth", "Flip rate", "Top-1 acc", "MTP top-1 acc", "Scope acc", "Boundary acc", "Engram hit rate", "Engram confidence")) {
+            val kv = KV(act, key, "–"); kv.addTo(kvBox); kvs[key] = kv
+        }
+        live.addV(kvBox)
+        chart = LineChartView(act).apply { title = "loss next-token" }
+        live.addV(chart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(110f)))
+        live.addV(act.label("Recurrent depth distribution", 11f, Palette.dim))
+        depthHist = BarHistView(act).apply { labels = listOf("fixed/0", "1 cycle", "2 cycles", "3 cycles", "4 cycles"); barColor = Palette.blue }
+        live.addV(depthHist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(92f)))
+        live.addV(act.label("ACL scope distribution", 11f, Palette.dim))
+        scopeHist = BarHistView(act).apply { labels = listOf("word", "phrase", "sentence", "paragraph", "block"); barColor = Palette.purple }
+        live.addV(scopeHist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(92f)))
+        c.addView(live)
+
+        val gen = act.card("Autocomplete / generation probe", "Runs the current session model with ACL scope control, boundary stop and MTP draft verification.")
+        genPrompt = act.edit("The quick brown fox")
+        gen.addV(genPrompt)
+        genScope = act.darkSpinner(listOf("Auto", "Word", "Phrase", "Sentence", "Paragraph", "Structural block"))
+        genDomain = act.darkSpinner(listOf("General", "Code"))
+        gen.addRow(genScope, genDomain)
+        genMax = act.edit("8", "8", numeric = true)
+        gen.addRow(genMax, act.button("Generate", primary = true) { runGenerate() })
+        genOut = act.label("", 12f, Palette.text, mono = true)
+        gen.addV(genOut)
+        c.addView(gen)
+        return act.screenScroll(c)
+    }
+
+    private fun refreshTokens() {
+        val files = Engine.tokenizedDir().listFiles()?.filter { it.name.endsWith(".tokens") }?.sortedByDescending { it.lastModified() } ?: emptyList()
+        tokenFiles = files
+        val names = if (files.isEmpty()) listOf("(no tokenized files yet)")
+        else files.map { "${it.name} (${fmtBytes(it.length())} · ~${it.length() / 4} tokens)" }
+        val prev = tokenSpinner.selectedItemPosition
+        tokenSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        tokenSpinner.select(prev)
+    }
+
+    private fun importTokens() {
+        act.pickOpenFile { uri ->
+            if (uri == null) return@pickOpenFile
+            thread {
+                try {
+                    val dst = File(Engine.tokenizedDir(), "imported_" + System.currentTimeMillis() + ".tokens")
+                    act.contentResolver.openInputStream(uri)?.use { ins -> FileOutputStream(dst).use { ins.copyTo(it) } }
+                    act.runOnUiThread { act.toast("Imported ${dst.name}"); refreshTokens() }
+                } catch (t: Throwable) { act.runOnUiThread { act.toast("Import failed: ${t.message}") } }
+            }
+        }
+    }
+
+    private fun tokenizeRaw() {
+        if (Tokenizer.handle == 0L && !Tokenizer.load(act)) { act.toast("Build / load a vocabulary first (Vocabulary tab)"); return }
+        val root = (act.getExternalFilesDir(null) ?: act.filesDir)
+        val raws = File(root, "raw").walkTopDown().filter { it.isFile && !it.name.endsWith(".part") && it.length() > 0 }.take(40).toList()
+        if (raws.isEmpty()) { act.toast("No raw dataset files: download one in Datasets"); return }
+        val names = raws.map { "${it.name} (${fmtBytes(it.length())})" }
+        val dlg = android.app.AlertDialog.Builder(act).setTitle("Tokenize raw file").setItems(names.toTypedArray()) { _, which ->
+            val src = raws[which]
+            val manifest = Datasets.loadManifest(act)
+            val arr = manifest.optJSONArray("files") ?: JSONArray()
+            var datasetId = ""
+            for (i in 0 until arr.length()) {
+                val f = arr.getJSONObject(i)
+                if (f.optString("file") == src.absolutePath) datasetId = f.optString("id")
+            }
+            // Code domain only for datasets/files whose id or name says so; everything else is treated as text.
+            val codeDomain = Regex("(?i)code|commit|github|python|jupyter|program|math|search-net").containsMatchIn("$datasetId ${src.name}")
+            thread {
+                try {
+                    val outName = src.name.take(28).replace(Regex("[^A-Za-z0-9_.-]"), "_") + "_" + System.currentTimeMillis() % 100000 + ".tokens"
+                    val out = File(Engine.tokenizedDir(), outName)
+                    val res = FileInputStream(src).use { ins -> Tokenizer.tokenizeStream(ins, out, Tokenizer.handle, codeDomain) { r, t ->
+                        act.runOnUiThread { stateText.text = "Tokenizing ${src.name}: ${fmtBytes(r)} → $t tokens" }
+                    } }
+                    // Record token count in manifest for this file (by absolute path match).
+                    for (i in 0 until arr.length()) {
+                        val f = arr.getJSONObject(i)
+                        if (f.optString("file") == src.absolutePath) { f.put("tokens", res.optLong("tokens")); f.put("tokenFile", out.absolutePath) }
+                    }
+                    Datasets.saveManifest(act, manifest)
+                    act.runOnUiThread { act.toast("Tokenized: ${res.optLong("tokens")} tokens → $outName"); refreshTokens(); stateText.text = "State: idle · tokenized ${res.optLong("tokens")} tokens" }
+                } catch (t: Throwable) { act.runOnUiThread { act.toast("Tokenization failed: ${t.message}") } }
+            }
+        }.setNegativeButton("Cancel", null)
+        dlg.show()
+    }
+
+    private fun buildConfigJson(): String {
+        val optimizers = listOf("diode", "pbf", "sgdat")
+        val chunkList = listOf(8, 16, 24, 32, 48, 64)
+        val o = JSONObject()
+        o.put("optimizer", optimizers[optSpinner.selectedItemPosition.coerceIn(0, 2)])
+        o.put("recurrentEnabled", swRecurrent.isChecked)
+        o.put("adaptiveDepth", swAdaptive.isChecked)
+        o.put("fixedCycles", cyclesSpinner.selectedItemPosition + 1)
+        o.put("maxCycles", 4)
+        o.put("engramEnabled", swEngram.isChecked)
+        o.put("engramNgramEnabled", swEngram.isChecked && swNgram.isChecked)
+        o.put("engramAssocEnabled", swEngram.isChecked && swNgram.isChecked && swAssoc.isChecked)
+        o.put("mtpEnabled", swMtp.isChecked)
+        o.put("aclEnabled", swAcl.isChecked)
+        o.put("binaryKvCache", swBinKv.isChecked)
+        return o.toString()
+    }
+
+    private fun startTraining() {
+        if (Engine.training) { act.toast("Training is already running"); return }
+        refreshTokens()
+        if (tokenFiles.isEmpty() || tokenSpinner.selectedItemPosition >= tokenFiles.size) { act.toast("No tokenized file: tokenize a raw dataset first"); return }
+        val tf = tokenFiles[tokenSpinner.selectedItemPosition]
+        val maxChunks = maxChunksEdit.text.toString().toIntOrNull() ?: 4
+        val chunk = listOf(8, 16, 24, 32, 48, 64)[chunkSpinner.selectedItemPosition.coerceIn(0, 5)]
+        val ckptEvery = listOf(1, 2, 4, 8, 0)[ckptSpinner.selectedItemPosition.coerceIn(0, 4)]
+        val cfgOk = Engine.setConfig(buildConfigJson())
+        if (!cfgOk) { act.toast("Config rejected"); return }
+        Engine.setConfig(buildConfigJson())
+        val name = "run_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
+        // Resume from previous checkpoint if one was loaded: store offset 0 (loaded checkpoint already has weights).
+        Storage.prefs(act).edit()
+            .putString("train_token_file", tf.absolutePath)
+            .putInt("train_max_chunks", maxChunks)
+            .putInt("train_chunk_tokens", chunk)
+            .putInt("train_ckpt_every", ckptEvery)
+            .putLong("train_resume_tokens", 0L)
+            .putString("train_ckpt_name", name)
+            .apply()
+        val i = Intent(act, TrainingService::class.java).setAction(TrainingService.ACTION_START)
+        act.startForegroundService(i)
+        act.toast("Training started in foreground service")
+    }
+
+    private fun togglePause() {
+        val st = Engine.refreshStatus()
+        val paused = st.optBoolean("paused", false)
+        Engine.pause(!paused)
+        pauseBtn.text = if (paused) "Pause" else "Resume"
+        act.toast(if (paused) "Resumed" else "Paused")
+    }
+
+    private fun saveNow() {
+        val name = "manual_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
+        thread {
+            val r = Engine.saveCheckpoint(name)
+            act.runOnUiThread { act.toast(if (r.optBoolean("ok")) "Checkpoint saved: $name" else "Save failed: ${r.optString("error")}") }
+        }
+    }
+
+    private fun loadLatest() {
+        val list = CheckpointStore.list(act).filter { it.valid }
+        if (list.isEmpty()) { act.toast("No valid checkpoints found"); return }
+        val latest = list.first()
+        thread {
+            val r = Engine.loadCheckpoint(latest.dir.absolutePath)
+            act.runOnUiThread {
+                act.toast(if (r.optBoolean("ok")) "Loaded ${latest.name}" else "Load failed: ${r.optString("error")}")
+                pauseBtn.text = "Pause"
+            }
+        }
+    }
+
+    private fun runGenerate() {
+        if (Engine.training) { act.toast("Stop training before generating"); return }
+        val prompt = genPrompt.text.toString()
+        val scope = genScope.selectedItemPosition // 0 auto, 1..5 explicit
+        val domain = genDomain.selectedItemPosition
+        val maxTok = (genMax.text.toString().toIntOrNull() ?: 8).coerceIn(1, 64)
+        genOut.text = "Generating…"
+        thread {
+            try {
+                if (Tokenizer.handle == 0L) Tokenizer.load(act)
+                val promptIds: IntArray = if (Tokenizer.handle != 0L) intArrayOf(1) + Tokenizer.encode(prompt) else IntArray(0) { (prompt.toByteArray().getOrNull(it)?.toInt()?.and(0xFF) ?: 0) + 16 }
+                val r = Engine.generate(promptIds, maxTok, scope, domain)
+                val ids = r.optJSONArray("tokens") ?: JSONArray()
+                val arr = IntArray(ids.length()) { ids.optInt(it) }
+                val text = if (Tokenizer.handle != 0L) Tokenizer.decode(arr) else arr.joinToString(" ")
+                act.runOnUiThread {
+                    genOut.text = "completion: $text\n" +
+                        "tokens: ${arr.joinToString(" ")}\n" +
+                        "scope: ${scopeName(r.optInt("scope"))} · boundary: ${boundaryName(r.optInt("boundary"))} · cycles: ${r.optInt("cycles")}\n" +
+                        "draft checks: ${r.optInt("draftChecks")} · accepted: ${r.optInt("acceptedDrafts")} · acceptance: ${String.format("%.1f%%", r.optDouble("acceptanceRate", 0.0) * 100)}\n" +
+                        "stopped by boundary: ${r.optBoolean("stoppedByBoundary")} · ${String.format("%.0f ms", r.optDouble("ms", 0.0))}"
+                }
+            } catch (t: Throwable) { act.runOnUiThread { genOut.text = "Generation error: ${t.message}" } }
+        }
+    }
+
+    private fun scopeName(s: Int) = listOf("word", "phrase", "sentence", "paragraph", "structural block").getOrElse(s) { "?" }
+    private fun boundaryName(b: Int) = listOf("word", "phrase", "sentence", "paragraph", "function", "class", "code block").getOrElse(b) { "none" }
+
+    override fun refresh() {
+        if (!::stateText.isInitialized) return
+        if (tokenFiles.isEmpty() && !Engine.training) refreshTokens()
+        val st = Engine.refreshStatus()
+        val state = st.optString("state", "idle")
+        stateText.text = "State: $state" + (if (st.optBoolean("paused")) " (paused)" else "") + (if (st.optString("error").isNotEmpty()) "\nerror: ${st.optString("error")}" else "")
+        kvs["State"]?.set(state + (if (Engine.training) " · service active" else ""))
+        kvs["Chunks"]?.set("${st.optLong("chunksDone")} / ${if (st.optLong("chunksTarget") > 0) st.optLong("chunksTarget") else "∞"} (total ${st.optLong("chunksTotal")})")
+        kvs["Tokens (run)"]?.set("${st.optLong("tokensThisRun")} (model ${st.optLong("modelProcessedTokens")})")
+        kvs["Tokens/s"]?.set(String.format("%.4f tok/s · step ms %.1f", st.optDouble("tokensPerSec", 0.0), if (st.optDouble("tokensPerSec", 0.0) > 0) 1000.0 / st.optDouble("tokensPerSec", 1.0) else 0.0))
+        fun d(k: String) = st.optDouble(k, -1.0).let { if (it < 0) "–" else String.format("%.4f", it) }
+        kvs["Loss (EMA)"]?.set(d("loss"))
+        kvs["Loss next-token"]?.set(d("lossNext"))
+        kvs["Loss MTP"]?.set(d("lossMtp"))
+        kvs["Loss halt"]?.set(d("lossHalt"))
+        kvs["Loss ponder"]?.set(d("lossPonder"))
+        kvs["Loss scope"]?.set(d("lossScope"))
+        kvs["Loss boundary"]?.set(d("lossBoundary"))
+        kvs["Avg recurrent depth"]?.set(if (st.optLong("tokensThisRun") > 0) String.format("%.3f", st.optDouble("avgCycles", 0.0)) else "–")
+        kvs["Flip rate"]?.set(String.format("%.3e · total flips %d", st.optDouble("flipRate", 0.0), st.optLong("flipsTotal")))
+        kvs["Top-1 acc"]?.set(String.format("%.2f%%", st.optDouble("top1Acc", 0.0) * 100))
+        kvs["MTP top-1 acc"]?.set(String.format("%.2f%%", st.optDouble("mtpTop1Acc", 0.0) * 100))
+        kvs["Scope acc"]?.set(String.format("%.2f%%", st.optDouble("scopeAcc", 0.0) * 100))
+        kvs["Boundary acc"]?.set(String.format("%.2f%%", st.optDouble("boundaryAcc", 0.0) * 100))
+        kvs["Engram hit rate"]?.set(String.format("%.2f%%", st.optDouble("engramHitRate", 0.0) * 100))
+        kvs["Engram confidence"]?.set(String.format("%.3f", st.optDouble("engramConfidence", 0.0)))
+        val series = st.optJSONArray("lossNextSeries")
+        if (series != null && series.length() > 0) {
+            val list = ArrayList<Float>()
+            for (i in 0 until series.length()) list.add(series.optDouble(i, 0.0).toFloat())
+            chart.series = list
+        }
+        val dh = st.optJSONArray("depthHist")
+        depthHist.values = IntArray(5) { dh?.optInt(it, 0) ?: 0 }
+        val sh = st.optJSONArray("scopeHist")
+        scopeHist.values = IntArray(5) { sh?.optInt(it, 0) ?: 0 }
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "ima_tokenizer"
+version = "0.1.0"
+edition = "2021"
+description = "IMA Android-portable byte-level BPE tokenizer (Gigatoken-compatible design, pure Rust)"
+
+[lib]
+name = "ima_tokenizer"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "ima_tok"
+path = "src/bin/ima_tok.rs"
+
+[dependencies]
+jni = { version = "0.21", default-features = false }
+sha2 = "0.10"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
