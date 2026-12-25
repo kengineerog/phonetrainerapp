@@ -176,6 +176,10 @@ files, why, checks, results, and what remains open.
   same deterministic start), and the "vs previous" line showed `unseen NLL +0.391` against the
   fresh run and `unseen NLL +0.000` against the previous continue run. Final release build 462
   (11,694,752 bytes, SHA-256 `ce6a6b54…`).
+* Release record: GitHub release `v1.14.0` (id 497749523, tag and `main` at `2e1a7e8`), asset
+  `IMA-Trainer-1.14.0.apk` 11,694,752 bytes, digest `sha256:ce6a6b54…`, state `uploaded`; the
+  README on `main` holds the same size and hash. Settings → Check now after publication:
+  `Up to date: v1.14.0 (latest release: v1.14.0).`, `Last check: 2026-12-25 13:39:45`.
 
 ### 8. What remains unresolved
 

@@ -772,6 +772,14 @@ verified build): 11,625,772 bytes, SHA-256
   the trained part (`evalError`), an evaluator failure, and a saved result from before v1.14.0
   shown on the Dashboard (branch checked by code review; old history entries show `eval –`).
 
+* Release record: published as GitHub release `v1.14.0` (id 497749523, tag and `main` at
+  `2e1a7e8`, asset `IMA-Trainer-1.14.0.apk` 11,694,752 bytes, digest
+  `sha256:ce6a6b5479022982f3322d06e8c9b452b31fa07828db5dc45bf1cb7e4d22c414`, state
+  `uploaded`); the README on `main` (contents API) holds the same size and hash.
+* In-app updater after the v1.14.0 release was published: Settings → Check now reported
+  `Installed: v1.14.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.14.0
+  (latest release: v1.14.0).`, `Last check: 2026-12-25 13:39:45`.
+
 ### v1.13.0 Kotlin files split (emulator API 37, x86_64)
 
 * Build 456 (all three splits done, before `ProfileStore` moved to `Storage.kt`): `gradle
