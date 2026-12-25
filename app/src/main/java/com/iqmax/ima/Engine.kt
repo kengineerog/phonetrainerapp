@@ -1,0 +1,200 @@
+package com.iqmax.ima
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Global engine controller: owns the native session pointer and training thread. */
+object Engine {
+    lateinit var app: Context
+    @Volatile var ptr: Long = 0L
+    @Volatile var training = false
+    @Volatile var statusJson: String = "{}"
+    @Volatile var phase: String = "idle"
+    private val main = Handler(Looper.getMainLooper())
+    var onTrainingEnd: ((String) -> Unit)? = null
+    /** Guards the native session pointer: short calls take the read lock; resetSession takes the write lock for the swap. */
+    private val sessionLock = java.util.concurrent.locks.ReentrantReadWriteLock()
+    private const val TRAINING_BUSY = "A training run is active. Wait for it to end or stop it first."
+
+    private inline fun <T> withSession(block: (Long) -> T): T {
+        val r = sessionLock.readLock(); r.lock()
+        try { return block(ensure()) } finally { r.unlock() }
+    }
+
+    /**
+     * Runs [block] with the session under the read lock, only when no training is active. Returns null
+     * when training is active. A training start needs the write lock, so it cannot begin while [block]
+     * runs; a model-changing call (checkpoint load/save, generation) can therefore never touch the
+     * model in the middle of a training run.
+     */
+    private inline fun <T> withModelIfIdle(block: (Long) -> T): T? {
+        if (training) return null
+        val r = sessionLock.readLock(); r.lock()
+        try {
+            if (training) return null
+            return block(ensure())
+        } finally { r.unlock() }
+    }
+
+    fun init(ctx: Context) {
+        app = ctx.applicationContext
+        ensure()
+        val p = Storage.prefs(app)
+        withSession { Native.setSchedulerProfile(it, p.getInt("sched_profile", 1)) }
+        val ex = p.getInt("excluded_core", -1)
+        if (ex != -1) withSession { Native.schedulerRefresh(it, ex) }
+    }
+
+    @Synchronized
+    fun ensure(): Long {
+        if (ptr == 0L) ptr = Native.create()
+        return ptr
+    }
+
+    /**
+     * Replaces the native session with a new one that has fresh deterministic weights (the same
+     * seed as a new app process). The new session is built off the lock and the pointer swap is
+     * brief. Returns null on success, or a short reason on failure: training is active, or the new
+     * session could not be created (the current session is kept then).
+     * Blocking: call off the UI thread.
+     */
+    fun resetSession(): String? {
+        if (training) return "a training run is active"
+        val fresh = try { Native.create() } catch (e: Throwable) { 0L }
+        if (fresh == 0L) return "the new session could not be created (not enough memory); the current session is unchanged"
+        runCatching {
+            val p = Storage.prefs(app)
+            Native.setSchedulerProfile(fresh, p.getInt("sched_profile", 1))
+            val ex = p.getInt("excluded_core", -1)
+            if (ex != -1) Native.schedulerRefresh(fresh, ex)
+        }
+        var old = 0L
+        var busy = false
+        val wl = sessionLock.writeLock(); wl.lock()
+        try {
+            if (training) busy = true else { old = ptr; ptr = fresh }
+        } finally { wl.unlock() }
+        if (busy) { runCatching { Native.destroy(fresh) }; return "a training run is active" }
+        if (old != 0L) runCatching { Native.destroy(old) }
+        return null
+    }
+
+    /** Fresh status from the native session. It never waits on a session swap: during one it returns the last saved status. */
+    fun refreshStatus(): JSONObject {
+        return try {
+            val rl = sessionLock.readLock()
+            if (!rl.tryLock()) return JSONObject(statusJson).put("state", phase)
+            try { JSONObject(Native.statusJson(ensure())) } finally { rl.unlock() }
+        } catch (e: Exception) { JSONObject().put("state", "idle") }
+    }
+
+    fun setConfig(json: String): Boolean = withSession { Native.setConfig(it, json) }
+
+    fun configJson(): JSONObject = try { withSession { JSONObject(Native.configJson(it)) } } catch (e: Exception) { JSONObject() }
+
+    fun checkpointsDir(): File = File(app.filesDir, "checkpoints").apply { mkdirs() }
+    fun checkpointRunDir(name: String): File = File(checkpointsDir(), name).apply { mkdirs() }
+    fun tokenizedDir(): File = File(app.filesDir, "tokenized").apply { mkdirs() }
+    fun logsDir(): File = File(app.filesDir, "experiments").apply { mkdirs() }
+
+    /** Records the frozen tokenizer lock hash next to a checkpoint (sidecar, not part of the native manifest). */
+    fun writeVocabLock(dir: File) {
+        runCatching {
+            val hash = Tokenizer.info(app).optString("hash", "")
+            if (hash.isNotEmpty()) File(dir, "vocab.lock").writeText(hash + "\n")
+        }
+    }
+
+    /** Writes a checkpoint. Refused with a JSON error while training is active (it would race the training thread). */
+    fun saveCheckpoint(name: String): JSONObject {
+        val dir = checkpointRunDir(name)
+        val r = withModelIfIdle { JSONObject(Native.saveCheckpoint(it, dir.absolutePath, name)) }
+            ?: return JSONObject().put("ok", false).put("error", TRAINING_BUSY)
+        if (r.optBoolean("ok")) writeVocabLock(dir)
+        return r
+    }
+
+    /** Loads and verifies a checkpoint. Refused with a JSON error while training is active. */
+    fun loadCheckpoint(dir: String): JSONObject =
+        withModelIfIdle { JSONObject(Native.loadCheckpoint(it, dir)) }
+            ?: JSONObject().put("ok", false).put("error", TRAINING_BUSY)
+
+    /** Greedy generation. [vocabMin]..[vocabMax] masks picks to ids that decode with the built vocabulary (0/0 = all 256K ids). Refused with an error while training is active. */
+    fun generate(prompt: IntArray, maxTokens: Int, scope: Int, domain: Int, vocabMin: Int = 0, vocabMax: Int = 0): JSONObject =
+        withModelIfIdle { JSONObject(Native.generate(it, prompt, maxTokens, scope, 0, domain, vocabMin, vocabMax)) }
+            ?: JSONObject().put("error", TRAINING_BUSY).put("tokens", JSONArray())
+
+    fun applyScheduler(profile: Int, excludedCore: Int) {
+        Storage.prefs(app).edit().putInt("sched_profile", profile).putInt("excluded_core", excludedCore).apply()
+        withSession {
+            Native.setSchedulerProfile(it, profile)
+            Native.schedulerRefresh(it, excludedCore)
+            Native.setSchedulerProfile(it, profile)
+        }
+    }
+
+    /** CPU scheduler topology JSON (for the Hardware screen). */
+    fun schedulerJson(): JSONObject = withSession { JSONObject(Native.schedulerJson(it)) }
+
+    /** CPU binary-matvec micro-benchmark (for the Hardware screen). Holds the read lock while it runs. */
+    fun benchCpu(rows: Int, cols: Int, iters: Int): JSONObject = withSession { JSONObject(Native.benchCpu(it, rows, cols, iters)) }
+
+    fun startTraining(tokenFile: File, maxChunks: Int, chunkTokens: Int, ckptEvery: Int,
+                      resumeTokens: Long, name: String, onDone: (JSONObject) -> Unit) =
+        startTrainingSource(maxChunks, chunkTokens, ckptEvery, resumeTokens, name, onDone) {
+            ParcelFileDescriptor.open(tokenFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+
+    /** Tokenized stream opened through the Storage Access Framework (microSD or any SAF tree). */
+    fun startTrainingUri(uri: Uri, maxChunks: Int, chunkTokens: Int, ckptEvery: Int,
+                         resumeTokens: Long, name: String, onDone: (JSONObject) -> Unit) =
+        startTrainingSource(maxChunks, chunkTokens, ckptEvery, resumeTokens, name, onDone) {
+            app.contentResolver.openFileDescriptor(uri, "r") ?: throw RuntimeException("cannot open tokenized file")
+        }
+
+    private fun startTrainingSource(maxChunks: Int, chunkTokens: Int, ckptEvery: Int, resumeTokens: Long,
+                                    name: String, onDone: (JSONObject) -> Unit,
+                                    open: () -> ParcelFileDescriptor) {
+        if (training) return
+        var p = 0L
+        val wl = sessionLock.writeLock(); wl.lock()
+        try {
+            if (training) return
+            training = true
+            phase = "starting"
+            p = ensure()
+        } finally { wl.unlock() }
+        val ckptDir = checkpointRunDir(name).absolutePath
+        Thread {
+            var result = "{}"
+            try {
+                val pfd = open()
+                if (resumeTokens > 0) Os.lseek(pfd.fileDescriptor, resumeTokens * 4L, OsConstants.SEEK_SET)
+                val fd = pfd.detachFd()
+                result = Native.trainSession(p, fd, maxChunks, chunkTokens, ckptEvery, ckptDir, name)
+            } catch (t: Throwable) {
+                result = JSONObject().put("state", "error").put("error", t.message ?: t.toString()).toString()
+            }
+            statusJson = result
+            phase = try { JSONObject(result).optString("state", "done") } catch (e: Exception) { "done" }
+            training = false
+            if (phase == "done" || phase == "stopped") writeVocabLock(File(ckptDir))
+            main.post {
+                val jo = try { JSONObject(result) } catch (e: Exception) { JSONObject() }
+                onDone(jo)
+                onTrainingEnd?.invoke(result)
+            }
+        }.start()
+    }
+
+    fun pause(pause: Boolean) { withSession { Native.requestPause(it, pause) } }
+    fun stop() { withSession { Native.requestStop(it) } }
+}

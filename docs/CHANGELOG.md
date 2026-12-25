@@ -2,7 +2,51 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0 and v1.12.0 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0 and v1.13.0 work).
+
+## v1.13.0 — 2026-12-25
+
+**The large Kotlin files are split into one file per object or screen**
+
+* What changed: `Core.kt` (1,292 lines, six objects) is split into `Engine.kt`, `Storage.kt`
+  (Storage and `ProfileStore`), `Datasets.kt`, `Tokenizer.kt`, `Experiments.kt` (`TokenSrc`,
+  `Arm`, `ExperimentDef`, `Experiments`) and `CheckpointStore.kt`. `ScreensA.kt` (1,517 lines,
+  four screens) and `ScreensB.kt` (839 lines, four screens) are split into `DashboardScreen.kt`,
+  `DatasetsScreen.kt`, `VocabularyScreen.kt`, `TrainingScreen.kt`, `HardwareScreen.kt`,
+  `ExperimentsScreen.kt`, `CheckpointsScreen.kt` (with `CheckpointJobs`) and `SettingsScreen.kt`.
+  The spinner helpers (`Spinner.onSelect`, `Spinner.select`, `restoreIndex`) moved from
+  `ScreensA.kt` to `Ui.kt`. No code logic changed: the same declarations, moved to files that
+  fit their names. `Auto.kt` (1,049 lines) stays one file because it is a single object.
+* Why: priority 4 in `docs/PROJECT_STATUS.md` and the recurring audit design gap (files that
+  held several screens or several objects).
+* Files: deleted `app/src/main/java/com/iqmax/ima/Core.kt`, `ScreensA.kt`, `ScreensB.kt`; new
+  `Engine.kt`, `Storage.kt`, `Datasets.kt`, `Tokenizer.kt`, `Experiments.kt`,
+  `CheckpointStore.kt`, `DashboardScreen.kt`, `DatasetsScreen.kt`, `VocabularyScreen.kt`,
+  `TrainingScreen.kt`, `HardwareScreen.kt`, `ExperimentsScreen.kt`, `CheckpointsScreen.kt`,
+  `SettingsScreen.kt`; changed `Ui.kt`; `app/build.gradle.kts` (version 1.13.0, versionCode 21).
+* Compatibility: no behaviour, data format, native or dependency change; the APK has the same
+  native libraries and signing key.
+* Verified: build 458 (`gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL
+  in 3m 22s, APK 11,690,724 bytes, SHA-256
+  `eb39af5dc160527540be5d9076b2e7f9a55669a26060b2abba86204819ecc8e0`); `ConfigSplitIndexTest`
+  9 tests, 0 failed; installed over the v1.12.0 data on the emulator and all eight tabs checked
+  (Dashboard restored choices and continued result, Datasets inspect of `Trelis/tiny-shakespeare`,
+  Vocabulary, Training, Hardware CPU topology, Experiments description and token list,
+  Checkpoints list with two valid checkpoints, Settings with the in-app update check `Installed:
+  v1.13.0 … (latest release: v1.12.0)`); no app `FATAL EXCEPTION`.
+
+**Review pass (build 458, final APK)**
+- The audit of build 457 confirmed the move is text-identical (all 3,630 old logic lines present;
+  2 comment lines added), the build and all eight tabs, and found: the import lists were copied
+  wholesale, so 203 of 371 import lines were unused; the old section banners (`// 1. Dashboard` …)
+  stayed at the top of files that now hold one screen; the second half of priority 4
+  (`docs/ARCHITECTURE.md` trim) was not done; the round was not finished yet.
+- Fixes in build 458: unused imports removed in the 14 new files (`Ui.kt` kept all 19; imports
+  371 → 168, source 6,355 → 6,120 lines); the section banners removed from the one-screen files;
+  `docs/ARCHITECTURE.md` trim stays open in `docs/PROJECT_STATUS.md`. Build 458: `gradle
+  --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 22s, APK 11,690,724
+  bytes, SHA-256 `eb39af5dc160527540be5d9076b2e7f9a55669a26060b2abba86204819ecc8e0`; re-checked
+  on the emulator (all eight tabs).
 
 ## v1.12.0 — 2026-12-25
 

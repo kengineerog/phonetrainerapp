@@ -705,6 +705,50 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.13.0 Kotlin files split (emulator API 37, x86_64)
+
+* Build 456 (all three splits done, before `ProfileStore` moved to `Storage.kt`): `gradle
+  --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 51s, APK 11,690,720
+  bytes, SHA-256 `f9d196e74a96841faefc680ad210d8f7f17a28d2ab95745b4e9f3bfa037f76f3`.
+* Build 457 (before the review pass: unused imports and section banners still in the new files):
+  same command → BUILD SUCCESSFUL in 3m 17s, APK 11,690,716 bytes, SHA-256
+  `0dba5f37c9b8622f55d24f5de4eac41e4f3c70836c4fe70e37ab2efc5b9b37b9`. The sweep below ran on
+  build 457.
+* Build 458 (final, after the review pass: imports 371 → 168, section banners removed): same
+  command → BUILD SUCCESSFUL in 3m 22s, APK 11,690,724 bytes, SHA-256
+  `eb39af5dc160527540be5d9076b2e7f9a55669a26060b2abba86204819ecc8e0`, versionCode 21,
+  versionName 1.13.0, native-code `arm64-v8a` + `x86_64`, certificate `ee3194a2…`;
+  `ConfigSplitIndexTest` 9 tests, 0 failed. Installed over the build 457 data and the eight tabs
+  opened again: Dashboard `Quick`, `Start: continue from a checkpoint`, `proto_1225_110754 · 512
+  tokens`, READY; Datasets `HUGGING FACE DATASET MANAGER`, `IMA DATASET CATALOGUE`; Vocabulary
+  `CONSTRUCT VOCABULARY (256,000 TOKENS)`; Training `Tokenize raw file…`; Hardware `CPU TOPOLOGY
+  & SCHEDULER` (`possible 4 · online 4 / P-cores: [0,1] · E-cores: [2,3]`); Experiments
+  `CONTROLLED EXPERIMENTS`, `Q: Does shared recurrent depth improve loss per token?`;
+  Checkpoints `PROTO_1225_114052 · VALID LAYOUT`, `PROTO_1225_110754 · VALID LAYOUT`; Settings
+  `Installed: v1.13.0 … Up to date: v1.13.0 (latest release: v1.12.0).`; no app `FATAL
+  EXCEPTION`.
+* Installed over the v1.12.0 data; all eight tabs opened on build 457:
+  * Dashboard: saved choices restored (`Quick`, `Start: continue from a checkpoint`,
+    `proto_1225_110754 · 512 tokens`), last result READY (`budget: Quick (32 chunks) / start:
+    continued from proto_1225_110754 (512 tokens trained before this run) …`).
+  * Datasets: `HUGGING FACE DATASET MANAGER`, `IMA DATASET CATALOGUE`; Inspect
+    `Trelis/tiny-shakespeare`: `Configs (1): default`, `Splits (2): train, test`, `FILES (9)`,
+    `test.csv  116.4 KB  [git]  · default/test`, `input.txt  1.1 MB  [git]  · default/?`.
+  * Vocabulary: page text and `CONSTRUCT VOCABULARY (256,000 TOKENS)` card.
+  * Training: `Tokenize raw file…`, `Optimizer`, `State:` line.
+  * Hardware: CPU topology (`possible 4 · online 4 / P-cores: [0,1] · E-cores: [2,3] …`) and
+    the benchmark card.
+  * Experiments: `CONTROLLED EXPERIMENTS`, `Q: Does shared recurrent depth improve loss per
+    token? / Arms: / • Recurrent: …`, token picker `[internal] input.txt_82186.tokens (480812
+    tokens)`.
+  * Checkpoints: `PROTO_1225_114052 · VALID LAYOUT`, `PROTO_1225_110754 · VALID LAYOUT`.
+  * Settings: storage text; update check at app start `Installed: v1.13.0 · source:
+    github.com/kengineerog/phonetrainerapp / Up to date: v1.13.0 (latest release: v1.12.0). /
+    Last check: 2026-12-25 12:04:19` (the v1.13.0 release did not exist yet).
+  * No app `FATAL EXCEPTION`; `ui.xml` removed from `/sdcard`.
+  * Not exercised on build 457: a training run, a dataset download, an experiment run,
+    checkpoint import/export (unchanged code).
+
 ### v1.12.0 automatic prototype choices are saved (emulator API 37, x86_64)
 
 * Build 454 (before the review pass): `gradle --no-daemon testDebugUnitTest assembleRelease` →

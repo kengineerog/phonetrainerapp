@@ -1,0 +1,310 @@
+package com.iqmax.ima
+
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import kotlin.concurrent.thread
+
+class DatasetsScreen(act: MainActivity) : Screen(act) {
+    override val title = "Datasets"
+    private lateinit var searchEdit: EditText
+    private lateinit var searchResults: LinearLayout
+    private lateinit var catalogBox: LinearLayout
+    private lateinit var detailBox: LinearLayout
+    private lateinit var rootScroll: ScrollView
+    private lateinit var statusText: TextView
+    private lateinit var manifestText: TextView
+    private var currentMeta: JSONObject? = null
+    private var currentId: String = ""
+    private var currentFiles: JSONArray? = null
+    private var selected: MutableSet<String> = mutableSetOf()
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun build(): View {
+        val c = act.vbox()
+        c.addView(act.card("Hugging Face Dataset Manager", "Search, inspect metadata/license/revision, pick individual shards, resumable download with size + SHA-256 verification, cross-dataset dedup and storage accounting."))
+
+        val search = act.card("Search Hugging Face")
+        searchEdit = act.edit("", "dataset query, e.g. fineweb")
+        search.addV(searchEdit)
+        search.addRow(
+            act.button("Search", primary = true) { doSearch() },
+            act.button("Add by ID") { inspect(searchEdit.text.toString().trim()) }
+        )
+        searchResults = act.vbox()
+        search.addV(searchResults)
+        c.addView(search)
+
+        val cat = act.card("IMA dataset catalogue", "Curated sources from the IMA specification. Inspect before downloading; never downloads automatically.")
+        catalogBox = act.vbox()
+        cat.addV(catalogBox)
+        c.addView(cat)
+        for (e in Datasets.CATALOG) {
+            val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, act.dp(4f), 0, act.dp(4f)) }
+            val box = act.vbox()
+            box.addView(act.label(e.id, 12f, Palette.text, mono = true))
+            box.addView(act.label("${e.category} · ${e.note}", 10f, Palette.dim))
+            row.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(act.button("Inspect") { inspect(e.id) })
+            catalogBox.addView(row)
+        }
+
+        detailBox = act.vbox()
+        c.addView(detailBox)
+
+        val st = act.card("Transfer status")
+        statusText = act.label("Idle.", 12f, Palette.text, mono = true)
+        st.addV(statusText)
+        manifestText = act.label("", 11f, Palette.dim, mono = true)
+        st.addV(manifestText)
+        st.addRow(
+            act.button("Refresh manifest") { updateManifestText() },
+            act.button("Storage folder (SAF)") { act.pickTree(this, PickAction.STORAGE_FOLDER) }
+        )
+        c.addView(st)
+        rootScroll = act.screenScroll(c)
+        return rootScroll
+    }
+
+    /** Results of the storage-folder pickers (also delivered after an activity recreation). */
+    override fun onPick(action: String, uri: Uri?, arg: String) {
+        if (uri == null) return
+        when (action) {
+            PickAction.STORAGE_FOLDER -> {
+                Storage.setSafTree(act, uri)
+                act.toast("SAF storage root set")
+                updateManifestText()
+            }
+            PickAction.DOWNLOAD_FOLDER -> {
+                Storage.setSafTree(act, uri)
+                act.toast("Storage folder set: " + Storage.target(act).label)
+                updateManifestText()
+                // A recreated activity has no inspected dataset or file selection yet: the folder is
+                // saved and the user picks the files again. In the same activity the download continues.
+                if (currentMeta != null && selected.isNotEmpty()) startDownload()
+            }
+            else -> act.toast("Unknown picker action: $action")
+        }
+    }
+
+    private fun scrollToDetail() {
+        rootScroll.post { rootScroll.smoothScrollTo(0, detailBox.top) }
+    }
+
+    /** First `max` names, then a count of the rest (a dataset can have hundreds of configs). */
+    private fun namesPreview(names: List<String>, max: Int = 4): String =
+        if (names.size <= max) names.joinToString(", ")
+        else names.take(max).joinToString(", ") + " … (+" + (names.size - max) + " more)"
+
+    override fun refresh() { updateManifestText() }
+
+    private fun updateManifestText() {
+        if (!::manifestText.isInitialized) return
+        val m = Datasets.loadManifest(act)
+        val arr = m.optJSONArray("files") ?: JSONArray()
+        var verified = 0; var bytes = 0L; var dup = 0
+        val lines = StringBuilder()
+        for (i in 0 until arr.length()) {
+            val f = arr.getJSONObject(i)
+            if (f.optString("status") == "verified") { verified++; bytes += f.optLong("size") }
+            if (f.optString("dedup").startsWith("duplicate:")) dup++
+            val cfg = f.optString("config"); val spl = f.optString("split")
+            val cs = ConfigSplitIndex.label(cfg, spl)
+            if (lines.length < 600) lines.append("· ${f.optString("id")}/${f.optString("path")} [$cs] — ${fmtBytes(f.optLong("size"))} — ${f.optString("status")} — ${f.optString("dedup")}\n")
+        }
+        val t = Storage.target(act)
+        manifestText.text = "Target: " + t.label + (if (t.freeKnown) " · free ${fmtBytes(t.freeBytes)} of ${fmtBytes(t.totalBytes)}" else "") + "\n" +
+            "SAF root: " + (Storage.safTree(act)?.toString() ?: "not set (using internal app storage)") +
+            "\nmanifest: $verified verified files · ${fmtBytes(bytes)} · $dup duplicates\n$lines"
+    }
+
+    private fun doSearch() {
+        val q = searchEdit.text.toString().trim()
+        if (q.isEmpty()) return
+        statusText.text = "Searching…"
+        thread {
+            val arr = Datasets.search(act, q)
+            main.post {
+                searchResults.removeAllViews()
+                if (arr.length() == 0) {
+                    searchResults.addView(act.label("No results or network unavailable.", 12f, Palette.dim))
+                } else {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                        row.addView(act.label("${o.optString("id")}\n↓${o.optInt("downloads")} · ♥${o.optInt("likes")}", 12f, Palette.text, mono = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                        row.addView(act.button("Inspect") { inspect(o.optString("id")) })
+                        searchResults.addView(row)
+                    }
+                }
+                statusText.text = "Search: ${arr.length()} results for \"$q\""
+            }
+        }
+    }
+
+    private fun inspect(id: String) {
+        if (id.isEmpty()) return
+        currentId = id
+        currentMeta = null; currentFiles = null; selected = mutableSetOf()
+        detailBox.removeAllViews()
+        statusText.text = "Fetching metadata for $id …"
+        thread {
+            val meta = Datasets.fetchMeta(act, id)
+            main.post {
+                if (!meta.optBoolean("ok")) {
+                    statusText.text = "$id: ${meta.optString("error")}"
+                    return@post
+                }
+                currentMeta = meta
+                renderMeta(meta)
+                loadTree(id, meta)
+            }
+        }
+    }
+
+    private fun renderMeta(meta: JSONObject) {
+        detailBox.removeAllViews()
+        val card = act.card("Dataset: $currentId", "Inspection only; choose files below.")
+        val lic = meta.optString("license")
+        val gated = meta.optString("gated", "false")
+        val cs = Datasets.configSplitIndex(meta)
+        val cfgLine = if (cs.configs.isEmpty()) "Configs: not reported by Hugging Face metadata" else "Configs (${cs.configs.size}): " + namesPreview(cs.configs)
+        val splLine = if (cs.splits.isEmpty()) "Splits: not reported by Hugging Face metadata" else "Splits (${cs.splits.size}): " + namesPreview(cs.splits)
+        card.addV(act.label("Revision: ${meta.optString("sha")}\nLicense: $lic\nGated: $gated\nLast modified: ${meta.optString("lastModified")}\n$cfgLine\n$splLine", 12f, Palette.text, mono = true))
+        card.addV(act.label("File rows show the config/split when the metadata identifies it; downloads store it in the manifest.", 11f, Palette.dim))
+        if (lic.contains("not declared") || lic.isEmpty()) {
+            card.addV(act.label("⚠ License not declared in cardData. Check the dataset page before using it in training.", 11f, Palette.warn))
+        }
+        if (gated != "false" && gated != "False" && gated != "auto") {
+            card.addV(act.label("⚠ Gated dataset: add a Hugging Face read token in Settings to download.", 11f, Palette.warn))
+        }
+        detailBox.addView(card)
+        scrollToDetail()
+    }
+
+    private fun loadTree(id: String, meta: JSONObject) {
+        val rev = meta.optString("sha")
+        statusText.text = "Listing files of $id @ ${rev.take(10)} …"
+        thread {
+            val (arr, err) = Datasets.fetchTree(act, id, rev)
+            val cs = Datasets.configSplitIndex(meta)
+            main.post {
+                if (err != null) { statusText.text = "Tree error for $id: $err"; return@post }
+                currentFiles = arr
+                val card = act.card("Files (${arr.length()})", "Real sizes from the HF tree API. Select individual shards; total is computed from selected files. Config/split comes from the dataset card patterns and served splits when known.")
+                val sorted = ArrayList<JSONObject>()
+                for (i in 0 until arr.length()) sorted.add(arr.getJSONObject(i))
+                sorted.sortBy { it.optLong("size") }
+                val limit = minOf(sorted.size, 60)
+                val total = act.label("Selected: 0 files · 0 B", 12f, Palette.accent, mono = true)
+                val checks = ArrayList<Pair<String, android.widget.CheckBox>>()
+                for (i in 0 until limit) {
+                    val f = sorted[i]
+                    val path = f.optString("path")
+                    val (cfg, spl) = cs.resolve(path)
+                    val csTag = ConfigSplitIndex.tag(cfg, spl)
+                    val cb = android.widget.CheckBox(act).apply {
+                        text = "$path  ${fmtBytes(f.optLong("size"))}" + (if (f.optBoolean("lfs")) "  [LFS sha256]" else "  [git]") + csTag
+                        textSize = 11f
+                        setTextColor(Palette.text)
+                        typeface = android.graphics.Typeface.MONOSPACE
+                        setOnCheckedChangeListener { _, on -> if (on) selected.add(path) else selected.remove(path); updateSel(total) }
+                    }
+                    checks.add(Pair(path, cb))
+                    card.addV(cb)
+                }
+                if (sorted.size > limit) card.addV(act.label("Showing the $limit smallest files of ${sorted.size}. Use search / smaller subsets.", 10f, Palette.dim))
+                card.addV(total)
+                card.addRow(
+                    act.button("Download selected", primary = true) { startDownload() },
+                    act.button("Clear") { selected.clear(); for ((_, cb) in checks) cb.isChecked = false; updateSel(total) }
+                )
+                // Keep the dataset card above the file list: revision, license, gated flag,
+                // configs and splits stay visible while files are selected.
+                detailBox.addView(card)
+                statusText.text = "Loaded ${arr.length()} files for $id"
+                scrollToDetail()
+            }
+        }
+    }
+
+    private fun updateSel(totalLabel: TextView) {
+        val arr = currentFiles ?: return
+        var bytes = 0L
+        for (i in 0 until arr.length()) {
+            val f = arr.getJSONObject(i)
+            if (selected.contains(f.optString("path"))) bytes += f.optLong("size")
+        }
+        totalLabel.text = "Selected: ${selected.size} files · ${fmtBytes(bytes)}"
+    }
+
+    private fun startDownload() {
+        if (selected.isEmpty()) { act.toast("Select at least one file"); return }
+        if (Storage.safTree(act) == null) {
+            android.app.AlertDialog.Builder(act)
+                .setTitle("Save datasets to microSD?")
+                .setMessage("No microSD folder is selected. Datasets will be saved to internal storage unless you pick a folder on the microSD card now. You can also change this later in Settings.")
+                .setPositiveButton("Choose microSD folder") { _, _ -> act.pickTree(this, PickAction.DOWNLOAD_FOLDER) }
+                .setNegativeButton("Use internal storage") { _, _ -> beginDownload() }
+                .show()
+            return
+        }
+        beginDownload()
+    }
+
+    private fun beginDownload() {
+        val meta = currentMeta ?: return
+        val arr = currentFiles ?: return
+        if (selected.isEmpty()) { act.toast("Select at least one file"); return }
+        val files = ArrayList<JSONObject>()
+        for (i in 0 until arr.length()) {
+            val f = arr.getJSONObject(i)
+            if (selected.contains(f.optString("path"))) files.add(f)
+        }
+        val target = Storage.target(act)
+        if (!target.ok) { act.toast("Storage folder permission is missing: choose the microSD folder again"); return }
+        val need = files.sumOf { it.optLong("size") }
+        if (target.freeKnown && need > target.freeBytes) { act.toast("Not enough free space on ${target.label}: need ${fmtBytes(need)}, free ${fmtBytes(target.freeBytes)}"); return }
+        if (need > 180L * Storage.GB) { act.toast("A single acquisition above 180 GB is not allowed"); return }
+        val rev = meta.optString("sha")
+        val lic = meta.optString("license")
+        val id = currentId
+        val cs = Datasets.configSplitIndex(meta)
+        thread {
+            var okCount = 0
+            for ((idx, f) in files.withIndex()) {
+                val path = f.optString("path")
+                val (cfg, spl) = cs.resolve(path)
+                main.post { statusText.text = "Downloading ${idx + 1}/${files.size} → ${target.label}: $path\n0 B / ${fmtBytes(f.optLong("size"))}" }
+                var lastPost = 0L
+                val r = Datasets.download(act, id, rev, path, f.optLong("size"), f.optString("sha256"), categoryOf(id), lic, cfg, spl) { have, total ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastPost > 120 || have == total) {
+                        lastPost = now
+                        main.post { statusText.text = "Downloading ${idx + 1}/${files.size} → ${target.label}: $path\n${fmtBytes(have)} / ${fmtBytes(total)}" }
+                    }
+                }
+                if (r.optBoolean("ok")) okCount++ else main.post { statusText.text = "Failed $path: ${r.optString("error")}" }
+            }
+            main.post {
+                statusText.text = "Download finished: $okCount/${files.size} files verified → ${target.label}."
+                updateManifestText()
+            }
+        }
+    }
+
+    private fun categoryOf(id: String): String {
+        Datasets.CATALOG.firstOrNull { it.id == id }?.let { return it.category }
+        return "Other"
+    }
+}

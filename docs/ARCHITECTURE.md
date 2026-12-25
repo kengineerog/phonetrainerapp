@@ -38,13 +38,25 @@ tokenizer/                  pure-Rust byte-level BPE
   src/bin/ima_tok.rs        host CLI (train / info / encode / roundtrip)
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  Core.kt                   Engine, Storage, Datasets, Tokenizer, Experiments, CheckpointStore
+  Engine.kt                 Engine: native session controller, training, generation
+  Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
+  Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest
+  Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
+  Experiments.kt            TokenSrc, Arm, ExperimentDef, Experiments: the 12 controlled experiments
+  CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
   Auto.kt                   AutoPrototype: one-tap pipeline, checks, samples, manual check, card state, report
   PrototypePrefs.kt         saved Dashboard prototype choices (budget, start mode, Continue checkpoint)
-  Ui.kt                     Palette, reusable views, LineChartView, BarHistView
+  ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
+  Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
-  ScreensA.kt               Dashboard, Datasets, Vocabulary, Training screens
-  ScreensB.kt               Hardware, Experiments, Checkpoints, Settings screens
+  DashboardScreen.kt        Dashboard screen
+  DatasetsScreen.kt         Datasets screen
+  VocabularyScreen.kt       Vocabulary screen
+  TrainingScreen.kt         Training screen
+  HardwareScreen.kt         Hardware screen
+  ExperimentsScreen.kt      Experiments screen
+  CheckpointsScreen.kt      Checkpoints screen and CheckpointJobs (process-wide job state)
+  SettingsScreen.kt         Settings screen
   TrainingService.kt        foreground service (dataSync) with notification controls
   Update.kt                 GitHub Releases update check, download, SHA-256 verify, installer intent
 app/src/main/AndroidManifest.xml
@@ -89,11 +101,11 @@ path/URI), Hardware (GPU probe text redrawn when `hwShownOn !== gpuText`; last b
 the first draw, so the empty-directory message is drawn too; cards rebuilt only when it changes; the `verify:` line lives in the screen instance, so it
 survives tab switches but is cleared by a recreation; import/export progress, result and busy
 flags live in the process-wide `CheckpointJobs` object and are drawn by `updateStatus()`).
-The three restored lists share `restoreIndex(items, key, prevKey, prevPos)` (ScreensA.kt): the item
+The three restored lists share `restoreIndex(items, key, prevKey, prevPos)` (Ui.kt): the item
 whose key matches `prevKey` if it still exists, else `prevPos` clamped (0 when empty). Datasets
 detail view and generated text are transient and not restored.
 
-### Engine (Core.kt)
+### Engine (Engine.kt)
 
 `Engine` is a singleton controller for one native session pointer (`Native.create()`), guarded by a
 `ReentrantReadWriteLock`: short JNI calls take the read lock through `withSession { }`, and
@@ -217,7 +229,7 @@ Copy (`ClipboardManager.setPrimaryClip`), Share (`ACTION_SEND` `text/plain` choo
 The report is built when the dialog opens; it reads saved files and native spec data only and
 changes no state.
 
-### Storage (Core.kt)
+### Storage (Storage.kt)
 
 `Storage` keeps settings in `SharedPreferences("ima_settings")`. `safTree(ctx)` is the optional SAF
 folder chosen by the user; when set and granted, raw datasets live in `<tree>/ima/raw_<dataset>/`
@@ -226,7 +238,7 @@ and token streams in `<tree>/ima/tokenized/`; otherwise internal app storage is 
 space (statvfs for removable volumes) and permission state. `usage(ctx)` sums datasets, checkpoints,
 tokenized streams and logs.
 
-### Datasets (Core.kt)
+### Datasets (Datasets.kt)
 
 `Datasets` talks to the public Hugging Face API: `search`, `fetchMeta` (revision, license, gated
 flag, last modified, plus `configs`, `splits` and `configFiles` from the card's
@@ -250,7 +262,7 @@ entries without the keys show the same). Globs support `*`, `**` and `?` only. T
 shows `Configs (N)` / `Splits (N)` on the dataset card, which now stays above the file list, and
 adds `· config/split` to each file row when known.
 
-### Tokenizer (Core.kt)
+### Tokenizer (Tokenizer.kt)
 
 `Tokenizer` loads `filesDir/vocab/ima_256k.imavocab` via `TokNative.nativeLoad` and exposes
 `encode`, `decode`, `info`. `tokenizeStream` / `tokenizeStreamTo` write int32 LE token ids: `<bos>`
@@ -263,7 +275,7 @@ layout and calls `EncodeProgress.onProgress(read, written)` on the calling threa
 encoded piece (pieces are returned in batches of up to the thread count). It returns `{ok, bytes,
 tokens, ms, threads, file}` and removes the `.tmp` file on failure. SAF documents cannot be passed as paths, so those streams use `tokenizeStreamTo`.
 
-### Experiments (Core.kt)
+### Experiments (Experiments.kt)
 
 `Experiments.DEFS` defines the 12 controlled experiments. `Experiments.run` creates a fresh
 `Native.create()` session for each arm (same deterministic initial weights), applies the arm
@@ -271,7 +283,7 @@ configuration, trains on the selected token stream and appends the result to
 `filesDir/experiments/results.json`. Experiment 7 is recorded as `not-run` because it needs an
 external floating-point reference.
 
-### CheckpointStore (Core.kt)
+### CheckpointStore (CheckpointStore.kt)
 
 Lists checkpoint directories with validity (`manifest.sha256` present and `weights.bin` =
 32,000,000 bytes), total bytes, `state.json` summary and `vocab.lock`.
@@ -280,7 +292,7 @@ folder entry `<name>/` plus one `STORED` entry `<name>/<file>` per regular file 
 CRC32 computed before each entry), with the archive size counted through a private `CountingOut`
 stream. It snapshots the directory listing (name, size, timestamp) before writing and checks it
 again before returning `ok`, so a checkpoint rewritten during the export is reported as an error.
-`CheckpointJobs` (ScreensB.kt) holds the process-wide import/export job state: the `@Volatile`
+`CheckpointJobs` (CheckpointsScreen.kt) holds the process-wide import/export job state: the `@Volatile`
 flags `importing` / `exporting`, progress and result strings, and `ui`, the `Ui` callback
 (`jobStatus(reload)`, `jobToast(msg)`) of the Checkpoints screen that currently shows it. A new
 `CheckpointsScreen` registers its callback in `build()` and clears it in `onDestroy()`;

@@ -5,6 +5,150 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.13.0: the large Kotlin files are split
+
+### 1. What problem or opportunity was identified
+
+* Priority 4 in `docs/PROJECT_STATUS.md`: "Split the large Kotlin files (`ScreensA.kt` for four
+  screens, `Core.kt` for six objects) when they are next touched, and trim `docs/ARCHITECTURE.md`
+  where it repeats the README."
+* The audits of v1.11.0 and v1.12.0 scored the design low for the same reason: one file held
+  several screens or several objects (`Core.kt` 1,292 lines, `ScreensA.kt` 1,517 lines,
+  `ScreensB.kt` 839 lines, `Ui.kt` 320 lines).
+
+### 2. What was investigated
+
+* `Core.kt` held six top-level objects and three data classes, with no private top-level
+  helpers: Engine (lines 38–224), Storage (226–367), Datasets (369–762), Tokenizer (764–915),
+  TokenSrc/Arm/ExperimentDef and Experiments (917–1048), CheckpointStore (1050–1292).
+* `ScreensA.kt` held three top-level spinner helpers (`Spinner.onSelect`, `Spinner.select`,
+  `restoreIndex`) and four screen classes (Dashboard 54–528, Datasets 534–826, Vocabulary
+  832–1087, Training 1093–1517).
+* `ScreensB.kt` held four screens (Hardware, Experiments, Checkpoints, Settings) and two small
+  objects: `ProfileStore` (saved scheduler profile, used only by the Experiments screen) and
+  `CheckpointJobs` (process-wide import/export job state used by the Checkpoints screen).
+* Kotlin allows top-level declarations of one package in any file, so moving whole declarations
+  does not change name resolution or behaviour; only `private` top-level declarations would have
+  to move with their users (there were none).
+
+### 3. What changes were implemented
+
+* `Core.kt` deleted; new files (same package, the former import list in each): `Engine.kt`,
+  `Storage.kt` (Storage and `ProfileStore`), `Datasets.kt`, `Tokenizer.kt`, `Experiments.kt`
+  (`TokenSrc`, `Arm`, `ExperimentDef`, `Experiments`), `CheckpointStore.kt`.
+* `ScreensA.kt` deleted; new files: `DashboardScreen.kt`, `DatasetsScreen.kt`,
+  `VocabularyScreen.kt`, `TrainingScreen.kt`. `ScreensB.kt` deleted; new files:
+  `HardwareScreen.kt`, `ExperimentsScreen.kt`, `CheckpointsScreen.kt` (with `CheckpointJobs`),
+  `SettingsScreen.kt`.
+* The three spinner helpers moved from `ScreensA.kt` to `Ui.kt`.
+* `app/build.gradle.kts`: version 1.13.0, versionCode 21.
+* No code line changed in the move except `ProfileStore` moving to `Storage.kt` (same body:
+  `Storage.prefs(ctx).getInt("sched_profile", 1)`) and comments that name moved files.
+
+### 4. Files and components affected
+
+* Deleted: `Core.kt`, `ScreensA.kt`, `ScreensB.kt` in `app/src/main/java/com/iqmax/ima/`.
+* New: `Engine.kt`, `Storage.kt`, `Datasets.kt`, `Tokenizer.kt`, `Experiments.kt`,
+  `CheckpointStore.kt`, `DashboardScreen.kt`, `DatasetsScreen.kt`, `VocabularyScreen.kt`,
+  `TrainingScreen.kt`, `HardwareScreen.kt`, `ExperimentsScreen.kt`, `CheckpointsScreen.kt`,
+  `SettingsScreen.kt`.
+* Changed: `Ui.kt` (spinner helpers), `app/build.gradle.kts` (version), `docs/ARCHITECTURE.md`
+  (file map and section titles), `README.md` (file list).
+* No native, resource, manifest, dependency or data format change.
+
+### 5. Why the chosen implementation is appropriate
+
+* Pure move of whole declarations: no logic rewrite and no behaviour change, so the only risk is
+  a wrong name or import, which the Kotlin compiler reports.
+* File sizes now match their content: one object or one screen per file (largest screen
+  `DashboardScreen.kt` 507 lines, largest core file `Datasets.kt` 431 lines). `Auto.kt` (1,049
+  lines) stays one file because it is a single object with shared private state.
+
+### 6. What tests or checks were performed
+
+* After the first split step (`Core.kt` and `ScreensA.kt`) and the `ScreensB.kt` step:
+  `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 51s (build
+  456), APK 11,690,720 bytes, SHA-256
+  `f9d196e74a96841faefc680ad210d8f7f17a28d2ab95745b4e9f3bfa037f76f3`. Then `ProfileStore` was
+  moved from `ExperimentsScreen.kt` to `Storage.kt`.
+* Build 457 (before the review pass): same command → BUILD SUCCESSFUL in 3m 17s, APK 11,690,716
+  bytes, SHA-256 `0dba5f37c9b8622f55d24f5de4eac41e4f3c70836c4fe70e37ab2efc5b9b37b9`. The emulator
+  sweep below ran on build 457.
+* Build 458 (final, after the review pass in section 9: unused imports removed, section banners
+  removed): same command → BUILD SUCCESSFUL in 3m 22s, APK 11,690,724 bytes, SHA-256
+  `eb39af5dc160527540be5d9076b2e7f9a55669a26060b2abba86204819ecc8e0`, versionCode 21,
+  versionName 1.13.0, native-code arm64-v8a + x86_64, certificate `ee3194a2…`;
+  `ConfigSplitIndexTest` 9 tests, 0 failed. Installed over the build 457 data on the emulator and
+  the eight tabs opened again: Dashboard `Quick: 32 chunks × 16 tokens (512 tokens)`, `Start:
+  continue from a checkpoint`, `proto_1225_110754 · 512 tokens`, READY; Datasets `HUGGING FACE
+  DATASET MANAGER`, `IMA DATASET CATALOGUE`; Vocabulary `CONSTRUCT VOCABULARY (256,000 TOKENS)`;
+  Training `Tokenize raw file…`; Hardware `CPU TOPOLOGY & SCHEDULER` (`possible 4 · online 4 /
+  P-cores: [0,1] · E-cores: [2,3]`); Experiments `CONTROLLED EXPERIMENTS`, `Q: Does shared
+  recurrent depth improve loss per token?`; Checkpoints `PROTO_1225_114052 · VALID LAYOUT`,
+  `PROTO_1225_110754 · VALID LAYOUT`; Settings `Installed: v1.13.0 · source:
+  github.com/kengineerog/phonetrainerapp / Up to date: v1.13.0 (latest release: v1.12.0).`; no
+  app `FATAL EXCEPTION`.
+* Emulator API 37 x86_64, build 457 installed over the v1.12.0 data; all eight tabs opened:
+  * Dashboard: saved choices restored (`Quick: 32 chunks × 16 tokens (512 tokens)`, `Start:
+    continue from a checkpoint`, `proto_1225_110754 · 512 tokens`), last result READY (`budget:
+    Quick (32 chunks) / start: continued from proto_1225_110754 (512 tokens trained before this
+    run) …`).
+  * Datasets: `HUGGING FACE DATASET MANAGER`, `IMA DATASET CATALOGUE`; Inspect
+    `Trelis/tiny-shakespeare` → `Configs (1): default`, `Splits (2): train, test`, `FILES (9)`,
+    `test.csv  116.4 KB  [git]  · default/test`, `input.txt  1.1 MB  [git]  · default/?`.
+  * Vocabulary: the page text and the `CONSTRUCT VOCABULARY (256,000 TOKENS)` card.
+  * Training: `Tokenize raw file…`, `Optimizer`, `State:` line.
+  * Hardware: CPU topology (`possible 4 · online 4 / P-cores: [0,1] · E-cores: [2,3] …`) and
+    the benchmark card.
+  * Experiments: `CONTROLLED EXPERIMENTS`, `Q: Does shared recurrent depth improve loss per
+    token? / Arms: / • Recurrent: …`, token picker `[internal] input.txt_82186.tokens (480812
+    tokens)`.
+  * Checkpoints: `directory: … / engine: current session has 0 steps / 0 tokens`,
+    `PROTO_1225_114052 · VALID LAYOUT`, `PROTO_1225_110754 · VALID LAYOUT`.
+  * Settings: storage text; in-app update check `Installed: v1.13.0 · source:
+    github.com/kengineerog/phonetrainerapp / Up to date: v1.13.0 (latest release: v1.12.0). /
+    Last check: 2026-12-25 12:04:19` (expected: the v1.13.0 release did not exist yet).
+  * No app `FATAL EXCEPTION`; `ui.xml` removed from `/sdcard`.
+  * Not exercised on build 457: a training run, a dataset download, an experiment run and
+    checkpoint import/export (their code was not changed).
+
+### 7. Results
+
+* The three large files are gone; each screen and each core object now has its own file, with
+  only the imports it uses, and the app builds and shows the same screens on the emulator. Final
+  release build 458 (11,690,724 bytes, SHA-256 `eb39af5d…`).
+
+### 8. What remains unresolved
+
+* `Auto.kt` (1,049 lines) is still one file (a single object with shared state); splitting it
+  would need a design change, not a move.
+* `docs/ARCHITECTURE.md` still repeats some README detail (priority 4, second half).
+* Priorities in `docs/PROJECT_STATUS.md` remain: physical phone verification, prototype sample
+  quality, declared fixed tensors.
+
+### 9. Review pass on build 457 (before the release)
+
+* An independent audit of the build 457 change (scores: spec 8, design 8, correctness 8, quality 7)
+  compared the old files from git with the new ones line by line: all 3,630 old logic lines were
+  present unchanged (2 comment lines added), no private top-level declaration was lost, the build
+  log had 0 compiler warnings and the emulator showed versionCode 21. It found these gaps:
+  * the import lists were copied wholesale: 203 of 371 import lines were unused in the 15 files;
+  * the old section banners (`// 1. Dashboard`, `// 5. Hardware` …) remained at the top of files
+    that now hold one screen;
+  * the second half of priority 4 (`docs/ARCHITECTURE.md` trim) was not done;
+  * the round was not finished yet (expected at audit time).
+* Fixes applied (all before the release):
+  * a scan removed every import whose name does not occur in its file body (`Ui.kt` kept all 19;
+    imports 371 → 168; source lines 6,355 → 6,120);
+  * the section banners were removed from the one-screen files;
+  * the `ARCHITECTURE.md` trim stays listed as open in `docs/PROJECT_STATUS.md`;
+  * build 458 built and was re-checked on the emulator (section 6); release finished in the
+    documented order (dist, commit, push, release, updater check, record).
+* Remaining design notes: `Auto.kt` (1,049 lines, one object with shared private state) is now the
+  only large file; splitting it needs a design change (`PrototypeChecks` / `PrototypeReport` on
+  top of the `AutoPrototype` state), not a move. `Datasets.kt` (408 lines) is the largest core
+  file.
+
 ## 2026-12-25 — v1.12.0: dashboard prototype choices are saved
 
 ### 1. What problem or opportunity was identified
