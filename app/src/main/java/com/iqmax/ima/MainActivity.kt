@@ -104,7 +104,16 @@ class MainActivity : AppCompatActivity() {
             tabBar.addView(b, lp)
             tabButtons.add(b)
         }
-        selectTab(0)
+        val openTab = intent?.getIntExtra(EXTRA_OPEN_TAB, 0) ?: 0
+        selectTab(if (openTab in screens.indices) openTab else 0)
+        Updates.autoStart(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val openTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
+        if (openTab in screens.indices) selectTab(openTab)
     }
 
     fun selectTab(i: Int) {
@@ -187,5 +196,6 @@ class MainActivity : AppCompatActivity() {
         const val REQ_OPEN = 1001
         const val REQ_TREE = 1002
         const val REQ_CREATE = 1003
+        const val EXTRA_OPEN_TAB = "open_tab"
     }
 }

@@ -463,6 +463,11 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     private lateinit var tokenEdit: android.widget.EditText
     private lateinit var aboutText: TextView
     private lateinit var status: TextView
+    private lateinit var updText: TextView
+    private lateinit var updSwitch: androidx.appcompat.widget.SwitchCompat
+    private lateinit var updCheckBtn: android.widget.Button
+    private lateinit var updDownloadBtn: android.widget.Button
+    private lateinit var updInstallBtn: android.widget.Button
 
     override fun build(): View {
         val c = act.vbox()
@@ -482,6 +487,32 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             act.button("Clear token") { Storage.prefs(act).edit().remove("hf_token").apply(); tokenEdit.setText(""); act.toast("Cleared") })
         c.addView(hf)
 
+        val upd = act.card("App updates", "Checks the latest release on github.com/${Updates.REPO}. The APK is downloaded only from that repository; its size and SHA-256 (when GitHub lists the digest) are verified, and Android always asks you to confirm the install.")
+        updText = act.label("", 11f, Palette.text, mono = true)
+        upd.addV(updText)
+        updSwitch = androidx.appcompat.widget.SwitchCompat(act).apply {
+            text = "Auto-download new versions"
+            textSize = 12f
+            setTextColor(Palette.text)
+            isChecked = Updates.autoDownload(act)
+            setOnCheckedChangeListener { _, on ->
+                Updates.setAutoDownload(act, on)
+                act.toast(if (on) "Auto-download ON" else "Auto-download OFF")
+                if (on) Updates.check(act)
+            }
+        }
+        upd.addV(updSwitch)
+        updCheckBtn = act.button("Check now", primary = true) {
+            if (!Updates.check(act)) act.toast("An update task is already running")
+        }
+        updDownloadBtn = act.button("Download") {
+            if (Updates.download(act)) act.toast("Download started")
+            else act.toast(if (Updates.state == "ready") "Already downloaded: tap Install" else "No update ready to download; tap Check now")
+        }
+        updInstallBtn = act.button("Install") { Updates.install(act) }
+        upd.addRow(updCheckBtn, updDownloadBtn, updInstallBtn)
+        c.addView(upd)
+
         val about = act.card("About IMA Trainer & honest limits", "Iq-Max-Autocomplete · RE-256 · 256,000,000 binary parameters · Engram 64,000,000 · vocab 256,000 · 1–4 recurrent cycles · MTP-1..3 · ACL scope/boundary controllers.")
         aboutText = act.label("", 11f, Palette.text, mono = true)
         about.addV(aboutText)
@@ -499,6 +530,19 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     override fun refresh() {
         if (!::aboutText.isInitialized) return
         show()
+        if (::updText.isInitialized) {
+            updText.text = Updates.statusText(act)
+            val dl = Updates.canDownload()
+            updDownloadBtn.isEnabled = dl
+            updDownloadBtn.alpha = if (dl) 1f else 0.4f
+            val inst = Updates.canInstall()
+            updInstallBtn.isEnabled = inst
+            updInstallBtn.alpha = if (inst) 1f else 0.4f
+            val chk = Updates.state != "checking" && Updates.state != "downloading" && Updates.state != "installing"
+            updCheckBtn.isEnabled = chk
+            updCheckBtn.alpha = if (chk) 1f else 0.4f
+            if (updSwitch.isChecked != Updates.autoDownload(act)) updSwitch.isChecked = Updates.autoDownload(act)
+        }
         val st = Engine.refreshStatus()
         val tps = st.optDouble("tokensPerSec", 0.0)
         val est = if (tps > 0) {
