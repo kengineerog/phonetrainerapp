@@ -778,6 +778,13 @@ verified build): 11,625,772 bytes, SHA-256
   output (unchanged single-thread Kotlin path), a code-domain raw file on the emulator (the host
   layout test covers `<|code|>` / `<|/code|>`), cancel during tokenization (none exists), and a
   physical phone (arm64 library not run).
+* Release record: published as GitHub release `v1.10.0` (id 497578043, tag and `main` at
+  `f336aa5`, asset `IMA-Trainer-1.10.0.apk` 11,677,064 bytes, digest
+  `sha256:4cc133883640f6223ede5b6e9296ee4a981cb7bbc3b5bc734b7f4f3d22c3aa9c`, state
+  `uploaded`); the README on `main` (contents API) holds the same size and hash.
+* In-app updater after the v1.10.0 release was published: Settings → Check now reported
+  `Installed: v1.10.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.10.0
+  (latest release: v1.10.0).`, `Last check: 2026-12-25 09:54:57`.
 
 ### v1.9.0 checkpoint job state across activity recreation (emulator API 37, x86_64)
 

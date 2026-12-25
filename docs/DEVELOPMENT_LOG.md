@@ -200,6 +200,10 @@ files, why, checks, results, and what remains open.
   counts, training on the new stream to a valid 64-step checkpoint, cleanup.
 * Left open: SAF tokenization, the Automatic prototype's parallel branch (fresh state), a
   code-domain file on the emulator, cancel, physical phone, dataset manifest config/split.
+* Release record: GitHub release `v1.10.0` (id 497578043, tag and `main` at `f336aa5`), asset
+  `IMA-Trainer-1.10.0.apk` 11,677,064 bytes, digest `sha256:4cc13388…`, state `uploaded`; the
+  README on `main` holds the same size and hash. Settings → Check now after publication:
+  `Up to date: v1.10.0 (latest release: v1.10.0).`, `Last check: 2026-12-25 09:54:57`.
 
 ## 2026-12-25 — v1.9.0: checkpoint job state survives activity recreation
 
