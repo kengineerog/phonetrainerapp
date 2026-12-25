@@ -960,12 +960,19 @@ object CheckpointStore {
         override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); count += len }
     }
 
+    /** Names, sizes and timestamps of the regular files in a checkpoint directory, for change detection. */
+    private fun listing(dir: File): String =
+        dir.listFiles()?.filter { it.isFile }?.sortedBy { it.name }
+            ?.joinToString("\n") { "${it.name}:${it.length()}:${it.lastModified()}" } ?: ""
+
     /**
      * Writes a complete checkpoint directory as a zip archive to [openOut]: every regular file in
      * the directory, stored byte for byte (no compression), under a top-level folder named after
      * the checkpoint. Size and CRC32 are computed before each entry, so a damaged archive is
-     * detected when it is extracted. Blocking: call off the UI thread. Returns ok, bytes (archive
-     * size), files (entry count, without the folder entry), sourceBytes, ms; or ok=false and error.
+     * detected when it is extracted. The directory listing is checked again before returning ok,
+     * so a checkpoint that a training run rewrote during the export is reported as a failure
+     * instead of a stale or corrupt archive. Blocking: call off the UI thread. Returns ok, bytes
+     * (archive size), files (entry count, without the folder entry), ms; or ok=false and error.
      */
     fun exportZip(info: Info, openOut: () -> OutputStream?, onProgress: (Long, Long) -> Unit = { _, _ -> }): JSONObject {
         val t0 = System.currentTimeMillis()
@@ -975,6 +982,7 @@ object CheckpointStore {
         if (files.none { it.name == "weights.bin" } || files.none { it.name == "manifest.sha256" }) {
             return JSONObject().put("ok", false).put("error", "checkpoint files are missing")
         }
+        val before = listing(info.dir)
         val total = files.sumOf { it.length() }
         var done = 0L
         return try {
@@ -1015,8 +1023,10 @@ object CheckpointStore {
                     onProgress(done, total)
                 }
             }
+            if (listing(info.dir) != before) return JSONObject().put("ok", false)
+                .put("error", "checkpoint changed during export — is a training run writing it?")
             JSONObject().put("ok", true).put("bytes", co.count).put("files", files.size)
-                .put("sourceBytes", total).put("ms", System.currentTimeMillis() - t0)
+                .put("ms", System.currentTimeMillis() - t0)
         } catch (t: Throwable) {
             JSONObject().put("ok", false).put("error", t.message ?: t.toString())
         }

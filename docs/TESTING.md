@@ -542,9 +542,13 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
 
 Build 32 (`gradle --no-daemon assembleRelease`) failed to compile: inside `ZipEntry(...).apply`
 the local `crc` (`CRC32`) was shadowed by `ZipEntry.crc`. The local was renamed `crc32`; build 33
-(`gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 49s) is the final APK. The checks
-below are from build 33, installed over the v1.5.0 state (checkpoints `proto_1225_033349` and
-`proto_1225_034336`, 2-run history, no manual check).
+(`gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 3m 49s) was the first verified build.
+A review pass then changed the code (directory listing re-checked before `ok`, one failure helper
+that reports whether the partial file was removed, checkpoint list re-read on tap, cached engine
+session line for export ticks, `sourceBytes` removed); build 34 (`gradle --no-daemon
+assembleRelease` → BUILD SUCCESSFUL in 4m 8s) is the final APK. The checks below are from build
+33 unless marked build 34; both were installed over the v1.5.0 state (checkpoints
+`proto_1225_033349` and `proto_1225_034336`, 2-run history, no manual check).
 
 * Checkpoints screen: card description ended `... Export .zip writes the whole directory as a zip
   archive (entries stored byte for byte, top folder = checkpoint name) through Android's document
@@ -582,14 +586,36 @@ below are from build 33, installed over the v1.5.0 state (checkpoints `proto_122
 * No new `FATAL EXCEPTION` in logcat; the app process stayed alive. The exported test file was
   removed from the emulator afterwards (`rm /storage/0000-0000/Download/ima_ckpt_…zip`; the folder
   was empty again).
+* Build 34 (review-pass fixes): installed over the build 33 state. `Export .zip…` on
+  `proto_1225_034336` reported `export: writing ima_ckpt_proto_1225_034336.zip: 186.1 KB / 64.1 MB`
+  (t+7 s), `3.1 MB` (t+12 s), `62.7 MB` (t+18 s) and `export: ima_ckpt_proto_1225_034336.zip ·
+  64.1 MB · 8 files · 20034 ms` (t+24 s). The pulled archive was 67,224,461 bytes (host SHA-256
+  `fb7bf605bd1d22b7342220f01dcfb6bd4abb1e05c976b6c6a0f769f3902914f7`, entry times = export
+  time); `unzip -t` reported no errors and `sha256sum -c manifest.sha256` reported OK for all 6
+  entries.
+* Duplicate name (build 34): exporting `proto_1225_033349` again into Download created
+  `ima_ckpt_proto_1225_033349 (1).zip` (and later `… (2).zip`); exporting `proto_1225_034336`
+  again created `ima_ckpt_proto_1225_034336 (1).zip`. The picker did not ask to overwrite; each
+  export was a separate 67,224,461-byte file.
+* Failure path attempts (build 34): (1) tapped `Delete` on the card whose zip was being written
+  right after the picker closed, twice; the export finished first (`· 64.1 MB · 8 files ·
+  11183 ms` in the first attempt, then the dialog was cancelled; `· 64.1 MB · 8 files ·
+  11833 ms` in the second, after which the confirmed delete removed `proto_1225_033349` and
+  Checkpoints listed only `proto_1225_034336`). (2) Filled the virtual SD card with `dd` of 492 MB to
+  `/storage/0000-0000/Download/fill.bin` (`df` showed 12 MB free, then 2.0 KB free after an
+  export); two exports still completed and verified as 67,224,461-byte files. So a write failure,
+  the `failed — … (partial file removed)` status line, the failure toast and the `checkpoint
+  changed during export` guard were not triggered on the emulator. The filler file and test zips
+  were removed afterwards (Download empty again, 504 MB free).
 * Not exercised: export of an incomplete checkpoint (the button refuses before the picker), a
-  write failure (partial document deleted through `DocumentsContract.deleteDocument`, failure text
-  in the status line and toast), and saving over an existing file name in the picker.
+  write failure, a checkpoint changed during export, and a cloud-provider destination.
 
-Final v1.6.0 APK (build 33): 11,613,736 bytes, SHA-256
-`2c637c47ed81bfd52ea633a9b14ff9b1128b4db1d6cf198342a8f780b07276d8`, versionCode 14, versionName
+Final v1.6.0 APK (build 34): 11,615,060 bytes, SHA-256
+`910ae03ac9530df5e8ea45950a6a895d60aefda99f5d83e5e40708e4d24d4680`, versionCode 14, versionName
 1.6.0, same key (`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`); `aapt2 dump
-badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK.
+badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build 33 (first
+verified build): 11,613,736 bytes, SHA-256
+`2c637c47ed81bfd52ea633a9b14ff9b1128b4db1d6cf198342a8f780b07276d8`.
 
 ## Known failures
 

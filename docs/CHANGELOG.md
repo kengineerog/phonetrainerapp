@@ -13,20 +13,25 @@ v1.5.0 and v1.6.0 work).
   default name `ima_ckpt_<name>.zip`), writes the whole checkpoint directory on a worker thread as
   a zip archive, and shows progress in the status line (`export: writing <file>: <done> / <total>`);
   the finished line reads `export: <file> · <size> · <n> files · <ms> ms` and stays after a tab
-  switch. On failure the partial document is deleted and the status line and toast report the
-  error. A second tap while an export is in progress shows a toast and opens nothing; cancelling
-  the picker resets the in-progress flag.
+  switch. On failure the app asks the document provider to delete the partial document; the
+  status line and toast report the error, and the status line adds `(partial file removed)` or
+  `(partial file could not be removed)`. A second tap while an export is in progress shows a
+  toast and opens nothing; cancelling the picker resets the in-progress flag.
   * `CheckpointStore.exportZip(info, openOut, onProgress)` (Core.kt): refuses an invalid checkpoint
     (`manifest.sha256` and a 32,000,000-byte `weights.bin` are needed), lists every regular file
     in the directory (sorted, including `vocab.lock`), and writes a folder entry `<name>/` plus
     one `STORED` entry `<name>/<file>` per file (size and CRC32 computed before each entry, no
-    compression), so extraction verifies every byte. Returns `ok`, `bytes` (archive size, counted
-    through the output stream), `files`, `sourceBytes`, `ms`; or `ok=false` and `error`. Blocking:
-    called off the UI thread.
+    compression), so extraction verifies every byte. It records the directory listing (name,
+    size, timestamp) before writing and checks it again before returning `ok`; a checkpoint
+    rewritten meanwhile (for example by an active training run) returns `ok=false` with
+    `checkpoint changed during export — is a training run writing it?` instead of a stale or
+    corrupt archive. Returns `ok`, `bytes` (archive size, counted through the output stream),
+    `files`, `ms`; or `ok=false` and `error`. Blocking: called off the UI thread.
   * `MainActivity.createDoc(name, mime = "application/octet-stream", onUri)` accepts a MIME type;
     the vocabulary export keeps the default.
   * Checkpoints card text names the export; `exportResult` and `exportProgress` are `@Volatile`
-    fields drawn by `updateStatus()`, so the 1.5 s ticker does not wipe them.
+    fields drawn by `updateStatus()`, so the 1.5 s ticker does not wipe them; export ticks pass
+    `refreshEngine = false` and reuse the cached engine session line.
 - **Corrected Settings About text**: the About block no longer names an "external-scale export
   (binary checkpoint + tokenized shards)" that did not exist as an action; it now names
   Checkpoints → Export .zip and says that tokenized streams stay in the selected storage target.
@@ -38,6 +43,21 @@ v1.5.0 and v1.6.0 work).
   not offer. A zip archive (stored, with the SHA-256 manifest inside) is portable, verifiable
   with any unzip tool, and uses Android's document picker so the user picks the destination
   (internal storage, SD card, cloud provider) without new permissions.
+
+**Review pass (after build 33)**: the Checkpoints screen lists the active training run's directory
+with a live export button, and `exportZip` read each file twice (CRC pass, copy pass) without
+re-checking the directory, so a checkpoint rewritten between the passes could yield `ok` with a
+wrong CRC; the failure path deleted the partial document without checking the result and was
+written twice; `exportCheckpoint` trusted `info.valid` from an earlier tick; progress ticks called
+`Engine.refreshStatus()` (native) on every update; `sourceBytes` was unused. Fixed in build 34
+(the final APK): `exportZip` snapshots the directory listing before writing and fails with
+`checkpoint changed during export — is a training run writing it?` when it differs at the end;
+one local `fail(msg)` calls `DocumentsContract.deleteDocument` and appends `(partial file
+removed)` or `(partial file could not be removed)`; `exportCheckpoint` re-reads the checkpoint
+list on tap and refuses a missing or invalid checkpoint before opening the picker; export ticks
+pass `refreshEngine = false` to `updateStatus()` (cached session line); `sourceBytes` was removed.
+Verified on build 34: export of `proto_1225_034336` (`· 64.1 MB · 8 files · 20034 ms`), archive
+67,224,461 bytes passed `unzip -t` and all six manifest hashes.
 
 **Affected files**: `app/src/main/java/com/iqmax/ima/Core.kt` (`CheckpointStore.exportZip`,
 `CountingOut`), `app/src/main/java/com/iqmax/ima/ScreensB.kt` (`CheckpointsScreen`: Export button,

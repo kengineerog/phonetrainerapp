@@ -43,22 +43,31 @@ files, why, checks, results, and what remains open.
   `vocab.lock`), and writes a `STORED` zip: a folder entry `<name>/` (size 0, CRC 0) and one
   entry `<name>/<file>` per file. Size and CRC32 are computed in a first read of each file and
   the file is streamed in a second read, so every entry is stored byte for byte with a valid
-  CRC. Archive bytes are counted through `CountingOut`; the result is `ok`, `bytes`, `files`,
-  `sourceBytes`, `ms`, or `ok=false` and `error`. Progress is reported at most every 350 ms.
+  CRC. The file also snapshots the directory listing (name, size, timestamp) before writing and
+  compares it again before returning `ok`; a directory that changed meanwhile (for example a
+  checkpoint a training run rewrote) returns `ok=false` with `checkpoint changed during export —
+  is a training run writing it?` instead of a stale or corrupt archive. Archive bytes are
+  counted through `CountingOut`; the result is `ok`, `bytes`, `files`, `ms`, or `ok=false` and
+  `error`. Progress is reported at most every 350 ms.
 * `MainActivity.kt`: `createDoc(name, mime = "application/octet-stream", onUri)`; the intent type
   uses `mime` (default unchanged for the Vocabulary export).
 * `ScreensB.kt`:
   * Checkpoints card: buttons split into `Load` / `Verify` and `Export .zip…` / `Delete`; card
     description names the export.
-  * `exportCheckpoint(info)`: refuses while an export is running or for an invalid checkpoint;
-    sets `exporting`, opens `createDoc("ima_ckpt_<name>.zip", "application/zip")`, and on a
-    worker thread calls `CheckpointStore.exportZip`, updating `exportProgress` during the write
-    and `exportResult` at the end (`<file> · <size> · <n> files · <ms> ms`). On failure it
-    deletes the created document with `DocumentsContract.deleteDocument` and reports `failed —
-    <error>` in the status line and toast. Cancelling the picker resets `exporting`. The fields
-    are `@Volatile`; `updateStatus()` draws verify result, export progress or result, directory
-    and engine session, and is used by `refresh()`, Verify and the export callbacks, so the 1.5 s
-    ticker does not wipe the export line.
+  * `exportCheckpoint(info)`: refuses while an export is running; re-reads `CheckpointStore.list`
+    on tap and refuses a checkpoint that is gone or no longer valid before opening the picker
+    (the card may come from an earlier tick). It sets `exporting`, opens
+    `createDoc("ima_ckpt_<name>.zip", "application/zip")`, and on a worker thread calls
+    `CheckpointStore.exportZip`, updating `exportProgress` during the write and `exportResult` at
+    the end (`<file> · <size> · <n> files · <ms> ms`). One local `fail(msg)` handles every
+    failure: it calls `DocumentsContract.deleteDocument` for the created document and appends
+    `(partial file removed)` or `(partial file could not be removed)` to `failed — <error>` in
+    the status line, and shows a toast. Cancelling the picker resets `exporting`. The fields
+    are `@Volatile`; `updateStatus(refreshEngine)` draws verify result, export progress or
+    result, directory and the engine session line, and is used by `refresh()`, Verify and the
+    export callbacks, so the 1.5 s ticker does not wipe the export line; export ticks pass
+    `refreshEngine = false` and reuse the cached session line instead of calling
+    `Engine.refreshStatus()` on every progress update.
   * Settings About: the external-scale sentence now reads `Checkpoints → Export .zip writes a
     binary checkpoint (weights, optimizer, KV cache, manifest) as a zip archive for backup or a
     larger system; tokenized streams stay in the selected storage target.`
@@ -89,9 +98,10 @@ files, why, checks, results, and what remains open.
 
 * Release build: build 32 failed to compile (local `crc` shadowed by `ZipEntry.crc` inside
   `apply`); renamed the local to `crc32`. Build 33: `gradle --no-daemon assembleRelease` →
-  BUILD SUCCESSFUL in 3m 49s. `aapt2 dump badging`: package `com.iqmax.ima`, versionCode 14,
-  versionName 1.6.0, native-code `arm64-v8a` + `x86_64`; `apksigner verify --print-certs`:
-  certificate SHA-256 `ee3194a2…40853` (same key).
+  BUILD SUCCESSFUL in 3m 49s. After the review pass (section 9), build 34:
+  `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 8s. `aapt2 dump badging`: package
+  `com.iqmax.ima`, versionCode 14, versionName 1.6.0, native-code `arm64-v8a` + `x86_64`;
+  `apksigner verify --print-certs`: certificate SHA-256 `ee3194a2…40853` (same key).
 * Emulator (API 37, x86_64), build 33 installed over the v1.5.0 state; details in
   `docs/TESTING.md`:
   * Checkpoints cards showed `Load` / `Verify` and `Export .zip…` / `Delete`.
@@ -104,16 +114,32 @@ files, why, checks, results, and what remains open.
     bytes): `unzip -l` showed the folder entry and 8 files, `unzip -t` reported no errors, and
     `sha256sum -c manifest.sha256` reported OK for all six manifest entries after extraction.
   * Settings About showed the new sentence; no new `FATAL EXCEPTION` in logcat.
-* Final APK (build 33): 11,613,736 bytes, SHA-256
-  `2c637c47ed81bfd52ea633a9b14ff9b1128b4db1d6cf198342a8f780b07276d8`.
+* Build 34: export of `proto_1225_034336` reported `export:
+  ima_ckpt_proto_1225_034336.zip · 64.1 MB · 8 files · 20034 ms`; the pulled 67,224,461-byte
+  archive passed `unzip -t` and `sha256sum -c manifest.sha256` (all 6 OK). Exporting a name that
+  already existed in Download created `ima_ckpt_proto_1225_034336 (1).zip` (and `… (2).zip`)
+  without a prompt. Two attempts to delete the second checkpoint (`proto_1225_033349`) while its
+  zip was being written missed the write window: the export finished first (11,833 ms; the
+  checkpoint was then deleted through the card). Filling the virtual SD card (`dd` 492 MB; `df`
+  showed 12 MB, then 2.0 KB free) did not make an export fail (exports succeeded, and the
+  emulator's `df` later showed 2.0 KB free with both files present), so the write-failure path,
+  the partial-file deletion and the `checkpoint changed during export` guard were not exercised.
+  Test zips and the filler file were removed from the SD card afterwards (Download again empty).
+* Final APK (build 34): 11,615,060 bytes, SHA-256
+  `910ae03ac9530df5e8ea45950a6a895d60aefda99f5d83e5e40708e4d24d4680`.
 
 ### 7. What results were observed
 
 * The exported archive is byte-for-byte complete: 67,224,461 bytes = 67,223,233 bytes of file
   data plus the folder entry and zip headers; all manifest hashes verify on the extracted files.
-* Export took 18,168 ms on the emulator for 64.1 MB (about 3.6 MB/s). The MediaStore row reported
-  a stale `_size` for the saved file until it is rescanned; the file on disk has the full size.
-* Cancel and re-export worked; the status line kept the result across tab switches.
+* Export took 18,168 ms (build 33) and 20,034 ms (build 34) on the emulator for 64.1 MB (about
+  3.2–3.6 MB/s); a later build 33 export took 11,183 ms. The MediaStore row reported a stale
+  `_size` for the saved file until it is rescanned; the file on disk has the full size.
+* Cancel and re-export worked; the status line kept the result across tab switches. Android's
+  document picker does not overwrite an existing name in the folder: it creates `… (1).zip`.
+* The failure path could not be triggered on the emulator (see section 8): the emulator's SD
+  card reports free space through `df` but still accepted 64 MB archives when `df` showed 2.0 KB
+  free, and deleting a checkpoint mid-export could not be timed before the write finished.
 
 ### 8. What remains unresolved
 
@@ -121,10 +147,41 @@ files, why, checks, results, and what remains open.
   quality, declared fixed tensors, dataset manifest config/split and parallel tokenizer in the UI,
   splitting large Kotlin files.
 * Not exercised on the emulator: export of an incomplete checkpoint (button guard), a write
-  failure (partial document deletion and failure text), saving over an existing name in the
-  picker, and a cloud-provider destination.
+  failure (partial document deletion, `(partial file removed)` text and failure toast), a
+  checkpoint changed during the export (listing re-check), and a cloud-provider destination.
 * Checkpoint export is a manual action; there is no import of a checkpoint archive back into the
   app yet, and no automatic pruning of old checkpoints (each is about 64 MB).
+
+### 9. Review pass on build 33 (before the release)
+
+* Findings from the review and fixes in build 34 (the final APK):
+  1. The Checkpoints screen shows the active training run's directory with a live export
+     button, and `exportZip` read each file twice (CRC pass, copy pass) without re-checking the
+     directory; a checkpoint rewritten between the passes could yield `ok` with a wrong CRC.
+     Fixed: the directory listing (name, size, timestamp) is snapshotted before writing and
+     compared again before returning `ok`; a change returns `ok=false` with `checkpoint changed
+     during export — is a training run writing it?`.
+  2. The failure path deleted the partial document inside `runCatching` without checking the
+     result, and the failure branch was duplicated in the `ok=false` and `catch` paths. Fixed:
+     one local `fail(msg)` calls `DocumentsContract.deleteDocument` and appends `(partial file
+     removed)` or `(partial file could not be removed)`; both paths use it.
+  3. `exportCheckpoint` trusted `info.valid` from the card drawn on an earlier tick, so a
+     checkpoint that had lost its manifest still opened the picker and created a destination
+     file before failing. Fixed: it re-reads `CheckpointStore.list` on tap and refuses a missing
+     or invalid checkpoint before the picker.
+  4. Progress ticks called `updateStatus()`, which called the native `Engine.refreshStatus()` on
+     the main thread on every update. Fixed: `updateStatus(refreshEngine = false)` reuses the
+     cached engine session line for export callbacks; the 1.5 s ticker and Verify still refresh
+     it.
+  5. `exportZip` returned `sourceBytes`, which nothing read. Removed.
+* Verified after the fixes on build 34: export of `proto_1225_034336` (`· 64.1 MB · 8 files ·
+  20034 ms`), archive 67,224,461 bytes, `unzip -t` OK, all 6 manifest hashes OK; duplicate name
+  in the picker became `… (1).zip` (see `docs/TESTING.md`).
+* Left open: the failure text, partial-file deletion and the `checkpoint changed during export`
+  guard were not triggered on the emulator (timing and the emulator's non-limiting SD card);
+  `pendingCreate` is still an Activity field, so if Android recreates the activity while the
+  document picker is on top, the callback is lost and the export does not start (the empty
+  document created by the picker stays in the chosen folder).
 
 ---
 

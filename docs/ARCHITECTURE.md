@@ -236,9 +236,14 @@ Lists checkpoint directories with validity (`manifest.sha256` present and `weigh
 `exportZip(info, openOut, onProgress)` writes a valid checkpoint directory as a zip archive: a
 folder entry `<name>/` plus one `STORED` entry `<name>/<file>` per regular file (sorted; size and
 CRC32 computed before each entry), with the archive size counted through a private `CountingOut`
-stream. `CheckpointsScreen.exportCheckpoint` runs it on a worker thread after
-`createDoc("ima_ckpt_<name>.zip", "application/zip")`, updates `exportProgress` / `exportResult`
-and deletes the partial document when the result is not ok.
+stream. It snapshots the directory listing (name, size, timestamp) before writing and checks it
+again before returning `ok`, so a checkpoint rewritten during the export is reported as an error.
+`CheckpointsScreen.exportCheckpoint` re-reads the list on tap, runs `exportZip` on a worker thread
+after `createDoc("ima_ckpt_<name>.zip", "application/zip")`, updates `exportProgress` /
+`exportResult` and, when the result is not ok, asks `DocumentsContract.deleteDocument` to remove
+the partial document and appends whether that succeeded. Export ticks call
+`updateStatus(refreshEngine = false)`, which reuses the cached engine session line instead of
+calling `Engine.refreshStatus()`.
 
 ### TrainingService and Update
 

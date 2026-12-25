@@ -91,9 +91,11 @@ Updated: 2026-12-25 (v1.6.0).
 * Checkpoint export writes a stored (uncompressed) zip of the checkpoint directory (about 64 MB
   per prototype run) through Android's document picker. Verified on the emulator: the archive was
   saved to the virtual SD card's Download folder, passed `unzip -t`, and all six manifest entries
-  matched `sha256sum -c`. Not exercised: export of an incomplete checkpoint (refused before the
-  picker), a write failure (partial document deletion and failure text), and saving over an
-  existing name.
+  matched `sha256sum -c`. A name that already exists in the folder gets a ` (1)` suffix from the
+  picker (no overwrite prompt). The directory listing is re-checked before the export reports
+  success. Not exercised: export of an incomplete checkpoint (refused before the picker), a
+  write failure (partial document deletion and failure text), and a checkpoint changed during
+  the export (the listing re-check).
 * App updates are checked at app start and on "Check now" only.
 * microSD SAF storage was verified on the emulator with a virtual SD card, not on a physical phone;
   the permission-lost path and the stats-failure path were not exercised on a device.
@@ -150,9 +152,11 @@ document picker, and corrected Settings About text.
   verified on the final build (see `docs/TESTING.md`).
 * v1.6.0 paths not triggered on the emulator: export of an incomplete checkpoint (the button
   refuses before opening the picker), a write failure (partial document deletion and failure
-  text), and saving over an existing name in the picker. Picker cancel, re-export after cancel,
-  progress, final result, tab-switch persistence and archive integrity were verified on the final
-  build (see `docs/TESTING.md`).
+  text), and a checkpoint changed during the export (the listing re-check; deleting a checkpoint
+  mid-export could not be timed before the write finished, and filling the virtual SD card did
+  not make the write fail). Picker cancel, re-export after cancel, duplicate name (` (1).zip`),
+  progress, final result, tab-switch persistence and archive integrity were verified on the
+  final build (see `docs/TESTING.md`).
 * v1.5.0 paths not triggered on the emulator: report of an `error` or `interrupted` run and a
   history with more than 6 saved runs; the Clipboard toast text was not visible in the UI dump
   (the clipboard content itself was verified by pasting it into the Datasets search field). The

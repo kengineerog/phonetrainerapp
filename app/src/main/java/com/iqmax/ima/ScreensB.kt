@@ -424,6 +424,8 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
     @Volatile private var exportResult = ""
     @Volatile private var exportProgress = ""
     @Volatile private var exporting = false
+    /** Last engine session line (main thread only), reused by export ticks. */
+    private var engineLine = ""
     /** Signature of the checkpoint cards currently in listBox; null until the list was drawn once. */
     private var listSig: String? = null
 
@@ -510,56 +512,68 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
         updateStatus()
     }
 
-    /** Status text: verify result, export progress or last export, checkpoint directory and engine session. */
-    private fun updateStatus() {
+    /**
+     * Status text: verify result, export progress or last export, checkpoint directory and engine
+     * session. Export ticks pass refreshEngine = false so they reuse the session line from the
+     * last ticker refresh instead of calling into the engine on every progress update.
+     */
+    private fun updateStatus(refreshEngine: Boolean = true) {
         if (!::statusText.isInitialized) return
-        val st = Engine.refreshStatus()
+        if (refreshEngine || engineLine.isEmpty()) {
+            val st = Engine.refreshStatus()
+            engineLine = "engine: current session has ${st.optInt("modelSteps", 0)} steps / ${st.optLong("modelProcessedTokens", 0)} tokens"
+        }
         val ex = when {
             exportProgress.isNotEmpty() -> "export: $exportProgress\n"
             exportResult.isNotEmpty() -> "export: $exportResult\n"
             else -> ""
         }
         statusText.text = (if (verifyResult.isNotEmpty()) "verify: $verifyResult\n" else "") + ex +
-            "directory: ${Engine.checkpointsDir().absolutePath}\nengine: current session has ${st.optInt("modelSteps", 0)} steps / ${st.optLong("modelProcessedTokens", 0)} tokens"
+            "directory: ${Engine.checkpointsDir().absolutePath}\n$engineLine"
     }
 
     /** Saves a complete checkpoint as a zip archive (stored entries, top folder = checkpoint name) through the document picker. */
     private fun exportCheckpoint(info: CheckpointStore.Info) {
         if (exporting) { act.toast("A checkpoint export is already running"); return }
-        if (!info.valid) { act.toast("Export needs a complete checkpoint (manifest.sha256 + 32,000,000-byte weights.bin)"); return }
+        // Re-read the directory now: the card was drawn on an earlier tick, and the checkpoint may
+        // have lost its manifest or vanished since then.
+        val cur = CheckpointStore.list(act).firstOrNull { it.name == info.name }
+        if (cur == null || !cur.valid) { act.toast("Export needs a complete checkpoint (manifest.sha256 + 32,000,000-byte weights.bin)"); return }
         exporting = true
-        val fileName = "ima_ckpt_${info.name}.zip"
+        val fileName = "ima_ckpt_${cur.name}.zip"
         act.createDoc(fileName, "application/zip") { uri ->
             if (uri == null) { exporting = false; return@createDoc }
             exportProgress = "writing $fileName…"
             exportResult = ""
-            main.post { updateStatus() }
+            main.post { updateStatus(false) }
             thread {
+                fun fail(msg: String) {
+                    val deleted = runCatching {
+                        android.provider.DocumentsContract.deleteDocument(act.contentResolver, uri)
+                    }.getOrDefault(false)
+                    exportProgress = ""
+                    exportResult = "failed — $msg" + if (deleted) " (partial file removed)" else " (partial file could not be removed)"
+                    main.post { updateStatus(false); act.toast("Export failed: $msg") }
+                }
                 try {
                     var lastPost = 0L
-                    val r = CheckpointStore.exportZip(info, { act.contentResolver.openOutputStream(uri) }) { done, total ->
+                    val r = CheckpointStore.exportZip(cur, { act.contentResolver.openOutputStream(uri) }) { done, total ->
                         val now = System.currentTimeMillis()
                         if (now - lastPost >= 350) {
                             lastPost = now
                             exportProgress = "writing $fileName: ${fmtBytes(done)} / ${fmtBytes(total)}"
-                            main.post { updateStatus() }
+                            main.post { updateStatus(false) }
                         }
                     }
                     if (r.optBoolean("ok")) {
                         exportProgress = ""
                         exportResult = "$fileName · ${fmtBytes(r.optLong("bytes"))} · ${r.optInt("files")} files · ${r.optLong("ms")} ms"
-                        main.post { updateStatus(); act.toast("Exported $fileName (${fmtBytes(r.optLong("bytes"))})") }
+                        main.post { updateStatus(false); act.toast("Exported $fileName (${fmtBytes(r.optLong("bytes"))})") }
                     } else {
-                        runCatching { android.provider.DocumentsContract.deleteDocument(act.contentResolver, uri) }
-                        exportProgress = ""
-                        exportResult = "failed — ${r.optString("error")}"
-                        main.post { updateStatus(); act.toast("Export failed: ${r.optString("error")}") }
+                        fail(r.optString("error"))
                     }
                 } catch (t: Throwable) {
-                    runCatching { android.provider.DocumentsContract.deleteDocument(act.contentResolver, uri) }
-                    exportProgress = ""
-                    exportResult = "failed — ${t.message}"
-                    main.post { updateStatus(); act.toast("Export failed: ${t.message}") }
+                    fail(t.message ?: t.toString())
                 } finally {
                     exporting = false
                 }
