@@ -5,6 +5,90 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.16.1: PrototypeStore as the single writer of its files, with host store tests
+
+### 1. What problem or opportunity was identified
+
+* The v1.16.0 audit (SPEC 9, DESIGN 7, CORRECTNESS 7, QUALITY 7) named the next pass: finish
+  `PrototypeStore` as the single owner of its three files. `AutoPrototype` still wrote
+  `manual_check.json` with `manualCheckFile(ctx).writeText(...)`, and seeded/wrote the history
+  itself (`historyFile(ctx).exists()` + `saveHistory`), so the first-use seeding rule existed in
+  two places (`PrototypeStore.loadHistory` and `AutoPrototype.start`).
+* The store's file rules (history cap, seeding, cache, `running` → `interrupted`, `persist` cache
+  update) had no automated coverage, because every function needed a `Context` and
+  `Engine.logsDir()`. The audit also found one TESTING sentence that overclaimed host coverage
+  and two weak assertions in `PrototypeTextTest`.
+
+### 2. What was investigated
+
+* `PrototypeStore.kt` (99 lines) and its call sites in `Auto.kt` (`start`, `manualCheck`),
+  `PrototypeReport.kt` and `DashboardScreen.kt`.
+* `PrototypeStore.load` already returned `JSONObject().put("status", "interrupted")` only (no run
+  fields) for a leftover `running` status, and the v1.16.0 tests did not check that; the new test
+  documents the existing behavior instead of changing it.
+* `java.nio.file.Files.createTempDirectory` gives the tests a clean directory per test; the
+  directory-keyed cache (`cachedDir` + `cachedResult`) keeps tests independent without a reset
+  function.
+
+### 3. What changes were implemented
+
+* `PrototypeStore.kt` (137 lines): constants for the three file names; cache keyed by directory
+  path; `saveManualCheck`; `historyBeforeRun`; internal `File` overloads for all store functions;
+  one `readText` helper; the `Context` functions delegate to `Engine.logsDir()`.
+* `Auto.kt` (652 lines): `start` calls `PrototypeStore.historyBeforeRun(ctx)`; `manualCheck` calls
+  `PrototypeStore.saveManualCheck(ctx, jo)`; no `File` access in `Auto.kt` for the prototype files.
+* New `PrototypeStoreTest.kt` (10 tests); `PrototypeTextTest.kt` two assertions strengthened.
+* `app/build.gradle.kts`: version 1.16.1, versionCode 26.
+
+### 4. Which files and components were affected
+
+* `PrototypeStore.kt`, `Auto.kt`, `PrototypeStoreTest.kt` (new), `PrototypeTextTest.kt`,
+  `app/build.gradle.kts`; docs `README.md`, `docs/ARCHITECTURE.md`, `docs/CHANGELOG.md`,
+  `docs/DEVELOPMENT_LOG.md`, `docs/TESTING.md`, `docs/PROJECT_STATUS.md`.
+* No change to `PrototypeReport.kt`, `PrototypeFormat.kt`, the engine, the tokenizer or any saved
+  file format.
+
+### 5. Why the chosen implementation was appropriate
+
+* One writer per file: `PrototypeStore` owns all reads and writes of the three prototype files;
+  the pipeline only calls it. The seeding rule lives once, in the store.
+* The internal `File` overloads add no dependency and no production behavior change: the public
+  `Context` functions are one-line delegates, and the tests run on the JVM in milliseconds.
+
+### 6. What tests or checks were performed
+
+* First `gradle --no-daemon testDebugUnitTest` (2m 14s): 43 tests, 3 failed — wrong expectations
+  in the new tests (oldest kept `trainedTokens` 110 not 10; interrupted object has no
+  `budgetChunks`; regex typo `vocal`); fixed in the tests.
+* Final `gradle --no-daemon testDebugUnitTest assembleRelease`: BUILD SUCCESSFUL in 3m 0s, 0 `w:`
+  lines, 43 tests (9 + 24 + 10), 0 skipped, 0 failed, 0 errors.
+* Emulator API 37 x86_64: build 467 installed over the build 466 data; Dashboard, Report dialog,
+  Settings, a fresh-weights Quick run (263 s) and the history checked (details in
+  `docs/TESTING.md`).
+
+### 7. What results were obtained
+
+* Build 467: APK 11,699,112 bytes, SHA-256
+  `4aa05d9717ac8572a80daef0487df3b37aaa39bf141d9a2766bfece9781999f7`, versionCode 26, versionName
+  1.16.1, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`.
+* Emulator: the v1.16.0 state restored; report `app: 1.16.1 (versionCode 26)`; fresh-weights Quick
+  run ended `READY`, checkpoint `proto_1225_151401`, 2.13 tok/s, unseen NLL 11.953 (17.24
+  bits/token), `vs previous Quick run` with negative deltas `−0.029 · −0.191 · −0.6% · −0.391 ·
+  −0.16 tok/s`, 7/7 checks, history `#1 12-25 15:18 · Quick 32 chunks · fresh weights …`; no app
+  FATAL EXCEPTION.
+* Not exercised: a manual check on the emulator (host test only), the report of `error` /
+  `interrupted` results, the report dialog button labels, physical phone.
+
+### 8. What remains unresolved
+
+* Priorities 1–4 of `docs/PROJECT_STATUS.md` stay open: physical-device verification, prototype
+  sample quality, the remaining fixed tensors and the `docs/ARCHITECTURE.md` trim.
+* A manual check on the emulator through `PrototypeStore.saveManualCheck` and the report of
+  `error`/`interrupted` results still lack an emulator check.
+
+---
+
 ## 2026-12-25 — v1.16.0: one-way prototype result layer and host JVM tests for the result text
 
 ### 1. What problem or opportunity was identified

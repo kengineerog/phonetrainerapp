@@ -2,7 +2,50 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1 and v1.16.0 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0 and v1.16.1 work).
+
+## v1.16.1 — 2026-12-25
+
+**PrototypeStore as the single writer of its files, with host tests for the store rules**
+
+* What changed: the v1.16.0 audit found that `AutoPrototype` still wrote `manual_check.json` and
+  seeded/wrote the history itself, that the first-use seeding rule existed twice, and that the
+  store's file rules had no automated coverage. In `PrototypeStore.kt` (137 lines, was 99):
+  * new `saveManualCheck(ctx, jo)`; `AutoPrototype.manualCheck` calls it instead of writing the
+    file; `AutoPrototype.start` calls the new `historyBeforeRun(ctx)` (load history or seeded
+    entries, and write the seeded entries on first use), so `Auto.kt` no longer touches a `File`.
+  * the cache now records the directory it came from (it never crosses directories); the three
+    read blocks share one `readText` helper and the file names are constants.
+  * every rule has an internal `File` overload (`load`, `persist`, `loadHistory`, `saveHistory`,
+    `appendHistory`, `historyBeforeRun`, `loadManualCheck`, `saveManualCheck`); the `Context`
+    functions use `Engine.logsDir()` and delegate.
+  * `Auto.kt` is 652 lines (was 653).
+* New tests: `app/src/test/java/com/iqmax/ima/PrototypeStoreTest.kt`, 10 host JVM tests in fresh
+  temporary directories: persist/load cache, `running` → `interrupted` (status only), missing or
+  broken files, cache isolation across directories, the 12-entry newest-first history cap,
+  wall-clock `finishedAt`, first-use history seeding, `historyBeforeRun` write-once, manual-check
+  round-trip. `PrototypeTextTest.kt`: the default-locale test checks `startLine` instead of a
+  JDK-only `String.format` call; the `specSummary` test asserts the full ok and MISMATCH layouts.
+* Documentation correction: the v1.16.0 TESTING note no longer says the host tests cover the fresh
+  path; they covered the format functions, and since this release also the store rules.
+* Files: `PrototypeStore.kt`, `Auto.kt`, `app/src/test/java/com/iqmax/ima/PrototypeStoreTest.kt`
+  (new), `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`, `app/build.gradle.kts` (version
+  1.16.1, versionCode 26), `README.md`, `docs/ARCHITECTURE.md`, `docs/CHANGELOG.md`,
+  `docs/DEVELOPMENT_LOG.md`, `docs/TESTING.md`, `docs/PROJECT_STATUS.md`.
+* Compatibility: no file name, JSON key, output text, check, on-disk behavior or native change.
+* Verified (build 467): first test pass had 3 failures, all wrong expectations in the new tests
+  (fixed in the tests, no app change); final `gradle --no-daemon testDebugUnitTest assembleRelease`
+  → BUILD SUCCESSFUL in 3m 0s; 0 `w:` lines; 43 tests (9 + 24 + 10), 0 failed; APK 11,699,112
+  bytes, SHA-256 `4aa05d9717ac8572a80daef0487df3b37aaa39bf141d9a2766bfece9781999f7`, versionCode
+  26, versionName 1.16.1, native code `arm64-v8a` + `x86_64`, same key. Emulator API 37 x86_64,
+  build 467 installed over the build 466 data: saved READY result restored, checks 7/7, report
+  `app: 1.16.1 (versionCode 26)` and `RUN HISTORY (newest first, 11 runs)`; a fresh-weights Quick
+  run (263 s) ended `READY` with `start: fresh weights …`, checkpoint `proto_1225_151401`, 2.13
+  tok/s, unseen NLL 11.953, negative deltas `−0.029 / −0.191 / −0.6% / −0.391 / −0.16 tok/s`,
+  checks 7/7 and history `#1 12-25 15:18 · Quick 32 chunks · fresh weights … proto_1225_151401`;
+  no app FATAL EXCEPTION. Not exercised: a manual check on the emulator (`saveManualCheck` covered
+  by the host test), the report of an `error` or `interrupted` result, the report dialog button
+  labels, physical phone. See `docs/TESTING.md` §v1.16.1.
 
 ## v1.16.0 — 2026-12-25
 

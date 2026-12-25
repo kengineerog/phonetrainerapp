@@ -75,12 +75,11 @@ object AutoPrototype {
             .put("evalNll", old.optDouble("evalNll", -1.0))
             .put("time", old.optLong("time", 0))
         else null
-        // History before this run (seeded from the previous saved ready result on first use), captured
-        // before the "running" state replaces result. On first use the seeded entries are written to
-        // disk right away, so a run that ends stopped or with an error cannot drop the last ready
-        // run from the history.
-        val before = try { PrototypeStore.loadHistory(ctx) } catch (t: Throwable) { JSONArray() }
-        if (!PrototypeStore.historyFile(ctx).exists() && before.length() > 0) PrototypeStore.saveHistory(ctx, before)
+        // History before this run (seeded from the previous saved ready result on first use),
+        // captured before the "running" state replaces result. On first use the store writes the
+        // seeded entries right away, so a run that ends stopped or with an error cannot drop the
+        // last ready run from the history.
+        val before = try { PrototypeStore.historyBeforeRun(ctx) } catch (t: Throwable) { JSONArray() }
         running = true; cancelRequested = false; step = "start"; progress = "Preparing…"; progressPm = 0
         PrototypeStore.persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks).put("time", System.currentTimeMillis()))
         Thread {
@@ -647,7 +646,7 @@ object AutoPrototype {
             .put("stoppedByBoundary", c.optBoolean("stoppedByBoundary", false))
             .put("ms", c.optDouble("ms", 0.0)).put("draftChecks", c.optInt("draftChecks", 0))
             .put("acceptedDrafts", c.optInt("acceptedDrafts", 0))
-        runCatching { PrototypeStore.manualCheckFile(ctx).writeText(jo.toString(1)) }
+        PrototypeStore.saveManualCheck(ctx, jo)
         return jo
     }
 }

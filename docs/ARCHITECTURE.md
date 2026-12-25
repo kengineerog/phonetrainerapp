@@ -45,7 +45,7 @@ app/src/main/java/com/iqmax/ima/
   Experiments.kt            TokenSrc, Arm, ExperimentDef, Experiments: the 12 controlled experiments
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
-  PrototypeStore.kt         PrototypeStore: prototype.json, prototype_history.json, manual_check.json (load, save, history entry)
+  PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
   PrototypeFormat.kt        PrototypeFormat: pure text helpers shared by pipeline and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard prototype choices (budget, start mode, Continue checkpoint)
@@ -155,12 +155,16 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   state (`running`, `cancelRequested`, `step`, `progress`, `progressPm`, `prevSummary`) and the
   constants `DATASET_ID`, `DATASET_FILE`, `CHUNK_TOKENS`, `SAMPLE_TOKENS`, `EVAL_CHUNKS`,
   `SAMPLE_VOCAB_MIN` and `BUDGETS`.
-* `PrototypeStore` (`PrototypeStore.kt`): owns the three saved files in `Engine.logsDir()`:
-  `prototype.json` (`stateFile`, `load`, `persist`), `prototype_history.json` (`historyFile`,
-  `loadHistory`, `saveHistory`, `appendHistory`, `historyEntry`, private `HISTORY_MAX = 12`) and
-  `manual_check.json` (`manualCheckFile`, `loadManualCheck`). `load` caches the result and turns a
-  leftover `running` status into `interrupted`; `loadHistory` seeds a single entry from a saved
-  ready result on first use; nothing is invented.
+* `PrototypeStore` (`PrototypeStore.kt`): the only writer of the three saved files in
+  `Engine.logsDir()`: `prototype.json` (`stateFile`, `load`, `persist`), `prototype_history.json`
+  (`historyFile`, `loadHistory`, `saveHistory`, `appendHistory`, `historyEntry`,
+  `historyBeforeRun`, private `HISTORY_MAX = 12`) and `manual_check.json` (`manualCheckFile`,
+  `loadManualCheck`, `saveManualCheck`). `load` caches the result with the directory it came from
+  (the cache never crosses directories) and turns a leftover `running` status into `interrupted`
+  (status only, no run fields); `loadHistory` seeds a single entry from a saved ready result on
+  first use; `historyBeforeRun` also writes those seeded entries on first use; nothing is
+  invented. The internal `File` overloads take the directory directly, so the file rules run in
+  host JVM tests (`PrototypeStoreTest`, 10 tests in a temporary directory).
 * `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
   `UNIFORM_NLL` (ln 256,000), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`. Shared by the
   pipeline (`unseen` check text, train progress numbers, `evalUniformNll`) and the report text.
@@ -236,9 +240,9 @@ The pipeline steps of `AutoPrototype`:
    `PrototypeReport.cardState` adds up to `HISTORY_SHOWN = 6` formatted entries (`historyLines`)
    to `CardState.history`; the Dashboard shows them in the `RUN HISTORY — newest first` list.
    Entry time is `finishedAt`; a seeded entry from a result saved before 1.3.1 uses `time`
-   (start). On first use `start()` writes the seeded entries with `PrototypeStore.saveHistory`
-   before the running state replaces the result, so a stopped/error run cannot drop the last ready
-   run; `appendHistory` uses the same write helper.
+   (start). On first use `start()` calls `PrototypeStore.historyBeforeRun(ctx)`, which writes
+   the seeded entries before the running state replaces the result, so a stopped/error run cannot
+   drop the last ready run.
 
 `start()` captures the key numbers of the last finished `ready` run in `prevSummary` (budget,
 loss EMA, next-token loss, tokens/s, top-1 accuracy, unseen NLL); the new result stores them as
@@ -252,7 +256,7 @@ stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines`
 
 `manualCheck(ctx, prompt, maxTokens=24)` runs one masked completion through `maskedCompletion` with
 the typed prompt, stores it in `filesDir/experiments/manual_check.json`
-(`PrototypeStore.manualCheckFile`), and returns the prompt, the session used, text, all returned
+(`PrototypeStore.saveManualCheck`), and returns the prompt, the session used, text, all returned
 ids, mask bounds, in-mask flag, readable count, boundary flag and time. A new app process starts
 with fresh weights: when `Engine.refreshStatus()` reports 0
 `modelProcessedTokens`, `manualCheck` loads the latest valid checkpoint (`CheckpointStore.list`,
@@ -315,7 +319,8 @@ catalogue of 23 curated datasets. Each manifest entry records `id`, `revision`, 
 `status`, `downloadedAt`, `dedup` and `tokens` (both storage paths share the `manifestEntry` and
 `recordEntry` helpers). `Datasets.configSplitIndex(meta)` builds a `ConfigSplitIndex`
 (ConfigSplit.kt, a pure Kotlin class with JVM unit tests in `app/src/test/.../ConfigSplitIndexTest.kt`);
-the prototype text layer has its own host tests in `app/src/test/.../PrototypeTextTest.kt`;
+the prototype text layer has its own host tests in `app/src/test/.../PrototypeTextTest.kt` and the
+prototype store in `app/src/test/.../PrototypeStoreTest.kt`;
 `resolve(path)` gives the config/split of a repository file: the most specific `configFiles` glob
 wins; else, for a data-file name (known data extension, optional `.gz`/`.zst`/`.zip`/`.tar`/
 `.xz`/`.bz2` suffix), the split is the longest served split name that the file name starts with
@@ -530,7 +535,8 @@ Dashboard ──► PrototypeReport.cardState() ──► auto card, checks, sam
   helpers), `PrototypeReport` (card and report text) and `AutoPrototype` (pipeline) depend in one
   direction only; no layer calls back into the pipeline. `PrototypeTextTest` (24 host JVM tests,
   `app/src/test/.../PrototypeTextTest.kt`, real `org.json` test dependency) covers the
-  JSON-to-text strings without an emulator.
+  JSON-to-text strings and `PrototypeStoreTest` (10 host JVM tests, temporary directories through
+  the internal `File` overloads) covers the store's file rules, without an emulator.
 * **SAF storage**: Android 10+ has no direct microSD path for apps, so raw datasets and tokenized
   streams use a user-picked SAF tree; checkpoints stay in internal storage.
 * **No floating-point masters**: all persistent model, optimizer and KV bits are binary; the only

@@ -1,0 +1,158 @@
+package com.iqmax.ima
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+/**
+ * Host JVM tests for the [PrototypeStore] file rules (`prototype.json`,
+ * `prototype_history.json`, `manual_check.json`). Each test uses fresh temporary directories
+ * through the internal `File` overloads, so no Android Context and no engine library is needed:
+ * `gradle --no-daemon testDebugUnitTest`.
+ */
+class PrototypeStoreTest {
+    private lateinit var dir: File
+    private lateinit var other: File
+
+    @Before fun makeDirs() {
+        dir = Files.createTempDirectory("ima_store_").toFile()
+        other = Files.createTempDirectory("ima_store_").toFile()
+    }
+
+    @After fun removeDirs() {
+        for (d in listOf(dir, other)) d.walkBottomUp().forEach { it.delete() }
+    }
+
+    @Test fun persistWritesTheFileAndLoadReturnsTheCachedObject() {
+        val r = JSONObject().put("status", "ready").put("trainedTokens", 512)
+        PrototypeStore.persist(dir, r)
+        val f = File(dir, "prototype.json")
+        assertTrue(f.exists())
+        assertEquals("ready", JSONObject(f.readText()).getString("status"))
+        assertEquals(512, JSONObject(f.readText()).getInt("trainedTokens"))
+        assertSame(r, PrototypeStore.load(dir))
+    }
+
+    @Test fun loadTurnsLeftoverRunningIntoInterrupted() {
+        File(dir, "prototype.json").writeText(
+            JSONObject().put("status", "running").put("budgetChunks", 32).toString())
+        val r = PrototypeStore.load(dir)!!
+        assertEquals("interrupted", r.getString("status"))
+        // The interrupted object carries the status only; it keeps no run fields and no error text.
+        assertFalse(r.has("budgetChunks"))
+        assertFalse(r.has("error"))
+        // The file keeps its bytes; the next load is still interrupted through the cache.
+        assertEquals("running", JSONObject(File(dir, "prototype.json").readText()).getString("status"))
+        assertEquals("interrupted", PrototypeStore.load(dir)!!.getString("status"))
+    }
+
+    @Test fun loadReturnsNullForMissingOrBrokenFiles() {
+        assertNull(PrototypeStore.load(dir))
+        assertNull(PrototypeStore.loadHistory(dir).optJSONObject(0))
+        assertNull(PrototypeStore.loadManualCheck(dir))
+        File(dir, "prototype.json").writeText("{not json")
+        File(dir, "manual_check.json").writeText("[1, 2]")
+        assertNull(PrototypeStore.load(dir))
+        assertNull(PrototypeStore.loadManualCheck(dir))
+    }
+
+    @Test fun cacheDoesNotLeakAcrossDirectories() {
+        PrototypeStore.persist(dir, JSONObject().put("status", "ready"))
+        File(other, "prototype.json").writeText(JSONObject().put("status", "stopped").toString())
+        assertEquals("stopped", PrototypeStore.load(other)!!.getString("status"))
+        assertEquals("ready", PrototypeStore.load(dir)!!.getString("status"))
+        assertNull(PrototypeStore.load(File(dir, "sub").apply { mkdirs() }))
+    }
+
+    @Test fun appendHistoryKeepsTwelveNewestFirst() {
+        val old = JSONArray()
+        for (i in 1..13) old.put(JSONObject().put("time", i.toLong()).put("budgetChunks", 32).put("trainedTokens", i * 10))
+        val r = JSONObject().put("status", "ready").put("finishedAt", 99L).put("budgetChunks", 32).put("trainedTokens", 512)
+        PrototypeStore.appendHistory(dir, old, r)
+        val h = PrototypeStore.loadHistory(dir)
+        assertEquals(12, h.length())
+        val times = (0 until h.length()).map { h.getJSONObject(it).getLong("time") }
+        assertEquals(listOf(99L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L), times)
+        assertEquals(512L, h.getJSONObject(0).getLong("trainedTokens"))
+        assertEquals(110L, h.getJSONObject(11).getLong("trainedTokens"))
+        // The same array is written to the history file.
+        val onDisk = JSONArray(File(dir, "prototype_history.json").readText())
+        assertEquals(12, onDisk.length())
+        assertEquals(99L, onDisk.getJSONObject(0).getLong("time"))
+    }
+
+    @Test fun appendHistoryUsesTheWallClockWhenFinishedAtIsMissing() {
+        val before = System.currentTimeMillis()
+        PrototypeStore.appendHistory(dir, JSONArray(), JSONObject().put("status", "ready").put("budgetChunks", 128))
+        val t = PrototypeStore.loadHistory(dir).getJSONObject(0).getLong("time")
+        assertTrue(t >= before && t <= System.currentTimeMillis())
+        assertEquals(128, PrototypeStore.loadHistory(dir).getJSONObject(0).getInt("budgetChunks"))
+    }
+
+    @Test fun loadHistorySeedsOneEntryFromASavedReadyResult() {
+        val r = JSONObject().put("status", "ready").put("finishedAt", 555L).put("budgetChunks", 32)
+            .put("trainedTokens", 512).put("loss", 18.7).put("evalNll", 12.344).put("checkpoint", "proto_x")
+        PrototypeStore.persist(dir, r)
+        val h = PrototypeStore.loadHistory(dir)
+        assertEquals(1, h.length())
+        val e = h.getJSONObject(0)
+        assertEquals(555L, e.getLong("time"))
+        assertEquals(32, e.getInt("budgetChunks"))
+        assertEquals(512L, e.getLong("trainedTokens"))
+        assertEquals(18.7, e.getDouble("loss"), 0.0)
+        assertEquals(12.344, e.getDouble("evalNll"), 0.0)
+        assertEquals("proto_x", e.getString("checkpoint"))
+        // Seeding reads the result and writes nothing: the history file still does not exist.
+        assertFalse(File(dir, "prototype_history.json").exists())
+    }
+
+    @Test fun loadHistorySeedsNothingForNonReadyResultsAndReadsBrokenHistoryAsEmpty() {
+        PrototypeStore.persist(dir, JSONObject().put("status", "error").put("error", "boom"))
+        assertEquals(0, PrototypeStore.loadHistory(dir).length())
+        File(dir, "prototype_history.json").writeText("{not an array")
+        assertEquals(0, PrototypeStore.loadHistory(dir).length())
+        PrototypeStore.persist(other, JSONObject().put("status", "ready").put("finishedAt", 7L))
+        File(other, "prototype_history.json").writeText("{not an array")
+        val seeded = PrototypeStore.loadHistory(other)
+        assertEquals(1, seeded.length())
+        assertEquals(7L, seeded.getJSONObject(0).getLong("time"))
+    }
+
+    @Test fun historyBeforeRunWritesTheSeededEntryOnce() {
+        PrototypeStore.persist(dir, JSONObject().put("status", "ready").put("finishedAt", 555L).put("budgetChunks", 32))
+        assertFalse(File(dir, "prototype_history.json").exists())
+        val before = PrototypeStore.historyBeforeRun(dir)
+        assertEquals(1, before.length())
+        assertEquals(555L, before.getJSONObject(0).getLong("time"))
+        assertTrue(File(dir, "prototype_history.json").exists())
+        assertEquals(1, JSONArray(File(dir, "prototype_history.json").readText()).length())
+        // The new run replaces the result with the running state; the written history stays.
+        PrototypeStore.persist(dir, JSONObject().put("status", "running"))
+        val again = PrototypeStore.historyBeforeRun(dir)
+        assertEquals(1, again.length())
+        assertEquals(555L, again.getJSONObject(0).getLong("time"))
+        // A directory with no saved result seeds nothing and writes no file.
+        assertEquals(0, PrototypeStore.historyBeforeRun(other).length())
+        assertFalse(File(other, "prototype_history.json").exists())
+    }
+
+    @Test fun manualCheckRoundTrip() {
+        assertNull(PrototypeStore.loadManualCheck(dir))
+        val jo = JSONObject().put("ok", true).put("prompt", "The ").put("text", "MIRANavofast").put("tokens", 3)
+        PrototypeStore.saveManualCheck(dir, jo)
+        val back = PrototypeStore.loadManualCheck(dir)!!
+        assertEquals("The ", back.getString("prompt"))
+        assertEquals("MIRANavofast", back.getString("text"))
+        assertEquals(3, back.getInt("tokens"))
+        assertTrue(File(dir, "manual_check.json").exists())
+    }
+}

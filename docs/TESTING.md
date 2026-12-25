@@ -11,14 +11,16 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Host engine harness | Spec validation, micro-training, checkpoint roundtrip | `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`, then `./ima_host` (or the CMake host build) |
 | Tokenizer host CLI | BPE training, vocabulary info, encode, roundtrip | `cargo run --release --bin ima_tok -- <train/info/encode/roundtrip> ...` in `tokenizer/` |
 | Tokenizer host tests | Formatted parallel encoder stream layout, `.tmp` cleanup | `cargo test --release` in `tokenizer/` (added in v1.10.0) |
-| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver and the prototype text layer (`app/src/test/.../ConfigSplitIndexTest.kt`, `app/src/test/.../PrototypeTextTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0) |
+| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer and the prototype store (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1) |
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has two JVM unit-test classes since v1.16.0: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0) and `PrototypeTextTest` (24 tests, added in v1.16.0,
-uses the real `org.json` classes through `testImplementation("org.json:json:20240303")`). Both
-run with `gradle --no-daemon testDebugUnitTest` and use no Android classes.
+The Android app module has three JVM unit-test classes since v1.16.1: `ConfigSplitIndexTest`
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (24 tests, added in v1.16.0) and
+`PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
+`File` overloads of `PrototypeStore`). The last two use the real `org.json` classes through
+`testImplementation("org.json:json:20240303")`. All run with
+`gradle --no-daemon testDebugUnitTest` and use no Android classes.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
 other verification relies on the build, the host harness/CLI, and emulator runs.
 
@@ -710,6 +712,65 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.16.1 single-writer PrototypeStore and host store tests (emulator API 37, x86_64)
+
+* Host JVM tests, first pass: `gradle --no-daemon testDebugUnitTest` → BUILD FAILED in 2m 14s,
+  43 tests, 3 failed — all three were wrong expectations in the new tests, not app defects:
+  `appendHistoryKeepsTwelveNewestFirst` expected `trainedTokens` 10 for the oldest kept entry
+  (the 11th old entry has 110), `loadTurnsLeftoverRunningIntoInterrupted` expected
+  `budgetChunks` on the interrupted object (the store returns the status only, as before) and
+  `specSummaryFormatsComponentsAndShape` had a typo (`vocal` instead of `vocab`) in its regex.
+  The tests were corrected; no app code changed for them.
+* Host JVM tests, final: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD
+  SUCCESSFUL in 3m 0s; 0 `w:` lines; `ConfigSplitIndexTest` 9 tests, `PrototypeTextTest` 24
+  tests, `PrototypeStoreTest` 10 tests → 43 tests, 0 skipped, 0 failed, 0 errors. The 10 store
+  tests run against fresh temporary directories through the internal `File` overloads:
+  `persist` writes `prototype.json` and `load` returns the cached object; a leftover `running`
+  status loads as `interrupted` (status only, file bytes unchanged); missing or broken files
+  read as null / empty; the cache does not cross directories; `appendHistory` keeps the 12
+  newest entries (newest first, `[99, 1 … 11]`) and writes the file; missing `finishedAt` uses
+  the wall clock; `loadHistory` seeds one entry from a saved ready result without writing and
+  seeds nothing for `error` results or broken history; `historyBeforeRun` writes the seeded entry
+  once and seeds nothing without a result; `manual_check.json` round-trip. In `PrototypeTextTest`
+  the default-locale test now also checks `startLine` (no JDK-only assertion) and the
+  `specSummary` test asserts the full layout of the ok and MISMATCH lines by regex.
+* Release build: APK 11,699,112 bytes, SHA-256
+  `4aa05d9717ac8572a80daef0487df3b37aaa39bf141d9a2766bfece9781999f7`, versionCode 26, versionName
+  1.16.1, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same key (cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`). No native or tokenizer
+  source changed.
+* Emulator (API 37, `x86_64`), build 467 installed over the build 466 data (`adb install -r` →
+  `Success`, `versionName=1.16.1`):
+  * Dashboard: saved READY result restored (`start: continued from proto_1225_110754 (512 tokens
+    trained before this run)`, checkpoint `proto_1225_144823`, `2.29 tok/s · 7112 ms/chunk`),
+    `AUTOMATIC CHECKS  7 / 7 passed`, `RUN HISTORY — newest first (6 runs)` with `#1  12-25 14:52
+    … proto_1225_144823`.
+  * Report dialog: `app: 1.16.1 (versionCode 26) · package com.iqmax.ima`, `status: READY`,
+    `unseen: NLL 12.344 (17.81 bits/token) …`, `AUTOMATIC CHECKS (7 / 7 passed)`, `  ✓ unseen: …`,
+    `LAST MANUAL CHECK (not part of the automatic result)`, `RUN HISTORY (newest first, 11 runs)`;
+    closed with BACK.
+  * Settings: `Installed: v1.16.1 · source: github.com/kengineerog/phonetrainerapp / Up to date:
+    v1.16.1 (latest release: v1.16.0). / Last check: 2026-12-25 15:13:35`.
+  * Fresh-weights Quick run (start-mode spinner tapped, `Start: fresh weights` chosen, Start;
+    263 s): `READY`; `start: fresh weights (same deterministic start every run)`; `training: 32
+    chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.13 tok/s · 7605 ms/chunk`; `loss: EMA
+    18.529 · next-token 12.012 · MTP 8.406`; `accuracy: top-1 1.6% · MTP top-1 0.0%`; `depth: 3.53
+    cycles`; `checkpoint: proto_1225_151401 (see Checkpoints)`; `unseen: NLL 11.953 (17.24
+    bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)`;
+    `vs previous Quick run (32 chunks): next-token loss −0.029 · loss EMA −0.191 · top-1 accuracy
+    −0.6% · unseen NLL −0.391 · speed −0.16 tok/s` (negative deltas, U+2212); `AUTOMATIC CHECKS
+    7 / 7 passed` (`✓ training: 32 / 32 chunks · 512 tokens of max 512 (chunks stop at EOS)`,
+    `✓ checkpoint: proto_1225_151401 · 64.1 MB · weights 32,000,000 B + manifest ok`, `✓ unseen:
+    NLL 11.953 …`, `✓ mask: 3 / 3 prompts …`, `✓ samples: 3 / 3 prompts …`); `RUN HISTORY —
+    newest first (6 runs)` with `#1  12-25 15:18 · Quick 32 chunks · fresh weights / 512 tokens ·
+    EMA 18.529 · next 12.012 · top-1 1.6% · eval 11.953 / 2.13 tok/s · proto_1225_151401` and `#2`
+    the 14:52 continued run.
+  * No app FATAL EXCEPTION; `/sdcard/ui.xml` removed.
+* Not exercised in v1.16.1: a manual check on the emulator (`PrototypeStore.saveManualCheck` is
+  covered by the host test; the saved check from earlier builds still shows), the report of an
+  `error` or `interrupted` result, the report dialog button labels, and anything on a physical
+  phone.
+
 ### v1.16.0 one-way prototype result layer and host text tests (emulator API 37, x86_64)
 
 * Host JVM tests: `gradle --no-daemon testDebugUnitTest` → BUILD SUCCESSFUL in 2m 5s;
@@ -760,10 +821,10 @@ verified build): 11,625,772 bytes, SHA-256
     built by `PrototypeReport.formatHistory`).
   * No app FATAL EXCEPTION (`logcat -b crash` has no `FATAL` line); `/sdcard/ui.xml` removed.
 * Not exercised in v1.16.0: a fresh-weights run on the emulator (the Quick run continued from a
-  checkpoint; the fresh path calls the same store and format functions, which the host tests
-  cover), the report of an `error` or `interrupted` result, the report dialog button labels
-  (Copy/Share/Close were not found in `uiautomator` dumps in earlier rounds), and anything on a
-  physical phone.
+  checkpoint; the fresh path calls the same store and format functions; the host tests cover the
+  format functions and, since v1.16.1, the store's file rules, not the on-device fresh path), the
+  report of an `error` or `interrupted` result, the report dialog button labels (Copy/Share/Close
+  were not found in `uiautomator` dumps in earlier rounds), and anything on a physical phone.
 * Release record: published as GitHub release `v1.16.0` (id 497805293, tag and `main` at commit
   `487d98d`). GitHub API `/releases/latest` returned tag `v1.16.0`, draft false, prerelease false,
   asset `IMA-Trainer-1.16.0.apk` 11,697,432 bytes, digest

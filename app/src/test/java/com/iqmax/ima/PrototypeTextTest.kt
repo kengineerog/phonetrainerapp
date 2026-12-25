@@ -74,7 +74,8 @@ class PrototypeTextTest {
         Locale.setDefault(Locale.GERMANY)
         assertEquals("12.344", PrototypeFormat.f3(12.344))
         assertEquals("2.1%", PrototypeFormat.pct(0.021))
-        assertEquals("3,072", String.format(Locale.US, "%,d", 3072))
+        assertEquals("continued from p (4,096 tokens trained before this run)",
+            PrototypeReport.startLine(JSONObject().put("startWeights", "checkpoint").put("resumedFrom", "p").put("resumedTokens", 4096)))
     }
 
     // ---- PrototypeReport: start line ----
@@ -293,13 +294,11 @@ class PrototypeTextTest {
                 .put("actual", 256000000L).put("target", 256000000L)))
         val lines = PrototypeReport.specSummary(spec).split("\n")
         assertEquals(2, lines.size)
-        assertTrue(lines[0].startsWith("total "))
-        assertTrue(lines[0].endsWith("256,000,000 /  256,000,000  ok"))
+        assertTrue(lines[0], Regex("total +256,000,000 / +256,000,000  ok").matches(lines[0]))
         assertEquals("vocab 11262 · hidden 512 · heads 8×64", lines[1])
         val bad = PrototypeReport.specSummary(JSONObject().put("components",
             JSONArray().put(JSONObject().put("name", "x").put("actual", 1).put("target", 2))))
-        assertTrue(bad.startsWith("x "))
-        assertTrue(bad.contains("MISMATCH"))
+        assertTrue(bad, Regex("x +1 / +2  MISMATCH\\nvocab 0 · hidden 0 · heads 0×0").matches(bad))
     }
 
     @Test fun historyEntryKeepsTheKeyNumbers() {
