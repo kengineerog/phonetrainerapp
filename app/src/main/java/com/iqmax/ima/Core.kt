@@ -85,8 +85,9 @@ object Engine {
 
     fun loadCheckpoint(dir: String): JSONObject = JSONObject(Native.loadCheckpoint(ensure(), dir))
 
-    fun generate(prompt: IntArray, maxTokens: Int, scope: Int, domain: Int): JSONObject =
-        JSONObject(Native.generate(ensure(), prompt, maxTokens, scope, 0, domain))
+    /** Greedy generation. [vocabMin]..[vocabMax] masks picks to ids that decode with the built vocabulary (0/0 = all 256K ids). */
+    fun generate(prompt: IntArray, maxTokens: Int, scope: Int, domain: Int, vocabMin: Int = 0, vocabMax: Int = 0): JSONObject =
+        JSONObject(Native.generate(ensure(), prompt, maxTokens, scope, 0, domain, vocabMin, vocabMax))
 
     fun applyScheduler(profile: Int, excludedCore: Int) {
         Storage.prefs(app).edit().putInt("sched_profile", profile).putInt("excluded_core", excludedCore).apply()

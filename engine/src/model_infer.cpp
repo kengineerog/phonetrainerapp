@@ -8,12 +8,21 @@
 namespace ima {
 
 GenerationResult Model::generate(const std::vector<int>& prompt, const CursorHints& hints,
-                                 int maxNewTokens) {
+                                 int maxNewTokens, int vocabMin, int vocabMax) {
     const auto t0 = std::chrono::steady_clock::now();
     GenerationResult res;
     maxNewTokens = std::clamp(maxNewTokens, 1, 256);
     resetSequence();
     if (prompt.empty()) return res;
+
+    // Optional vocabulary mask: only ids in [lo, hi) can be picked, so a model trained on a
+    // smaller vocabulary never emits ids that cannot decode with that vocabulary.
+    const int lo = std::clamp(vocabMin, 0, kVocab - 1);
+    const int hi = (vocabMax <= lo || vocabMax > kVocab) ? kVocab : vocabMax;
+    auto pickToken = [&]() {
+        if (lo == 0 && hi == kVocab) return argmax(logits_.data(), kVocab);
+        return lo + argmax(logits_.data() + lo, hi - lo);
+    };
 
     for (size_t i = 0; i < prompt.size(); ++i) forwardToken(prompt[i], hints);
 
@@ -55,7 +64,7 @@ GenerationResult Model::generate(const std::vector<int>& prompt, const CursorHin
             }
         }
 
-        int next = argmax(logits_.data(), kVocab);
+        int next = pickToken();
         if (cfg_.mtpEnabled && mtpCached_) {
             int k = step % kMtpPositions;
             res.draftChecks++;

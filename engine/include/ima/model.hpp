@@ -139,9 +139,10 @@ public:
     double evaluateChunk(const std::vector<int>& tokens, const std::vector<CursorHints>& hints);
 
     // Autoregressive completion with ACL scope/boundary control and MTP draft
-    // verification. Resets the sequence state first.
+    // verification. Resets the sequence state first. Greedy picks are masked to
+    // [vocabMin, vocabMax); 0/0 means the full 256K output range.
     GenerationResult generate(const std::vector<int>& prompt, const CursorHints& hints,
-                              int maxNewTokens);
+                              int maxNewTokens, int vocabMin = 0, int vocabMax = 0);
 
     // Checkpoints (atomic write + integrity verification + crash-safe load).
     bool saveCheckpoint(const std::string& dir, const std::string& tag, std::string* error = nullptr);

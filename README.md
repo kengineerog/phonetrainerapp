@@ -124,14 +124,21 @@ histogram), foreground training service with notification actions (pause/resume/
   `auto_<date>_<time>.tokens` on the active storage target (microSD `ima/tokenized/` or internal);
   (4) train with optimizer diode, adaptive depth (fixed cycles 2, max 4), Engram, MTP, ACL and
   binary KV on, chunk 16, checkpoint only at the end, named `proto_<date>_<time>`; (5) make sample
-  completions for three prompts and show the best printable one (or the generated token ids when
-  no text decodes). The result is saved to `logs/prototype.json` and shown on the Dashboard after a
-  restart (running / ready / error / stopped / interrupted). A new app process starts from fresh
-  weights; a second run in the same process continues from the loaded model. The budget is tiny: this gives a
-  functional prototype (valid checkpoint, real generation), not a trained model. With the Quick
-  budget the next-token loss stays near the uniform-guess value and the sample can predict token
-  ids above the built vocabulary (the model always has 256,000 output ids; a vocabulary built from
-  1.1 MB has about 11,000), so no text decodes; the card then shows the ids and a note.
+  completions for three prompts and show the best printable one. Generation is masked to the built
+  vocabulary: only ids from 16 (first byte token; 0–15 are specials) to the vocabulary size can be
+  picked, so every generated id decodes to text bytes (the model still has 256,000 output ids, but
+  a vocabulary built from 1.1 MB has about 11,000). The card shows a colored state chip (NOT RUN
+  YET / RUNNING / READY / STOPPED / INTERRUPTED / ERROR), a progress bar and a live per-chunk loss
+  curve while it runs, and after the run the details (data, vocabulary, token stream, chunks,
+  tokens/s, ms per chunk, loss EMA and its components next-token / MTP / ACL scope / boundary /
+  halt / ponder, top-1 / MTP / scope / boundary accuracy and Engram hit rate, recurrent depth and
+  flip rate, checkpoint), the loss curve and a separate sample box. The result (including the
+  per-chunk loss curves) is saved to `logs/prototype.json` and shown again after a restart. A new
+  app process starts from fresh weights; a second run in the same process continues from the
+  loaded model. The budget is tiny: this gives a functional prototype (valid checkpoint, real
+  generation), not a trained model. With the Quick budget the next-token loss stays near the
+  uniform-guess value (12.01 against 12.45 for a uniform guess over 256,000 ids), so the sample is
+  short readable gibberish; use Standard or Long for more training tokens.
 
 * **Datasets**: Hugging Face search, metadata/license/revision inspection via the HF API, per-file
   tree listing with real sizes, individual shard selection, resumable HTTP Range downloads
@@ -219,12 +226,12 @@ cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniL
 ./gradlew assembleRelease   # signed with keystore/ima-release.jks (passwords in keystore.properties)
 ```
 
-Installable build for the phone: `dist/IMA-Trainer-1.0.5.apk`
+Installable build for the phone: `dist/IMA-Trainer-1.1.0.apk`
 ([download the latest release](https://github.com/kengineerog/phonetrainerapp/releases/latest))
 (release build, signed with APK
-Signature Scheme v2, package `com.iqmax.ima`, version 1.0.5, versionCode 6, minSdk 29, native code for
+Signature Scheme v2, package `com.iqmax.ima`, version 1.1.0, versionCode 7, minSdk 29, native code for
 `arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
-or run `adb install -r dist/IMA-Trainer-1.0.5.apk`. Version 1.0.1 and later check GitHub Releases
+or run `adb install -r dist/IMA-Trainer-1.1.0.apk`. Version 1.0.1 and later check GitHub Releases
 for updates inside the app (see Releases below). A phone that still runs 1.0.0 must install 1.0.1
 (or a newer release) once by hand, because 1.0.0 has no updater. Uninstall any earlier debug IMA build first: a debug
 APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
@@ -238,6 +245,7 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 
 | Release | APK | Size | SHA-256 |
 |---|---|---:|---|
+| [v1.1.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.1.0) | `IMA-Trainer-1.1.0.apk` | 11,553,288 bytes | `fb799a7aa3b810686aed0428dcba1840a5a2ba003c6941b30c04c9e1ec7d3c3c` |
 | [v1.0.5](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.5) | `IMA-Trainer-1.0.5.apk` | 11,537,320 bytes | `789df50828780a6a9b0ec87d26f3558640e4b991e69f144a84d0f72af33c1036` |
 | [v1.0.4](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.4) | `IMA-Trainer-1.0.4.apk` | 11,537,268 bytes | `6375656fab3ec0b8d04f3e54b5829ec77e84d8e374b443ae709f5ca6a82a2917` |
 | [v1.0.3](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.3) | `IMA-Trainer-1.0.3.apk` | 11,511,660 bytes | `c7d230d966b885db974d963a054b56dd3ce07dea28f01853fa867e8ab68005e4` |
@@ -245,7 +253,7 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 | [v1.0.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.1) | `IMA-Trainer-1.0.1.apk` | 11,485,184 bytes | `10d8ae4b58e108b11d4017e5d48b4afead3f9143f4fc3dfa0304b133c377a447` |
 | [v1.0.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.0.0) | `IMA-Trainer-1.0.0.apk` | 11,465,004 bytes | `d885d05564ed8aece429465c04a93e415cc0b51fcd5d5407c99d0927d120fe87` |
 
-All six are signed with the same key (certificate SHA-256
+All seven are signed with the same key (certificate SHA-256
 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), so newer releases install as
 updates over older ones and keep app data. Future releases must use the same key; Android rejects
 an update signed with a different key. Version 1.0.0 has no updater, so a phone on 1.0.0 must
@@ -254,7 +262,7 @@ install 1.0.1 once by hand; later releases arrive in the app.
 ### Releasing a new version
 
 Every update goes to GitHub as a Release with the APK asset, because the in-app updater reads the
-latest Release. For a new version (for example 1.0.6):
+latest Release. For a new version (for example 1.1.1):
 
 1. Bump `versionCode` (increase it) and `versionName` in `app/build.gradle.kts`.
 2. Build the signed release with `./gradlew assembleRelease` and copy
@@ -294,6 +302,7 @@ or `cmake -S engine -B build/host -DIMA_BUILD_HOST=ON && cmake --build build/hos
 | Emulator, v1.0.4 build (`c75b47a7…`, fresh state after `pm clear`, internal storage) | Start downloaded `Trelis/tiny-shakespeare/input.txt` (1,115,394 bytes, saved as app external file `raw/Trelis_tiny-shakespeare/input.txt`), built an 11,262-token vocabulary (`target 256,000 not reached: corpus exhausted`), tokenized `auto_1224_190503.tokens` (480,812 tokens, internal), trained 32 chunks × 16 = 512 tokens at 3.52 tok/s, loss EMA 18.529 (next-token 12.012), saved `proto_1224_190503`, `PROTOTYPE READY ✓`; the sample output was blank, so the sample step now tries three prompts and shows token ids when no text decodes |
 | Emulator, v1.0.4 release APK (`6375656f…`, versionCode 5) | installed over the internal data from the previous row (raw `input.txt`, 11,262-token vocabulary, `auto_1224_190503.tokens`); Stop after ~12 s showed `Last automatic run stopped: Training ended with state 'stopped' / Press Start to run again.` (Current session state `stopped`, 48 tokens); after a restart the card showed the saved state; a new Start run reported `PROTOTYPE READY ✓` with data `auto_1224_190503.tokens`, vocabulary `11,262 tokens (reused existing)`, token stream `auto_1224_190503.tokens (480,812 tokens, internal)`, 32 chunks × 16 = 512 tokens at 3.59 tok/s, loss EMA 18.529 (next-token 12.012), checkpoint `proto_1224_192229`, and sample ("The "): `no printable text: 1 tokens generated, ids [162103], stopped by boundary: true` with the note that the model predicts ids above the built vocabulary (11,262 of 256,000 ids) |
 | Emulator, v1.0.5 release APK (`789df508…`, versionCode 6, raw file only) | fresh app state after `pm clear` with only `raw/Trelis_tiny-shakespeare/input.txt` (1,115,394 bytes) in app storage (no vocabulary, no token stream, no SAF folder): Start reused the raw file without a download (`data: input.txt`, no dataset label), built an 11,262-token vocabulary (`target 256,000 not reached: corpus exhausted`), tokenized `auto_1224_195847.tokens` (480,812 tokens, internal), trained 32 chunks × 16 = 512 tokens at 3.54 tok/s, loss EMA 18.529 (next-token 12.012), checkpoint `proto_1224_195848`, `PROTOTYPE READY ✓`, sample: `no printable text: tokens generated: 1, ids [162103], stopped by boundary: true`; with a manual Training-tab run active (`State: running`, 4 chunks), the card's Stop button showed the toast `No automatic run active` and the manual run went on to `State: done` |
+| Emulator, v1.1.0 release APK (`fb799a7a…`, versionCode 7) | installed over the 1.0.5 state (internal raw `input.txt`, 11,262-token vocabulary, `auto_1224_195847.tokens`): the old saved result rendered with the new card (READY chip, sample box, `–` for fields the old file lacks); Start on Quick showed the RUNNING chip, progress bar (6/32 filled), `chunks 6 / 32 · 96 tokens · 3.36 tok/s · loss EMA 17.502 · next-token 12.870 · MTP 6.931 · ETA 2:03` and the live next-token loss curve (13.273 → 11.822); the run finished READY: 32 chunks × 16 = 512 tokens at 3.55 tok/s · 4550 ms/chunk, loss EMA 18.529 (next-token 12.012, MTP 8.406, ACL scope 5.957, boundary 5.244, halt 1.155, ponder 0.788), accuracy top-1 1.6% / MTP top-1 0.0% / scope 1.0% / boundary 1.0% / Engram hit 10.0%, 3.53 cycles, flip rate 1.11e-03, Engram confidence 0.499, checkpoint `proto_1224_202245`; sample box (`prompt: "First Citizen:\n"`): `mantlebegaccusationAEdiles` · `4 tokens · mask 16..11262 · stopped by boundary: true`; Training tab showed the new loss EMA total-loss curve beside the next-token curve, depth and scope histograms, and the generation probe with prompt `The quick brown fox` returned `tokens: 48` inside `vocab mask: [16, 11262)` and `stopped by boundary: true · 836 ms` |
 | Emulator in-app update flow | v1.0.0 build with the updater: Check now reported `Up to date: v1.0.0 (latest release: v1.0.0)`; after `v1.0.1` was published, Check now auto-downloaded `IMA-Trainer-1.0.1.apk` (11.0 MB) and reported `SHA-256 verified`; notification `IMA Trainer update v1.0.1 downloaded` posted; Install opened the system "Install unknown apps" screen; after allowing it, the package installer asked `Update this app?` and Play Protect asked `Install without scanning`; the update installed (`versionCode=2`, `versionName=1.0.1`) and the next start reported `Up to date: v1.0.1 (latest release: v1.0.1)`; starting the app with the notification extra (`open_tab=7`) opened the Settings tab |
 
 No physical Redmi Note 7 Pro was connected during this build. Run `bash tools/device_probe.sh` with
@@ -308,8 +317,10 @@ loader availability; the app repeats the same discovery at runtime.
 * The automatic prototype (Dashboard → Start) needs a network connection only when no token
   stream and no raw file exist (it then downloads the 1.1 MB Tiny Shakespeare text from Hugging
   Face). Quick (512 tokens), Standard (2,048) and Long (8,192) are tiny budgets: the checkpoint is
-  valid and generation runs, but the loss stays high and sample text is poor or blank. If the app
-  is closed during a run, the next start shows the state `interrupted`.
+  valid and generation runs, but the loss stays high and the sample text is short gibberish.
+  Generation in the app is masked to the built vocabulary (byte tokens and learned merges), so the
+  picked ids always decode to text; ids above the vocabulary are never picked. If the app is closed
+  during a run, the next start shows the state `interrupted`.
 * In-app experiments use small token budgets (a few chunks); treat differences as preliminary
   measurements, not validated architectural conclusions.
 * The 256K vocabulary requires a large diverse corpus. On a small sample the trainer stops when no

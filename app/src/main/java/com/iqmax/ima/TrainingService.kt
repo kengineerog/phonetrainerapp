@@ -80,7 +80,13 @@ class TrainingService : Service() {
         val tps = st.optDouble("tokensPerSec", 0.0)
         val txt = when (state) {
             "paused" -> "Paused · $chunks/${if (target > 0) target else "∞"} chunks · loss ${if (loss > 0) String.format("%.3f", loss) else "–"}"
-            "running" -> "$chunks/${if (target > 0) target else "∞"} chunks · $tokens tok · ${String.format("%.2f", tps)} tok/s · loss ${if (loss > 0) String.format("%.3f", loss) else "–"}"
+            "running" -> run {
+                val next = st.optDouble("lossNext", -1.0)
+                val eta = if (target > chunks && tps > 0 && chunks > 0) ((target - chunks) * (tokens.toDouble() / chunks) / tps).toLong() else -1L
+                "$chunks/${if (target > 0) target else "∞"} chunks · ${String.format("%.2f", tps)} tok/s · loss ${if (loss > 0) String.format("%.3f", loss) else "–"}" +
+                    " (next ${if (next > 0) String.format("%.3f", next) else "–"})" +
+                    (if (eta >= 0) " · ETA ${String.format("%d:%02d", eta / 60, eta % 60)}" else "")
+            }
             else -> "State: $state"
         }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

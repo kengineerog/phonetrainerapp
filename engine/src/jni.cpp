@@ -610,7 +610,7 @@ JNIEXPORT jstring JNICALL Java_com_iqmax_ima_Native_evaluateFile(JNIEnv* env, jo
 
 JNIEXPORT jstring JNICALL Java_com_iqmax_ima_Native_generate(JNIEnv* env, jobject, jlong ptr, jintArray prompt_,
                                                               jint maxTokens, jint scope, jint boundary,
-                                                              jint domain) {
+                                                              jint domain, jint vocabMin, jint vocabMax) {
     Session* s = reinterpret_cast<Session*>(ptr);
     if (!s) return toJstr(env, "{\"error\":\"no session\"}");
     jsize pn = env->GetArrayLength(prompt_);
@@ -622,10 +622,12 @@ JNIEXPORT jstring JNICALL Java_com_iqmax_ima_Native_generate(JNIEnv* env, jobjec
     h.scopeLabel = -1;
     h.boundaryLabel = -1;
     (void)boundary;
+    const int vLo = std::max(0, std::min(vocabMin, kVocab - 1));
+    const int vHi = (vocabMax <= vLo || vocabMax > kVocab) ? kVocab : vocabMax;
     GenerationResult g;
     {
         std::lock_guard<std::mutex> lk(s->mu);
-        g = s->model->generate(prompt, h, std::max(1, std::min(maxTokens, 128)));
+        g = s->model->generate(prompt, h, std::max(1, std::min(maxTokens, 128)), vLo, vHi);
     }
     std::ostringstream os;
     os << "{\"tokens\":[";
@@ -634,7 +636,8 @@ JNIEXPORT jstring JNICALL Java_com_iqmax_ima_Native_generate(JNIEnv* env, jobjec
        << ",\"draftChecks\":" << g.draftChecks << ",\"acceptedDrafts\":" << g.acceptedDrafts
        << ",\"acceptanceRate\":" << g.acceptanceRate << ",\"ms\":" << g.ms
        << ",\"stoppedByBoundary\":" << (g.stoppedByBoundary ? "true" : "false")
-       << ",\"scopeConf\":" << g.scopeConf << "}";
+       << ",\"scopeConf\":" << g.scopeConf
+       << ",\"vocabMin\":" << vLo << ",\"vocabMax\":" << vHi << "}";
     std::string out = os.str();
     {
         std::lock_guard<std::mutex> lk(s->mu);

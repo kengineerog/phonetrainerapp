@@ -16,8 +16,8 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * One-tap prototype pipeline: get data -> build vocabulary -> tokenize -> train with the loaded
  * model session (a new app process starts from fresh deterministic weights; a second run in the
- * same process continues from the loaded model) -> save a checkpoint -> generate a sample
- * completion with the trained model.
+ * same process continues from the loaded model) -> save a checkpoint -> generate sample completions
+ * masked to the built vocabulary, so the picked ids always decode to text bytes.
  * Every step acts on real files and reports real counts and measurements; nothing is pre-filled.
  */
 object AutoPrototype {
@@ -25,6 +25,8 @@ object AutoPrototype {
     const val DATASET_FILE = "input.txt"
     const val CHUNK_TOKENS = 16
     const val SAMPLE_TOKENS = 24
+    /** First non-special token id: ids 0..15 are specials, 16..271 raw bytes, 272.. learned merges. */
+    const val SAMPLE_VOCAB_MIN = 16
     private val PROMPTS = listOf("The ", "First Citizen:\n", "All:\n")
     private const val SAMPLE_BUDGET = 32L * 1024 * 1024
     private const val DATASET_LICENSE = "MIT (LICENSE file in the dataset repository; not in cardData)"
@@ -43,7 +45,20 @@ object AutoPrototype {
     @Volatile var cancelRequested = false
     @Volatile var step = ""
     @Volatile var progress = ""
+    @Volatile var progressPm = 0
     @Volatile private var result: JSONObject? = null
+
+    /** What the Dashboard card shows: state badge, progress, loss curve, detail text and sample. */
+    data class CardState(
+        val state: String,
+        val badge: String,
+        val progressPm: Int,
+        val series: List<Float>,
+        val detail: String,
+        val samplePrompt: String,
+        val sample: String,
+        val sampleMeta: String
+    )
 
     fun stateFile(ctx: Context): File = File(Engine.logsDir(), "prototype.json")
 
@@ -69,7 +84,7 @@ object AutoPrototype {
     fun start(context: Context, maxChunks: Int) {
         if (running) return
         val ctx = context.applicationContext
-        running = true; cancelRequested = false; step = "start"; progress = "Preparing…"
+        running = true; cancelRequested = false; step = "start"; progress = "Preparing…"; progressPm = 0
         persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks).put("time", System.currentTimeMillis()))
         Thread {
             val out = try {
@@ -157,23 +172,42 @@ object AutoPrototype {
         if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
         val ckptName = "proto_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
         setStep("train", "Training: 0 / $maxChunks chunks")
+        progressPm = 0
         val st = train(ctx, tk, maxChunks, ckptName)
         val state = st.optString("state", Engine.phase)
         if (state != "done") {
             return res.put("status", "stopped").put("note", "Training ended with state '$state'" +
                 (if (st.optString("error").isNotEmpty()) ": ${st.optString("error")}" else ""))
+                .put("chunksDone", st.optLong("chunksDone")).put("trainedTokens", st.optLong("tokensThisRun"))
+                .put("chunkTokens", CHUNK_TOKENS)
+                .put("loss", st.optDouble("loss", -1.0)).put("lossNext", st.optDouble("lossNext", -1.0))
+                .put("lossMtp", st.optDouble("lossMtp", -1.0)).put("lossHalt", st.optDouble("lossHalt", -1.0))
+                .put("lossPonder", st.optDouble("lossPonder", -1.0)).put("lossScope", st.optDouble("lossScope", -1.0))
+                .put("lossBoundary", st.optDouble("lossBoundary", -1.0)).put("sessionMs", st.optDouble("sessionMs", 0.0))
+                .put("lossNextSeries", st.optJSONArray("lossNextSeries") ?: JSONArray())
         }
         res.put("checkpoint", ckptName).put("chunks", maxChunks).put("chunkTokens", CHUNK_TOKENS)
             .put("trainedTokens", st.optLong("tokensThisRun")).put("chunksDone", st.optLong("chunksDone"))
             .put("loss", st.optDouble("loss", -1.0)).put("lossNext", st.optDouble("lossNext", -1.0))
             .put("tokensPerSec", st.optDouble("tokensPerSec", 0.0))
+            .put("lossMtp", st.optDouble("lossMtp", -1.0)).put("lossHalt", st.optDouble("lossHalt", -1.0))
+            .put("lossPonder", st.optDouble("lossPonder", -1.0)).put("lossScope", st.optDouble("lossScope", -1.0))
+            .put("lossBoundary", st.optDouble("lossBoundary", -1.0)).put("avgCycles", st.optDouble("avgCycles", 0.0))
+            .put("top1Acc", st.optDouble("top1Acc", 0.0)).put("mtpTop1Acc", st.optDouble("mtpTop1Acc", 0.0))
+            .put("scopeAcc", st.optDouble("scopeAcc", 0.0)).put("boundaryAcc", st.optDouble("boundaryAcc", 0.0))
+            .put("engramHitRate", st.optDouble("engramHitRate", 0.0)).put("engramConfidence", st.optDouble("engramConfidence", 0.0))
+            .put("flipRate", st.optDouble("flipRate", 0.0)).put("sessionMs", st.optDouble("sessionMs", 0.0))
+            .put("lossSeries", st.optJSONArray("lossSeries") ?: JSONArray())
+            .put("lossNextSeries", st.optJSONArray("lossNextSeries") ?: JSONArray())
         checkCancel()
 
-        // 5. Sample completions from the trained session; keep the best printable one.
-        setStep("sample", "Making sample completions with the trained model…")
-        val s = sample(ctx)
+        // 5. Sample completions masked to the built vocabulary (byte tokens + merges), so every pick decodes.
+        val vocabSize = vinfo.optInt("vocabSize")
+        setStep("sample", "Making sample completions masked to $vocabSize vocabulary ids…")
+        val s = sample(ctx, vocabSize)
         res.put("prompt", s.optString("prompt")).put("sample", s.optString("text")).put("sampleTokens", s.optInt("tokens"))
             .put("sampleIds", s.optString("ids")).put("sampleStoppedByBoundary", s.optBoolean("stoppedByBoundary", false))
+            .put("sampleVocabMin", SAMPLE_VOCAB_MIN).put("sampleVocabMax", vocabSize)
             .put("sampleCandidates", s.optJSONArray("candidates") ?: JSONArray())
         res.put("status", "ready")
         return res
@@ -353,19 +387,25 @@ object AutoPrototype {
         while (!latch.await(1, TimeUnit.SECONDS)) {
             if (cancelRequested) Engine.stop()
             val st = Engine.refreshStatus()
-            val loss = st.optDouble("loss", -1.0)
-            progress = "chunks ${st.optLong("chunksDone")} / ${st.optLong("chunksTarget")} · ${st.optLong("tokensThisRun")} tokens · " +
-                String.format(Locale.US, "%.2f", st.optDouble("tokensPerSec", 0.0)) + " tok/s · loss " +
-                (if (loss > 0) String.format(Locale.US, "%.3f", loss) else "–")
+            val doneChunks = st.optLong("chunksDone")
+            val target = st.optLong("chunksTarget")
+            progressPm = if (target > 0) ((doneChunks * 1000) / target).toInt().coerceIn(0, 1000) else 0
+            val tps = st.optDouble("tokensPerSec", 0.0)
+            val etaSec = if (target > doneChunks && tps > 0) ((target - doneChunks) * CHUNK_TOKENS / tps).toLong() else 0L
+            progress = "chunks $doneChunks / ${if (target > 0) target else "∞"} · ${st.optLong("tokensThisRun")} tokens · " +
+                String.format(Locale.US, "%.2f", tps) + " tok/s\nloss EMA " + f3(st.optDouble("loss", -1.0)) +
+                " · next-token " + f3(st.optDouble("lossNext", -1.0)) + " · MTP " + f3(st.optDouble("lossMtp", -1.0)) +
+                (if (etaSec > 0) " · ETA " + fmtEta(etaSec) else "")
         }
         return done.get() ?: Engine.refreshStatus()
     }
 
     /**
      * Generates short completions for a few prompts with the trained session and decodes them with the
-     * vocabulary. Returns the candidate with the longest printable text (with its token ids).
+     * vocabulary. Picks are masked to [SAMPLE_VOCAB_MIN, vocabSize), i.e. raw byte tokens and learned
+     * merges, so every generated id decodes to text. Returns the candidate with the longest printable text.
      */
-    private fun sample(ctx: Context): JSONObject {
+    private fun sample(ctx: Context, vocabSize: Int): JSONObject {
         if (Tokenizer.handle == 0L) Tokenizer.load(ctx)
         if (Tokenizer.handle == 0L) throw RuntimeException("tokenizer not loaded")
         var best: JSONObject? = null
@@ -373,7 +413,7 @@ object AutoPrototype {
         for (p in PROMPTS) {
             checkCancel()
             val ids = intArrayOf(1) + Tokenizer.encode(p)
-            val r = Engine.generate(ids, SAMPLE_TOKENS, 0, 0)
+            val r = Engine.generate(ids, SAMPLE_TOKENS, 0, 0, SAMPLE_VOCAB_MIN, vocabSize)
             val arr = r.optJSONArray("tokens") ?: JSONArray()
             val out = IntArray(arr.length()) { arr.optInt(it) }
             val sb = StringBuilder()
@@ -388,6 +428,7 @@ object AutoPrototype {
             val idText = out.take(12).joinToString(" ")
             val cand = JSONObject().put("prompt", p).put("text", sb.toString().trim()).put("tokens", out.size)
                 .put("ids", idText).put("stoppedByBoundary", r.optBoolean("stoppedByBoundary", false))
+                .put("maskMin", r.optInt("vocabMin", SAMPLE_VOCAB_MIN)).put("maskMax", r.optInt("vocabMax", vocabSize))
             all.put(cand)
             if (best == null || cand.optString("text").length > best.optString("text").length) best = cand
         }
@@ -397,45 +438,97 @@ object AutoPrototype {
             .put("stoppedByBoundary", b.optBoolean("stoppedByBoundary", false)).put("candidates", all)
     }
 
-    /** Text for the Dashboard card: live step while running, last result otherwise. */
-    fun statusText(ctx: Context): String {
-        if (running) return "RUNNING — step: $step\n$progress"
-        val r = load(ctx) ?: return "No prototype run yet. Press Start."
+    /** Text for the Dashboard card: live step while running, last result otherwise (details only). */
+    fun statusText(ctx: Context): String = cardState(ctx).detail
+
+    /** State, badge, progress, loss curve, detail text and sample for the Dashboard card. */
+    fun cardState(ctx: Context): CardState {
+        if (running) {
+            val st = runCatching { Engine.refreshStatus() }.getOrNull()
+            val series = floats(st?.optJSONArray("lossNextSeries"))
+            return CardState("running", "RUNNING", progressPm, series, "step: $step\n$progress", "", "", "")
+        }
+        val r = load(ctx) ?: return CardState("none", "NOT RUN YET", 0, emptyList(),
+            "No prototype run yet.\nPick a budget, then press Start.", "", "", "")
+        val series = floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
         return when (r.optString("status")) {
-            "ready" -> {
-                val ds = r.optString("dataset")
-                val sb = StringBuilder("PROTOTYPE READY ✓\n")
-                sb.append("data: ").append(r.optString("dataSource").ifEmpty { "token stream" }).append(if (ds.isNotEmpty()) " ($ds)" else "").append("\n")
-                sb.append("vocabulary: ").append(String.format(Locale.US, "%,d", r.optInt("vocabSize"))).append(" tokens")
-                if (r.optBoolean("vocabReused")) sb.append(" (reused existing)")
-                else if (!r.optBoolean("vocabTargetReached", true)) sb.append(" (target 256,000 not reached: corpus exhausted)")
-                sb.append("\ntoken stream: ").append(r.optString("tokenStream")).append(" (")
-                    .append(String.format(Locale.US, "%,d", r.optLong("streamTokens"))).append(" tokens, ")
-                    .append(if (r.optString("tokenStreamStorage") == "saf") "microSD" else "internal").append(")\n")
-                sb.append("training: ").append(r.optInt("chunksDone")).append(" chunks × ").append(r.optInt("chunkTokens", CHUNK_TOKENS))
-                    .append(" = ").append(String.format(Locale.US, "%,d", r.optLong("trainedTokens"))).append(" tokens · ")
-                    .append(String.format(Locale.US, "%.2f", r.optDouble("tokensPerSec", 0.0))).append(" tok/s · loss EMA ")
-                    .append(String.format(Locale.US, "%.3f", r.optDouble("loss", -1.0))).append(" (next-token ")
-                    .append(String.format(Locale.US, "%.3f", r.optDouble("lossNext", -1.0))).append(")\n")
-                sb.append("checkpoint: ").append(r.optString("checkpoint")).append(" (see Checkpoints)\n")
-                sb.append("sample (\"").append(r.optString("prompt").replace("\n", "\\n")).append("\"): ")
-                val stxt = r.optString("sample")
-                if (stxt.isEmpty()) {
-                    sb.append("(no printable text: tokens generated: ").append(r.optInt("sampleTokens")).append(", ids [")
-                        .append(r.optString("sampleIds")).append("], stopped by boundary: ").append(r.optBoolean("sampleStoppedByBoundary")).append(")\n")
-                    sb.append("note: at this small budget the model can predict token ids above the built vocabulary (")
-                        .append(String.format(Locale.US, "%,d", r.optInt("vocabSize"))).append(" of 256,000 ids), so no text decodes. ")
-                        .append("Pick Standard or Long for more training tokens.")
-                } else {
-                    sb.append("\"").append(stxt).append("\" (").append(r.optInt("sampleTokens")).append(" tokens, stopped by boundary: ")
-                        .append(r.optBoolean("sampleStoppedByBoundary")).append(")")
-                }
-                sb.toString()
-            }
-            "error" -> "Last automatic run failed: ${r.optString("error")}\nPress Start to try again."
-            "stopped" -> "Last automatic run stopped: ${r.optString("note").ifEmpty { "stopped by user" }}\nPress Start to run again."
-            "interrupted" -> "The last automatic run was interrupted (the app closed during the run).\nPress Start to run again."
-            else -> "No prototype run yet. Press Start."
+            "ready" -> CardState("ready", "READY", 1000, series, readyDetail(r), r.optString("prompt"), r.optString("sample"), sampleMeta(r))
+            "error" -> CardState("error", "ERROR", 0, series,
+                "Last automatic run failed: ${r.optString("error")}\nPress Start to try again.", "", "", "")
+            "stopped" -> CardState("stopped", "STOPPED", 0, series,
+                "Last automatic run stopped: ${r.optString("note").ifEmpty { "stopped by user" }}\nPress Start to run again." +
+                    stoppedDetail(r), "", "", "")
+            "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(),
+                "The last automatic run was interrupted (the app closed during the run).\nPress Start to run again.", "", "", "")
+            else -> CardState("none", "NOT RUN YET", 0, emptyList(),
+                "No prototype run yet.\nPick a budget, then press Start.", "", "", "")
         }
     }
+
+    private fun readyDetail(r: JSONObject): String {
+        val ds = r.optString("dataset")
+        val sb = StringBuilder()
+        sb.append("data: ").append(r.optString("dataSource").ifEmpty { "token stream" }).append(if (ds.isNotEmpty()) " ($ds)" else "").append("\n")
+        sb.append("vocabulary: ").append(String.format(Locale.US, "%,d", r.optInt("vocabSize"))).append(" tokens")
+        if (r.optBoolean("vocabReused")) sb.append(" (reused existing)")
+        else if (!r.optBoolean("vocabTargetReached", true)) sb.append(" (target 256,000 not reached: corpus exhausted)")
+        sb.append("\ntoken stream: ").append(r.optString("tokenStream")).append(" (")
+            .append(String.format(Locale.US, "%,d", r.optLong("streamTokens"))).append(" tokens, ")
+            .append(if (r.optString("tokenStreamStorage") == "saf") "microSD" else "internal").append(")\n")
+        val chunksDone = r.optInt("chunksDone")
+        val sessionMs = r.optDouble("sessionMs", 0.0)
+        sb.append("training: ").append(chunksDone).append(" chunks × ").append(r.optInt("chunkTokens", CHUNK_TOKENS))
+            .append(" = ").append(String.format(Locale.US, "%,d", r.optLong("trainedTokens"))).append(" tokens · ")
+            .append(String.format(Locale.US, "%.2f", r.optDouble("tokensPerSec", 0.0))).append(" tok/s")
+        if (sessionMs > 0 && chunksDone > 0) sb.append(" · ").append(String.format(Locale.US, "%.0f", sessionMs / chunksDone)).append(" ms/chunk")
+        sb.append("\nloss: EMA ").append(f3(r.optDouble("loss", -1.0))).append(" · next-token ").append(f3(r.optDouble("lossNext", -1.0)))
+            .append(" · MTP ").append(f3(r.optDouble("lossMtp", -1.0)))
+            .append("\n      ACL scope ").append(f3(r.optDouble("lossScope", -1.0))).append(" · boundary ").append(f3(r.optDouble("lossBoundary", -1.0)))
+            .append(" · halt ").append(f3(r.optDouble("lossHalt", -1.0))).append(" · ponder ").append(f3(r.optDouble("lossPonder", -1.0)))
+        if (r.has("top1Acc")) {
+            sb.append("\naccuracy: top-1 ").append(pct(r.optDouble("top1Acc", 0.0))).append(" · MTP top-1 ").append(pct(r.optDouble("mtpTop1Acc", 0.0)))
+                .append("\n          scope ").append(pct(r.optDouble("scopeAcc", 0.0))).append(" · boundary ").append(pct(r.optDouble("boundaryAcc", 0.0)))
+                .append(" · engram hit ").append(pct(r.optDouble("engramHitRate", 0.0)))
+        }
+        if (r.has("avgCycles")) {
+            sb.append("\ndepth: ").append(String.format(Locale.US, "%.2f", r.optDouble("avgCycles", 0.0))).append(" cycles · flip rate ")
+                .append(String.format(Locale.US, "%.2e", r.optDouble("flipRate", 0.0))).append(" · engram confidence ")
+                .append(String.format(Locale.US, "%.3f", r.optDouble("engramConfidence", 0.0)))
+        }
+        sb.append("\ncheckpoint: ").append(r.optString("checkpoint")).append(" (see Checkpoints)")
+        return sb.toString()
+    }
+
+    private fun stoppedDetail(r: JSONObject): String {
+        if (!r.has("lossNext")) return ""
+        val sb = StringBuilder("\nprogress: ").append(r.optLong("chunksDone")).append(" chunks · ")
+            .append(String.format(Locale.US, "%,d", r.optLong("trainedTokens"))).append(" tokens · loss EMA ")
+            .append(f3(r.optDouble("loss", -1.0))).append(" · next-token ").append(f3(r.optDouble("lossNext", -1.0)))
+        if (r.has("lossMtp")) sb.append("\n      MTP ").append(f3(r.optDouble("lossMtp", -1.0))).append(" · ACL scope ")
+            .append(f3(r.optDouble("lossScope", -1.0))).append(" · boundary ").append(f3(r.optDouble("lossBoundary", -1.0)))
+        return sb.toString()
+    }
+
+    private fun sampleMeta(r: JSONObject): String {
+        val tokens = r.optInt("sampleTokens")
+        val boundary = r.optBoolean("sampleStoppedByBoundary", false)
+        if (r.optString("sample").isEmpty()) {
+            return "no printable text: tokens generated: $tokens, ids [${r.optString("sampleIds")}], stopped by boundary: $boundary\n" +
+                "note: the model emitted only whitespace or control bytes at this small budget. Pick Standard or Long for more training tokens."
+        }
+        val vmax = r.optInt("sampleVocabMax", 0)
+        val mask = if (vmax > 0) " · mask ${r.optInt("sampleVocabMin", SAMPLE_VOCAB_MIN)}..$vmax" else ""
+        return "$tokens tokens$mask · stopped by boundary: $boundary"
+    }
+
+    private fun floats(a: JSONArray?): List<Float> =
+        if (a == null || a.length() == 0) emptyList() else List(a.length()) { a.optDouble(it, 0.0).toFloat() }
+
+    private fun f3(v: Double): String = if (v < 0) "–" else String.format(Locale.US, "%.3f", v)
+
+    private fun pct(v: Double): String = String.format(Locale.US, "%.1f%%", v * 100.0)
+
+    private fun fmtEta(sec: Long): String =
+        if (sec >= 3600) String.format(Locale.US, "%d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60)
+        else String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
 }

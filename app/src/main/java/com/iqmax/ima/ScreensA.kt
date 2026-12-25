@@ -1,6 +1,8 @@
 package com.iqmax.ima
 
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -45,8 +47,11 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private lateinit var kEngram: KV
     private lateinit var kComponents: TextView
     private lateinit var kState: KV
+    private lateinit var kChunks: KV
     private lateinit var kTokens: KV
     private lateinit var kLoss: KV
+    private lateinit var kLossParts: KV
+    private lateinit var kAcc: KV
     private lateinit var kSpeed: KV
     private lateinit var kCycles: KV
     private lateinit var kFlips: KV
@@ -56,7 +61,14 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private lateinit var kStorage: TextView
     private lateinit var kExperiments: TextView
     private lateinit var autoSpinner: Spinner
-    private lateinit var autoStatus: TextView
+    private lateinit var autoBadge: TextView
+    private lateinit var autoDetail: TextView
+    private lateinit var autoProgress: ProgressBar
+    private lateinit var autoChart: LineChartView
+    private lateinit var autoSampleBox: LinearLayout
+    private lateinit var autoSamplePrompt: TextView
+    private lateinit var autoSample: TextView
+    private lateinit var autoSampleMeta: TextView
     private var specLoaded = false
 
     override fun build(): View {
@@ -67,7 +79,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         val auto = act.card("Automatic prototype (one tap)",
             "Press Start: get data, build the vocabulary, tokenize, train, save a checkpoint and make a sample completion with the trained model. " +
                 "It uses an existing token stream or raw file first; if none exist it downloads Trelis/tiny-shakespeare/input.txt (1.1 MB, public) from Hugging Face. " +
-                "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
+                "Samples are masked to the built vocabulary, so the text decodes. This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
         autoSpinner = act.darkSpinner(AutoPrototype.BUDGETS.map { it.first })
         auto.addV(autoSpinner)
         auto.addRow(
@@ -79,8 +91,44 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 act.toast("Stop requested")
             }
         )
-        autoStatus = act.label(AutoPrototype.statusText(act), 11f, Palette.text, mono = true)
-        auto.addV(autoStatus)
+        val badgeRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+        autoBadge = act.chip("NOT RUN YET", Palette.dim, Palette.chip)
+        badgeRow.addView(autoBadge)
+        auto.addV(badgeRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = act.dp(6f); bottomMargin = act.dp(2f)
+        })
+        autoProgress = act.progressBar()
+        autoProgress.visibility = View.GONE
+        auto.addV(autoProgress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(8f)).apply {
+            topMargin = act.dp(4f); bottomMargin = act.dp(4f)
+        })
+        autoDetail = act.label("", 11f, Palette.text, mono = true)
+        auto.addV(autoDetail)
+        autoChart = LineChartView(act).apply { title = "next-token loss per chunk"; lineColor = Palette.accent }
+        autoChart.visibility = View.GONE
+        auto.addV(autoChart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(96f)).apply {
+            topMargin = act.dp(6f)
+        })
+        autoSampleBox = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = act.dp(8f).toFloat()
+                setColor(Palette.sampleBg)
+                setStroke(act.dp(1f), Palette.accentDim)
+            }
+            setPadding(act.dp(10f), act.dp(8f), act.dp(10f), act.dp(8f))
+            visibility = View.GONE
+        }
+        autoSampleBox.addView(act.label("SAMPLE COMPLETION", 10f, Palette.accent, bold = true).apply { letterSpacing = 0.08f })
+        autoSamplePrompt = act.label("", 11f, Palette.dim, mono = true)
+        autoSampleBox.addView(autoSamplePrompt)
+        autoSample = act.label("", 14f, Palette.text, mono = true).apply { setPadding(0, act.dp(4f), 0, act.dp(4f)) }
+        autoSampleBox.addView(autoSample)
+        autoSampleMeta = act.label("", 10.5f, Palette.dim)
+        autoSampleBox.addView(autoSampleMeta)
+        auto.addV(autoSampleBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = act.dp(8f)
+        })
         c.addView(auto)
 
         val spec = act.card("Model specification (validated natively)")
@@ -94,8 +142,11 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
 
         val live = act.card("Current session")
         kState = KV(act, "State", "idle"); kState.addTo(live)
+        kChunks = KV(act, "Chunks", "–"); kChunks.addTo(live)
         kTokens = KV(act, "Tokens processed", "0"); kTokens.addTo(live)
         kLoss = KV(act, "Loss (EMA, next-token)", "–"); kLoss.addTo(live)
+        kLossParts = KV(act, "Loss components", "–"); kLossParts.addTo(live)
+        kAcc = KV(act, "Accuracy", "–"); kAcc.addTo(live)
         kSpeed = KV(act, "Throughput", "– tok/s"); kSpeed.addTo(live)
         kCycles = KV(act, "Avg recurrent depth", "–"); kCycles.addTo(live)
         kFlips = KV(act, "Flip rate / step", "–"); kFlips.addTo(live)
@@ -152,11 +203,17 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         val st = Engine.refreshStatus()
         val cfg = st.optJSONObject("config") ?: JSONObject()
         kState.set(st.optString("state", "idle") + (if (st.optBoolean("paused")) " (paused)" else "") + (if (st.optString("error").isNotEmpty()) " · ${st.optString("error")}" else ""))
+        val cTarget = st.optLong("chunksTarget")
+        kChunks.set("${st.optLong("chunksDone")} / ${if (cTarget > 0) cTarget else "∞"} · session ${String.format("%.1f s", st.optDouble("sessionMs", 0.0) / 1000.0)}")
         kTokens.set("${st.optLong("tokensThisRun")} (run) · ${st.optLong("tokensTotal")} (all runs) · model ${st.optLong("modelProcessedTokens")}")
         val loss = st.optDouble("loss", -1.0)
         val lnext = st.optDouble("lossNext", -1.0)
         kLoss.set(if (loss < 0) "–" else String.format("%.4f  (next-token %.4f)", loss, lnext))
-        kSpeed.set(String.format("%.3f tok/s", st.optDouble("tokensPerSec", 0.0)))
+        kLossParts.set("MTP ${f3(st.optDouble("lossMtp", -1.0))} · halt ${f3(st.optDouble("lossHalt", -1.0))} · ponder ${f3(st.optDouble("lossPonder", -1.0))}\n" +
+            "scope ${f3(st.optDouble("lossScope", -1.0))} · boundary ${f3(st.optDouble("lossBoundary", -1.0))} · engram hit ${String.format("%.1f%%", st.optDouble("engramHitRate", 0.0) * 100)}")
+        kAcc.set(String.format("top-1 %.2f%% · MTP top-1 %.2f%%\nscope %.1f%% · boundary %.1f%% · conf %.2f", st.optDouble("top1Acc", 0.0) * 100, st.optDouble("mtpTop1Acc", 0.0) * 100, st.optDouble("scopeAcc", 0.0) * 100, st.optDouble("boundaryAcc", 0.0) * 100, st.optDouble("engramConfidence", 0.0)))
+        val tps = st.optDouble("tokensPerSec", 0.0)
+        kSpeed.set(String.format("%.3f tok/s · %.0f ms/token", tps, if (tps > 0) 1000.0 / tps else 0.0))
         kCycles.set(if (st.optLong("tokensThisRun") > 0) String.format("%.2f cycles", st.optDouble("avgCycles", 0.0)) else "–")
         kFlips.set(String.format("%.2e", st.optDouble("flipRate", 0.0)))
         kOpt.set(cfg.optString("optimizer", "–"))
@@ -168,7 +225,46 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             "raw storage: ${u.optString("targetLabel")}" + (if (u.optBoolean("targetSaf")) " (SAF)" else " (internal)")
         val results = Experiments.loadResults(act)
         kExperiments.text = "Experiment results recorded: ${results.length()} · tokenizer: " + (if (Tokenizer.info(act).optBoolean("loaded")) "loaded" else "not built yet")
-        if (::autoStatus.isInitialized) autoStatus.text = AutoPrototype.statusText(act)
+        refreshAuto()
+    }
+
+    private fun f3(v: Double) = if (v < 0) "–" else String.format("%.3f", v)
+
+    private fun chipFg(state: String) = when (state) {
+        "ready" -> Palette.accent
+        "running" -> Palette.blue
+        "stopped", "interrupted" -> Palette.warn
+        "error" -> Palette.danger
+        else -> Palette.dim
+    }
+
+    private fun chipBg(state: String) = when (state) {
+        "ready" -> Palette.accentDim
+        "running" -> Palette.blueDim
+        "stopped", "interrupted" -> Palette.warnDim
+        "error" -> Palette.dangerDim
+        else -> Palette.chip
+    }
+
+    private fun refreshAuto() {
+        if (!::autoDetail.isInitialized) return
+        val cs = AutoPrototype.cardState(act)
+        setChip(autoBadge, cs.badge, chipFg(cs.state), chipBg(cs.state))
+        autoDetail.text = cs.detail
+        if (cs.state == "running") {
+            autoProgress.visibility = View.VISIBLE
+            autoProgress.progress = cs.progressPm
+        } else autoProgress.visibility = View.GONE
+        if (cs.series.isNotEmpty()) {
+            autoChart.series = cs.series
+            autoChart.visibility = View.VISIBLE
+        } else autoChart.visibility = View.GONE
+        if (cs.sample.isNotEmpty() || cs.sampleMeta.isNotEmpty()) {
+            autoSampleBox.visibility = View.VISIBLE
+            autoSamplePrompt.text = "prompt: \"" + cs.samplePrompt.replace("\n", "\\n") + "\""
+            autoSample.text = if (cs.sample.isEmpty()) "(no printable text)" else cs.sample
+            autoSampleMeta.text = cs.sampleMeta
+        } else autoSampleBox.visibility = View.GONE
     }
 
     private fun startAuto() {
@@ -176,7 +272,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         if (Engine.training) { act.toast("A training run is already active. Stop it first."); return }
         val chunks = AutoPrototype.BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, AutoPrototype.BUDGETS.size - 1)].second
         AutoPrototype.start(act, chunks)
-        autoStatus.text = AutoPrototype.statusText(act)
+        refreshAuto()
     }
 }
 
@@ -705,6 +801,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private lateinit var pauseBtn: android.widget.Button
     private lateinit var stateText: TextView
     private lateinit var chart: LineChartView
+    private lateinit var chart2: LineChartView
     private lateinit var depthHist: BarHistView
     private lateinit var scopeHist: BarHistView
     private val kvs = LinkedHashMap<String, KV>()
@@ -775,12 +872,15 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
 
         val live = act.card("Live metrics (measured on this device)")
         kvBox = act.vbox()
-        for (key in listOf("State", "Chunks", "Tokens (run)", "Tokens/s", "Loss (EMA)", "Loss next-token", "Loss MTP", "Loss halt", "Loss ponder", "Loss scope", "Loss boundary", "Avg recurrent depth", "Flip rate", "Top-1 acc", "MTP top-1 acc", "Scope acc", "Boundary acc", "Engram hit rate", "Engram confidence")) {
+        for (key in listOf("State", "Chunks", "Tokens (run)", "Tokens/s", "Elapsed", "ETA", "Loss (EMA)", "Loss next-token", "Loss MTP", "Loss halt", "Loss ponder", "Loss scope", "Loss boundary", "Avg recurrent depth", "Flip rate", "Top-1 acc", "MTP top-1 acc", "Scope acc", "Boundary acc", "Engram hit rate", "Engram confidence")) {
             val kv = KV(act, key, "–"); kv.addTo(kvBox); kvs[key] = kv
         }
         live.addV(kvBox)
         chart = LineChartView(act).apply { title = "loss next-token" }
         live.addV(chart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(110f)))
+        live.addV(act.label("Loss EMA (total weighted objective)", 11f, Palette.dim))
+        chart2 = LineChartView(act).apply { title = "loss EMA"; lineColor = Palette.purple }
+        live.addV(chart2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(96f)))
         live.addV(act.label("Recurrent depth distribution", 11f, Palette.dim))
         depthHist = BarHistView(act).apply { labels = listOf("fixed/0", "1 cycle", "2 cycles", "3 cycles", "4 cycles"); barColor = Palette.blue }
         live.addV(depthHist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(92f)))
@@ -998,13 +1098,16 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
             try {
                 if (Tokenizer.handle == 0L) Tokenizer.load(act)
                 val promptIds: IntArray = if (Tokenizer.handle != 0L) intArrayOf(1) + Tokenizer.encode(prompt) else IntArray(0) { (prompt.toByteArray().getOrNull(it)?.toInt()?.and(0xFF) ?: 0) + 16 }
-                val r = Engine.generate(promptIds, maxTok, scope, domain)
+                val vmax = if (Tokenizer.handle != 0L) Tokenizer.info(act).optInt("vocabSize", 0) else 0
+                val vmin = if (vmax > 16) 16 else 0
+                val r = Engine.generate(promptIds, maxTok, scope, domain, vmin, vmax)
                 val ids = r.optJSONArray("tokens") ?: JSONArray()
                 val arr = IntArray(ids.length()) { ids.optInt(it) }
                 val text = if (Tokenizer.handle != 0L) Tokenizer.decode(arr) else arr.joinToString(" ")
                 act.runOnUiThread {
                     genOut.text = "completion: $text\n" +
                         "tokens: ${arr.joinToString(" ")}\n" +
+                        "vocab mask: [${r.optInt("vocabMin")}, ${r.optInt("vocabMax")}) (byte tokens + merges)\n" +
                         "scope: ${scopeName(r.optInt("scope"))} · boundary: ${boundaryName(r.optInt("boundary"))} · cycles: ${r.optInt("cycles")}\n" +
                         "draft checks: ${r.optInt("draftChecks")} · accepted: ${r.optInt("acceptedDrafts")} · acceptance: ${String.format("%.1f%%", r.optDouble("acceptanceRate", 0.0) * 100)}\n" +
                         "stopped by boundary: ${r.optBoolean("stoppedByBoundary")} · ${String.format("%.0f ms", r.optDouble("ms", 0.0))}"
@@ -1025,7 +1128,15 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         kvs["State"]?.set(state + (if (Engine.training) " · service active" else ""))
         kvs["Chunks"]?.set("${st.optLong("chunksDone")} / ${if (st.optLong("chunksTarget") > 0) st.optLong("chunksTarget") else "∞"} (total ${st.optLong("chunksTotal")})")
         kvs["Tokens (run)"]?.set("${st.optLong("tokensThisRun")} (model ${st.optLong("modelProcessedTokens")})")
-        kvs["Tokens/s"]?.set(String.format("%.4f tok/s · step ms %.1f", st.optDouble("tokensPerSec", 0.0), if (st.optDouble("tokensPerSec", 0.0) > 0) 1000.0 / st.optDouble("tokensPerSec", 1.0) else 0.0))
+        val tps = st.optDouble("tokensPerSec", 0.0)
+        kvs["Tokens/s"]?.set(String.format("%.4f tok/s · %.1f ms/token", tps, if (tps > 0) 1000.0 / tps else 0.0))
+        kvs["Elapsed"]?.set(String.format("%.2f s", st.optDouble("sessionMs", 0.0) / 1000.0))
+        val cTarget = st.optLong("chunksTarget"); val cDone = st.optLong("chunksDone")
+        val eta = if (cTarget > cDone && tps > 0 && cDone > 0) {
+            val perChunk = st.optLong("tokensThisRun").toDouble() / cDone
+            ((cTarget - cDone) * perChunk / tps).toLong()
+        } else -1L
+        kvs["ETA"]?.set(if (eta >= 0) String.format("%d:%02d", eta / 60, eta % 60) else "–")
         fun d(k: String) = st.optDouble(k, -1.0).let { if (it < 0) "–" else String.format("%.4f", it) }
         kvs["Loss (EMA)"]?.set(d("loss"))
         kvs["Loss next-token"]?.set(d("lossNext"))
@@ -1047,6 +1158,12 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
             val list = ArrayList<Float>()
             for (i in 0 until series.length()) list.add(series.optDouble(i, 0.0).toFloat())
             chart.series = list
+        }
+        val series2 = st.optJSONArray("lossSeries")
+        if (series2 != null && series2.length() > 0) {
+            val list = ArrayList<Float>()
+            for (i in 0 until series2.length()) list.add(series2.optDouble(i, 0.0).toFloat())
+            chart2.series = list
         }
         val dh = st.optJSONArray("depthHist")
         depthHist.values = IntArray(5) { dh?.optInt(it, 0) ?: 0 }

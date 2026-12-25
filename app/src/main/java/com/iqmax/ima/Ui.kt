@@ -31,7 +31,12 @@ object Palette {
     val warn = Color.parseColor("#F59E0B")
     val danger = Color.parseColor("#EF4444")
     val blue = Color.parseColor("#60A5FA")
+    val blueDim = Color.parseColor("#1E2A3D")
     val purple = Color.parseColor("#A78BFA")
+    val warnDim = Color.parseColor("#3A2E12")
+    val dangerDim = Color.parseColor("#3A1A1A")
+    val chip = Color.parseColor("#1B2430")
+    val sampleBg = Color.parseColor("#0E1A16")
 }
 
 fun Context.dp(v: Float): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
@@ -41,6 +46,33 @@ fun Context.panel(stroke: Int = Palette.cardStroke, fill: Int = Palette.card, ra
         cornerRadius = dp(radius).toFloat()
         setColor(fill)
         setStroke(dp(1f), stroke)
+    }
+
+/** Rounded status chip (colored label on a tinted pill). */
+fun Context.chip(text: String, fg: Int, bg: Int): TextView =
+    label(text, 10.5f, fg, bold = true).apply {
+        letterSpacing = 0.08f
+        setPadding(dp(9f), dp(3f), dp(9f), dp(3f))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(10f).toFloat()
+            setColor(bg)
+        }
+    }
+
+fun setChip(tv: TextView, text: String, fg: Int, bg: Int) {
+    tv.text = text
+    tv.setTextColor(fg)
+    tv.background = GradientDrawable().apply {
+        cornerRadius = tv.context.dp(10f).toFloat()
+        setColor(bg)
+    }
+}
+
+fun Context.progressBar(color: Int = Palette.accent): android.widget.ProgressBar =
+    android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        max = 1000
+        progressTintList = android.content.res.ColorStateList.valueOf(color)
+        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Palette.cardStroke)
     }
 
 fun Context.label(text: String, size: Float = 13f, color: Int = Palette.text, mono: Boolean = false, bold: Boolean = false): TextView =
@@ -220,6 +252,12 @@ class LineChartView(private val ctx: Context) : View(ctx) {
         val right = w - ctx.dp(4f)
         val bottom = h - ctx.dp(14f)
         canvas.drawRect(left, top, right, bottom, paint)
+        // Quarter grid lines inside the plot area.
+        paint.strokeWidth = ctx.dp(0.6f).toFloat()
+        for (i in 1..3) {
+            val gy = top + (bottom - top) * i / 4f
+            canvas.drawLine(left, gy, right, gy, paint)
+        }
         if (series.isEmpty()) {
             canvas.drawText("no data yet", left + 6, (top + bottom) / 2, textPaint)
             return

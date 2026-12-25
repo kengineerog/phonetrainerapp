@@ -16,7 +16,7 @@ object Native {
     external fun trainSession(ptr: Long, fd: Int, maxChunks: Int, chunkTokens: Int,
                               checkpointEveryChunks: Int, ckptDir: String, name: String): String
     external fun evaluateFile(ptr: Long, fd: Int, maxChunks: Int, chunkTokens: Int): String
-    external fun generate(ptr: Long, prompt: IntArray, maxTokens: Int, scope: Int, boundary: Int, domain: Int): String
+    external fun generate(ptr: Long, prompt: IntArray, maxTokens: Int, scope: Int, boundary: Int, domain: Int, vocabMin: Int, vocabMax: Int): String
     external fun layerFlipJson(ptr: Long): String
     external fun metricsJson(ptr: Long): String
     external fun statusJson(ptr: Long): String
