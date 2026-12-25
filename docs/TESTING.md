@@ -701,6 +701,90 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.9.0 checkpoint job state across activity recreation (emulator API 37, x86_64)
+
+Build 40 (`gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 18s; incremental rebuild
+`compileReleaseKotlin UP-TO-DATE`, 44 s) was the first verified build: 11,631,060 bytes, SHA-256
+`7eec732eafaf181225308d46fd5ed6bb23fef3b3ec4b5bc231d4dfdcac9f7c93`. Build 42 (review-pass fixes:
+one `finally` per worker flag, single finished-state post, picker helpers return `false` when no
+picker can start; `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 55s) is the final
+APK: 11,631,296 bytes, SHA-256
+`ad46f43ad1d595abd85f29b752576de8d201f2400ebee1e7a349580158684caf`, versionCode 17, versionName
+1.9.0, native-code `arm64-v8a` + `x86_64`, same key
+(`ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`). `dist/` holds only this APK.
+The checks below are from build 40 unless marked build 42.
+
+* Installed over the v1.8.0 state (checkpoint `PROTO_1225_034336`). Test file on the SD card:
+  `import_new.zip` (32.3 MB deflated archive, top folder `imp_test_1225`).
+* Emulator environment: the virtual SD card is mounted with `dirsync`. After two large `adb push`
+  operations and the export writes, `android.process.media` (DownloadStorageProvider) was killed
+  by ActivityManager for a background ANR and the app process, which depended on that provider,
+  was killed with it (no app crash; no `FATAL EXCEPTION` from `com.iqmax.ima`). The emulator was
+  rebooted; a `system_server` fatal exception and SystemUI / launcher ANR dialogs followed (system
+  processes only). DocumentsUI's "Downloads" root kept a stale 0-byte entry of the interrupted
+  export and did not list the pushed file; Show roots → SDCARD → Download showed the real file
+  (used for the tests).
+* Export with a font-scale relaunch (`settings put system font_scale 1.2`, 1.2 s after SAVE):
+  relaunch `WindowManager: finishDrawing of relaunch: Window{11e641d … MainActivity} 1626ms`;
+  recreated Checkpoints tab showed `export: writing ima_ckpt_proto_1225_034336.zip: 54.8 MB /
+  64.1 MB`; tapping `Export .zip…` during the write opened no picker (top stayed MainActivity);
+  final `export: ima_ckpt_proto_1225_034336.zip · 64.1 MB · 8 files · 16831 ms`; pulled archive
+  67,224,461 bytes, `unzip -t` `No errors detected`.
+* Import with a font-scale relaunch: relaunch logged at 07:43:12.288 during the import; restored
+  tab showed `import: imp_test_1225 · 64.1 MB · 8 files · 13300 ms` and card `IMP_TEST_1225 · VALID
+  LAYOUT`.
+* Import with a night-mode relaunch (`adb shell cmd uimode night yes`, same layout sizes):
+  relaunch logged at 07:47:43.401 (`Window{bbc7f22 …}`), pid unchanged (in-process recreation, top
+  MainActivity at t=4.4 s); `Import .zip…` tapped at (847, 1017) at t=6.1 s (import ended at
+  10.5 s) opened no picker; the first dump after the job showed `import: imp_test_1225 · 64.1 MB ·
+  8 files · 10502 ms` on the Checkpoints tab with cards `IMP_TEST_1225` and `PROTO_1225_034336`;
+  the same tap after the job opened the picker. The night-mode reset (`cmd uimode night no`) was
+  issued while the DocumentsUI picker was still on top (no second iqmax relaunch in logcat); the
+  dump after Back still showed the import result.
+* Export with a night-mode relaunch: relaunch logged at 07:48:52.776; tapping `Export .zip…` at
+  (294, 1868) during the 9.2 s job opened no picker; final `export: ima_ckpt_imp_test_1225.zip ·
+  64.1 MB · 8 files · 9242 ms`; after the second relaunch (07:49:06) the result stayed; pulled
+  archive 67,224,389 bytes, `unzip -t` `No errors detected`.
+* In-process duplicate import: `import: failed — a checkpoint named imp_test_1225 already exists —
+  delete it first` at t=4.7 s; cards unchanged.
+* `Verify` on `IMP_TEST_1225`: `verify: imp_test_1225: manifest + blobs verified, loaded`; engine
+  session 512 steps / 512 tokens.
+* Cleanup: `IMP_TEST_1225` deleted (only `PROTO_1225_034336 · VALID LAYOUT` left); SD test files
+  removed (Download empty, 504 MB free); night mode `no`, `font_scale` 1.0,
+  `always_finish_activities` 0; no `FATAL EXCEPTION` from `com.iqmax.ima`.
+* Build 42 (installed over the build 40 state with `PROTO_1225_034336`):
+  * Export with a night-mode relaunch: start pid 9432, card PROTO; `Export .zip…` at
+    (294, 1748) → SAVE → night yes 0.8 s later; relaunch logged at 08:10:19.203
+    (`Window{3ebe9e9 …}`); after the relaunch pid 9432, top MainActivity; a tap on
+    `Export .zip…` during the 12,979 ms job opened no picker; status `export:
+    ima_ckpt_proto_1225_034336.zip · 64.1 MB · 8 files · 12979 ms`; after night no (relaunch
+    08:10:34.409) the result stayed; archive 67,224,461 bytes passed `unzip -t`.
+  * Import with a night-mode relaunch: start pid 9432, card PROTO; `Import .zip…` at
+    (847, 1017) → `import_new.zip` → night yes; relaunch logged at 08:11:14.858
+    (`Window{17718ea …}`); a tap on `Import .zip…` during the 7,555 ms job opened no picker;
+    status `import: imp_test_1225 · 64.1 MB · 8 files · 7555 ms`, cards `IMP_TEST_1225` and
+    `PROTO_1225_034336`; the same tap after the job opened DocumentsUI.
+  * Tab switch Checkpoints → Dashboard → Checkpoints: `verify:`, export and import lines and the
+    cards stayed. `Verify` → `verify: imp_test_1225: manifest + blobs verified, loaded`, engine
+    512 steps / 512 tokens. An activity relaunch (night yes 08:12:56.618, night no
+    08:13:03.254) cleared the `verify:` line while the export and import results and cards
+    stayed.
+  * `Export .zip…` after the job opened DocumentsUI; Back returned to MainActivity with the
+    status unchanged. Duplicate import: `Import .zip…` listed `import_new.zip` in the Downloads
+    root, picking it returned `import: failed — a checkpoint named imp_test_1225 already exists —
+    delete it first`; cards unchanged.
+  * Cleanup: `IMP_TEST_1225` deleted (only `PROTO_1225_034336 · VALID LAYOUT` left); SD files
+    removed (Download empty, 504 MB free); night mode `no`, `font_scale` 1.0,
+    `always_finish_activities` 0; no `FATAL EXCEPTION` from `com.iqmax.ima`.
+* Not exercised: recreation during the export-failure path (partial file deletion and its text),
+  a tab switch away from and back to Checkpoints during a running job, a job running while a tab
+  other than Checkpoints is restored, process death during a worker, and
+  `always_finish_activities`-triggered destruction (did not trigger on this emulator image).
+* Final v1.9.0 APK (build 42): 11,631,296 bytes, SHA-256
+  `ad46f43ad1d595abd85f29b752576de8d201f2400ebee1e7a349580158684caf`, versionCode 17, versionName
+  1.9.0; build 40 (first verified build): 11,631,060 bytes, SHA-256
+  `7eec732eafaf181225308d46fd5ed6bb23fef3b3ec4b5bc231d4dfdcac9f7c93`.
+
 ### v1.8.0 activity recreation and picker results (emulator API 37, x86_64)
 
 Build 38 (`gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 22s) was the first verified
@@ -798,7 +882,7 @@ build): 11,629,152 bytes, SHA-256
 
 ## Known failures
 
-* None in the final v1.8.0 build (versionCode 16). Four pre-existing tab-switch defects were
+* None in the final v1.9.0 build (versionCode 17). Four pre-existing tab-switch defects were
   reproduced on the v1.4.0 release build and fixed in v1.4.1 (Training token stream spinner,
   Vocabulary source spinner, Experiments file pickers and description, Hardware GPU probe text).
   On the first v1.3.1 build the history header

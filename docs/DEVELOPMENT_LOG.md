@@ -5,6 +5,231 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.9.0: checkpoint job state survives activity recreation
+
+### 1. What problem or opportunity was identified
+
+* The v1.8.0 review left open: "an activity recreated while an import/export worker is running
+  keeps the job on the old screen". In v1.8.0 `importing` / `exporting`, progress and result were
+  fields of the `CheckpointsScreen` instance. A configuration-change relaunch (or a tab switch)
+  builds a new screen instance, so a recreated screen started idle: it showed no progress or
+  result for the running job and let the user start a second import or export while the first
+  worker thread was still writing.
+* The worker runs in a thread of the app process, so its state is process-wide. Moving it into
+  a small process-wide object fixes the gap without touching the native code or file formats.
+
+### 2. What was investigated
+
+* `ScreensB.kt` `CheckpointsScreen`: `@Volatile` fields `importing`, `importProgress`,
+  `importResult`, `exporting`, `exportProgress`, `exportResult`; `updateStatus()` built the
+  `import:` / `export:` lines from them; the workers posted `updateStatus(false)` through the
+  screen's `Handler` and called `refresh()` / `act.toast(...)` directly.
+* `MainActivity.kt`: `selectTab(i)` calls `content.removeAllViews()`, `screens[i].build()` and
+  `refresh()`; the screen objects live in the `screens` list of the activity. A configuration
+  change (font scale, dark mode) relaunches the activity (logcat `WindowManager: finishDrawing
+  of relaunch: Window{… com.iqmax.ima/com.iqmax.ima.MainActivity}`); a tab switch only rebuilds
+  the view of the same screen object.
+* The workers hold `act` in a lambda; after a recreation the old `act` is destroyed but
+  `act.applicationContext.contentResolver` stays valid, so the worker I/O is independent of
+  the screen instance.
+
+### 3. What changes were implemented
+
+* `ScreensB.kt`: new `object CheckpointJobs` (above `CheckpointsScreen`):
+  * `@Volatile` fields `importing`, `importProgress`, `importResult`, `exporting`,
+    `exportProgress`, `exportResult` (initial values empty / false).
+  * `interface Ui { fun jobStatus(reload: Boolean); fun jobToast(msg: String) }` and
+    `@Volatile var ui: Ui?` — the Checkpoints screen that currently shows the job state.
+  * `postStatus()` posts `ui?.jobStatus(false)` on the main thread (live progress);
+    `postDone(msg)` posts `ui.jobStatus(true); ui.jobToast(msg)` (finished job: status, card
+    list, toast).
+* `CheckpointsScreen`:
+  * the six job fields are removed; `jobsUi` implements `CheckpointJobs.Ui`: `jobStatus` calls
+    `updateStatus(false)` and, when `reload` is true, `refresh()`; `jobToast` calls
+    `act.toast(msg)`.
+  * `build()` sets `CheckpointJobs.ui = jobsUi`; `onDestroy()` clears it when it still points at
+    this screen.
+  * `updateStatus()` reads the `CheckpointJobs` fields.
+  * `importCheckpoint()` / `exportCheckpoint()` check and set `CheckpointJobs.importing` /
+    `CheckpointJobs.exporting` (so a recreated screen refuses a second job with the existing
+    toasts); `onPick` clears the flag on cancel (`uri == null`) and otherwise calls
+    `runImport(uri)` / `runExport(uri, arg)`.
+  * `runImport`, `runExport`, `failExport` write the fields through `CheckpointJobs`, call
+    `postStatus()` for progress and `postDone(msg)` for the final state (flag cleared first),
+    and use `act.applicationContext.contentResolver` for the stream / delete calls. Each worker
+    builds one toast message, clears its flag in a single `finally` block and then posts
+    `postDone` once (`failExport` clears the export flag itself for the vanished-checkpoint
+    path and posts its own failure). `pickOpenFile` / `pickTree` / `createDoc` return `Boolean`
+    and reset the pending request when no picker activity can start; `importCheckpoint` /
+    `exportCheckpoint` reset their flag then (build 42, section 9). The import and export
+    workers and the export result text are unchanged.
+* `MainActivity.kt`: `Screen` gains `open fun onDestroy() {}`; `MainActivity.onDestroy()`
+  removes the ticker and calls `onDestroy()` on every screen when `screens` is initialized.
+* `app/build.gradle.kts`: version 1.9.0, versionCode 17.
+
+### 4. Which files and components were affected
+
+* `app/src/main/java/com/iqmax/ima/ScreensB.kt` (`CheckpointJobs`, `CheckpointsScreen`).
+* `app/src/main/java/com/iqmax/ima/MainActivity.kt` (`Screen.onDestroy`, activity `onDestroy`).
+* `app/build.gradle.kts` (version 1.9.0, versionCode 17), `dist/IMA-Trainer-1.9.0.apk`,
+  documentation.
+
+### 5. Why the chosen implementation was appropriate
+
+* The job state belongs to the process, not to a screen: the worker thread, the document URI
+  and the progress counts outlive any screen instance. One small object with volatile fields
+  keeps the existing threading and worker bodies, and gives every new `CheckpointsScreen` the
+  same view of the job.
+* The screen registers itself as the `Ui` callback in `build()`. A recreated activity builds the
+  Checkpoints tab (restored tab) and immediately shows the running job; a destroyed screen clears
+  the callback, so stale views are not touched from a background thread. All UI calls happen on
+  the main thread through `CheckpointJobs.postStatus()` / `postDone()`.
+* No new dependencies, no persistent state, no change to the zip format or to the engine.
+
+### 6. What tests or checks were performed
+
+* Build 40: `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL in 4m 18s; APK 11,631,060
+  bytes, SHA-256 `7eec732eafaf181225308d46fd5ed6bb23fef3b3ec4b5bc231d4dfdcac9f7c93`, versionCode
+  17, versionName 1.9.0, native-code `arm64-v8a` + `x86_64`, same certificate (`ee3194a2…`).
+  A second incremental build (after the `::screens.isInitialized` guard edit) reported
+  `compileReleaseKotlin UP-TO-DATE` (44 s), so build 40 includes all source edits.
+* Build 42 (review-pass fixes, section 9): BUILD SUCCESSFUL in 4m 55s; APK 11,631,296 bytes,
+  SHA-256 `ad46f43ad1d595abd85f29b752576de8d201f2400ebee1e7a349580158684caf`, versionCode 17,
+  versionName 1.9.0, native-code `arm64-v8a` + `x86_64`, same certificate.
+* Installed on the emulator (API 37, x86_64) over the v1.8.0 state (checkpoint
+  `PROTO_1225_034336`). Test file on the SD card: `import_new.zip` (32.3 MB deflated archive,
+  top folder `imp_test_1225`).
+* Emulator environment: the virtual SD card is mounted with `dirsync`. After two large
+  `adb push` operations and the export writes, `android.process.media` (DownloadStorageProvider)
+  was killed by ActivityManager for a background ANR and the app process, which depended on
+  that provider, was killed with it (no app crash; logcat has no `FATAL EXCEPTION` from
+  `com.iqmax.ima`). The emulator was rebooted; after the reboot a `system_server` fatal
+  exception and several SystemUI / launcher ANR dialogs appeared (system processes only), and
+  DocumentsUI's "Downloads" root kept a stale 0-byte entry of the interrupted export and did
+  not list the newly pushed file. Navigating Show roots → SDCARD → Download showed the real
+  file; the tests used that path. None of this was caused by the app.
+* Activity recreation during an export (font-scale change, `settings put system font_scale 1.2`):
+  `Export .zip…` on `proto_1225_034336` → save picker → SAVE → 1.2 s later the font change;
+  logcat relaunch `WindowManager: finishDrawing of relaunch: Window{11e641d … MainActivity}
+  1626ms`; the recreated Checkpoints tab showed `export: writing ima_ckpt_proto_1225_034336.zip:
+  54.8 MB / 64.1 MB`; a tap on `Export .zip…` during the write opened no picker (top stayed
+  MainActivity); final `export: ima_ckpt_proto_1225_034336.zip · 64.1 MB · 8 files · 16831 ms`;
+  the pulled archive (67,224,461 bytes) passed `unzip -t` (`No errors detected`).
+* Activity recreation during an import (font-scale change): relaunch logged at 07:43:12.288
+  during the import; the recreated Checkpoints tab showed `import: imp_test_1225 · 64.1 MB · 8
+  files · 13300 ms` and the `IMP_TEST_1225 · VALID LAYOUT` card.
+* Activity recreation by a night-mode change (`adb shell cmd uimode night yes`, which relaunches
+  the activity in-process without changing layout sizes) while an import ran: relaunch logged at
+  07:47:43.401 (`Window{bbc7f22 … MainActivity}`), pid unchanged (in-process recreation, top
+  MainActivity at t=4.4 s); a tap on `Import .zip…` at (847, 1017) at t=6.1 s (the import ended at
+  10.5 s) opened no picker (top stayed MainActivity); the first UI dump after the job showed
+  `import: imp_test_1225 · 64.1 MB · 8 files · 10502 ms` on the Checkpoints tab with cards
+  `IMP_TEST_1225` and `PROTO_1225_034336`; the same tap after the job opened the picker (the
+  coordinate hits the button and the block is lifted after the job). The night-mode reset (`cmd
+  uimode night no`) was issued while the DocumentsUI picker was still on top, so logcat showed
+  no second iqmax relaunch for that run; the status text still held the import result in the
+  dump taken after Back.
+* Night-mode recreation during an export: relaunch logged at 07:48:52.776; a tap on
+  `Export .zip…` at (294, 1868) during the 9.2 s job opened no picker; final `export:
+  ima_ckpt_imp_test_1225.zip · 64.1 MB · 8 files · 9242 ms`; after the second relaunch (07:49:06)
+  the export result stayed; the pulled archive (67,224,389 bytes) passed `unzip -t`.
+* In-process duplicate import: `Import .zip…` → `import_new.zip` → `import: failed — a
+  checkpoint named imp_test_1225 already exists — delete it first` at t=4.7 s; cards unchanged.
+* `Verify` on `IMP_TEST_1225`: `verify: imp_test_1225: manifest + blobs verified, loaded`, and
+  the status line showed 512 steps / 512 tokens for the engine session.
+* Cleanup: `IMP_TEST_1225` deleted (only `PROTO_1225_034336 · VALID LAYOUT` left); SD test files
+  removed (Download empty, 504 MB free); night mode `no`, `font_scale` 1.0,
+  `always_finish_activities` 0; no `FATAL EXCEPTION` from `com.iqmax.ima` in logcat.
+* Build 42 checks (final APK, installed over the build 40 state with `PROTO_1225_034336`):
+  * Export with a night-mode relaunch: start pid 9432, card PROTO; `Export .zip…` at
+    (294, 1748) → SAVE → night yes 0.8 s later; relaunch logged at 08:10:19.203
+    (`Window{3ebe9e9 …}`); after the relaunch pid 9432 and top MainActivity; a tap on
+    `Export .zip…` at (294, 1748) during the 12,979 ms job opened no picker (top stayed
+    MainActivity); status `export: ima_ckpt_proto_1225_034336.zip · 64.1 MB · 8 files · 12979
+    ms`; after night no (relaunch 08:10:34.409, `Window{56d8c5a}`) the result stayed in the
+    status line; the archive pulled 67,224,461 bytes and passed `unzip -t`.
+  * Import with a night-mode relaunch: start pid 9432, card PROTO; `Import .zip…` at
+    (847, 1017) → `import_new.zip` → night yes; relaunch logged at 08:11:14.858
+    (`Window{17718ea …}`); after the relaunch top MainActivity; a tap on `Import .zip…` at
+    (847, 1017) during the 7,555 ms job opened no picker; status `import: imp_test_1225 ·
+    64.1 MB · 8 files · 7555 ms`, cards `IMP_TEST_1225` and `PROTO_1225_034336`; the same tap
+    after the job opened DocumentsUI (picker).
+  * Tab switch Checkpoints → Dashboard → Checkpoints: the `verify:` line, the export and import
+    lines and the cards were all still shown.
+  * `Verify` on `IMP_TEST_1225`: `verify: imp_test_1225: manifest + blobs verified, loaded`,
+    engine 512 steps / 512 tokens; the tab switch kept the `verify:` line; an activity relaunch
+    (night yes 08:12:56.618, night no 08:13:03.254) cleared the `verify:` line while the export
+    and import results and the cards stayed.
+  * `Export .zip…` on `IMP_TEST_1225` after the job (button at (66, 1896, 523, 2001)) opened
+    DocumentsUI; Back returned to MainActivity with the status unchanged.
+  * Duplicate import in-process: `Import .zip…` opened DocumentsUI (Downloads root listed
+    `import_new.zip`), picking it returned `import: failed — a checkpoint named imp_test_1225
+    already exists — delete it first`; cards unchanged.
+  * Cleanup: `IMP_TEST_1225` deleted (only `PROTO_1225_034336 · VALID LAYOUT` left); SD test
+    files removed (Download empty, 504 MB free); night mode `no`, `font_scale` 1.0,
+    `always_finish_activities` 0; no `FATAL EXCEPTION` from `com.iqmax.ima` (only the system
+    processes from the 07:19 reboot incident in logcat).
+* Final APK (build 42): 11,631,296 bytes, SHA-256
+  `ad46f43ad1d595abd85f29b752576de8d201f2400ebee1e7a349580158684caf` (build 40, first verified
+  build: 11,631,060 bytes, `7eec732eafaf181225308d46fd5ed6bb23fef3b3ec4b5bc231d4dfdcac9f7c93`).
+
+### 7. What results were observed
+
+* After an in-process recreation during an export or import, the recreated Checkpoints tab
+  showed the job's live progress or final result from `CheckpointJobs`, and the card list
+  updated when the job finished. The result stayed across a second relaunch.
+* A second import or export started during a running job was refused: the tap opened no picker
+  and the top activity stayed MainActivity. After the import job the same Import tap opened the
+  picker again; the Export tap after a job, the tab-switch case and the `verify:`-line behavior
+  were checked in the review pass (section 9).
+* The export archives were complete (`unzip -t`), the imported checkpoint passed the engine's
+  Verify and loaded (512 steps / 512 tokens), and the in-process duplicate import was refused.
+* No app failure appeared in logcat.
+
+### 8. What remains unresolved
+
+* The job state is process memory only: if Android kills the app process while a worker runs,
+  the worker dies with it, and the unfinished export document is not deleted (the app has no
+  cleanup for it on the next start).
+* The `verify:` line stays in the screen instance (`verifyResult`), so it survives tab switches
+  (same screen object) but is cleared by an activity recreation, while import/export results
+  survive both.
+* Not exercised on the emulator: recreation during the export-failure path (partial file
+  deletion and its text), a tab switch away from and back to Checkpoints during a running job
+  (same mechanism: the rebuilt screen registers the callback and reads `CheckpointJobs`), a job
+  running while a tab other than Checkpoints is restored, process death during a worker, the
+  Datasets download-dialog folder picker and its download continuation after a recreation (from
+  v1.8.0), export when the checkpoint vanished while the picker was open (from v1.8.0), and
+  `always_finish_activities` (did not trigger recreation on this emulator image).
+
+### 9. Review pass on build 40 (before the release)
+
+* Findings from the audit and fixes in build 42 (the final APK):
+  1. Two doc claims were ahead of the evidence: the import night-mode run had its reset (`cmd
+     uimode night no`) issued while the DocumentsUI picker was on top, so logcat showed no
+     second iqmax relaunch for that run; and "the picker opened again after the job" was checked
+     for Import only. Corrected in CHANGELOG, DEVELOPMENT_LOG, TESTING, README, PROJECT_STATUS
+     and FEATURES; the Export tap after a job, the tab-switch case and the recreation effect on
+     the `verify:` line were then checked on build 42.
+  2. Redundant flag resets and a double status update: each worker clears its flag in one
+     `finally` block and posts the finished state once; `jobsUi.jobStatus(true)` calls `refresh()`
+     only.
+  3. A picker that could not start left the checkpoint flag set: `pickOpenFile`, `pickTree` and
+     `createDoc` now return `false` and clear the pending request when the picker activity cannot
+     start, and `importCheckpoint` / `exportCheckpoint` reset their flag then.
+  4. The `verify:` line is kept in the screen instance: it survives tab switches (same screen
+     object) but is cleared by an activity recreation, while import/export results survive both.
+     Recorded as a limit (the audit's tab-switch reproduction did not repeat on build 42).
+* Verified on build 42: export and import with a night-mode relaunch (blocked second job, result
+  on the restored screen, archive passed `unzip -t`), tab switch keeps the `verify:` line and the
+  job results, an activity relaunch clears the `verify:` line only, Export tap after a job opens
+  the picker, cancel returns with the status unchanged, duplicate import refused; no app `FATAL
+  EXCEPTION`.
+* Left open: the job state is process memory only (a process kill ends the worker and leaves an
+  unfinished export document); recreation during the export-failure path, a tab switch with a
+  job running, a job running while another tab is restored, and process death during a worker
+  were not exercised.
+
 ## 2026-12-25 — v1.8.0: picker results and the current tab survive activity recreation
 
 ### 1. What problem or opportunity was identified

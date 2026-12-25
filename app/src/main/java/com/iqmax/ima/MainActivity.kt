@@ -23,6 +23,8 @@ abstract class Screen(val act: MainActivity) {
     open fun refresh() {}
     /** Result of a document picker opened by this screen; [uri] is null when the user cancels. */
     open fun onPick(action: String, uri: Uri?, arg: String) {}
+    /** Called when the activity is destroyed; a screen drops process-wide callbacks that point at it. */
+    open fun onDestroy() {}
 }
 
 /** Action names that tell a screen's [Screen.onPick] which picker result arrived. */
@@ -179,40 +181,56 @@ class MainActivity : AppCompatActivity() {
         handler.removeCallbacks(ticker)
     }
 
+    override fun onDestroy() {
+        handler.removeCallbacks(ticker)
+        if (::screens.isInitialized) for (s in screens) s.onDestroy()
+        super.onDestroy()
+    }
+
     fun toast(msg: String) {
         android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
     }
 
+    /** Starts the picker; false (with the request cleared) when no picker activity can handle it. */
+    private fun startPicker(intent: Intent, req: Int): Boolean = try {
+        @Suppress("DEPRECATION") startActivityForResult(intent, req)
+        true
+    } catch (e: Exception) {
+        pendingPick = null
+        toast("No document picker is available")
+        false
+    }
+
     /** Opens the system document picker; the result goes to [screen].onPick(action, uri, arg). */
-    fun pickOpenFile(screen: Screen, action: String, mime: String = "*/*", arg: String = "") {
+    fun pickOpenFile(screen: Screen, action: String, mime: String = "*/*", arg: String = ""): Boolean {
         val tab = screens.indexOf(screen)
-        if (tab !in screens.indices) return
+        if (tab !in screens.indices) return false
         pendingPick = PickRequest(REQ_OPEN, tab, action, arg)
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
-        @Suppress("DEPRECATION") startActivityForResult(i, REQ_OPEN)
+        return startPicker(i, REQ_OPEN)
     }
 
-    fun pickTree(screen: Screen, action: String, arg: String = "") {
+    fun pickTree(screen: Screen, action: String, arg: String = ""): Boolean {
         val tab = screens.indexOf(screen)
-        if (tab !in screens.indices) return
+        if (tab !in screens.indices) return false
         pendingPick = PickRequest(REQ_TREE, tab, action, arg)
-        @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE)
+        return startPicker(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE)
     }
 
-    fun createDoc(name: String, screen: Screen, action: String, arg: String = "", mime: String = "application/octet-stream") {
+    fun createDoc(name: String, screen: Screen, action: String, arg: String = "", mime: String = "application/octet-stream"): Boolean {
         val tab = screens.indexOf(screen)
-        if (tab !in screens.indices) return
+        if (tab !in screens.indices) return false
         pendingPick = PickRequest(REQ_CREATE, tab, action, arg)
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime
             putExtra(Intent.EXTRA_TITLE, name)
         }
-        @Suppress("DEPRECATION") startActivityForResult(i, REQ_CREATE)
+        return startPicker(i, REQ_CREATE)
     }
 
     @Deprecated("Deprecated in Java")

@@ -2,7 +2,70 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0 and v1.8.0 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 work).
+
+## v1.9.0 — 2026-12-25
+
+**Fixed**
+- **Checkpoint import and export progress, result and busy state survive activity recreation.**
+  In v1.8.0 the worker of a running import or export belonged to the old `CheckpointsScreen`: if
+  Android recreated the activity while a job was running (for example a font-size or dark-mode
+  change), the new screen started idle, showed no status for the running job and let the user
+  start a second import or export.
+  * `ScreensB.kt`: new `object CheckpointJobs` holds the process-wide job state (`importing`,
+    `importProgress`, `importResult`, `exporting`, `exportProgress`, `exportResult`) and the `Ui`
+    callback of the Checkpoints screen that currently shows it (`jobStatus(reload)` /
+    `jobToast(msg)` on the main thread). `postStatus()` refreshes the live progress;
+    `postDone(msg)` refreshes the status, rebuilds the card list when a checkpoint changed, and
+    shows the toast.
+  * `CheckpointsScreen` reads and writes those fields in `importCheckpoint`, `onPick`,
+    `runImport`, `exportCheckpoint`, `runExport` and `failExport`; `build()` registers the
+    screen's `jobsUi` in `CheckpointJobs.ui`, so a recreated screen shows the running job's
+    progress and result, and `importCheckpoint` / `exportCheckpoint` refuse a second job with
+    "A checkpoint import is already running" / "A checkpoint export is already running" while the
+    matching flag is set. The workers use
+    `act.applicationContext.contentResolver` (no dependence on the old activity instance) and
+    clear the flag before posting the finished state.
+  * `MainActivity.kt`: `Screen.onDestroy()` (new open method) is called for every screen in
+    `MainActivity.onDestroy()`; `CheckpointsScreen.onDestroy()` clears `CheckpointJobs.ui` if it
+    still points at that screen, so a destroyed screen is never updated; the recreated screen
+    registers its own callback in `build()`.
+- `app/build.gradle.kts`: version 1.9.0, versionCode 17.
+
+**Why**
+- A recreated screen that starts idle can start a second import or export while the first
+  worker is still writing, and it hides the progress of a job the user just started. The job
+  state is process-wide by nature (the worker runs in a thread of the app process), so it
+  belongs in a process-wide object, not in a screen instance.
+
+**Limits**
+- The job state lives in process memory only: if the whole app process is killed while a worker
+  runs, the worker dies with it (no resume) and an unfinished export document is not deleted.
+  The `verify:` line is still kept per screen and disappears after a tab switch or recreation,
+  while import/export results stay.
+- Verified on the emulator (build 40, first verified build): import and export with an in-process
+  activity relaunch (night-mode change and font-scale change) showed the job's result on the
+  restored Checkpoints tab and refused a second job while the run was active (no picker opened);
+  after an import job the same Import tap opened the picker again; export archives passed
+  `unzip -t`, `Verify` loaded the imported checkpoint (512 steps / 512 tokens), and an
+  in-process duplicate import was refused. Not exercised: recreation during the export-failure
+  path, a tab switch with a job running, process death during a worker.
+
+**Review pass (after build 40)**: the import and export workers clear their flag in one `finally`
+block and post the finished state once; `jobsUi.jobStatus(true)` calls `refresh()` only (one
+status update); `pickOpenFile` / `pickTree` / `createDoc` return `false` (and clear the pending
+request) when no picker activity can start, and `importCheckpoint` / `exportCheckpoint` reset
+their flag then. Two doc claims were corrected to the recorded evidence (the import night-mode
+reset happened with the picker on top; "picker opened again after the job" was checked for
+Import only). Final APK is build 42 (11,631,296 bytes, SHA-256 `ad46f43a…`); verified on build 42:
+export and import with a night-mode relaunch (blocked second job, result on the restored
+screen, archive passed `unzip -t`), tab switch keeps the `verify:` line and the job results, an
+activity relaunch clears the `verify:` line only, Export tap after a job opens the picker, cancel
+keeps the status, duplicate import refused.
+
+**Affected files**: `app/src/main/java/com/iqmax/ima/ScreensB.kt` (`CheckpointJobs`,
+`CheckpointsScreen`), `app/src/main/java/com/iqmax/ima/MainActivity.kt` (`Screen.onDestroy`,
+activity `onDestroy`), `app/build.gradle.kts`, `docs/*`, `README.md`.
 
 ## v1.8.0 — 2026-12-25
 

@@ -72,7 +72,11 @@ so after an activity recreation or process death while a picker is open, `onCrea
 tab (a saved tab wins over the notification `open_tab` extra) and `onActivityResult` selects the
 request's tab if needed and calls `Screen.onPick` on it (`uri` is null when the user cancels).
 The action names are constants in `PickAction` (MainActivity.kt); a handler that gets an unknown
-action shows `Unknown picker action: <action>`. Notification permission is requested on API 33+.
+action shows `Unknown picker action: <action>`. `pickOpenFile`, `pickTree` and `createDoc` return
+`false` (and clear `pendingPick`, with a toast) when no picker activity can start.
+`Screen.onDestroy()` is an open no-op; the activity
+calls it for every screen in `MainActivity.onDestroy()`, and a screen clears process-wide callbacks
+that point at it there. Notification permission is requested on API 33+.
 
 `build()` runs again on every tab switch and creates new views, so per-view caches are reset at the
 start of `build()` (or the view is redrawn from a long-lived field) and the next `refresh()` refills
@@ -81,8 +85,9 @@ by path/URI, `lastSourceScan` 5 s throttle), Training (token stream list; chosen
 file name), Experiments (token file A/B and the definition description; chosen files kept by
 path/URI), Hardware (GPU probe text redrawn when `hwShownOn !== gpuText`; last benchmark in
 `benchLast`), Checkpoints (list signature over name/modified/bytes/valid; `listSig` is null until
-the first draw, so the empty-directory message is drawn too; cards rebuilt only when it changes;
-the last export result and live progress live in `@Volatile` fields drawn by `updateStatus()`).
+the first draw, so the empty-directory message is drawn too; cards rebuilt only when it changes; the `verify:` line lives in the screen instance, so it
+survives tab switches but is cleared by a recreation; import/export progress, result and busy
+flags live in the process-wide `CheckpointJobs` object and are drawn by `updateStatus()`).
 The three restored lists share `restoreIndex(items, key, prevKey, prevPos)` (ScreensA.kt): the item
 whose key matches `prevKey` if it still exists, else `prevPos` clamped (0 when empty). Datasets
 detail view and generated text are transient and not restored.
@@ -247,16 +252,22 @@ folder entry `<name>/` plus one `STORED` entry `<name>/<file>` per regular file 
 CRC32 computed before each entry), with the archive size counted through a private `CountingOut`
 stream. It snapshots the directory listing (name, size, timestamp) before writing and checks it
 again before returning `ok`, so a checkpoint rewritten during the export is reported as an error.
-`CheckpointsScreen.exportCheckpoint` re-reads the list on tap and opens `createDoc("ima_ckpt_<name>.zip",
-this, "export", name, mime = "application/zip")`; `onPick("export", uri, name)` calls `runExport`,
-which re-reads the checkpoint directory (and reports `checkpoint <name> is no longer complete` if
-it vanished while the picker was open), runs `exportZip` on a worker thread, updates
-`exportProgress` / `exportResult` and, when the result is not ok, calls `failExport(uri, msg)`:
-`deletePartialDocument` asks `DocumentsContract.deleteDocument` to remove the partial or empty
-document and the status line appends `(partial file removed)` or `(partial file could not be
-removed)`. Export ticks call
-`updateStatus(refreshEngine = false)`, which reuses the cached engine session line instead of
-calling `Engine.refreshStatus()`.
+`CheckpointJobs` (ScreensB.kt) holds the process-wide import/export job state: the `@Volatile`
+flags `importing` / `exporting`, progress and result strings, and `ui`, the `Ui` callback
+(`jobStatus(reload)`, `jobToast(msg)`) of the Checkpoints screen that currently shows it. A new
+`CheckpointsScreen` registers its callback in `build()` and clears it in `onDestroy()`;
+`postStatus()` / `postDone(msg)` run the callback on the main thread.
+`CheckpointsScreen.exportCheckpoint` checks `CheckpointJobs.exporting`, re-reads the list on tap
+and opens `createDoc("ima_ckpt_<name>.zip", this, PickAction.EXPORT_CHECKPOINT, name, mime =
+"application/zip")`; `onPick` clears the flag on cancel or calls `runExport(uri, name)`, which
+sets the flag and re-reads the checkpoint directory (and reports `checkpoint <name> is no longer
+complete` if it vanished while the picker was open), runs `exportZip` on a worker thread, posts
+progress / the result through `CheckpointJobs` and, when the result is not ok, calls
+`failExport(uri, msg)`: `deletePartialDocument` asks `DocumentsContract.deleteDocument` to remove
+the partial or empty document and the status line appends `(partial file removed)` or
+`(partial file could not be removed)`. The workers use `applicationContext.contentResolver`, so
+they do not depend on the activity instance. Export ticks call `updateStatus(refreshEngine =
+false)`, which reuses the cached engine session line instead of calling `Engine.refreshStatus()`.
 
 `importZip(openIn, onProgress)` reads a checkpoint archive (as written by `exportZip`) from an
 `InputStream`: it streams entries into the hidden folder `<checkpoints>/.import_<millis>`, accepts
@@ -269,11 +280,13 @@ entries, SHA-256 of every listed file, the blobs `weights.bin` 32,000,000, `opti
 32,000,000, `kv.bin` 3,096,576, `engram_index.bin` 125,008 (magic `IMAEIDX1`) and
 `optimizer_meta.bin` 768 with those exact sizes, and a listed non-empty `state.json`. On success
 the temp folder is renamed to `<name>`; on any error it is deleted. `CheckpointStore.list` skips
-directories that start with `.`. `CheckpointsScreen.importCheckpoint` opens the picker
-(`pickOpenFile(this, "import", mime = "application/zip")`); `onPick("import", uri, arg)` calls
-`runImport`, which runs `importZip` on a worker thread, shows `import: reading archive…` /
-`import: reading archive: <size>` and the result in the status line, and refreshes the card list
-on success.
+directories that start with `.`. `CheckpointsScreen.importCheckpoint` checks
+`CheckpointJobs.importing` and opens the picker (`pickOpenFile(this, PickAction.IMPORT_CHECKPOINT,
+mime = "application/zip")`); `onPick` clears the flag on cancel or calls `runImport(uri)`, which
+runs `importZip` on a worker thread, posts `import: reading archive…` / `import: reading archive:
+<size>` and the result through `CheckpointJobs`, and refreshes the card list on success. Because
+the flags and results live in `CheckpointJobs`, a screen recreated while a job runs shows its
+progress and result and refuses a second import or export until the job ends.
 
 ### TrainingService and Update
 

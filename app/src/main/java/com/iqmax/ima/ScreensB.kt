@@ -415,26 +415,67 @@ object ProfileStore {
 // 7. Checkpoints
 // ---------------------------------------------------------------------------
 
+/**
+ * Process-wide state of the checkpoint import and export jobs. The worker thread outlives the
+ * screen that started it (tab switch or activity recreation), so progress, result and the
+ * running flags live here; only one import and one export run at a time per process. [ui] is the
+ * Checkpoints screen that currently shows the job state; a new screen replaces it and the old
+ * screen clears it in [Screen.onDestroy].
+ */
+object CheckpointJobs {
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile var exportResult = ""
+    @Volatile var exportProgress = ""
+    @Volatile var exporting = false
+    @Volatile var importResult = ""
+    @Volatile var importProgress = ""
+    @Volatile var importing = false
+    @Volatile var ui: Ui? = null
+
+    interface Ui {
+        /** Main thread: refresh the status text; [reload] also rebuilds the card list when a checkpoint changed. */
+        fun jobStatus(reload: Boolean)
+        /** Main thread: show a toast for a finished job. */
+        fun jobToast(msg: String)
+    }
+
+    /** Main thread: live progress refresh. */
+    fun postStatus() { main.post { ui?.jobStatus(false) } }
+
+    /** Main thread: finished job (status, card list and toast). */
+    fun postDone(msg: String) {
+        main.post {
+            val u = ui ?: return@post
+            u.jobStatus(true)
+            u.jobToast(msg)
+        }
+    }
+}
+
 class CheckpointsScreen(act: MainActivity) : Screen(act) {
     override val title = "Checkpoints"
     private lateinit var listBox: LinearLayout
     private lateinit var statusText: TextView
     private val main = Handler(Looper.getMainLooper())
     private var verifyResult = ""
-    /** Last export result and live export progress, kept across tab switches and shown in the status text. */
-    @Volatile private var exportResult = ""
-    @Volatile private var exportProgress = ""
-    @Volatile private var exporting = false
-    /** Last import result and live import progress, kept across tab switches and shown in the status text. */
-    @Volatile private var importResult = ""
-    @Volatile private var importProgress = ""
-    @Volatile private var importing = false
     /** Last engine session line (main thread only), reused by export and import ticks. */
     private var engineLine = ""
     /** Signature of the checkpoint cards currently in listBox; null until the list was drawn once. */
     private var listSig: String? = null
+    private val jobsUi = object : CheckpointJobs.Ui {
+        override fun jobStatus(reload: Boolean) {
+            if (reload) refresh() else updateStatus(false)
+        }
+
+        override fun jobToast(msg: String) = act.toast(msg)
+    }
+
+    override fun onDestroy() {
+        if (CheckpointJobs.ui === jobsUi) CheckpointJobs.ui = null
+    }
 
     override fun build(): View {
+        CheckpointJobs.ui = jobsUi
         val c = act.vbox()
         c.addView(act.card("Checkpoints & crash recovery", "Each checkpoint directory holds weights.bin (32 MB binary weights), optimizer.bin (32 MB binary momentum), kv.bin (binary KV cache), engram_index.bin, optimizer_meta.bin, state.json and a manifest.sha256 written last. Loading verifies the manifest before accepting any file. Export .zip writes the whole directory as a zip archive (entries stored byte for byte, top folder = checkpoint name) through Android's document picker; Import .zip reads such an archive back into app storage after checking its manifest, and refuses a name that already exists."))
         val top = act.card("Actions")
@@ -529,14 +570,15 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
             val st = Engine.refreshStatus()
             engineLine = "engine: current session has ${st.optInt("modelSteps", 0)} steps / ${st.optLong("modelProcessedTokens", 0)} tokens"
         }
+        val j = CheckpointJobs
         val ex = when {
-            exportProgress.isNotEmpty() -> "export: $exportProgress\n"
-            exportResult.isNotEmpty() -> "export: $exportResult\n"
+            j.exportProgress.isNotEmpty() -> "export: ${j.exportProgress}\n"
+            j.exportResult.isNotEmpty() -> "export: ${j.exportResult}\n"
             else -> ""
         }
         val im = when {
-            importProgress.isNotEmpty() -> "import: $importProgress\n"
-            importResult.isNotEmpty() -> "import: $importResult\n"
+            j.importProgress.isNotEmpty() -> "import: ${j.importProgress}\n"
+            j.importResult.isNotEmpty() -> "import: ${j.importResult}\n"
             else -> ""
         }
         statusText.text = (if (verifyResult.isNotEmpty()) "verify: $verifyResult\n" else "") + ex + im +
@@ -545,117 +587,126 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
 
     /** Reads a checkpoint zip archive (from the document picker) back into app storage. */
     private fun importCheckpoint() {
-        if (importing) { act.toast("A checkpoint import is already running"); return }
-        importing = true
-        act.pickOpenFile(this, PickAction.IMPORT_CHECKPOINT, mime = "application/zip")
+        if (CheckpointJobs.importing) { act.toast("A checkpoint import is already running"); return }
+        CheckpointJobs.importing = true
+        if (!act.pickOpenFile(this, PickAction.IMPORT_CHECKPOINT, mime = "application/zip")) CheckpointJobs.importing = false
     }
 
     /** Picker results for checkpoint import and export (also delivered after an activity recreation). */
     override fun onPick(action: String, uri: Uri?, arg: String) {
         when (action) {
-            PickAction.IMPORT_CHECKPOINT -> if (uri == null) importing = false else runImport(uri)
-            PickAction.EXPORT_CHECKPOINT -> if (uri == null) exporting = false else runExport(uri, arg)
+            PickAction.IMPORT_CHECKPOINT -> if (uri == null) CheckpointJobs.importing = false else runImport(uri)
+            PickAction.EXPORT_CHECKPOINT -> if (uri == null) CheckpointJobs.exporting = false else runExport(uri, arg)
             else -> act.toast("Unknown picker action: $action")
         }
     }
 
     private fun runImport(uri: Uri) {
-        importing = true
-        importProgress = "reading archive…"
-        importResult = ""
-        main.post { updateStatus(false) }
+        val j = CheckpointJobs
+        j.importing = true
+        j.importProgress = "reading archive…"
+        j.importResult = ""
+        j.postStatus()
+        val resolver = act.applicationContext.contentResolver
         thread {
+            var msg = "Import failed"
             try {
                 var lastPost = 0L
-                val r = CheckpointStore.importZip({ act.contentResolver.openInputStream(uri) }) { done ->
+                val r = CheckpointStore.importZip({ resolver.openInputStream(uri) }) { done ->
                     val now = System.currentTimeMillis()
                     if (now - lastPost >= 350) {
                         lastPost = now
-                        importProgress = "reading archive: ${fmtBytes(done)}"
-                        main.post { updateStatus(false) }
+                        j.importProgress = "reading archive: ${fmtBytes(done)}"
+                        j.postStatus()
                     }
                 }
-                importProgress = ""
+                j.importProgress = ""
                 if (r.optBoolean("ok")) {
                     val name = r.optString("name")
-                    importResult = "$name · ${fmtBytes(r.optLong("bytes"))} · ${r.optInt("files")} files · ${r.optLong("ms")} ms"
-                    main.post { updateStatus(false); act.toast("Imported checkpoint $name"); refresh() }
+                    j.importResult = "$name · ${fmtBytes(r.optLong("bytes"))} · ${r.optInt("files")} files · ${r.optLong("ms")} ms"
+                    msg = "Imported checkpoint $name"
                 } else {
-                    importResult = "failed — ${r.optString("error")}"
-                    main.post { updateStatus(false); act.toast("Import failed: ${r.optString("error")}") }
+                    j.importResult = "failed — ${r.optString("error")}"
+                    msg = "Import failed: ${r.optString("error")}"
                 }
             } catch (t: Throwable) {
-                importProgress = ""
-                importResult = "failed — ${t.message}"
-                main.post { updateStatus(false); act.toast("Import failed: ${t.message}") }
+                j.importProgress = ""
+                j.importResult = "failed — ${t.message}"
+                msg = "Import failed: ${t.message}"
             } finally {
-                importing = false
+                j.importing = false
             }
+            j.postDone(msg)
         }
     }
 
     /** Saves a complete checkpoint as a zip archive (stored entries, top folder = checkpoint name) through the document picker. */
     private fun exportCheckpoint(info: CheckpointStore.Info) {
-        if (exporting) { act.toast("A checkpoint export is already running"); return }
+        if (CheckpointJobs.exporting) { act.toast("A checkpoint export is already running"); return }
         // Re-read the directory now: the card was drawn on an earlier tick, and the checkpoint may
         // have lost its manifest or vanished since then.
         val cur = CheckpointStore.list(act).firstOrNull { it.name == info.name }
         if (cur == null || !cur.valid) { act.toast("Export needs a complete checkpoint (manifest.sha256 + 32,000,000-byte weights.bin)"); return }
-        exporting = true
-        act.createDoc("ima_ckpt_${cur.name}.zip", this, PickAction.EXPORT_CHECKPOINT, cur.name, mime = "application/zip")
+        CheckpointJobs.exporting = true
+        if (!act.createDoc("ima_ckpt_${cur.name}.zip", this, PickAction.EXPORT_CHECKPOINT, cur.name, mime = "application/zip")) CheckpointJobs.exporting = false
     }
 
     /** Asks the document provider to delete a partial or empty export document and reports whether it worked. */
     private fun deletePartialDocument(uri: Uri): Boolean = runCatching {
-        android.provider.DocumentsContract.deleteDocument(act.contentResolver, uri)
+        android.provider.DocumentsContract.deleteDocument(act.applicationContext.contentResolver, uri)
     }.getOrDefault(false)
 
     /** Reports a failed export in the status line and toast; a partial or empty document is deleted first. */
     private fun failExport(uri: Uri, msg: String) {
+        val j = CheckpointJobs
         val deleted = deletePartialDocument(uri)
-        exportProgress = ""
-        exportResult = "failed — $msg" + if (deleted) " (partial file removed)" else " (partial file could not be removed)"
-        main.post { updateStatus(false); act.toast("Export failed: $msg") }
+        j.exportProgress = ""
+        j.exportResult = "failed — $msg" + if (deleted) " (partial file removed)" else " (partial file could not be removed)"
+        j.exporting = false
+        j.postDone("Export failed: $msg")
     }
 
     /** Writes the checkpoint named [name] to the document [uri] chosen in the save picker. */
     private fun runExport(uri: Uri, name: String) {
+        val j = CheckpointJobs
         // Re-read after the picker: the card was drawn on an earlier tick and an activity recreation
         // rebuilt the screen, so the checkpoint may have changed while the picker was open.
         val cur = CheckpointStore.list(act).firstOrNull { it.name == name && it.valid }
         if (cur == null) {
-            exporting = false
             failExport(uri, "checkpoint $name is no longer complete")
             return
         }
-        exporting = true
+        j.exporting = true
         val fileName = "ima_ckpt_${cur.name}.zip"
-        exportProgress = "writing $fileName…"
-        exportResult = ""
-        main.post { updateStatus(false) }
+        j.exportProgress = "writing $fileName…"
+        j.exportResult = ""
+        j.postStatus()
+        val resolver = act.applicationContext.contentResolver
         thread {
-                try {
-                    var lastPost = 0L
-                    val r = CheckpointStore.exportZip(cur, { act.contentResolver.openOutputStream(uri) }) { done, total ->
-                        val now = System.currentTimeMillis()
-                        if (now - lastPost >= 350) {
-                            lastPost = now
-                            exportProgress = "writing $fileName: ${fmtBytes(done)} / ${fmtBytes(total)}"
-                            main.post { updateStatus(false) }
-                        }
+            var msg: String? = null
+            try {
+                var lastPost = 0L
+                val r = CheckpointStore.exportZip(cur, { resolver.openOutputStream(uri) }) { done, total ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastPost >= 350) {
+                        lastPost = now
+                        j.exportProgress = "writing $fileName: ${fmtBytes(done)} / ${fmtBytes(total)}"
+                        j.postStatus()
                     }
-                    if (r.optBoolean("ok")) {
-                        exportProgress = ""
-                        exportResult = "$fileName · ${fmtBytes(r.optLong("bytes"))} · ${r.optInt("files")} files · ${r.optLong("ms")} ms"
-                        main.post { updateStatus(false); act.toast("Exported $fileName (${fmtBytes(r.optLong("bytes"))})") }
-                    } else {
-                        failExport(uri, r.optString("error"))
-                    }
-                } catch (t: Throwable) {
-                    failExport(uri, t.message ?: t.toString())
-                } finally {
-                    exporting = false
                 }
+                if (r.optBoolean("ok")) {
+                    j.exportProgress = ""
+                    j.exportResult = "$fileName · ${fmtBytes(r.optLong("bytes"))} · ${r.optInt("files")} files · ${r.optLong("ms")} ms"
+                    msg = "Exported $fileName (${fmtBytes(r.optLong("bytes"))})"
+                } else {
+                    failExport(uri, r.optString("error"))
+                }
+            } catch (t: Throwable) {
+                failExport(uri, t.message ?: t.toString())
+            } finally {
+                j.exporting = false
+            }
+            if (msg != null) j.postDone(msg)
         }
     }
 }

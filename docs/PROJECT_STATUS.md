@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-25 (v1.8.0).
+Updated: 2026-12-25 (v1.9.0).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.8.0 (versionCode 16) |
+| Current version | 1.9.0 (versionCode 17) |
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1, v1.5.0, v1.6.0, v1.7.0 or v1.8.0) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1, v1.5.0, v1.6.0, v1.7.0, v1.8.0 or v1.9.0) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256), and Checkpoints `Import .zip…` (duplicate name, junk archive, manifest mismatch, valid archive under a new name, engine Verify/load of the imported checkpoint), and activity-recreation handling of the picker flows (process killed while the picker was open: import valid archive and duplicate refusal, export, cancel, Vocabulary text import, Settings and Datasets storage-folder tree pickers, Training token import; font-scale relaunch keeps the tab) verified on v1.8.0 builds 38 and 39 (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256), and Checkpoints `Import .zip…` (duplicate name, junk archive, manifest mismatch, valid archive under a new name, engine Verify/load of the imported checkpoint), and activity-recreation handling of the picker flows (process killed while the picker was open: import valid archive and duplicate refusal, export, cancel, Vocabulary text import, Settings and Datasets storage-folder tree pickers, Training token import; font-scale relaunch keeps the tab) verified on v1.8.0 builds 38 and 39, and checkpoint job state across an activity relaunch on v1.9.0 builds 40 and 42 (import and export during a night-mode or font-scale relaunch: progress/result shown on the restored Checkpoints tab, a second job refused while the job runs; export archives passed `unzip -t`; Verify 512 steps / 512 tokens; build 42: tab switch kept the verify line and job results, an activity relaunch cleared only the verify line, the Export tap after the job opened the picker) (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -53,8 +53,9 @@ Updated: 2026-12-25 (v1.8.0).
   Hardware GPU probe and last benchmark) and the chosen files stay selected while they exist. The
   Checkpoints card list redraws only when a checkpoint changed. Document-picker results reach the
   screen that opened the picker even when Android recreated the activity or killed the app
-  process while the picker was open: the pending request and the current tab are saved in the
-  instance state and dispatched to `Screen.onPick(action, uri, arg)`.
+  process while the picker was open: the pending request and the current tab are saved in   the instance state and dispatched to `Screen.onPick(action, uri, arg)`. Checkpoint import/export
+  job state (progress, result, busy flags) lives in the process-wide `CheckpointJobs` object, so a
+  recreated activity shows a running job and refuses a second import or export until it ends.
 * **Updates**: in-app GitHub Releases check, background download, size + SHA-256 verification,
   installer intent.
 * **Documentation**: README plus `docs/` (architecture, features, status, changelog, development
@@ -115,9 +116,13 @@ Updated: 2026-12-25 (v1.8.0).
   the picker on top). In-memory screen state is rebuilt fresh (inspected dataset and selected
   files, chosen token stream or raw source, chosen Continue checkpoint), and the Datasets
   download-dialog folder picker saves the folder without resuming the download. If the activity
-  is recreated while an import or export worker is running, the new screen starts idle: the
-  worker finishes its file in the old screen without a visible status, and another import or
-  export can be started (not exercised on the emulator).
+  is recreated while an import or export worker is running, the new screen shows the job's
+  progress and result and refuses a second import or export until the job ends (verified on
+  build 40). The `verify:` line stays in the screen instance: it survives tab switches but is
+  cleared by an activity recreation, while import/export results stay. The job state lives in
+  process memory only: if
+  Android kills the app process while a worker runs, the worker dies with it (no resume) and an
+  unfinished export document is not deleted.
 * App updates are checked at app start and on "Check now" only.
 * microSD SAF storage was verified on the emulator with a virtual SD card, not on a physical phone;
   the permission-lost path and the stats-failure path were not exercised on a device.
@@ -151,7 +156,9 @@ document picker, and corrected Settings About text. Done in v1.7.0: checkpoint i
 archive (document picker, manifest and size checks, existing name refused). Done in v1.8.0:
 document-picker results and the current tab survive activity recreation or process death while a
 picker is open (pending request and tab saved in the instance state, dispatched to
-`Screen.onPick`).
+`Screen.onPick`). Done in v1.9.0: checkpoint import/export job state (progress, result, busy
+flags) moved to the process-wide `CheckpointJobs` object; a recreated activity shows a running
+job and refuses a second import or export until it ends.
 
 ## Important outstanding issues
 
@@ -176,12 +183,24 @@ picker is open (pending request and tab saved in the instance state, dispatched 
   in under 2 s, too fast to switch tabs into). The empty Checkpoints message after a rebuild, the
   Training token list during an active run and the Checkpoints redraw after a new checkpoint were
   verified on the final build (see `docs/TESTING.md`).
+* v1.9.0 paths not triggered on the emulator: recreation during the export-failure path (partial
+  file deletion and its text), a tab switch away from and back to Checkpoints during a running
+  job, a job running while a tab other than Checkpoints is restored, process death during a
+  worker, and the `always_finish_activities` developer option (it did not destroy the activity
+  on this emulator image; recreation was tested with a night-mode or font-scale relaunch).
+  Verified on build 40 (see `docs/TESTING.md`): import and export during a night-mode or
+  font-scale relaunch showed progress/result on the restored Checkpoints tab, a second job
+  during the run was refused (no picker), the same Import tap opened the picker after the import
+  job, export archives passed `unzip -t`, `Verify` loaded the imported checkpoint (512 steps /
+  512 tokens), and an in-process duplicate import was refused. On build 42 (final APK): tab
+  switch kept the verify line and job results, an activity relaunch cleared only the verify
+  line, the Export tap after the job opened the picker, cancel kept the status, duplicate
+  import refused.
 * v1.8.0 paths not triggered on the emulator: the Datasets download-dialog folder picker and
   its download continuation after a recreation, export when the checkpoint vanished while the
-  picker was open (and the `(partial file removed)` text), an activity recreated while an
-  import/export worker is running, and the `always_finish_activities` developer option (it did
-  not destroy the activity on this emulator image; recreation was tested with a process kill and
-  a font-scale relaunch). Verified on builds 38 and 39 (see `docs/TESTING.md`): process killed
+  picker was open (and the `(partial file removed)` text), and the `always_finish_activities`
+  developer option (it did not destroy the activity on this emulator image; recreation was
+  tested with a process kill and a font-scale relaunch). Verified on builds 38 and 39 (see `docs/TESTING.md`): process killed
   while the picker was open → import (valid archive and duplicate refusal), export, cancel,
   Vocabulary text import, Settings and Datasets storage-folder tree pickers and Training token
   import delivered on the restored tab; font-scale relaunch kept the Settings tab; in-process
