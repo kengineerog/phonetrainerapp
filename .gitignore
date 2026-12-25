@@ -9,6 +9,8 @@ local.properties
 # Signing material: never commit
 keystore/
 keystore.properties
+*.jks
+*.keystore
 
 # IDE / OS noise
 .idea/

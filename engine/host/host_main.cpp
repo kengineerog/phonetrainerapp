@@ -3,6 +3,7 @@
 #include "ima/model.hpp"
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <cstring>
 #include <iostream>
 #include <vector>
@@ -152,7 +153,7 @@ int main(int argc, char** argv) {
 
     // 3. Checkpoint save/load round trip.
     {
-        std::string dir = "C:/Users/uskmi/AppData/Local/Temp/ima_ckpt_test" ;
+        std::string dir = (std::filesystem::temp_directory_path() / "ima_ckpt_test").string();
         if (argc > 3) dir = argv[3];
         std::string err;
         bool ok = model.saveCheckpoint(dir, "selftest", &err);
