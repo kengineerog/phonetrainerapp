@@ -122,7 +122,14 @@ The one-tap pipeline lives in `AutoPrototype`:
 7. **Checks**: `buildChecks` records measured checks: data, vocabulary, training, checkpoint, mask
    and samples. See "Automatic checks" below.
 8. **Save**: `filesDir/experiments/prototype.json` holds the result (including per-chunk loss
-   curves, candidates, checks and the key numbers of the previous finished run).
+   curves, candidates, checks, `finishedAt` and the key numbers of the previous finished run).
+9. **History**: when a run ends `ready`, `appendHistory(ctx, before, out)` writes the run summary
+   to `filesDir/experiments/prototype_history.json` (newest first, at most `HISTORY_MAX = 12`) before
+   the result object changes, so a card built for the new result already includes the run.
+   `loadHistory(ctx)` returns the file, or on first use a single entry seeded from the saved ready
+   result (`finishedAt`, else `time`); nothing is invented. `cardState` adds up to
+   `HISTORY_SHOWN = 6` formatted entries (`historyLines`) to `CardState.history`; the Dashboard
+   shows them in the `RUN HISTORY — newest first` list.
 
 `start()` captures the key numbers of the last finished `ready` run in `prevSummary`; the new result
 stores them as `previous`, and the Dashboard builds the "vs previous run" line from them.

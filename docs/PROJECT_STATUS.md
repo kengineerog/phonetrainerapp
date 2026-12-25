@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-25 (v1.3.0).
+Updated: 2026-12-25 (v1.3.1).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.3.0 (versionCode 9) |
+| Current version | 1.3.1 (versionCode 10) |
 | Release build | `gradle --no-daemon assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0 or v1.3.0) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so`, `libima_tokenizer.so`; unchanged since v1.1.0 (no native source changes in v1.2.0, v1.3.0 or v1.3.1) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Standard budget run, checks, samples, manual check, probe, fresh and continued prototype starts and the Save-checkpoint-during-training guard verified (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts, the Save-checkpoint-during-training guard and the Dashboard run history verified (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -32,8 +32,11 @@ Updated: 2026-12-25 (v1.3.0).
   progress bar, live loss chart, saved result, "vs previous run" comparison, manual check box. The
   start mode is chosen on the card: fresh weights (session reset to the same deterministic weights
   every run) or continue from the latest valid checkpoint (refused on a vocabulary-lock mismatch);
-  the result records the start it used. The manual check loads the latest valid checkpoint when the
-  app process has no trained tokens yet, and shows the session it used.
+  the result records the start it used. Finished ready runs are appended to a run history
+  (`logs/prototype_history.json`, last 12 kept) and the card shows the last 6 with finish time,
+  budget, start mode, tokens, loss EMA, next-token loss, top-1, speed and checkpoint. The manual check
+  loads the latest valid checkpoint when the app process has no trained tokens yet, and shows the
+  session it used.
 * **Screens**: Dashboard, Datasets (HF API, verified downloads, dedup), Vocabulary, Training
   (metrics, charts, histograms, causal/mask explanation, probe), Hardware (CPU topology,
   scheduler, benchmark, GPU probe, telemetry), Experiments (12 definitions; 11 runnable), Checkpoints
@@ -75,20 +78,20 @@ Updated: 2026-12-25 (v1.3.0).
 
 1. Verify the release build on a physical Redmi Note 7 Pro (arm64): automatic prototype, SAF
    microSD storage, foreground service, scheduler, timings.
-2. Run the Long budget on the emulator to complete the budget comparison (Quick / Standard / Long)
-   and check how the samples and checks behave.
-3. Improve prototype sample quality within the small budgets (for example, longer sample generation
-   or a small set of stage reports) without hiding the real loss values.
-4. Train the remaining declared tensors or remove them from the learned count with a documented
+2. Improve prototype sample quality within the small budgets (for example, longer sample generation
+   or a small set of stage reports) without hiding the real loss values. The Long run repeated
+   `Wherein` and stopped at the ACL boundary; the loss stays near the uniform-guess value.
+3. Train the remaining declared tensors or remove them from the learned count with a documented
    decision (spec change must be explicit).
-5. Record config/split in the dataset manifest and call the parallel tokenizer from the UI.
+4. Record config/split in the dataset manifest and call the parallel tokenizer from the UI.
+5. Let Continue choose a specific checkpoint instead of only the latest.
 6. Split the large Kotlin files (`ScreensA.kt` for four screens, `Core.kt` for six objects) when
    they are next touched, and trim `docs/ARCHITECTURE.md` where it repeats the README.
-7. Keep a run history of finished automatic runs (a prototype history list for longer
-   comparisons) and let Continue choose a specific checkpoint instead of only the latest.
 
 Done in v1.3.0: checkpoint resume for the automatic prototype (fresh weights / continue from the
-latest valid checkpoint, recorded in the result).
+latest valid checkpoint, recorded in the result). Done in v1.3.1: Dashboard run history (last 12
+runs saved, last 6 shown) and the Long budget measured on the emulator (fresh weights: 512 chunks,
+7,968 tokens, 6/6 checks; budget comparison table in `docs/DEVELOPMENT_LOG.md`).
 
 ## Important outstanding issues
 

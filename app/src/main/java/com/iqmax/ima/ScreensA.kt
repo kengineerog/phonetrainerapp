@@ -72,6 +72,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private lateinit var autoSamplesSummary: TextView
     private lateinit var autoSamplesHolder: LinearLayout
     private lateinit var autoChecksHolder: LinearLayout
+    private lateinit var autoHistoryHolder: LinearLayout
+    private var historySig = ""
     private lateinit var manualPrompt: EditText
     private lateinit var manualBtn: android.widget.Button
     private lateinit var manualOut: TextView
@@ -119,6 +121,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         auto.addV(autoDetail)
         autoChecksHolder = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         auto.addV(autoChecksHolder)
+        autoHistoryHolder = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        auto.addV(autoHistoryHolder)
         autoChart = LineChartView(act).apply { title = "next-token loss per chunk"; lineColor = Palette.accent }
         autoChart.visibility = View.GONE
         auto.addV(autoChart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(96f)).apply {
@@ -300,6 +304,23 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 for (c in cs.checks) {
                     autoChecksHolder.addView(act.label((if (c.ok) "\u2713 " else "\u2717 ") + c.name + ": " + c.detail, 11f,
                         if (c.ok) Palette.text else Palette.danger, mono = true))
+                }
+            }
+        }
+        val hSig = cs.history.joinToString("|")
+        if (cs.history.isEmpty()) {
+            autoHistoryHolder.visibility = View.GONE
+            historySig = ""
+        } else {
+            autoHistoryHolder.visibility = View.VISIBLE
+            if (hSig != historySig) {
+                historySig = hSig
+                autoHistoryHolder.removeAllViews()
+                autoHistoryHolder.addView(act.label("RUN HISTORY — newest first (" + cs.history.size + (if (cs.history.size == 1) " run" else " runs") + ")", 10f, Palette.accent, bold = true).apply {
+                    letterSpacing = 0.08f; setPadding(0, act.dp(6f), 0, act.dp(2f))
+                })
+                for (hline in cs.history) {
+                    autoHistoryHolder.addView(act.label(hline, 10f, Palette.text, mono = true).apply { setPadding(0, act.dp(2f), 0, 0) })
                 }
             }
         }

@@ -25,6 +25,9 @@ object AutoPrototype {
     const val DATASET_FILE = "input.txt"
     const val CHUNK_TOKENS = 16
     const val SAMPLE_TOKENS = 24
+    /** Finished runs kept in the history file, and entries shown on the Dashboard card. */
+    const val HISTORY_MAX = 12
+    const val HISTORY_SHOWN = 6
     /** First non-special token id: ids 0..15 are specials, 16..271 raw bytes, 272.. learned merges. */
     const val SAMPLE_VOCAB_MIN = 16
     private val PROMPTS = listOf("The ", "First Citizen:\n", "All:\n")
@@ -55,7 +58,7 @@ object AutoPrototype {
     /** One automatic check result in the Dashboard card. */
     data class CheckRow(val name: String, val ok: Boolean, val detail: String)
 
-    /** What the Dashboard card shows: state badge, progress, loss curve, detail, checks and samples (best first). */
+    /** What the Dashboard card shows: state badge, progress, loss curve, detail, checks, run history and samples (best first). */
     data class CardState(
         val state: String,
         val badge: String,
@@ -64,7 +67,8 @@ object AutoPrototype {
         val detail: String,
         val samples: List<SampleRow> = emptyList(),
         val sampleSummary: String = "",
-        val checks: List<CheckRow> = emptyList()
+        val checks: List<CheckRow> = emptyList(),
+        val history: List<String> = emptyList()
     )
 
     fun stateFile(ctx: Context): File = File(Engine.logsDir(), "prototype.json")
@@ -105,6 +109,9 @@ object AutoPrototype {
             .put("tokensPerSec", old.optDouble("tokensPerSec", 0.0))
             .put("top1Acc", old.optDouble("top1Acc", -1.0)).put("time", old.optLong("time", 0))
         else null
+        // History before this run (seeded from the previous saved ready result on first use), captured
+        // before the "running" state replaces result.
+        val before = try { loadHistory(ctx) } catch (t: Throwable) { JSONArray() }
         running = true; cancelRequested = false; step = "start"; progress = "Preparing…"; progressPm = 0
         persist(ctx, JSONObject().put("status", "running").put("budgetChunks", maxChunks).put("time", System.currentTimeMillis()))
         Thread {
@@ -117,6 +124,9 @@ object AutoPrototype {
                 JSONObject().put("status", "error").put("time", System.currentTimeMillis()).put("budgetChunks", maxChunks)
                     .put("error", t.message ?: t.toString())
             }
+            // Write the history before the result object changes, so a card built for the new result
+            // already shows this run in the history.
+            if (out.optString("status") == "ready") appendHistory(ctx, before, out)
             persist(ctx, out)
             step = ""; progress = ""
             running = false
@@ -260,7 +270,7 @@ object AutoPrototype {
             .put("sampleCandidates", s.optJSONArray("candidates") ?: JSONArray())
         res.put("checks", buildChecks(ctx, res, ckptName, s.optJSONArray("candidates") ?: JSONArray()))
         prevSummary?.let { res.put("previous", it) }
-        res.put("status", "ready")
+        res.put("status", "ready").put("finishedAt", System.currentTimeMillis())
         return res
     }
 
@@ -637,15 +647,16 @@ object AutoPrototype {
         // The ticker calls this every 1.5 s; build the card once per saved result object.
         cardCacheValue?.let { if (cardCacheFor === r) return it }
         val series = floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
+        val history = historyLines(ctx)
         val cs = when (r.optString("status")) {
-            "ready" -> CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r))
+            "ready" -> CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r), history)
             "error" -> CardState("error", "ERROR", 0, series,
-                "Last automatic run failed: ${r.optString("error")}\nPress Start to try again.")
+                "Last automatic run failed: ${r.optString("error")}\nPress Start to try again.", history = history)
             "stopped" -> CardState("stopped", "STOPPED", 0, series,
                 "Last automatic run stopped: ${r.optString("note").ifEmpty { "stopped by user" }}\nPress Start to run again." +
-                    stoppedDetail(r))
+                    stoppedDetail(r), history = history)
             "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(),
-                "The last automatic run was interrupted (the app closed during the run).\nPress Start to run again.")
+                "The last automatic run was interrupted (the app closed during the run).\nPress Start to run again.", history = history)
             else -> CardState("none", "NOT RUN YET", 0, emptyList(),
                 "No prototype run yet.\nPick a budget, then press Start.")
         }
@@ -659,6 +670,77 @@ object AutoPrototype {
         128 -> "Standard"
         512 -> "Long"
         else -> ""
+    }
+
+    /** File with finished automatic runs, newest first (a JSON array of summaries). */
+    fun historyFile(ctx: Context): File = File(Engine.logsDir(), "prototype_history.json")
+
+    private fun readHistoryFile(ctx: Context): JSONArray? = runCatching {
+        val f = historyFile(ctx)
+        if (f.exists()) JSONArray(f.readText()) else null
+    }.getOrNull()
+
+    /** Key numbers of one finished run, kept in the history file and shown in the RUN HISTORY list. */
+    private fun historyEntry(r: JSONObject, finishedAt: Long): JSONObject = JSONObject()
+        .put("time", finishedAt)
+        .put("budgetChunks", r.optInt("budgetChunks", 0))
+        .put("startWeights", r.optString("startWeights")).put("resumedFrom", r.optString("resumedFrom"))
+        .put("resumedTokens", r.optLong("resumedTokens", 0))
+        .put("chunksDone", r.optInt("chunksDone", 0)).put("trainedTokens", r.optLong("trainedTokens", 0))
+        .put("loss", r.optDouble("loss", -1.0)).put("lossNext", r.optDouble("lossNext", -1.0))
+        .put("top1Acc", r.optDouble("top1Acc", -1.0)).put("tokensPerSec", r.optDouble("tokensPerSec", 0.0))
+        .put("checkpoint", r.optString("checkpoint"))
+
+    /**
+     * Saved run history, newest first. On first use (no history file yet) it holds the saved finished
+     * result, so an existing result is not lost; nothing is invented.
+     */
+    @Synchronized
+    fun loadHistory(ctx: Context): JSONArray {
+        readHistoryFile(ctx)?.let { return it }
+        val r = load(ctx)
+        if (r != null && r.optString("status") == "ready") {
+            return JSONArray().put(historyEntry(r, r.optLong("finishedAt", r.optLong("time", 0L))))
+        }
+        return JSONArray()
+    }
+
+    @Synchronized
+    private fun appendHistory(ctx: Context, old: JSONArray, r: JSONObject) {
+        runCatching {
+            val out = JSONArray()
+            out.put(historyEntry(r, r.optLong("finishedAt", System.currentTimeMillis())))
+            for (i in 0 until minOf(old.length(), HISTORY_MAX - 1)) out.put(old.get(i))
+            historyFile(ctx).writeText(out.toString(1))
+        }
+    }
+
+    /** History lines for the Dashboard card: the newest [HISTORY_SHOWN] runs, three short lines each. */
+    private fun historyLines(ctx: Context): List<String> {
+        val arr = runCatching { loadHistory(ctx) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<String>()
+        val date = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.US)
+        for (i in 0 until minOf(arr.length(), HISTORY_SHOWN)) {
+            val h = arr.optJSONObject(i) ?: continue
+            val chunks = h.optInt("budgetChunks", 0)
+            val name = budgetName(chunks).ifEmpty { "$chunks chunks" }
+            val start = when (h.optString("startWeights")) {
+                "fresh" -> "fresh weights"
+                "checkpoint" -> "from ${h.optString("resumedFrom")} (" + String.format(Locale.US, "%,d", h.optLong("resumedTokens", 0)) + " tokens before)"
+                else -> "start not recorded"
+            }
+            val top1 = h.optDouble("top1Acc", -1.0)
+            val sb = StringBuilder()
+            sb.append("#").append(i + 1).append("  ").append(date.format(java.util.Date(h.optLong("time", 0L))))
+                .append(" · ").append(name).append(" ").append(chunks).append(" chunks · ").append(start).append("\n")
+            sb.append("    ").append(String.format(Locale.US, "%,d", h.optLong("trainedTokens", 0))).append(" tokens · EMA ")
+                .append(f3(h.optDouble("loss", -1.0))).append(" · next ").append(f3(h.optDouble("lossNext", -1.0)))
+                .append(" · top-1 ").append(if (top1 >= 0) pct(top1) else "–").append("\n")
+            sb.append("    ").append(String.format(Locale.US, "%.2f tok/s", h.optDouble("tokensPerSec", 0.0)))
+                .append(" · ").append(h.optString("checkpoint").ifEmpty { "no checkpoint" })
+            out.add(sb.toString())
+        }
+        return out
     }
 
     private fun budgetLabel(chunks: Int): String {

@@ -231,6 +231,44 @@ BUILD SUCCESSFUL in 2m 53s; 11,583,648 bytes, SHA-256
   mismatch, the Hardware screen (including the benchmark wrapper), and the Continue-refused-while-
   training path (the Save checkpoint guard above exercises the same `withModelIfIdle` check).
 
+### v1.3.1 run history and Long budget (emulator API 37, x86_64)
+
+Final build (`versionCode 10`, `versionName 1.3.1`) installed over the v1.3.0 data.
+
+* Saved v1.3.0 continue result rendered READY; `RUN HISTORY — newest first (1 run)` showed the
+  seeded entry: `#1 12-24 23:27 · Quick 32 chunks · from proto_1224_232348 (512 tokens before)` /
+  `512 tokens · EMA 18.757 · next 12.069 · top-1 1.4%` / `3.34 tok/s · proto_1224_232712`. (The
+  first build's header said "last 1 runs"; the wording was fixed and the APK rebuilt.)
+* Quick, fresh (default; checkpoint-name time 23:50:13, READY at 23:53:18, `proto_1224_235013`):
+  `start: fresh weights (same deterministic start every run)`; 32 chunks · 512 tokens of max 512 ·
+  3.28 tok/s · 4918 ms/chunk; loss EMA 18.529 (next-token 12.012, MTP 8.406, ACL scope 5.957,
+  boundary 5.244, halt 1.155, ponder 0.788); top-1 1.6% · MTP 0.0% · scope 1.0% · boundary 1.0% ·
+  Engram hit 10.0%; 3.53 cycles · flip rate 1.11e-03 · Engram confidence 0.499;
+  `vs previous Quick run (32 chunks): next-token loss −0.056 · loss EMA −0.229 · top-1 accuracy
+  +0.2% · speed −0.06 tok/s`; 6/6 checks. `RUN HISTORY — newest first (2 runs)` then showed
+  `#1 12-24 23:52 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 18.529 · next 12.012 ·
+  top-1 1.6%` / `3.28 tok/s · proto_1224_235013`, followed by the seeded `#2` continue run.
+* Long budget run, fresh weights (checkpoint-name time 23:54:10, READY at 00:38:37, checkpoint
+  `proto_1224_235410`, about 44 minutes): `start: fresh weights (same deterministic start every
+  run)`; 512 chunks · 7,968 tokens of max 8,192 (chunks stop at EOS) · 3.01 tok/s · 5171 ms/chunk;
+  loss EMA 18.759 (next-token 11.999, MTP 8.458, ACL scope 6.842, boundary 5.522, halt 0.919,
+  ponder 0.593); top-1 1.7% · MTP 0.0% · scope 0.9% · boundary 0.2% · Engram hit 16.8%; 2.48 cycles ·
+  flip rate 1.12e-03 · Engram confidence 0.505; `vs previous Quick run (32 chunks): next-token loss
+  −0.013 · loss EMA +0.230 · top-1 accuracy +0.2% · speed −0.27 tok/s`; `AUTOMATIC CHECKS 6 / 6
+  passed` (training: 512 / 512 chunks · 7,968 tokens of max 8,192; checkpoint: `proto_1224_235410` ·
+  64.1 MB · weights 32,000,000 B + manifest ok; mask: 3 / 3 prompts · all ids inside [16, 11262);
+  samples: 3 / 3 prompts returned tokens · readable text: 3 / 3).
+* Long samples, best first: BEST prompt `The ` → `Wherein` ×15 (15 tokens, readable chars 105,
+  stopped by boundary: true); #2 prompt `All:\n` → `Wherein` ×15 (same); #3 prompt `First Citizen:\n`
+  → `ileebbDuke` + `Wherein` ×11 (14 tokens, readable chars 87, stopped by boundary: true). All ids
+  are inside mask [16, 11262). The Long samples repeat one word and stop at the ACL boundary, and
+  the loss stays near the uniform-guess value: more tokens on this small slice did not produce
+  readable sentences.
+* `RUN HISTORY — newest first (3 runs)` after the Long run: #1 `12-25 00:38 · Long 512 chunks ·
+  fresh weights` / `7,968 tokens · EMA 18.759 · next 11.999 · top-1 1.7%` / `3.01 tok/s ·
+  proto_1224_235410`; #2 the Quick fresh run (`proto_1224_235013`); #3 the seeded Quick continue
+  run (`proto_1224_232712`).
+
 ## Known failures
 
 * None in the final v1.3.0 build. Two failures were found and fixed during v1.2.0: (1) the first

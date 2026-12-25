@@ -49,6 +49,7 @@ or has limited scope), **Partial** (some parts missing or not wired), **Planned*
 | Three sample completions, best first | Implemented | Prompt, text, token count, mask range, all-ids-inside flag, readable chars, boundary stop; best = most letters/digits, then longest text |
 | Manual check (typed prompt, masked completion) | Implemented | Dashboard → Manual check; uses the current session (loads the latest valid checkpoint when the session has no trained tokens); saved to `logs/manual_check.json`; refused during training; does not change the automatic result |
 | "vs previous run" comparison line | Implemented | Next-token loss, loss EMA, top-1 accuracy and speed deltas against the last finished ready run |
+| Run history list on the Dashboard card | Implemented | Last 12 finished ready runs in `logs/prototype_history.json` (finish time, budget, start mode, tokens, loss EMA, next-token, top-1, tok/s, checkpoint); last 6 shown; seeded from the saved result on first use |
 | Result saved across restarts, old-result compatibility | Implemented | `logs/prototype.json`; v1.1.0 results render with longest-text ranking and a "mask not re-checked" note |
 | Training tab live metrics, ETA, loss EMA chart, next-token chart, depth/scope histograms | Implemented | Plus causal-training and masked-generation explanation card |
 | Training-tab generation probe | Implemented | Prompt, scope/domain, max tokens; shows completion, ids, mask, all-ids-inside flag, boundary/cycles, draft stats, time |

@@ -1,7 +1,32 @@
 # IMA Trainer — Changelog
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
-history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0 and v1.3.0 work).
+history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0 and v1.3.1 work).
+
+## v1.3.1 — 2026-12-25
+
+**Changed**
+- Run history on the Dashboard card: every finished `ready` automatic run is appended to
+  `filesDir/experiments/prototype_history.json` (newest first, last 12 kept) with its finish time,
+  budget, start mode (fresh weights, or the checkpoint it continued from and the tokens trained
+  before), trained tokens, loss EMA, next-token loss, top-1 accuracy, speed and checkpoint. The
+  card shows `RUN HISTORY — newest first` with the last 6 runs, three short lines each.
+- On first use (no history file yet) the history is seeded from the saved finished result, so an
+  existing result is not lost; nothing is invented. Results saved before 1.3.1 have no start
+  field and show `start not recorded`.
+- Each result now records `finishedAt` (finish time; `time` is the run start time).
+- Version 1.3.1, versionCode 10.
+
+**Why**
+- The card showed only the latest run, so earlier budgets (Quick / Standard / Long) and continued
+  runs could not be compared in the app. During this round the Long budget was also run on the
+  emulator (see `docs/TESTING.md` and README).
+
+**Affected files**: `app/src/main/java/com/iqmax/ima/Auto.kt`, `ScreensA.kt`, `app/build.gradle.kts`,
+`docs/*`, `README.md`.
+
+**Compatibility**: no native library changes; old saved results still render; checkpoint format
+unchanged.
 
 ## v1.3.0 — 2026-12-25
 

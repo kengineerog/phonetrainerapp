@@ -5,6 +5,97 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.3.1: run history on the Dashboard card; Long budget run measured
+
+### 1. What problem or opportunity was identified
+
+* The prototype card showed only the latest result. Earlier runs (Quick, Standard, continued runs)
+  were replaced, so they could not be compared in the app beyond the single "vs previous run" line.
+* The Long budget (512 chunks) was still unmeasured (`docs/PROJECT_STATUS.md` priority 2), so the
+  budget comparison had only Quick and Standard.
+
+### 2. What was investigated
+
+* `prototype.json` holds only the last result; the `previous` summary inside the next result keeps
+  only four key numbers and no checkpoint name.
+* Every automatic run already writes a checkpoint directory, but there was no compact per-run
+  record of metrics.
+* Long budget: 512 chunks × 16 tokens, up to 8,192 tokens. The fresh-weights reset makes a fresh Long
+  run directly comparable to the fresh Quick and Standard runs (same seed, same token stream).
+
+### 3. What changes were implemented
+
+* **Auto.kt**: `historyFile` (`filesDir/experiments/prototype_history.json`); `historyEntry`
+  (finish time, budget chunks, start mode, resumed checkpoint and prior tokens, chunks done, trained
+  tokens, loss EMA, next-token loss, top-1 accuracy, tok/s, checkpoint); `loadHistory` (reads the
+  file, or on first use seeds one entry from the saved ready result — nothing is invented);
+  `appendHistory` (newest first, `HISTORY_MAX = 12`, called before `persist` so a card built for the
+  new result already includes the run); `historyLines` (up to `HISTORY_SHOWN = 6` runs, three short
+  lines each, `#1` newest); `CardState.history`; `run()` records `finishedAt`.
+* **ScreensA.kt**: `RUN HISTORY — newest first (N runs)` block between the automatic checks and the
+  loss chart; rebuilt only when the history lines change; `(1 run)` singular handled.
+* **README**: history sentence added; the outdated sentence "a second run in the same process
+  continues from the loaded model" replaced by the explicit start mode from v1.3.0.
+* Version 1.3.1, versionCode 10.
+
+### 4. Files and components affected
+
+`app/src/main/java/com/iqmax/ima/Auto.kt`, `ScreensA.kt`, `app/build.gradle.kts`, `README.md`,
+`docs/*`. No native library changes.
+
+### 5. Why the implementation was appropriate
+
+* History is one small JSON file written once per finished run; it adds no new state to the engine
+  or the checkpoints.
+* Seeding from the saved result keeps an existing result visible after the upgrade; recording the
+  finish time separately from the start time (`finishedAt` vs `time`) keeps the list dates honest.
+* Writing the history before the result object changes avoids a ticker race where a cached card
+  could miss the run that just finished.
+
+### 6. What tests or checks were performed
+
+* First v1.3.1 build (4m 03s) installed over v1.3.0 data: the saved v1.3.0 continue result rendered
+  READY, and `RUN HISTORY — newest first (last 1 runs)` showed the seeded entry for that run. The
+  wording "last 1 runs" was fixed to `(1 run)` and the APK rebuilt (2m 45s).
+* Final build installed: saved result and `RUN HISTORY — newest first (1 run)` correct; Quick, fresh
+  (32 chunks): `start: fresh weights`, 3.28 tok/s · 4918 ms/chunk, loss EMA 18.529, next-token
+  12.012, top-1 1.6%, checkpoint `proto_1224_235013`, 6/6 checks; `RUN HISTORY — newest first
+  (2 runs)` then showed `#1 Quick 32 chunks · fresh weights` and `#2 Quick 32 chunks · from
+  proto_1224_232348 (512 tokens before)` with the real numbers of each run.
+* Long budget run, fresh weights (checkpoint-name time 23:54:10, READY at 00:38:37, checkpoint
+  `proto_1224_235410`, about 44 minutes): 512 chunks · 7,968 tokens of max 8,192 · 3.01 tok/s ·
+  5171 ms/chunk; loss EMA 18.759 (next-token 11.999, MTP 8.458, ACL scope 6.842, boundary 5.522,
+  halt 0.919, ponder 0.593); top-1 1.7% · MTP 0.0% · scope 0.9% · boundary 0.2% · Engram hit 16.8%;
+  2.48 cycles · flip rate 1.12e-03 · Engram confidence 0.505; `vs previous Quick run (32 chunks):
+  next-token loss −0.013 · loss EMA +0.230 · top-1 accuracy +0.2% · speed −0.27 tok/s`; 6/6 checks.
+  Samples best first: `The ` → `Wherein` ×15 (readable 105), `All:\n` → `Wherein` ×15 (105),
+  `First Citizen:\n` → `ileebbDuke` + `Wherein` ×11 (87); all 14–15 tokens, all ids inside mask
+  [16, 11262), all stopped by the ACL boundary. The samples repeat one word; the loss stays near
+  the uniform-guess value. `RUN HISTORY — newest first (3 runs)` then listed the Long run (#1), the
+  Quick fresh run (#2) and the seeded Quick continue run (#3).
+
+Budget comparison of fresh-weights runs on the same token stream (Tiny Shakespeare, 11,262-token
+vocabulary, emulator API 37 x86_64):
+
+| Budget | Chunks · tokens | Speed | Loss EMA | Next-token | Top-1 | Engram hit | Best sample |
+|---|---|---|---|---|---|---|---|
+| Quick | 32 · 512 | 3.28 tok/s | 18.529 | 12.012 | 1.6% | 10.0% | `esarfold         unless` (v1.2.0 build) |
+| Standard | 128 · 2,004 | 3.17 tok/s | 18.837 | 11.932 | 1.8% | 13.1% | `esarfold         unless` (v1.2.0 build) |
+| Long | 512 · 7,968 | 3.01 tok/s | 18.759 | 11.999 | 1.7% | 16.8% | `Wherein` ×15 |
+
+Uniform-guess next-token loss over 256,000 ids is ln(256,000) ≈ 12.45. More tokens lower the loss
+only slightly: Quick → Standard → Long next-token loss is 12.012 → 11.932 → 11.999, all near the
+uniform value. Long samples repeat one word and stop at the ACL boundary.
+
+### 7. What remains unresolved
+
+* Continue still always uses the latest valid checkpoint; choosing a specific checkpoint remains
+  future work.
+* The history keeps the last 12 runs and shows 6; there is no per-run detail view or export.
+* No physical Redmi Note 7 Pro (arm64 not run).
+
+---
+
 ## 2026-12-25 — v1.3.0: explicit start mode for the automatic prototype (fresh weights / continue from latest checkpoint)
 
 ### 1. What problem or opportunity was identified
