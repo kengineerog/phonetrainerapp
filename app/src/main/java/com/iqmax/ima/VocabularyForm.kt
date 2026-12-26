@@ -36,13 +36,11 @@ object VocabularyForm {
         val d = Form()
         if (json.isNullOrEmpty()) return d
         val o = runCatching { JSONObject(json) }.getOrNull() ?: return d
-        val sourceKey = o.opt("sourceKey").let { if (it is String) it.trim().take(MAX_KEY_LEN) else "" }
+        val sourceKey = PrefsJson.str(o, "sourceKey", MAX_KEY_LEN)
         val sampleIndex = if (o.has("sampleIndex")) o.optInt("sampleIndex", -1).let { if (it in SAMPLE_MB.indices) it else d.sampleIndex } else d.sampleIndex
         return Form(sourceKey = sourceKey, sampleIndex = sampleIndex)
     }
 
-    fun load(ctx: Context): Form = fromJson(Storage.prefs(ctx).getString(KEY, ""))
-    fun save(ctx: Context, f: Form) {
-        Storage.prefs(ctx).edit().putString(KEY, toJson(f)).apply()
-    }
+    fun load(ctx: Context): Form = fromJson(PrefsJson.load(ctx, KEY))
+    fun save(ctx: Context, f: Form) { PrefsJson.save(ctx, KEY, toJson(f)) }
 }

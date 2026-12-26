@@ -73,13 +73,8 @@ object ExperimentForm {
     }
 
     /** A stored file key: only a JSON string counts (a null or number gives ""), trimmed and bounded. */
-    private fun fileKey(o: JSONObject, key: String): String {
-        val v = o.opt(key)
-        return if (v is String) v.trim().take(MAX_KEY_LEN) else ""
-    }
+    private fun fileKey(o: JSONObject, key: String): String = PrefsJson.str(o, key, MAX_KEY_LEN)
 
-    fun load(ctx: Context): Form = fromJson(Storage.prefs(ctx).getString(KEY, ""))
-    fun save(ctx: Context, f: Form) {
-        Storage.prefs(ctx).edit().putString(KEY, toJson(f)).apply()
-    }
+    fun load(ctx: Context): Form = fromJson(PrefsJson.load(ctx, KEY))
+    fun save(ctx: Context, f: Form) { PrefsJson.save(ctx, KEY, toJson(f)) }
 }

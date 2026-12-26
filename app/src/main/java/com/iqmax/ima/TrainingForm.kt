@@ -142,8 +142,6 @@ object TrainingForm {
         )
     }
 
-    fun load(ctx: Context): Form = fromJson(Storage.prefs(ctx).getString(KEY, ""))
-    fun save(ctx: Context, f: Form) {
-        Storage.prefs(ctx).edit().putString(KEY, toJson(f)).apply()
-    }
+    fun load(ctx: Context): Form = fromJson(PrefsJson.load(ctx, KEY))
+    fun save(ctx: Context, f: Form) { PrefsJson.save(ctx, KEY, toJson(f)) }
 }

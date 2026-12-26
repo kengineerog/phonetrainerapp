@@ -23,10 +23,12 @@ object TrainingExtras {
     const val KEY = "train_extras_json"
     const val MAX_KEY_LEN = 1024
     const val MAX_PROMPT_LEN = 2048
-    /** Scope spinner positions: 0 Auto, 1 Word, 2 Phrase, 3 Sentence, 4 Paragraph, 5 Structural block. */
-    const val SCOPE_COUNT = 6
-    /** Domain spinner positions: 0 General, 1 Code. */
-    const val DOMAIN_COUNT = 2
+    /** Scope spinner labels in spinner order (v1.30.1: the one owner of the scope choices). */
+    val SCOPE_LABELS = listOf("Auto", "Word", "Phrase", "Sentence", "Paragraph", "Structural block")
+    /** Domain spinner labels in spinner order (v1.30.1: the one owner of the domain choices). */
+    val DOMAIN_LABELS = listOf("General", "Code")
+    val SCOPE_COUNT = SCOPE_LABELS.size
+    val DOMAIN_COUNT = DOMAIN_LABELS.size
     const val DEFAULT_SCOPE = 0
     const val DEFAULT_DOMAIN = 0
     const val DEFAULT_GEN_MAX = 8
@@ -66,7 +68,7 @@ object TrainingExtras {
         val d = Form()
         if (json.isNullOrEmpty()) return d
         val o = runCatching { JSONObject(json) }.getOrNull() ?: return d
-        val tokenKey = o.opt("tokenKey").let { if (it is String) it.trim().take(MAX_KEY_LEN) else "" }
+        val tokenKey = PrefsJson.str(o, "tokenKey", MAX_KEY_LEN)
         val prompt = o.opt("prompt").let { if (it is String) it.take(MAX_PROMPT_LEN) else d.prompt }
         val scope = if (o.has("scope")) o.optInt("scope", -1).let { if (it in 0 until SCOPE_COUNT) it else d.scope } else d.scope
         val domain = if (o.has("domain")) o.optInt("domain", -1).let { if (it in 0 until DOMAIN_COUNT) it else d.domain } else d.domain
@@ -76,8 +78,6 @@ object TrainingExtras {
         return Form(tokenKey = tokenKey, prompt = prompt, scope = scope, domain = domain, maxTokens = maxTokens)
     }
 
-    fun load(ctx: Context): Form = fromJson(Storage.prefs(ctx).getString(KEY, ""))
-    fun save(ctx: Context, f: Form) {
-        Storage.prefs(ctx).edit().putString(KEY, toJson(f)).apply()
-    }
+    fun load(ctx: Context): Form = fromJson(PrefsJson.load(ctx, KEY))
+    fun save(ctx: Context, f: Form) { PrefsJson.save(ctx, KEY, toJson(f)) }
 }

@@ -58,7 +58,12 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         val build = act.card("Construct vocabulary (256,000 tokens)", "Target is fixed at 256,000 (16 special + 256 byte tokens + 255,728 merges). Training is incremental and bounded by the sample budget.")
         build.addV(act.label("Raw text source (from downloaded datasets or app files):", 11f, Palette.dim))
         sourceSpinner = act.darkSpinner(listOf("(no raw text files found)"))
-        sourceSpinner.onSelect { pos -> sources.getOrNull(pos)?.let { selectedSourceKey = sourceKey(it) }; if (!loadingForm) saveForm() }
+        sourceSpinner.onSelect { pos ->
+            // A queued callback from the temporary position 0 after an adapter rebuild is ignored (v1.30.1).
+            if (pos != sourceSpinner.selectedItemPosition) return@onSelect
+            sources.getOrNull(pos)?.let { selectedSourceKey = sourceKey(it) }
+            if (!loadingForm) saveForm()
+        }
         build.addV(sourceSpinner)
         build.addRow(
             act.button("Rescan sources") { refreshSources() },

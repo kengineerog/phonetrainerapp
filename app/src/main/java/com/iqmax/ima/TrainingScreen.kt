@@ -51,7 +51,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private data class TokenPick(val label: String, val name: String, val size: Long, val file: File?, val uri: Uri?, val key: String)
     private var tokenFiles: List<TokenPick> = emptyList()
     private var lastTokenScan = 0L
-    /** Key of the token stream chosen in the spinner (path, URI or name); kept while that file still exists. */
+    /** Key of the token stream chosen in the spinner (file path or SAF URI); kept while that file still exists. */
     private var selectedTokenKey: String? = null
     /** Result of the last raw-file tokenization, shown on the Run control line while idle. */
     private var tokenizeNote = ""
@@ -77,7 +77,13 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         data.addV(act.label("Tokenized file (.tokens, int32 LE):", 11f, Palette.dim))
         tokenSpinner = act.darkSpinner(listOf("(no tokenized files yet)"))
         // v1.30.0: the chosen stream is saved in TrainingExtras (train_extras_json) on every change.
-        tokenSpinner.onSelect { pos -> tokenFiles.getOrNull(pos)?.let { selectedTokenKey = it.key }; if (!loadingExtras) saveExtras() }
+        tokenSpinner.onSelect { pos ->
+            // A queued callback from the temporary position 0 after an adapter rebuild is ignored:
+            // only the position the spinner really shows counts (v1.30.1).
+            if (pos != tokenSpinner.selectedItemPosition) return@onSelect
+            tokenFiles.getOrNull(pos)?.let { selectedTokenKey = it.key }
+            if (!loadingExtras) saveExtras()
+        }
         data.addV(tokenSpinner)
         data.addRow(act.button("Rescan files") { refreshTokens() }, act.button("Go to Vocabulary") { act.selectTab(2) })
         data.addRow(act.button("Import .tokens via SAF") { importTokens() }, act.button("Tokenize raw file…") { tokenizeRaw() })
@@ -205,8 +211,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         // Saved Generation-probe inputs (v1.30.0: TrainingExtras, train_extras_json).
         genPrompt = act.edit(savedExtras.prompt)
         gen.addV(genPrompt)
-        genScope = act.darkSpinner(listOf("Auto", "Word", "Phrase", "Sentence", "Paragraph", "Structural block"), savedExtras.scope)
-        genDomain = act.darkSpinner(listOf("General", "Code"), savedExtras.domain)
+        genScope = act.darkSpinner(TrainingExtras.SCOPE_LABELS, savedExtras.scope)
+        genDomain = act.darkSpinner(TrainingExtras.DOMAIN_LABELS, savedExtras.domain)
         gen.addRow(genScope, genDomain)
         genMax = act.edit(savedExtras.maxTokens.toString(), "8", numeric = true)
         maxValidGenMax = savedExtras.maxTokens
@@ -235,7 +241,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         return act.screenScroll(c)
     }
 
-    private fun refreshTokens(prefer: String? = null) {
+    private fun refreshTokens(preferKey: String? = null) {
         val wasLoading = loadingExtras
         loadingExtras = true
         val prevKey = selectedTokenKey ?: tokenFiles.getOrNull(tokenSpinner.selectedItemPosition)?.key
@@ -255,9 +261,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         lastTokenScan = android.os.SystemClock.elapsedRealtime()
         val names = if (picks.isEmpty()) listOf("(no tokenized files yet)") else picks.map { it.label }
         tokenSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-        // prefer is a file name (for example the stream just tokenized); the saved and current keys are paths/URIs.
-        val wantKey = if (prefer != null) picks.firstOrNull { it.name == prefer }?.key ?: prevKey else prevKey
-        val idx = restoreIndex(picks, { it.key }, wantKey, prevPos)
+        // preferKey is the key of the stream just tokenized (path or URI); it wins over the old key.
+        val idx = restoreIndex(picks, { it.key }, preferKey ?: prevKey, prevPos)
         tokenSpinner.select(idx)
         selectedTokenKey = picks.getOrNull(idx)?.key
         loadingExtras = wasLoading
@@ -361,7 +366,9 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                         val via = if (res.has("threads")) String.format(" · parallel, %d threads, %.0f ms", res.optInt("threads"), res.optDouble("ms", 0.0)) else ""
                         tokenizeNote = " · tokenized ${res.optLong("tokens")} tokens$via"
                         act.toast("Tokenized: ${res.optLong("tokens")} tokens → $outName$via" + (if (outDoc != null) " on " + safTarget.label else ""))
-                        refreshTokens(outName)
+                        // Pass the key of the new stream itself (path or URI), not its name: an
+                        // internal file and a microSD file can share a name (v1.30.1).
+                        refreshTokens(if (outFile != null) outFile.absolutePath else outDoc!!.uri.toString())
                         stateText.text = "State: idle$tokenizeNote"
                     }
                 } catch (t: Throwable) { act.runOnUiThread { act.toast("Tokenization failed: ${t.message}") } }
@@ -472,6 +479,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         TrainingExtras.save(act, ex)
         maxValidGenMax = ex.maxTokens
         if (genMax.text.toString().toIntOrNull() != ex.maxTokens) genMax.setText(ex.maxTokens.toString())
+        if (genPrompt.text.toString() != ex.prompt) genPrompt.setText(ex.prompt)
         val prompt = ex.prompt
         val scope = ex.scope // 0 auto, 1..5 explicit
         val domain = ex.domain
