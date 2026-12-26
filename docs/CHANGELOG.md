@@ -3,7 +3,43 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0 and v1.27.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1 and v1.28.0 work).
+
+## v1.28.0 — 2026-12-26
+
+**The Training-tab Configuration form is remembered across tab switches and restarts, and the
+automatic budgets have one owner for names, chunks and learning rates.** No change to the model
+spec, weights, checkpoints, engine libraries or the rate rule (Quick 1.0, Standard/Long 0.5).
+
+- TrainingForm (new, `TrainingForm.kt`): holds the Configuration form of the Training tab
+  (optimizer, chunk tokens, max chunks, fixed cycles, checkpoint interval, 8 switches) and its
+  option lists (`OPTIMIZERS`, `CHUNK_TOKENS`, `CYCLES`, `CKPT_EVERY`), `clamped`, `toJson` /
+  `fromJson` (per-field fallback), `load(ctx)` / `save(ctx, form)` in `Storage.prefs` key
+  `train_form_json`. `TrainingScreen` restores the form in `build()`, saves it on every change
+  and before a run; the learning-rate spinner is not part of the form (it shows the live session
+  rate from `Engine.liveFlipScale`); the card notes the behaviour and `Save as default` toasts
+  `Saved as default`.
+- PrototypeFormat: `AUTO_BUDGETS` (`AutoBudget(name, chunks, rate)`: Quick 32/1.0, Standard
+  128/0.5, Long 512/0.5), `autoBudget(chunks)`, `autoBudgetName(chunks)`, `autoLearnScale(chunks)`
+  (rate of the largest budget with chunks ≤ input, else 1.0) and `autoBudgetLabel(b, chunkTokens)`
+  (label with `Locale.US` grouping: `Standard: 128 chunks × 16 tokens (2,048 tokens)`);
+  `AUTO_STANDARD_CHUNKS` removed. `AutoPrototype.BUDGETS` is derived from `AUTO_BUDGETS` (label
+  via `autoBudgetLabel`, chunks, rate); `PrototypeReport.budgetName` and the Dashboard labels use
+  the same table. The first build's derived labels lost the thousands separator (`2048 tokens`);
+  the device check found it and `autoBudgetLabel` (tested) restores `2,048` / `8,192`.
+- Tests: 83 (PrototypeTextTest 54; new `TrainingFormTest` 4: defaults, JSON round trip, max
+  chunks 0 = all, clamping; new `automaticBudgetsOwnNameChunksRateAndRule` replaced
+  `automaticLearnScaleIsOneForQuickAndHalfForStandardAndLong`), 0 failed. The first build failed
+  only the new clamp test (the test expected the default index 2 for checkpoint interval; the
+  default is index 1 = every 2 chunks); the test was fixed.
+- Device build 489 (APK 11,744,636 B, sha256 `6fa6c0e7…`, versionCode 43): Training form
+  restored after install (`IMA-SGDAT`, `1.0× (default)`, `32`, max `6`, `2`, `2`, all 8 switches
+  on); two switches turned off persisted across a tab switch and a relaunch; a 6 × 32 = 192-token
+  run from the restored form finished in 66 s and wrote `RUN_1226_032715` (IMA-SGDAT, tokens
+  192, steps 192, last NLL 13.8263, flips 31,996,640, VALID LAYOUT); defaults restored through
+  the UI and kept after a tab switch; Dashboard labels `Quick: 32 chunks × 16 tokens (512
+  tokens)`, `Standard: … (2,048 tokens) · learning rate ×0.5`, `Long: … (8,192 tokens) · learning
+  rate ×0.5`; 0 app crashes.
 
 ## v1.27.1 — 2026-12-26
 

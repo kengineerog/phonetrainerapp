@@ -38,6 +38,7 @@ app/src/main/java/com/iqmax/ima/
   PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard choices (budget, start mode, Continue checkpoint, manual-check length and boundary switch)
+  TrainingForm.kt           saved Training-tab Configuration form: Form, option lists, defaults, clamped, toJson/fromJson, load/save in prefs key train_form_json (v1.28.0)
   StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
@@ -159,7 +160,8 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   `evaluateUnseen`, `maskedCompletion`, the checkpoint choice labels, `manualCheck`, the shared run
   state (`running`, `cancelRequested`, `step`, `progress`, `progressPm`, `prevSummary`) and the
   constants `DATASET_ID`, `DATASET_FILE`, `CHUNK_TOKENS`, `SAMPLE_TOKENS`, `EVAL_CHUNKS`,
-  `SAMPLE_VOCAB_MIN` and `BUDGETS`.
+  `SAMPLE_VOCAB_MIN` and `BUDGETS` (since v1.28.0 derived from `PrototypeFormat.AUTO_BUDGETS`: label
+  from `autoBudgetLabel(b, CHUNK_TOKENS)`, chunks, rate).
 * `PrototypeStore` (`PrototypeStore.kt`): the only writer of the three saved files in
   `Engine.logsDir()`: `prototype.json` (`stateFile`, `load`, `persist`), `prototype_history.json`
   (`historyFile`, `loadHistory`, `saveHistory`, `appendHistory`, `historyEntry`,
@@ -190,7 +192,7 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   `evalMask(evaluator result)`, `vocabLabel(mask)` (all since v1.22.1: one owner for the mask rule
   and label; since v1.23.0 `vocabMask` returns 0 for a vocabulary of 256,000 ids or more,
   `idsFromLabel(label)` parses a `"11,262"`-style label back to its id count or 0, and
-  `rateLabel(scale)` prints a `flipScale` like `0.5` or `0.25`, `rateNote(scale)` returns `""` for 1.0 and ` · learning rate ×<rateLabel>` otherwise, one owner for the note text since v1.27.1), `UNIFORM_NLL` (ln 256,000, the default label for results saved before v1.22.0), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
+  `rateLabel(scale)` prints a `flipScale` like `0.5` or `0.25`, `rateNote(scale)` returns `""` for 1.0 and ` · learning rate ×<rateLabel>` otherwise, one owner for the note text since v1.27.1), `AUTO_BUDGETS` (`AutoBudget(name, chunks, rate)`: Quick 32/1.0, Standard 128/0.5, Long 512/0.5), `autoBudget(chunks)`, `autoBudgetName(chunks)`, `autoLearnScale(chunks)` (the rate of the largest budget with chunks ≤ input, else 1.0) and `autoBudgetLabel(b, chunkTokens)` (`Standard: 128 chunks × 16 tokens (2,048 tokens)`, token total with `Locale.US` grouping; all since v1.28.0: the single owner of budget names, chunks and rates; replaces `AUTO_STANDARD_CHUNKS`), `UNIFORM_NLL` (ln 256,000, the default label for results saved before v1.22.0), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
   (error text when the processed-token count reaches or passes the stream end),
   `shortStreamError` (error text when fewer than `(budget − 1) × chunkTokens + 2` tokens are left
   from the start position), `streamMismatchError` (error text when the checkpoint's recorded
@@ -260,7 +262,10 @@ values are described in the README; this is the call structure):
    carries `flipScale` and the result stores it as `flipScale`; since v1.27.0 its value comes from
    `AutoPrototype.learnScale(maxChunks)` → `PrototypeFormat.autoLearnScale(chunks)` (1.0 for
    Quick at 32 chunks, 0.5 for Standard at 128 and Long at 512), and the Dashboard budget labels
-   append `PrototypeFormat.rateNote(...)` (` · learning rate ×0.5`) for Standard and Long.
+   append `PrototypeFormat.rateNote(...)` (` · learning rate ×0.5`) for Standard and Long; since
+   v1.28.0 the labels are `b.label + PrototypeFormat.rateNote(b.rate.toDouble())` and `b.label`
+   comes from `PrototypeFormat.autoBudgetLabel` (`Standard: 128 chunks × 16 tokens (2,048 tokens) ·
+   learning rate ×0.5`).
    `AutoPrototype.train` stores the same start index in `Storage.prefs` as `train_resume_tokens`
    (with `train_max_chunks`, `train_chunk_tokens`, `train_ckpt_every`, `train_ckpt_name`,
    `train_token_file` / `train_token_uri`), which `TrainingService` reads back for its start call.
@@ -422,7 +427,10 @@ experiment 13's arms come from `PrototypeFormat.RATE_EXPERIMENT` (a subset of `R
 so the spinner and the experiment share one rate list; since v1.27.0 the Training-tab spinner
 starts at `rateChoiceIndex(Engine.liveFlipScale)` (a cache set by an accepted `Engine.setConfig`
 and reset with a fresh session), so it shows the rate the native session holds after an `Apply
-config` and a tab switch without a JNI read in `build()`. Since v1.26.0 `runExp` accepts
+config` and a tab switch without a JNI read in `build()`. Since v1.28.0 the rest of the
+Configuration form is restored in `TrainingScreen.build()` from `TrainingForm.load(act)` and saved
+on every change (and before a run) in prefs key `train_form_json`; the spinner is not part of
+that form. Since v1.26.0 `runExp` accepts
 1..256 chunks (was 1..64), so Standard-size (128×16 = 2,048 tokens per arm) and Long-size
 (256×32 = 8,192) budgets can run as experiments; since v1.27.1 a visible label above the row
 reads `Chunks per arm (1..256), then tokens per chunk` (the placeholder stays `1..256 chunks`).

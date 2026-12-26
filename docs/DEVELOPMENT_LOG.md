@@ -5,6 +5,69 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.28.0: remembered Training configuration and a single budget table
+
+**Problem.** (1) Every Training-tab setting (optimizer, chunk tokens, max chunks, cycles,
+checkpoint interval, the 8 switches) was rebuilt from hard-coded defaults on every tab switch
+and app restart; a user who tuned a run lost the setup when visiting the Dashboard. (2) The
+automatic budgets were described in three places (`AutoPrototype.BUDGETS` labels,
+`PrototypeFormat.AUTO_STANDARD_CHUNKS` threshold, `PrototypeReport.budgetName`), the open item
+from the v1.27.0 audit.
+
+**Investigation.** `TrainingScreen.build()` created fresh widgets with literal option lists and
+default indices every time the tab was built (MainActivity rebuilds a screen on each tab
+switch); only the rate spinner was restored, from `Engine.liveFlipScale`. Nothing in
+`Storage.prefs` held the form. The budget facts: `AutoPrototype.BUDGETS` held
+`Budget(label, chunks, rate)`, `autoLearnScale` compared against `AUTO_STANDARD_CHUNKS`, and
+`PrototypeReport.budgetName` matched chunk counts again.
+
+**Changes.**
+- `TrainingForm.kt` (new): `Form`, option lists, defaults (indices 0/1/1/1 = IMA-Diode, 16
+  tokens, 4 chunks, 2 cycles, every 2 chunks), `clamped`, `toJson`/`fromJson` with per-field
+  fallback, `load`/`save` under `train_form_json`.
+- `TrainingScreen.kt`: option lists from `TrainingForm`; restores the saved form after creating
+  the widgets; every spinner/switch/text change saves; `startTraining` reads `currentForm()` and
+  saves it; the card note; `Save as default` toasts `Saved as default`.
+- `PrototypeFormat.kt`: `AUTO_BUDGETS`, `autoBudget`, `autoBudgetName`, `autoLearnScale`,
+  `autoBudgetLabel`; removed `AUTO_STANDARD_CHUNKS`.
+- `Auto.kt`: `BUDGETS` derived from `AUTO_BUDGETS`. `DashboardScreen.kt`: labels from
+  `b.label + rateNote(b.rate)`, `.chunks`. `PrototypeReport.kt`: `budgetName` delegates to
+  `autoBudgetName`.
+- Tests: `TrainingFormTest` (4), `automaticBudgetsOwnNameChunksRateAndRule` (+ label asserts).
+
+**Why.** One prefs key and one form object keep the UI and the run in step; deriving the tables
+from `AUTO_BUDGETS` makes a future budget change a one-line edit and lets the tests read the real
+values.
+
+**Checks and results.** Build 488: first run (3m 34s) failed only the new clamp test because the
+test expected the wrong default checkpoint index; test fixed to index 1 (every 2 chunks); rerun
+BUILD SUCCESSFUL in 1m 2s, 83 tests, 0 failed. Device check on build 488: the budget dropdown
+showed `Standard: 128 chunks × 16 tokens (2048 tokens)` — the derived label had lost the comma
+grouping of the old literal. Fix: `PrototypeFormat.autoBudgetLabel` with `Locale.US` `%,d` and
+label asserts in the test; build 489 BUILD SUCCESSFUL in 3m 28s, 83 tests, 0 failed, APK
+11,744,636 B, sha256 `6fa6c0e7…`. Device check on build 489 (installed over v1.27.1 data):
+budget labels `Quick: 32 chunks × 16 tokens (512 tokens)`, `Standard: 128 chunks × 16 tokens
+(2,048 tokens) · learning rate ×0.5`, `Long: 512 chunks × 16 tokens (8,192 tokens) · learning
+rate ×0.5`; Training form after install and relaunch: `IMA-SGDAT`, `1.0× (default)`, `32`, max
+`6`, cycles `2`, ckpt `2`, all 8 switches on (saved by the build-488 form test run); turning
+`Engram hashed n-grams (48M)` and `Strict binary KV cache (off = FP reference)` off saved at
+once and stayed off after a tab switch and a force-stop/relaunch; the run started from that
+restored form (6 chunks × 32 tokens = 192 tokens, IMA-SGDAT, every 2 chunks, FP KV) ran 66 s
+(foreground service 03:27:15–03:28:21) and wrote `RUN_1226_032715` (IMA-SGDAT, tokens 192, steps
+192, last NLL 13.8263, cycles(last) 1, flips 31,996,640, 64.1 MB, VALID LAYOUT); defaults
+restored through the UI (`IMA-Diode`, `1.0× (default)`, `16`, `4`, `2`, `2`, 8 switches on) and
+kept after a tab switch; 0 app crashes (the one crash-buffer entry is the `uiautomator` dump
+helper when two dumps overlapped). Test script pitfalls fixed on the way: dropdown items are
+`TextView` rows inside a `ListView` popup, and a numeric option must match the exact text (the
+earlier substring `startswith('3')` matched the `32` spinner and missed the dropdown). Release
+v1.28.0 (id 498352707, asset 11,744,636 B, digest `sha256:6fa6c0e7…`); updater: before
+publish `Up to date: v1.28.0 (latest release: v1.27.1)` (03:38:15), after publish `Up to date:
+v1.28.0 (latest release: v1.28.0)` (03:45:37); release body PATCHed with the updater lines.
+Remaining / not verified: a Dashboard Standard run at 1.0, the Long budget, the arm64 library and
+a physical phone; the Experiments definitions/I-O split is still open.
+
+---
+
 ## 2026-12-26 — v1.27.1: audit follow-ups (visible chunks label, rateNote, synchronized config cache) and the T+184 s correction
 
 ### 1. What problem or opportunity was identified

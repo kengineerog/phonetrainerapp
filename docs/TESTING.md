@@ -11,16 +11,18 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Host engine harness | Spec validation, micro-training, checkpoint roundtrip | `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`, then `./ima_host` (or the CMake host build) |
 | Tokenizer host CLI | BPE training, vocabulary info, encode, roundtrip | `cargo run --release --bin ima_tok -- <train/info/encode/roundtrip> ...` in `tokenizer/` |
 | Tokenizer host tests | Formatted parallel encoder stream layout, `.tmp` cleanup | `cargo test --release` in `tokenizer/` (added in v1.10.0) |
-| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer, the prototype store and the stream identity sidecar (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`, `StreamIdentityTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1; stream identity tests in v1.19.0) |
+| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer, the prototype store, the stream identity sidecar and the saved Training-tab form (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`, `StreamIdentityTest.kt`, `TrainingFormTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1; stream identity tests in v1.19.0; training-form tests in v1.28.0) |
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
+The Android app module has five JVM unit-test classes since v1.28.0: `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
-`File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
+`File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
-calculation). The last three use the real `org.json` classes through
+calculation) and `TrainingFormTest` (4 tests, added in v1.28.0: defaults, JSON round trip, max
+chunks 0 = all, clamping and fallback of out-of-range fields). They use the real `org.json`
+classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest` and use no Android classes.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
@@ -805,6 +807,50 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.28.0 Remembered Training configuration and single budget table (emulator API 37, x86_64, build 489)
+
+* Host build 489: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 3m 28s, 0 warnings, 83 tests (`ConfigSplitIndexTest` 9, `PrototypeTextTest` 54,
+  `PrototypeStoreTest` 10, `StreamIdentityTest` 6, `TrainingFormTest` 4), 0 failed. APK
+  11,744,636 B, sha256 `6fa6c0e76b803ddd805f0ff56d908168000e8b1d46dfb6e5bdcdc3c3d0016192`,
+  versionName 1.28.0, versionCode 43; packaged native libraries unchanged (x86_64 1,243,624 B,
+  arm64-v8a 1,218,008 B). Build 488 (first v1.28.0 build with the training form): first run
+  3m 34s failed only `TrainingFormTest.outOfRangeValuesClampOrFallBackPerField` (wrong test
+  expectation for the checkpoint default index); fixed, rerun BUILD SUCCESSFUL in 1m 2s,
+  0 warnings, 83 tests, 0 failed. Build 489 adds `PrototypeFormat.autoBudgetLabel` (`Locale.US`
+  grouping) and three label asserts; the build-488 device run had shown `(2048 tokens)` without
+  the comma.
+* Device, build 489 installed over v1.27.1 data: Dashboard budget dropdown:
+  `Quick: 32 chunks × 16 tokens (512 tokens)`, `Standard: 128 chunks × 16 tokens (2,048 tokens) ·
+  learning rate ×0.5`, `Long: 512 chunks × 16 tokens (8,192 tokens) · learning rate ×0.5`; the
+  current budget (Quick) was re-picked without change.
+* Training tab, form restored after install and relaunch (`PERSISTED_ON_489`): `IMA-SGDAT`,
+  `1.0× (default)`, chunk tokens `32`, max chunks `6`, fixed cycles `2`, checkpoint every `2`;
+  all 8 switches checked (the values saved during the build-488 script run: optimizer, chunk,
+  max chunks `6`; the other fields were never changed from their defaults).
+* Switch changes saved at once: `Engram hashed n-grams (48M)` and `Strict binary KV cache (off =
+  FP reference)` → unchecked (`checked="false"` in the dump); after Dashboard → Training and
+  after a force-stop/relaunch the form read `IMA-SGDAT`, `1.0× (default)`, `32`, `6`, `2`, `2`,
+  the two switches off and the other 6 on.
+* Run from the restored form (build 488, started 03:27:15 from `AFTER_RELAUNCH` state: IMA-SGDAT,
+  32 tokens, max 6, every 2 chunks, binary KV): foreground service 03:27:15–03:28:21 (66 s),
+  checkpoint `RUN_1226_032715` on the Checkpoints tab: `optimizer: IMA-SGDAT · tokens: 192 ·
+  steps: 192 / last NLL: 13.8263 · cycles(last): 1 · flips: 31996640`, 64.1 MB, `VALID LAYOUT`
+  (192 = 6 chunks × 32 tokens).
+* Defaults restored through the UI: `IMA-Diode`, `1.0× (default)`, `16`, `4`, `2`, `2`, all 8
+  switches on; same values after a tab switch (`DEFAULTS_AFTER_TAB`).
+* 0 app crashes (`FATAL: []`; the crash buffer holds one `uiautomator` process crash at 03:22:47,
+  "UiAutomationService already registered", from two overlapping UI dumps, not the app).
+* Updater: before publish `Up to date: v1.28.0 (latest release: v1.27.1). / Last check:
+  2026-12-26 03:38:15`; after publish `Up to date: v1.28.0 (latest release: v1.28.0). / Last
+  check: 2026-12-26 03:45:37`; release v1.28.0 id 498352707 published 11:45:08Z, asset
+  `IMA-Trainer-1.28.0.apk` 11,744,636 B, digest `sha256:6fa6c0e7…`.
+* Not run in this round: a Dashboard automatic run (automatic prototype code path unchanged
+  except the label builder), a Training run on build 489 (the same form code as build 488 ran
+  192 tokens), the `Apply config` / `Save as default` buttons and the `Saved as default` toast
+  (toasts are not part of the UI dump), a rate spinner change followed by a tab switch (v1.27.1
+  check, code unchanged).
 
 ### v1.27.1 Audit follow-ups (visible chunks label, rateNote, synchronized config cache) (emulator API 37, x86_64, build 487)
 
