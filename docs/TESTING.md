@@ -712,6 +712,60 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.17.1 short-stream refusal and audit doc fixes (emulator API 37, x86_64)
+
+* Host JVM tests: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  3m 32s; 0 `w:` lines; `ConfigSplitIndexTest` 9 tests, `PrototypeStoreTest` 10 tests,
+  `PrototypeTextTest` 27 tests (one new) → 46 tests, 0 skipped, 0 failed, 0 errors. New in
+  `PrototypeTextTest`: `shortStreamErrorUsesTheSmallestRemainingCountThatFillsTheBudget` checks
+  the boundary `(budget − 1) × chunk + 2` for Quick (498: null at 498 left, error at 497; null for
+  fresh 300 → error text with `300 tokens left from token 0`), Standard (2,034: error at 2,033)
+  and Long (8,178: `0 tokens left from token 1,024`), the formatted error texts and null for an
+  unknown stream length (0) or a zero budget / chunk size.
+* Release build: APK 11,700,452 bytes, SHA-256
+  `10e63ebf8bd693d0c3811759569810f0b77632a641ba2ccd3aa1a32ad2380a58`, versionCode 28, versionName
+  1.17.1, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same key (cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`). No native or tokenizer
+  source changed.
+* Emulator (API 37, `x86_64`), build 469 installed over the build 468 data (`adb install -r` →
+  `Success`, `versionName=1.17.1`):
+  * Dashboard: the build 468 continued run restored with the new training line (`training: 32
+    chunks · 498 tokens of max 512 (chunks stop at EOS) · 2.26 tok/s · 6971 ms/chunk · starts at
+    token 512`), `AUTOMATIC CHECKS  7 / 7 passed`, `RUN HISTORY — newest first (6 runs)` (`#1
+    12-25 15:39 …`, `#2 12-25 15:18 …`). Report dialog: `app: 1.17.1 (versionCode 28) · package
+    com.iqmax.ima`, `status: READY`, `unseen: NLL 11.764 …`, `AUTOMATIC CHECKS (7 / 7 passed)`,
+    `LAST MANUAL CHECK (not part of the automatic result)`, `RUN HISTORY (newest first, 12 runs)`;
+    closed with BACK. Settings: `Installed: v1.17.1 · source:
+    github.com/kengineerog/phonetrainerapp / Up to date: v1.17.1 (latest release: v1.17.0). /
+    Last check: 2026-12-25 15:57:20`.
+  * Continued Quick run from the pre-v1.17.0 continued checkpoint `proto_1225_144823`: the
+    checkpoint spinner listed `Latest valid: proto_1225_153558`, `proto_1225_153558 · 1,010
+    tokens`, `proto_1225_151401 · 512 tokens`, `proto_1225_144823 · 1,024 tokens`, `proto_1225_140008
+    · 1,024 tokens`, …; `proto_1225_144823 · 1,024 tokens` chosen; Start; READY after 257 s:
+    * `start: continued from proto_1225_144823 (1,024 tokens trained before this run)`
+    * `training: 32 chunks · 499 tokens of max 512 (chunks stop at EOS) · 2.20 tok/s · 7166
+      ms/chunk · starts at token 1,024`
+    * `loss: EMA 18.678 · next-token 11.911 · MTP 8.443`; `accuracy: top-1 1.6% · MTP top-1
+      0.0%`; `depth: 2.32 cycles · flip rate 1.11e-03 · engram confidence 0.460`
+    * `checkpoint: proto_1225_155923 (see Checkpoints)`
+    * `unseen: NLL 12.348 (17.81 bits/token) on 128 tokens after the trained part · uniform
+      reference 12.453 (ln 256,000)` (start token 1,024 + 499 = 1,523 by arithmetic; not shown)
+    * `vs previous Quick run (32 chunks): next-token loss +0.151 · loss EMA −0.171 · top-1
+      accuracy −2.4% · unseen NLL +0.584 · speed −0.06 tok/s`
+    * `AUTOMATIC CHECKS  7 / 7 passed` (`✓ training: 32 / 32 chunks · 499 tokens of max 512
+      (chunks stop at EOS)`, `✓ checkpoint: proto_1225_155923 · 64.1 MB · weights 32,000,000 B +
+      manifest ok`, `✓ unseen: NLL 12.348 …`, `✓ samples: 3 / 3 prompts returned tokens ·
+      readable text: 3 / 3`)
+    * `RUN HISTORY — newest first (6 runs)`: `#1  12-25 16:03 · Quick 32 chunks · from
+      proto_1225_144823 (1,024 tokens before) / 499 tokens · EMA 18.678 · next 11.911 · top-1
+      1.6% · eval 12.348 / 2.20 tok/s · proto_1225_155923`; `#2` the 15:39 run.
+  * No app FATAL EXCEPTION (`logcat -b crash` has no `FATAL` line); `/sdcard/ui.xml` removed.
+* Not exercised in v1.17.1: the short-stream and offset refusals on the emulator (they need a
+  stream shorter than the budget; the host tests cover both pure rules and each call site is one
+  line in `AutoPrototype.run`), a continued run on a microSD/SAF token stream, a fresh-weights
+  run on build 469, a manual check on build 469, the report of an `error` or `interrupted`
+  result, the report dialog button labels, and anything on a physical phone.
+
 ### v1.17.0 continued runs train the next token segment (emulator API 37, x86_64)
 
 * Host JVM tests: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
@@ -749,7 +803,8 @@ verified build): 11,625,772 bytes, SHA-256
       0.0%`; `depth: 2.42 cycles · flip rate 1.11e-03 · engram confidence 0.629`
     * `checkpoint: proto_1225_153558 (see Checkpoints)`
     * `unseen: NLL 11.764 (16.97 bits/token) on 128 tokens after the trained part · uniform
-      reference 12.453 (ln 256,000)` (start token 512 + 498 = 1010)
+      reference 12.453 (ln 256,000)` (start token 512 + 498 = 1010 by arithmetic; the UI does not
+      show `evalStartToken`)
     * `vs previous Quick run (32 chunks): next-token loss −0.252 · loss EMA +0.321 · top-1
       accuracy +2.5% · unseen NLL −0.189 · speed +0.13 tok/s`
     * `AUTOMATIC CHECKS  7 / 7 passed` (`✓ training: 32 / 32 chunks · 498 tokens of max 512
@@ -763,8 +818,10 @@ verified build): 11,625,772 bytes, SHA-256
 * Not exercised in v1.17.0: the pre-training offset error on the emulator (it needs a checkpoint
   whose processed-token count reaches the stream end; the host test covers `offsetError` and the
   call site is one line in `AutoPrototype.run`), a fresh-weights run on build 468 (fresh keeps
-  offset 0 and was run on build 467), a manual check on build 468, the report of an `error` or
-  `interrupted` result, the report dialog button labels, and anything on a physical phone.
+  offset 0 and was run on build 467), a continued run on a microSD/SAF token stream (the
+  prototype now seeks a SAF descriptor before training; no SAF tree is set on this emulator
+  data), a manual check on build 468, the report of an `error` or `interrupted` result, the
+  report dialog button labels, and anything on a physical phone.
 * Release record: published as GitHub release `v1.17.0` (id 497838151, tag and `main` at commit
   `cebaa3f`). GitHub API `/releases/latest` returned tag `v1.17.0`, draft false, prerelease false,
   asset `IMA-Trainer-1.17.0.apk` 11,699,944 bytes, digest

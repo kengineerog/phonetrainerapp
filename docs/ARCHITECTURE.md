@@ -46,7 +46,7 @@ app/src/main/java/com/iqmax/ima/
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
-  PrototypeFormat.kt        PrototypeFormat: pure text helpers shared by pipeline and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats)
+  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard prototype choices (budget, start mode, Continue checkpoint)
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
@@ -166,10 +166,11 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   invented. The internal `File` overloads take the directory directly, so the file rules run in
   host JVM tests (`PrototypeStoreTest`, 10 tests in a temporary directory).
 * `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
-  `UNIFORM_NLL` (ln 256,000), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats` and the
-  continued-run offset rule `offsetError` (error text when the processed-token count reaches or
-  passes the stream end). Shared by the pipeline (`unseen` check text, train progress numbers,
-  `evalUniformNll`, the stream offset check) and the report text.
+  `UNIFORM_NLL` (ln 256,000), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
+  (error text when the processed-token count reaches or passes the stream end) and
+  `shortStreamError` (error text when fewer than `(budget − 1) × chunkTokens + 2` tokens are left
+  from the start position). Shared by the pipeline (`unseen` check text, train progress numbers,
+  `evalUniformNll`, the stream checks) and the report text.
 * `PrototypeReport` (`PrototypeReport.kt`): the Dashboard card state (`cardState` with its cache,
   `CardState`, `SampleRow`, `CheckRow`), the plain-text report (`report`), `specSummary`, the
   detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `previousLine`,
@@ -220,6 +221,10 @@ The pipeline steps of `AutoPrototype`:
    `streamOffset` (0 for fresh weights, the model's processed-token count for a continued run):
    `Engine.startTraining` seeks the stream file to `streamOffset × 4` bytes and the preference
    `train_resume_tokens` holds the same value. Checkpoint only at the end as `proto_<date>_<time>`.
+   Before training starts, `PrototypeFormat.shortStreamError` refuses a stream with fewer than
+   `(budget − 1) × chunkTokens + 2` tokens left from `streamOffset` (the smallest remaining count
+   that can always fill the budget: a chunk consumes at most `chunkTokens` tokens, less when it
+   stops at EOS); this applies to fresh and continued runs alike.
 6. **Sample**: three prompts (`"The "`, `"First Citizen:\n"`, `"All:\n"`), each generated through
    `maskedCompletion(promptIds, 24, 16, vocabSize)` so every picked id is in the built vocabulary.
    The helper calls `Engine.generate`, cleans the text (control bytes become `·`, newlines become

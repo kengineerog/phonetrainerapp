@@ -5,6 +5,96 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.17.1: short-stream refusal before training and v1.17.0 documentation fixes
+
+### 1. What problem or opportunity was identified
+
+* The v1.17.0 audit (SPEC 8, DESIGN 7, CORRECTNESS 7, QUALITY 7) confirmed the offset arithmetic
+  against `engine/src/model_train.cpp` and `jni.cpp` (a run of N trained tokens from S consumes
+  exactly `[S, S + N)`, including EOS truncation). It named these gaps: a stream with fewer
+  tokens left than the budget needs ended `READY` with a failed `training` check instead of
+  refusing; `offsetError` was internal while the other pure helpers are public; `streamOffset`
+  duplicates `resumedTokens` (kept: old results carry `resumedTokens` that was not a data
+  offset); stale docs (unseen NLL range, held-out sentence, file map, "not exercised" list);
+  the checkpoint processed-token count is not bound to a token stream; only the clean continue
+  case ran on the emulator.
+
+### 2. What was investigated
+
+* `jni.cpp` train loop: a chunk consumes `toks.size() − 1` tokens, at most `chunkTokens` (16) and
+  as few as 1 when EOS is the first token; the loop needs at least 2 tokens left after the offset
+  (`if (buf.size() < offset + 2) break`), and `TokenReader.fill` returns true while any data is
+  read. So an EOS-free stream fills B chunks with `(B − 1) × chunk + 2` tokens (Quick 498,
+  Standard 2,034, Long 8,178), and EOS truncation only lowers that.
+* Emulator checkpoint list showed pre-v1.17.0 continued checkpoints (`proto_1225_144823 · 1,024
+  tokens`), so the documented "inflated count" case could be run.
+
+### 3. What changes were implemented
+
+* `PrototypeFormat.kt` (71 lines): `offsetError` public; new public `shortStreamError`.
+* `Auto.kt` (666 lines): `PrototypeFormat.shortStreamError(tk.name, streamOffset, streamTokens,
+  maxChunks, CHUNK_TOKENS)` before training, for fresh and continued runs.
+* `PrototypeReport.kt` (390 lines): comment on `streamOffset` versus `resumedTokens`.
+* `PrototypeTextTest.kt` (401 lines): `shortStreamErrorUsesTheSmallestRemainingCountThatFillsTheBudget`.
+* `app/build.gradle.kts`: version 1.17.1, versionCode 28.
+* Docs: ARCHITECTURE, FEATURES, PROJECT_STATUS, TESTING §v1.17.0 fixes; CHANGELOG and this entry.
+
+### 4. Which files and components were affected
+
+* `PrototypeFormat.kt`, `Auto.kt`, `PrototypeReport.kt` (comment), `PrototypeTextTest.kt`,
+  `app/build.gradle.kts`; docs `README.md`, `docs/ARCHITECTURE.md`, `docs/FEATURES.md`,
+  `docs/CHANGELOG.md`, `docs/DEVELOPMENT_LOG.md`, `docs/TESTING.md`, `docs/PROJECT_STATUS.md`.
+* No change to `PrototypeStore.kt`, the engine, the tokenizer or any saved format.
+
+### 5. Why the chosen implementation was appropriate
+
+* The guard is a pure function with the exact worst-case minimum, host-tested at both sides of
+  each boundary; the call site is one line after the start position is known.
+* Applying it to fresh runs too gives the same clear error for any stream that cannot fill the
+  budget; normal streams (480,812 tokens) are unaffected (Quick needs 498).
+* Keeping `streamOffset` separate from `resumedTokens` avoids showing `starts at token` on old
+  results whose `resumedTokens` was not a data offset.
+
+### 6. What tests or checks were performed
+
+* Host tests in `PrototypeTextTest`: the new short-stream test; full suite 46 tests.
+* `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 32s, 0 `w:`
+  lines, 46 tests (9 + 10 + 27), 0 skipped, 0 failed, 0 errors.
+* Emulator API 37 x86_64: build 469 installed over the build 468 data; saved continued result,
+  report, Settings, the checkpoint spinner list, and a continued Quick run from the pre-v1.17.0
+  continued checkpoint `proto_1225_144823` (257 s) checked (details in `docs/TESTING.md`).
+
+### 7. What results were obtained
+
+* Build 469: APK 11,700,452 bytes, SHA-256
+  `10e63ebf8bd693d0c3811759569810f0b77632a641ba2ccd3aa1a32ad2380a58`, versionCode 28, versionName
+  1.17.1, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`; 46 host tests, 0 failed.
+* Emulator: the 15:39 continued result restored with `starts at token 512`; report `app: 1.17.1
+  (versionCode 28)`; run from `proto_1225_144823` (1,024 tokens): `training: 32 chunks · 499
+  tokens of max 512 (chunks stop at EOS) · 2.20 tok/s · 7166 ms/chunk · starts at token 1,024`,
+  checkpoint `proto_1225_155923`, `unseen: NLL 12.348 (17.81 bits/token)`, top-1 1.6%, 7/7
+  checks, history `#1 12-25 16:03 · Quick 32 chunks · from proto_1225_144823 (1,024 tokens
+  before) … proto_1225_155923`; no app FATAL EXCEPTION.
+* Not exercised: the short-stream and offset refusals on the emulator (host tests only), a
+  continued run on a microSD/SAF token stream, a fresh-weights run on build 469, a manual check
+  on build 469, the report of `error` / `interrupted` results, the report dialog button labels,
+  physical phone.
+
+### 8. What remains unresolved
+
+* Priorities 1–4 of `docs/PROJECT_STATUS.md` stay open: physical-device verification, prototype
+  sample quality (longer sample generation), the remaining fixed tensors and the
+  `docs/ARCHITECTURE.md` trim.
+* The checkpoint's processed-token count is not bound to a token stream (checkpoints from the
+  Training tab, imported checkpoints and a swapped stream are accepted; the `starts at token N`
+  line shows the position used). Binding it would need a stream identity stored outside the
+  native checkpoint format.
+* A continued run on a microSD/SAF stream (lseek on a SAF descriptor) has not been run on a
+  device yet.
+
+---
+
 ## 2026-12-25 — v1.17.0: continued prototype runs train the next token segment (stream offset)
 
 ### 1. What problem or opportunity was identified

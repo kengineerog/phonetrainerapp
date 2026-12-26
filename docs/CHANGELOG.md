@@ -2,7 +2,55 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1 and v1.17.0 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work).
+
+## v1.17.1 — 2026-12-25
+
+**Refuse a token stream that cannot fill the budget before training; v1.17.0 doc fixes**
+
+* What changed: the v1.17.0 audit pass. New public pure helper
+  `PrototypeFormat.shortStreamError(streamName, startToken, streamTokens, budgetChunks,
+  chunkTokens)`: it returns an error text when fewer than `(budgetChunks − 1) × chunkTokens + 2`
+  tokens are left from `startToken` (the smallest remaining count that can always fill the
+  budget, because a chunk consumes at most `chunkTokens` tokens and less when it stops at EOS) and
+  null when the budget fits or the stream length is unknown. `AutoPrototype.run` calls it after
+  choosing the starting weights, for fresh and continued runs alike, so a stream that is too
+  short ends `error` with `The token stream <name> has only … tokens left from token …; the
+  <n>-chunk budget needs at least … tokens. Pick another token stream or checkpoint, or use a
+  larger dataset.` instead of `READY` with a failed `training` check. `offsetError` is now
+  public too (both helpers are covered by `PrototypeTextTest`, 27 tests). `readyDetail` reads
+  `streamOffset` (not `resumedTokens`, which older results carry without a data offset) and says
+  so in a comment.
+* Documentation fixes: `docs/PROJECT_STATUS.md` measured unseen range `11.764–12.344` (the
+  v1.17.0 run measured 11.764), held-out sentence after the trained part, the checkpoint/stream
+  caveat (a checkpoint does not record which token stream its count belongs to; Training-tab and
+  imported checkpoints are accepted and `starts at token N` shows the position used);
+  `docs/ARCHITECTURE.md` file map and `PrototypeFormat` bullet include both stream helpers;
+  `docs/TESTING.md` §v1.17.0 marks the eval start token as arithmetic and lists the SAF continue
+  as not exercised; README and `docs/FEATURES.md` name the short-stream refusal.
+* Files: `PrototypeFormat.kt` (71 lines), `Auto.kt` (666 lines), `PrototypeReport.kt` (390 lines,
+  comment), `PrototypeTextTest.kt` (401 lines, 27 tests), `app/build.gradle.kts` (version 1.17.1,
+  versionCode 28), `README.md`, `docs/ARCHITECTURE.md`, `docs/FEATURES.md`, `docs/CHANGELOG.md`,
+  `docs/DEVELOPMENT_LOG.md`, `docs/TESTING.md`, `docs/PROJECT_STATUS.md`.
+* Compatibility: no file name, JSON key, output text for runs that fit the budget, check or
+  native change. A fresh or continued run on a stream too short for the budget now fails before
+  training with a clear error instead of ending `READY` with a failed `training` check.
+* Verified (build 469): `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL
+  in 3m 32s; 0 `w:` lines; 46 tests (9 + 10 + 27), 0 failed; APK 11,700,452 bytes, SHA-256
+  `10e63ebf8bd693d0c3811759569810f0b77632a641ba2ccd3aa1a32ad2380a58`, versionCode 28, versionName
+  1.17.1, native code `arm64-v8a` + `x86_64`, same key. Emulator API 37 x86_64, build 469
+  installed over the build 468 data: the continued result restored with `starts at token 512`,
+  checks 7/7, report `app: 1.17.1 (versionCode 28)`, `RUN HISTORY (newest first, 12 runs)`, and
+  the checkpoint list (`Latest valid: proto_1225_153558`, `proto_1225_144823 · 1,024 tokens`, …).
+  A continued Quick run from the pre-v1.17.0 continued checkpoint `proto_1225_144823` (257 s)
+  ended `READY` with `training: 32 chunks · 499 tokens of max 512 (chunks stop at EOS) · 2.20
+  tok/s · 7166 ms/chunk · starts at token 1,024`, checkpoint `proto_1225_155923`, `unseen: NLL
+  12.348 (17.81 bits/token)`, 7/7 checks and history `#1 12-25 16:03 · Quick 32 chunks · from
+  proto_1225_144823 (1,024 tokens before) … proto_1225_155923`; no app FATAL EXCEPTION. Not
+  exercised: the short-stream and offset refusals on the emulator (host tests only), a continued
+  run on a microSD/SAF token stream, a fresh-weights run on build 469, a manual check on build
+  469, the report of an `error` or `interrupted` result, the report dialog button labels,
+  physical phone. See `docs/TESTING.md` §v1.17.1.
 
 ## v1.17.0 — 2026-12-25
 

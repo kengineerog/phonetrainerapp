@@ -44,10 +44,28 @@ object PrototypeFormat {
      * because the token stream ends there or earlier; null when the offset is usable or the
      * stream length is unknown (0). Called by [AutoPrototype] before training starts.
      */
-    internal fun offsetError(checkpoint: String, processedTokens: Long, streamTokens: Long, streamName: String): String? {
+    fun offsetError(checkpoint: String, processedTokens: Long, streamTokens: Long, streamName: String): String? {
         if (streamTokens <= 0 || processedTokens < streamTokens) return null
         return "The checkpoint $checkpoint has processed " + String.format(Locale.US, "%,d", processedTokens) +
             " tokens, but the token stream $streamName has only " + String.format(Locale.US, "%,d", streamTokens) +
             " tokens. Pick another checkpoint or token stream, or use fresh weights."
+    }
+
+    /**
+     * Error text when fewer than `(budgetChunks − 1) × chunkTokens + 2` tokens are left in the
+     * stream from token [startToken]: the native trainer consumes at most [chunkTokens] tokens per
+     * chunk (less when a chunk stops at EOS), so a full budget needs at least that many. This is
+     * the smallest remaining count that can always fill [budgetChunks] chunks. Null when the
+     * budget fits or the stream length is unknown (0). Called by [AutoPrototype] before training.
+     */
+    fun shortStreamError(streamName: String, startToken: Long, streamTokens: Long, budgetChunks: Int, chunkTokens: Int): String? {
+        if (streamTokens <= 0 || budgetChunks <= 0 || chunkTokens <= 0) return null
+        val minTokens = (budgetChunks - 1).toLong() * chunkTokens + 2
+        val remaining = streamTokens - startToken
+        if (remaining >= minTokens) return null
+        return "The token stream $streamName has only " + String.format(Locale.US, "%,d", remaining.coerceAtLeast(0)) +
+            " tokens left from token " + String.format(Locale.US, "%,d", startToken) +
+            "; the $budgetChunks-chunk budget needs at least " + String.format(Locale.US, "%,d", minTokens) +
+            " tokens. Pick another token stream or checkpoint, or use a larger dataset."
     }
 }

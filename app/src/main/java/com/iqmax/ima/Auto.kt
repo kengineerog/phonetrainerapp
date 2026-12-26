@@ -203,6 +203,10 @@ object AutoPrototype {
             Engine.resetSession()?.let { throw RuntimeException("Could not reset the session to fresh weights: $it.") }
             res.put("startWeights", "fresh")
         }
+        // A full budget needs at least (budget - 1) × chunkTokens + 2 tokens in the stream: a chunk
+        // consumes up to chunkTokens tokens (less when it stops at EOS). Refuse before training when
+        // the stream is too short for the chosen budget (fresh runs and continued runs alike).
+        PrototypeFormat.shortStreamError(tk.name, streamOffset, streamTokens, maxChunks, CHUNK_TOKENS)?.let { throw RuntimeException(it) }
         res.put("streamOffset", streamOffset)
         checkCancel()
 

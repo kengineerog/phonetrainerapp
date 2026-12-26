@@ -40,9 +40,11 @@ Updated: 2026-12-25 (v1.16.1).
   the token stream from the checkpoint's processed-token count (a clear error when the stream
   ends there), the result records `streamOffset` and the detail line shows `starts at token N`,
   and the unseen evaluation starts after the part the run trained (`streamOffset + trained
-  tokens`). After the samples, the run scores the trained session on the
-  next 8 chunks × 16 tokens of the same stream after the tokens training consumed (forward pass
-  only: no weight, optimizer or checkpoint change); the detail line `unseen: NLL 12.344 (17.81
+  tokens`). A stream with fewer tokens left from the start position than the budget needs (at
+  least `(budget − 1) × chunk + 2`) is refused before training, for fresh and continued runs
+  alike. After the samples, the run scores the trained session on the next 8 chunks × 16 tokens
+  of the same stream after the part this run trained (forward pass only: no weight, optimizer or
+  checkpoint change); the detail line `unseen: NLL 12.344 (17.81
   bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)` shows
   the held-out NLL next to the uniform-guess value, the `unseen` check is added when tokens were
   scored, the run history stores `eval`, and the vs-previous line adds `unseen NLL` when both
@@ -84,7 +86,7 @@ Updated: 2026-12-25 (v1.16.1).
   2,048), Long 512 chunks (about 8,192). Loss stays high and sample text is short gibberish, not a
   trained model. Full 256B-token pretraining cannot finish on a phone.
 * Held-out evaluation scores 8 chunks × 16 tokens (up to 128 stream tokens) right after the trained
-  part, without cutting chunks at EOS; on the measured Quick runs the unseen NLL was 11.953–12.344
+  part, without cutting chunks at EOS; on the measured Quick runs the unseen NLL was 11.764–12.344
   against the uniform reference 12.453, so the model is still near chance. Results saved before
   v1.14.0 have no unseen line or `unseen` check and show `eval –` in the history.
 * A chunk stops at EOS, so trained tokens can be fewer than `chunks × chunkTokens` (2,004 of 2,048
@@ -94,6 +96,10 @@ Updated: 2026-12-25 (v1.16.1).
   token stream and the unseen evaluation scores the tokens after the trained part. Checkpoints
   saved before v1.17.0 can have a processed-token count larger than the data they trained on (the
   old continued runs re-read the stream from token 0); continuing from them starts at that count.
+  The checkpoint does not record which token stream its count belongs to: a checkpoint trained in
+  the Training tab (always from token 0) or imported from elsewhere, or a newly chosen token
+  stream, is accepted, and the `starts at token N` line shows the position that was used. A
+  stream that cannot fill the budget after the start position is refused before training.
   The budget, start mode and chosen Continue checkpoint are saved in the app settings (since
   v1.12.0); a tab switch, an activity recreation and a new app process keep them. A chosen
   checkpoint that no longer exists falls back to `Latest valid`.
@@ -168,9 +174,16 @@ Updated: 2026-12-25 (v1.16.1).
    decision (spec change must be explicit).
 4. Trim `docs/ARCHITECTURE.md` where it repeats the README. The large Kotlin files were split
    in v1.13.0 (`Core.kt`, `ScreensA.kt`, `ScreensB.kt` removed); `Auto.kt` was split in
-   v1.15.0 and v1.17.0 (`AutoPrototype` 662 lines, `PrototypeReport` 389 lines, `PrototypeStore`
-   137 lines, `PrototypeFormat` 53 lines).
+   v1.15.0 and v1.17.1 (`AutoPrototype` 666 lines, `PrototypeReport` 390 lines, `PrototypeStore`
+   137 lines, `PrototypeFormat` 71 lines).
 
+Done in v1.17.1 (v1.17.0 audit pass): `PrototypeFormat.shortStreamError` refuses a stream that
+cannot fill the chosen budget from the start position (fewer than `(budget − 1) × chunk + 2`
+tokens left) before training, for fresh and continued runs alike; the two stream checks are
+public pure helpers with host tests (`PrototypeTextTest` 27 tests); the v1.17.0 docs are
+corrected (measured unseen range, held-out text, file map, "not exercised" list) and the
+checkpoint/stream caveat is documented. Verified on build 469, including a continued Quick run
+from the pre-v1.17.0 continued checkpoint `proto_1225_144823` (`starts at token 1,024`).
 Done in v1.17.0: continued prototype runs train the next part of the token stream — the stream
 offset is the checkpoint's processed-token count, recorded as `streamOffset` and shown as
 ` · starts at token N`, with a clear error when the stream ends there; the unseen evaluation

@@ -246,6 +246,31 @@ class PrototypeTextTest {
             PrototypeFormat.offsetError("proto_a", 1024, 512, "s.tokens"))
     }
 
+    @Test fun shortStreamErrorUsesTheSmallestRemainingCountThatFillsTheBudget() {
+        // Quick 32 chunks × 16: 31 chunks may consume 16 tokens each, the last one needs 2 tokens = 498.
+        assertNull(PrototypeFormat.shortStreamError("s.tokens", 0, 498, 32, 16))
+        assertNull(PrototypeFormat.shortStreamError("s.tokens", 100, 598, 32, 16))
+        assertNull(PrototypeFormat.shortStreamError("s.tokens", 512, 480812, 32, 16))
+        assertNull(PrototypeFormat.shortStreamError("s.tokens", 0, 0, 32, 16))
+        assertEquals("The token stream s.tokens has only 497 tokens left from token 100; the 32-chunk budget " +
+            "needs at least 498 tokens. Pick another token stream or checkpoint, or use a larger dataset.",
+            PrototypeFormat.shortStreamError("s.tokens", 100, 597, 32, 16))
+        assertEquals("The token stream s.tokens has only 300 tokens left from token 0; the 32-chunk budget " +
+            "needs at least 498 tokens. Pick another token stream or checkpoint, or use a larger dataset.",
+            PrototypeFormat.shortStreamError("s.tokens", 0, 300, 32, 16))
+        // Standard 128 chunks: 127 × 16 + 2 = 2,034; Long 512 chunks: 511 × 16 + 2 = 8,178.
+        assertNull(PrototypeFormat.shortStreamError("s.tokens", 0, 2034, 128, 16))
+        assertEquals("The token stream s.tokens has only 2,033 tokens left from token 0; the 128-chunk budget " +
+            "needs at least 2,034 tokens. Pick another token stream or checkpoint, or use a larger dataset.",
+            PrototypeFormat.shortStreamError("s.tokens", 0, 2033, 128, 16))
+        assertEquals("The token stream s.tokens has only 0 tokens left from token 1,024; the 512-chunk budget " +
+            "needs at least 8,178 tokens. Pick another token stream or checkpoint, or use a larger dataset.",
+            PrototypeFormat.shortStreamError("s.tokens", 1024, 1024, 512, 16))
+        // A zero budget or chunk size is not checked here (the caller checks its own inputs).
+        assertNull(PrototypeFormat.shortStreamError("s.tokens", 0, 10, 0, 16))
+        assertNull(PrototypeFormat.shortStreamError("s.tokens", 0, 10, 32, 0))
+    }
+
     // ---- PrototypeReport: checks and samples ----
 
     @Test fun checkRowsKeepNameOkAndDetail() {
