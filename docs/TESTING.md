@@ -770,6 +770,15 @@ verified build): 11,625,772 bytes, SHA-256
   fresh-weights run on build 470, the short-stream and offset refusals, a continued run on a
   microSD/SAF token stream, a manual check on build 470, the report of an `error` or
   `interrupted` result, the report dialog button labels, and anything on a physical phone.
+* Release record: published as GitHub release `v1.18.0` (id 497871980, tag and `main` at commit
+  `73d2dbe`). GitHub API `/releases/latest` returned tag `v1.18.0`, draft false, prerelease false,
+  asset `IMA-Trainer-1.18.0.apk` 11,701,240 bytes, digest
+  `sha256:20c5243c199733ee4629ecc5128d942266845c6ee936bba2b910d363c2ffd02c`, state `uploaded`; the
+  tag ref points to `73d2dbe`; the README on `main` (contents API) holds the v1.18.0 row and
+  `All twenty-nine`.
+* In-app updater after the v1.18.0 release was published: Settings → Check now reported
+  `Installed: v1.18.0 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.18.0
+  (latest release: v1.18.0).`, `Last check: 2026-12-25 16:31:36`.
 
 ### v1.17.1 short-stream refusal and audit doc fixes (emulator API 37, x86_64)
 

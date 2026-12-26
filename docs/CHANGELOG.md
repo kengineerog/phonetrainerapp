@@ -42,11 +42,14 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
   ms/chunk · starts at token 1,024`, checkpoint `proto_1225_161931`, `unseen: NLL 12.348`, 7/7
   checks, history `#1 12-25 16:23` and the same numbers as the 16:03 run from that checkpoint
   (`vs previous Quick run: … +0.000 … speed −0.02 tok/s`); report `app: 1.18.0 (versionCode 29)`,
-  `RUN HISTORY (newest first, 12 runs)`; no app FATAL EXCEPTION. Not exercised: the `Latest
-  valid` wording on the emulator (host test only), a fresh-weights run on build 470, the
-  short-stream and offset refusals, a continued run on a microSD/SAF token stream, a manual check
-  on build 470, the report of an `error` or `interrupted` result, the report dialog button
-  labels, physical phone. See `docs/TESTING.md` §v1.18.0.
+  `RUN HISTORY (newest first, 12 runs)`; no app FATAL EXCEPTION. Release record: GitHub release
+  `v1.18.0` (id 497871980, tag and `main` at `73d2dbe`, asset 11,701,240 bytes, digest
+  `sha256:20c5243c…`); the in-app updater then reported `Up to date: v1.18.0 (latest release:
+  v1.18.0).` (`Last check: 2026-12-25 16:31:36`). Not exercised: the `Latest valid` wording on the
+  emulator (host test only), a fresh-weights run on build 470, the short-stream and offset
+  refusals, a continued run on a microSD/SAF token stream, a manual check on build 470, the
+  report of an `error` or `interrupted` result, the report dialog button labels, physical phone.
+  See `docs/TESTING.md` §v1.18.0.
 
 ## v1.17.1 — 2026-12-25
 

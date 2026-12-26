@@ -84,6 +84,10 @@ files, why, checks, results, and what remains open.
   vs previous run all metric deltas `+0.000` and speed `−0.02 tok/s` (same deterministic start
   and training path as the 16:03 run from the same checkpoint); report `app: 1.18.0 (versionCode
   29)`, `RUN HISTORY (newest first, 12 runs)`; no app FATAL EXCEPTION.
+* Release record: published as GitHub release `v1.18.0` (id 497871980, tag and `main` at commit
+  `73d2dbe`); `/releases/latest` returned the asset `IMA-Trainer-1.18.0.apk` 11,701,240 bytes with
+  digest `sha256:20c5243c…`; the in-app updater then reported `Up to date: v1.18.0 (latest release:
+  v1.18.0).` (`Last check: 2026-12-25 16:31:36`).
 * Not exercised: the `Latest valid` wording on the emulator (the popup opened on the chosen
   entry; host test covers the branch), a fresh-weights run on build 470, the short-stream and
   offset refusals, a continued run on a microSD/SAF token stream, a manual check on build 470,
