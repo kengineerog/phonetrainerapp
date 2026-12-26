@@ -862,9 +862,11 @@ verified build): 11,625,772 bytes, SHA-256
   1,024–1,151, a different window, so the +0.493 is not like-for-like. Next-token 11.997 →
   11.997 and loss EMA 18.616 → 18.652 show that 498 more tokens did not lower the loss
   materially (documented as the v1.21.0 priority-2 finding).
-* Checkpoints tab: `PROTO_1225_205851 · VALID LAYOUT` and `PROTO_1225_201839 · VALID LAYOUT`.
-  Report header `app: 1.21.0 (versionCode 34) · package com.iqmax.ima`; the report dialog was
-  closed with Back this time (not with `CLOSE`).
+* Checkpoints tab: `PROTO_1225_205851 · VALID LAYOUT` and `PROTO_1225_201839 · VALID LAYOUT`,
+  read in a follow-up UI dump after the report dialog was closed with Back (`a2b.log` ran while
+  the dialog was still open, so its Checkpoints scan logged `CKPT: []` and only the report text
+  was read there). Report header `app: 1.21.0 (versionCode 34) · package com.iqmax.ima`; the
+  dialog was closed with Back this time (not with `CLOSE`).
 * Updater after the release: before `Check now`: `Installed: v1.21.0 · source:
   github.com/kengineerog/phonetrainerapp / Up to date: v1.21.0 (latest release: v1.20.0). / Last
   check: 2026-12-25 20:58:23`; after `Check now`: `Up to date: v1.21.0 (latest release: v1.21.0).

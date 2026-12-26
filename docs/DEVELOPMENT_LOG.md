@@ -111,6 +111,11 @@ files, why, checks, results, and what remains open.
 * Priority 4: the corrupted/oversized `stream.json` and unreadable-stream edge cases still need
   an instrumentation test or debuggable test build; a 256-token manual check and the `Train
   more` refusal toast paths were not exercised.
+* Small cleanup noted by the v1.21.0 audit (not done to keep the released APK valid):
+  `startMore()` repeats the two guard checks and the chunk lookup of `startAuto()`; one
+  `beginAuto(cont, ckpt)` helper would remove about 12 lines. The `Train more` visibility is
+  set inside the hint block; it refreshes when the checkpoints directory mtime or the run state
+  changes (works, but a dedicated check would be less indirect).
 
 ## 2026-12-26 — v1.20.0: longer prototype sample and manual-check controls
 
