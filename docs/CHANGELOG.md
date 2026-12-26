@@ -3,7 +3,51 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0 and v1.24.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0 and v1.25.0 work).
+
+## v1.25.0 — 2026-12-26
+
+**The v1.24.0 audit follow-ups and the learning-rate measurement at 512 tokens per arm.** No
+change to the model spec, weights, checkpoints or generation; the engine library is rebuilt for
+a comment only.
+
+- Training tab (Kotlin): the `Learning-rate scale` spinner starts at the rate the native session
+  holds (`Engine.configJson().flipScale` → `PrototypeFormat.rateChoiceIndex`), so after
+  `Apply config` and a tab switch an applied 0.5× stays 0.5× (device: 1.0× → 0.5× → Apply
+  config → tab switch → 0.5× → reset 1.0× → Apply config → tab switch → 1.0× (default)).
+- One owner for the offered rates: `PrototypeFormat.RATE_CHOICES` (1.0, 0.5, 0.25, 0.125, 2.0,
+  4.0), `RATE_EXPERIMENT` (the subset 1.0, 0.5, 0.25), `rateChoiceLabel`, `rateArmLabel`,
+  `RATE_CHOICE_LABELS` and `rateChoiceIndex`; `TrainingScreen.SCALE_VALUES`/`SCALE_LABELS` and
+  the hard-coded experiment-13 arm list are removed. Spinner labels: `2×` and `4×` (were 2.0× and
+  4.0×); arm labels `×1.0 (default)`, `×0.5`, `×0.25` stay as before.
+- Experiment 13 robustness (Kotlin): `armSummary` prints the mask count through
+  `PrototypeFormat.vocabLabel` (`· loss masked to 11,259 ids`); when `streamVocabMask` returns 0
+  (unreadable stream, or an id range outside 2..255,999) the arm result stores `maskError` and
+  the row reads `· NOT masked (all 256,000 ids: …)`. The experiment note names the Dashboard
+  prototype run it quotes (512-token fresh Quick run at 0.5×, mask 11,262, 32×16: total EMA
+  14.842 against 15.495, no next-token gain; different config and mask) and explains the
+  NOT-masked marker.
+- `PrototypeFormat.unseenSummary`: the reference value and label now come from one `when`
+  expression (same output for every input).
+- Engine: `jni.cpp` comment about `vocabMaskHi` callers updated (comment only). `libima_engine.so`
+  rebuilt for both ABIs: x86_64 11,234,040 B (sha256 `74e885ac…`), arm64-v8a 12,098,608 B
+  (sha256 `05b1ef13…`), 21 `JNIEXPORT` functions each. No engine logic changed, so the host
+  selftest was not re-run; the v1.24.0 selftest and golden `learn 8 1 diode 4096` numbers stand.
+- Device measurement, experiment 13 at 512 tokens per arm (emulator API 37 x86_64, build 484,
+  `test.csv_9331.tokens` via the virtual SD card, 32×16, loss masked at run time to 11,259 ids,
+  uniform 9.329, fresh start, 466 s): flip rate 1.11e-03 → 5.56e-04 → 2.78e-04 (halves and
+  quarters), total loss 15.2047 → 15.0106 → 14.6814 (mostly MTP 7.3887 → 7.3943 → 7.0138),
+  top-1 3.5% → 3.3% → 5.7%, next-token 9.0706 → 9.1319 → 9.1955 (best at ×1.0, as at 256
+  tokens: 9.2594 → 9.3235 → 9.3363); MTP top-1 0.0%, scope 0.2/4.7/2.1%, boundary 2.9/4.3/3.5%,
+  0 FATAL. The automatic Dashboard default stays 1.0 (`AutoPrototype.LEARN_SCALE`). Full table:
+  `docs/TESTING.md` §v1.25.0.
+- Tests: 76 JVM tests (`PrototypeTextTest` 51, +1: rate choices, labels, `rateChoiceIndex`
+  restore and the `RATE_EXPERIMENT` subset), 0 failed, 0 warnings. APK 11,727,092 B, sha256
+  `d56493b32a1074d6904f1141b0ad5f13895eee0029290dac2f49e839637b6c1b`, versionCode 39. Release
+  v1.25.0 (id 498216858) with asset `IMA-Trainer-1.25.0.apk`.
+- Compatibility: saved results (including the v1.24.0 16×16 experiment-13 result with its old
+  note text), checkpoints, vocabulary locks and reports are unchanged; a config without
+  `flipScale` keeps 1.0; experiment IDs 1–12 keep their configs.
 
 ## v1.24.0 — 2026-12-26
 

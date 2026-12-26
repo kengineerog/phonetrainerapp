@@ -177,7 +177,11 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
 * `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
   `VOCAB_SIZE` (256,000), `VOCAB_LABEL` ("256,000"), `MASK_MIN` (2), `normalizeMask` (2..256,000 =
   mask, else 0; the engine rule), `SCALE_MIN` (0.0625), `SCALE_MAX` (16), `normalizeScale` (non-finite
-  or <= 0 → 1.0, else clamped: the engine flipScale rule; since v1.24.0), `lossMask(result)`, `vocabMask(vocabSize, minVocab)`,
+  or <= 0 → 1.0, else clamped: the engine flipScale rule; since v1.24.0), `RATE_CHOICES` (1.0,
+  0.5, 0.25, 0.125, 2.0, 4.0), `RATE_EXPERIMENT` (the subset 1.0, 0.5, 0.25), `RATE_CHOICE_LABELS`,
+  `rateChoiceLabel`, `rateArmLabel`, `rateChoiceIndex` (the nearest choice after `normalizeScale`;
+  one owner for the offered rates, used by the Training-tab spinner and experiment 13; since
+  v1.25.0), `lossMask(result)`, `vocabMask(vocabSize, minVocab)`,
   `evalMask(evaluator result)`, `vocabLabel(mask)` (all since v1.22.1: one owner for the mask rule
   and label; since v1.23.0 `vocabMask` returns 0 for a vocabulary of 256,000 ids or more,
   `idsFromLabel(label)` parses a `"11,262"`-style label back to its id count or 0, and
@@ -400,9 +404,14 @@ external floating-point reference. Since v1.24.0 an arm with `maskToStream` (exp
 `Learning rate ×1.0 vs ×0.5 vs ×0.25`) gets `vocabMaskHi` added to its config at run time:
 `Experiments.streamMask(InputStream)` reads the first 2,000,000 int32 LE tokens of the stream
 and returns highest id + 1 when it is in 2..255,999 (else 0), `streamVocabMask(ctx, tf)`
-opens an internal file or a SAF document for it; the arm result stores `vocabMaskHi` and
-`armSummary` adds `· loss masked to N ids`. The arm config JSON itself (shown in the
-description) carries only `flipScale`.
+opens an internal file or a SAF document for it; the arm result stores `vocabMaskHi` and,
+when it is 0, `maskError`; `armSummary` adds `· loss masked to N ids` (through
+`PrototypeFormat.vocabLabel`) or, when the mask is 0, `· NOT masked (all 256,000 ids: …)`. The
+arm config JSON itself (shown in the description) carries only `flipScale`. Since v1.25.0
+experiment 13's arms come from `PrototypeFormat.RATE_EXPERIMENT` (a subset of `RATE_CHOICES`),
+so the spinner and the experiment share one rate list; the Training-tab spinner starts at
+`rateChoiceIndex(Engine.configJson().optDouble("flipScale", 1.0))`, so it shows the rate the
+native session holds after an `Apply config` and a tab switch.
 
 ### CheckpointStore (CheckpointStore.kt)
 

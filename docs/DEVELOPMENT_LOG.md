@@ -5,6 +5,103 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.25.0: v1.24.0 audit follow-ups and experiment 13 at 512 tokens per arm
+
+### 1. What problem or opportunity was identified
+
+The v1.24.0 audit (SPEC 8, DESIGN 7, CORRECTNESS 8, QUALITY 6) named code gaps and one
+measurement gap: (a) the Training-tab rate spinner reset to 1.0× on a tab switch while the
+native session kept the applied rate; (b) the offered rates lived in two places
+(`TrainingScreen.SCALE_VALUES` and experiment 13's hard-coded arms); (c) a failed
+`streamVocabMask` (returns 0) left an arm scoring all 256,000 ids with no marker, and
+`armSummary` printed the raw count `11259`; (d) `unseenSummary` had four branches that can be
+one, the `jni.cpp` comment still said experiments never pass `vocabMaskHi`, and the experiment
+note quoted the Dashboard run without naming it; (e) the 256-token experiment-13 run could not
+say whether the lower rate's MTP/top-1 gains survive at a larger budget.
+
+### 2. What was investigated
+
+`TrainingScreen.build()` created the spinner with the default index 0 and never read the
+session config; `Engine.configJson()` already returns `modelConfigJson` of the live session
+(`flipScale` included) and `Engine.init` creates the session at app start, so a read in
+`build()` is safe and short. `Experiments.kt` built experiment 13's arms by hand and
+`ExperimentsScreen.armSummary` appended the raw `mask` integer. `PrototypeFormat` already owned
+`normalizeScale`/`rateLabel`/`vocabLabel`; the engine rule for the spinner restore is the
+nearest offered rate after `normalizeScale` (the only writers are the spinner and
+`AutoPrototype.LEARN_SCALE` = 1.0, so a match exists in practice). The audit allowed a docs-only
+pass, but the code items were small, so they were done in a v1.25.0 build together with the
+larger measurement.
+
+### 3. What changes were implemented
+
+* `PrototypeFormat.kt`: `RATE_CHOICES` (1.0, 0.5, 0.25, 0.125, 2.0, 4.0), `RATE_EXPERIMENT`
+  (subset 1.0, 0.5, 0.25), `rateChoiceLabel` ("1.0× (default)", "0.5×", "2×", "4×"),
+  `rateArmLabel` ("×1.0 (default)", "×0.5"), `RATE_CHOICE_LABELS`, `rateChoiceIndex`
+  (closest offer after `normalizeScale`); `unseenSummary` reduced to one `when` expression
+  producing `(uniform, ln)` and a single format (same output as before).
+* `TrainingScreen.kt`: the spinner starts at `rateChoiceIndex(Engine.configJson()
+  .optDouble("flipScale", 1.0))`; `buildConfigJson` reads `PrototypeFormat.RATE_CHOICES`; the
+  private `SCALE_VALUES`/`SCALE_LABELS` companion is removed.
+* `Experiments.kt`: experiment 13 arms come from `PrototypeFormat.RATE_EXPERIMENT.map { ... }`
+  with `rateArmLabel`; the note names the quoted Dashboard run (512-token fresh Quick run,
+  mask 11,262, 32×16, total EMA 14.842 against 15.495, no next-token gain, different config and
+  mask) and the NOT-masked marker; `run()` stores `maskError` when `maskHi == 0`.
+* `ExperimentsScreen.kt`: `armSummary` prints `· loss masked to ${vocabLabel(mask)} ids` or
+  `· NOT masked (all 256,000 ids: <maskError>)`.
+* `engine/src/jni.cpp`: comment on the `vocabMaskHi` callers updated (comment only);
+  `libima_engine.so` rebuilt for both ABIs.
+* `app/build.gradle.kts`: versionName 1.25.0, versionCode 39.
+* `PrototypeTextTest.kt`: new `rateChoicesHaveOneOwnerAndRestoreFromTheEngineConfig`; the
+  experiment-13 test also checks the labels and the note.
+
+### 4. Files and components affected
+
+`PrototypeFormat.kt`, `TrainingScreen.kt`, `Experiments.kt`, `ExperimentsScreen.kt`,
+`engine/src/jni.cpp`, `app/src/main/jniLibs/{x86_64,arm64-v8a}/libima_engine.so`,
+`app/build.gradle.kts`, `PrototypeTextTest.kt`, `dist/IMA-Trainer-1.25.0.apk`; docs `README.md`,
+`docs/{CHANGELOG,FEATURES,ARCHITECTURE,PROJECT_STATUS,TESTING,DEVELOPMENT_LOG}.md`.
+
+### 5. Why the chosen implementation was appropriate
+
+One list (`RATE_CHOICES`) next to the existing scale rules removes the duplicate and keeps the
+engine clamp in one place; the subset keeps experiment 13 to its three rates. Restoring the
+spinner from the live session config tells the truth about the session (no hidden state in
+prefs; an unapplied choice is still not saved, like the other Training-tab settings). Marking an
+arm `NOT masked` keeps the result honest when the stream read fails instead of promising an
+ln(mask) scale. The 512-token budget doubles the v1.24.0 run and fits a ~8-minute emulator run.
+
+### 6. What tests or checks were performed
+
+`./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest`: BUILD SUCCESSFUL in 3m 57s,
+0 warnings, 76 tests (PrototypeTextTest 51), 0 failed. APK 11,727,092 B, sha256 `d56493b3…`,
+versionCode 39, cert `ee3194a2…`, packaged libs 1,243,624 / 1,218,008 bytes; `adb install -r`
+over v1.24.0 data. Emulator API 37 x86_64 build 484: Dashboard saved result unchanged; spinner
+sync (fresh 1.0× → 0.5× → Apply → tab switch → 0.5× → reset 1.0× → Apply → tab switch → 1.0×
+(default)); experiment 13 at 32×16 = 512 tokens per arm in 466 s (mask 11,259 ids): ×1.0 total
+15.2047 · next 9.0706 · top-1 3.5% · flips 1.11e-03; ×0.5 15.0106 · 9.1319 · 3.3% · 5.56e-04;
+×0.25 14.6814 · 9.1955 · 5.7% · 2.78e-04 (MTP 7.3887 → 7.3943 → 7.0138, MTP top-1 0.0%, 0
+FATAL); relaunch: both results read correctly (old note text kept). GitHub release v1.25.0 (id
+498216858, asset 11,727,092 B, digest `sha256:d56493b3…`); updater: before `Up to date: v1.25.0
+(latest release: v1.24.0)`, after `Up to date: v1.25.0 (latest release: v1.25.0)`.
+
+### 7. Results
+
+Lower rates again cut the flip rate (exactly half and quarter) and the total EMA (mostly MTP);
+×0.25 gave the best top-1 (5.7% vs 3.5% at ×1.0). But the next-token loss was best at ×1.0 at
+512 tokens as at 256 (9.0706 vs 9.1319 vs 9.1955; 9.2594 vs 9.3235 vs 9.3363). The automatic
+Dashboard default therefore stays 1.0 (`AutoPrototype.LEARN_SCALE`), and the control stays a
+manual choice for experiments.
+
+### 8. What remains unresolved
+
+A 2,048-token-per-arm run (Standard 128×16) or a masked Dashboard Quick/Standard pass at 0.5×
+with the new engine; a rate schedule (warm-up/decay); a nonzero masked `MTP top-1` on a device
+(0.0% in all arms so far); the `NOT masked` fallback was not triggered on a device; other
+Training-tab settings are still not restored after a tab switch; experiments 1–12 were not
+re-run on the new library; the `arm64-v8a` library was not run; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.24.0: learning-rate scale in the app (Training tab, experiment 13), setConfig threshold fix
 
 ### 1. What problem or opportunity was identified

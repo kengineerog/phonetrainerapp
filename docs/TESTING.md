@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (50 tests since v1.24.0, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (51 tests since v1.25.0, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -805,6 +805,57 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.25.0 Audit follow-ups and experiment 13 at 512 tokens per arm (emulator API 37, x86_64, build 484)
+
+* Host build 484: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 3m 57s, 0 warnings, 76 tests (`ConfigSplitIndexTest` 9, `PrototypeTextTest` 51,
+  `PrototypeStoreTest` 10, `StreamIdentityTest` 6), 0 failed. APK 11,727,092 B, sha256
+  `d56493b32a1074d6904f1141b0ad5f13895eee0029290dac2f49e839637b6c1b`, versionName 1.25.0,
+  versionCode 39, cert `ee3194a2…`; packaged libs 1,243,624 (`x86_64`) / 1,218,008 (`arm64-v8a`)
+  bytes; `adb install -r` Success over v1.24.0 data (`versionCode=39`, `versionName=1.25.0`).
+* Engine libraries rebuilt for the `jni.cpp` comment change only (SDK CMake 3.31.6, NDK 28.2,
+  android-29, Release): x86_64 11,234,040 B (sha256 `74e885acbdbd…`), arm64-v8a 12,098,608 B
+  (sha256 `05b1ef13aa80…`), 21 `JNIEXPORT` functions each (`grep -c JNIEXPORT engine/src/jni.cpp`
+  = 21). No engine logic changed, so the host selftest was not re-run; the v1.24.0 selftest and
+  golden `learn 8 1 diode 4096` numbers stand for the same engine code.
+* New unit test `rateChoicesHaveOneOwnerAndRestoreFromTheEngineConfig`: `RATE_CHOICES`,
+  `RATE_EXPERIMENT` subset, spinner and arm labels, `rateChoiceIndex` for every offer, 0/NaN →
+  index 0, 0.0625 → 0.125, 16 → 4×, 3 → 2×; the experiment-13 test also checks the arm labels
+  and that the note names the Dashboard run.
+* Emulator build 484, installed over v1.24.0 data. Dashboard saved result unchanged: `app: 1.25.0
+  (versionCode 39) · package com.iqmax.ima`, EMA 15.495, next-token 9.081, MTP 7.515, top-1
+  3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262), no learning-rate note. Training tab:
+  fresh spinner `1.0× (default)` → pick `0.5×` → `Apply config` → Dashboard → Training → spinner
+  shows `0.5×` → pick `1.0× (default)` → `Apply config` → Dashboard → Training → spinner shows
+  `1.0× (default)`.
+* Experiment 13 on `test.csv_9331.tokens` via the virtual SD card (microSD, 52,347 tokens),
+  32 chunks × 16 tokens = 512 tokens per arm, fresh deterministic start, loss masked at run time
+  to 11,259 ids (uniform ln(11,259) = 9.329), `Finished: done` at T+466 s:
+
+  | Arm | Total loss | Next-token | MTP | Cycles | tok/s | Flip rate | Top-1 | MTP top-1 | Scope | Boundary |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | ×1.0 (default) | 15.2047 | 9.0706 | 7.3887 | 3.48 | 3.406 | 1.11e-03 | 3.5% | 0.0% | 0.2% | 2.9% |
+  | ×0.5 | 15.0106 | 9.1319 | 7.3943 | 4.00 | 3.316 | 5.56e-04 | 3.3% | 0.0% | 4.7% | 4.3% |
+  | ×0.25 | 14.6814 | 9.1955 | 7.0138 | 4.00 | 3.406 | 2.78e-04 | 5.7% | 0.0% | 2.1% | 3.5% |
+
+  Each arm row reads `· loss masked to 11,259 ids`; the recorded list shows the new result
+  (`#13 … 2026-12-26 00:38 · done`) above the v1.24.0 16×16 result (`00:00`), which keeps its old
+  note text; both rows and both notes read the same after a force-stop and relaunch. 0 FATAL.
+  Reading: the flip rate halves and quarters with the rate, lower rates cut the total EMA (mostly
+  MTP) and ×0.25 gave the best top-1 (5.7%), but the next-token loss is best at ×1.0 at 512
+  tokens too (as at 256), so `AutoPrototype.LEARN_SCALE` stays 1.0.
+* Updater: before `Check now` `Installed: v1.25.0 · source: github.com/kengineerog/phonetrainerapp
+  / Up to date: v1.25.0 (latest release: v1.24.0). / Last check: 2026-12-26 00:49:59`; after
+  `Up to date: v1.25.0 (latest release: v1.25.0). / Last check: 2026-12-26 00:53:43`; 0 FATAL.
+  GitHub release v1.25.0: id 498216858, created 2026-12-26T08:52:52Z, published
+  2026-12-26T08:53:16Z, asset `IMA-Trainer-1.25.0.apk` 11,727,092 bytes, digest
+  `sha256:d56493b32a1074d6904f1141b0ad5f13895eee0029290dac2f49e839637b6c1b`, state uploaded.
+* Not exercised in this round: the `NOT masked` fallback on a device (`streamVocabMask` returns
+  0 on a read failure or an id range outside 2..255,999; unit-test level logic only, not
+  triggered on the device); budgets above 512 tokens per arm; experiments 1–12 on the new
+  library (configs unchanged; 7 not run in-app); the `arm64-v8a` library on a phone; no physical
+  phone.
 
 ### v1.24.0 Learning-rate scale control, experiment 13 with a stream-masked loss, setConfig threshold fix (emulator API 37, x86_64, build 483)
 
