@@ -49,9 +49,10 @@ classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `Vocabul
 `android.content.Context` for `load`/`save` only, and since v1.30.1 these call `PrefsJson`
 (`Storage.prefs`); the parse, clamp and JSON code they test runs on the host JVM.
 Since v1.35.0 the Rust core crate `appcore/` has host unit tests (`cargo test --release` in
-`appcore/`): 22 since v1.38.0 (19 since v1.37.1, 14 since v1.36.0) — numbers and mask, storage
-targets, dataset share, token row and result, GPU stages, CPU and RAM, JNI field order, 7 hash
-and manifest, 5 HF tree and 3 HF metadata/search tests (`hash.rs`, `hf.rs`, `hfmeta.rs`)
+`appcore/`): 23 since v1.38.1 (22 since v1.38.0, 19 since v1.37.1, 14 since v1.36.0) — numbers
+and mask, storage targets, dataset share, token row and result, GPU stages, CPU and RAM, JNI
+field order, 7 hash and manifest, 5 HF tree and 4 HF metadata/search tests (`hash.rs`, `hf.rs`,
+`hfmeta.rs`)
 (known SHA-256 vectors, trickling and interrupted readers, error results, descriptor ownership,
 valid/CRLF manifest, bad lines, duplicates, missing file, hash mismatch, blob sizes, empty
 `state.json`, engram magic). The Gradle task `buildCoreHost` builds the host library before
@@ -853,6 +854,38 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.38.1 Audit fixes for Rust core step 3b (emulator API 37, x86_64, build 512)
+
+- Rust host tests: `cargo test --release --offline --locked` → 23 passed, 0 failed on Windows
+  (24 tests exist on Unix hosts). New `hfmeta.rs` test `counts_pin_the_documented_numeric_rule`:
+  search counts keep 64 bits (`5000000000`, `" 12 "` → 12, `"+5"` → 5, `"-1.9"` → -1,
+  `"99999999999999999999"` → `i64::MAX`, `true` → 0), metadata `downloads`
+  `"99999999999999999999"` → 2147483647 and `5000000000` → 705032704 (low 32 bits), `1e400`
+  invalid body (no rows / ""). No non-test Rust code changed; libraries unchanged.
+- Host JVM tests: 141 in 21 classes, 0 failed (the `fetchMeta` order change is Kotlin network
+  flow, not host-testable; `CoreMetaTest` unchanged).
+- Build 512: BUILD SUCCESSFUL in 3m 50s, 0 warnings, 141 tests; APK 12,366,773 B (+376 B),
+  SHA-256 `808d6f75afaa2b838b4332b78334ffcc92c23b512eda80eebee80aa12f85c9ad`, versionCode 66,
+  versionName 1.38.1, cert SHA-256 `ee3194a2…40853`; `libima_core.so` in the APK 534,408 B
+  (arm64-v8a) and 594,512 B (x86_64), 23 exports each (unchanged).
+- Emulator (install `Success` over v1.38.0 data, crash buffer cleared):
+  - Hardware subtitle "...Computed by the Rust core: ima_core 0.4.0 (Rust).".
+  - Settings → Check now before the release: `Installed: v1.38.1 · Up to date: v1.38.1
+    (latest release: v1.38.0). / Last check: 2026-12-26 15:45:28`.
+  - Datasets → Add by ID `Salesforce/wikitext` (typed after clearing the old query): metadata
+    "Revision: b08601e0… / License: ["cc-by-sa-3.0","gfdl"] / Gated: false / Last modified:
+    2024-01-04T16:49:18.000Z / Configs (4): wikitext-103-raw-v1, wikitext-103-v1,
+    wikitext-2-raw-v1, wikitext-2-v1 / Splits (3): test, train, validation"; loaded row
+    `wikitext-2-v1/validation-00000-of-00001.parquet 603.3 KB [LFS sha256] · wikitext-2-v1/validation`;
+    Hardware after: `Dataset: Salesforce/wikitext` "1 of 16 files on disk · 603.3 KB of
+    613.9 MB verified (0%) · not gated".
+  - Settings → Check now after the release: attempt 0 (15:48:36) still `latest release:
+    v1.38.0` (endpoint lag); attempt 1 `Up to date: v1.38.1 (latest release: v1.38.1). / Last
+    check: 2026-12-26 15:49:03`.
+  - 0 `iqmax`/FATAL lines in `logcat -b crash`.
+- Not checked: the invalid-body path against a live server, arm64 device, phone benchmark,
+  gated-access metadata path.
 
 ### v1.38.0 Rust migration step 3b (emulator API 37, x86_64, build 511)
 

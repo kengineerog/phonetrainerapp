@@ -5,6 +5,93 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.38.1: audit fixes for Rust core step 3b
+
+### 1. What problem or opportunity was identified
+
+The independent audit of v1.38.0 confirmed the parsing parity on the real saved responses
+(host JNI and bench digests equal the org.json baseline) and found: (a) `fetchMeta` still sent
+the splits request for a `{`-prefixed invalid metadata body, unlike the old Kotlin code;
+(b) the numeric count helpers differ from org.json 20240303 for padded/signed/out-of-range
+numeric strings and for `1e400`, but this was not pinned by a test and the docs called the
+rules "org.json optLong" without qualification; (c) doc errors: RUST_MIGRATION swapped the
+32-bit and 64-bit readers, CHANGELOG and the release body claimed field digests "in all three
+tools" although the JNI metadata harness prints a text digest only; (d) emulator evidence in
+README/PROJECT_STATUS/release over-carried v1.37.1 facts ("16 rows", "20 results" as a status
+count, Storage 99%).
+
+### 2. What was investigated
+
+Re-read the replaced `Datasets.fetchMeta` in git `2964782` (it builds `JSONObject(body)`
+before the splits GET inside the outer `runCatching`), the new `fetchMeta`/`metaFromBodies`,
+`json_long`/`json_int` in `hf.rs`, the audit's probe results for `" 12 "`, `"+5"`,
+`"99999999999999999999"` and `1e400` (Java oracle and Rust through host JNI), and every
+v1.38.0 sentence in README, CHANGELOG, DEVELOPMENT_LOG, TESTING, PROJECT_STATUS and the
+release body against `hw1380.txt`.
+
+### 3. What changes were implemented
+
+- `Datasets.fetchMeta`: `val pre = CoreNative.metaJson(id, body, "")`; empty → parse error
+  with no splits request; splits request; non-200 → `metaFromText(pre)`; else
+  `metaFromBodies(id, body, sbody)`. New private `metaFromText`.
+- `hf.rs`: comments for `json_long`/`json_int` state the exact rule and the known differences
+  from org.json 20240303. `hfmeta.rs`: module doc count note + new test
+  `counts_pin_the_documented_numeric_rule`. No non-test Rust code changed.
+- App 1.38.1 / versionCode 66; Android libraries not rebuilt (unchanged source); APK rebuilt.
+- Docs: v1.38.1 entries and corrections in all eight docs; release bodies PATCHed (v1.38.0
+  corrections, v1.38.1 updater line).
+
+### 4. Which files and components were affected
+
+`Datasets.kt`, `appcore/src/hf.rs`, `appcore/src/hfmeta.rs`, `app/build.gradle.kts`, `dist/`,
+README and docs.
+
+### 5. Why the chosen implementation was appropriate
+
+Parsing the body in the core before the splits request keeps one parser (no org.json fallback)
+and restores the old request order for every invalid body; reusing the pre-built text on a
+failed splits request avoids a second parse and gives the same object. Pinning the numeric rule
+with a test and naming the differences keeps the "parity" claim honest without chasing
+org.json quirks that real Hugging Face payloads never trigger. Doc corrections are exact to
+the captured emulator log.
+
+### 6. What tests or checks were performed
+
+`cargo test --release --offline --locked` (23 passed); Gradle build 512 `:app:assembleRelease
+:app:testDebugUnitTest` (log `/tmp/imatest/g1381.log`); APK size/sha/cert/badging; emulator
+(API 37, x86_64) install over v1.38.0 data, Hardware subtitle, Settings Check now before,
+Add by ID `Salesforce/wikitext` metadata and row, Hardware after, crash buffer; GitHub
+release v1.38.1 digest check; updater check after publish; release body PATCH for both
+releases.
+
+### 7. What the results were
+
+Rust 23 tests passed on Windows (4 hfmeta; 24 exist on Unix hosts). Build 512: BUILD
+SUCCESSFUL in 3m 50s, 0 warnings, 141 JVM tests in 21 classes, 0 failed. APK 12,366,773 B
+`808d6f75afaa2b838b4332b78334ffcc92c23b512eda80eebee80aa12f85c9ad`, versionCode 66,
+versionName 1.38.1; `libima_core.so` in the APK 534,408 B / 594,512 B (unchanged, 23 exports).
+Emulator: install Success; `ima_core 0.4.0 (Rust)`; updater before `Installed: v1.38.1 ·
+Up to date: v1.38.1 (latest release: v1.38.0). / Last check: 2026-12-26 15:45:28`; Add by ID
+`Salesforce/wikitext` → same metadata text (4 configs, 3 splits), row
+`wikitext-2-v1/validation-00000-of-00001.parquet 603.3 KB [LFS sha256] · wikitext-2-v1/validation`;
+Hardware after "Dataset: Salesforce/wikitext" "1 of 16 files on disk · 603.3 KB of 613.9 MB
+verified (0%) · not gated"; updater after attempt 0 (15:48:36) still `latest release: v1.38.0`
+(endpoint lag), attempt 1 `Up to date: v1.38.1 (latest release: v1.38.1). / Last check:
+2026-12-26 15:49:03`; 0 crash lines. Release 498985122, asset digest `sha256:808d6f75…c9ad`,
+body patched.
+
+### 8. What remains unresolved
+
+- The invalid-body path (no splits request) is covered by code reading and host tests, not by
+  a live emulator request; a network-level check would need a proxy.
+- Design cleanups named by the audit were left optional: splitting `meta_json` into
+  card/served/assembly helpers, merging `json_long`/`json_int`, and different CoreNative
+  facades.
+- Exact org.json 20240303 numeric-string quirks are documented, not emulated.
+- Not checked on device: gated metadata path, arm64 device, phone benchmark.
+
+---
+
 ## 2026-12-26 — v1.38.0: Rust core step 3b (HF metadata and search JSON parsing)
 
 ### 1. What problem or opportunity was identified
@@ -81,14 +168,14 @@ JNI (digest `7d761687…` equal); wikitext 1.63 / 1.51, 0.15 / 0.09, 0.14 / 0.13
 8.65 / 7.97, 1.17 / 1.00, 1.69 / 1.40; lmsys 0.74 / 0.68, 0.07 / 0.05, 0.11 / 0.10; trelis
 0.30 / 0.24, 0.02 / 0.02, 0.06 / 0.05; dolma 0.35 / 0.30, 0.02 / 0.02, 0.03 / 0.03; JNI text
 digests equal the pure Rust text digests. Emulator: install Success; `ima_core 0.4.0 (Rust)`,
-Storage `PARTLY INTERNAL` 99%; Settings before release `Installed: v1.38.0 · Up to date:
+Storage `PARTLY INTERNAL` (percent not captured in build 511); Settings before release `Installed: v1.38.0 · Up to date:
 v1.38.0 (latest release: v1.37.1). / Last check: 2026-12-26 15:14:04`; search `fineweb` → real
 rows (`HuggingFaceFW/fineweb` ↓523436 ♥4030, `HuggingFaceFW/fineweb-edu` ↓815743 ♥1540,
 `anisoleai/fineweb-tokenized` ↓990558 ♥26, `epfml/FineWeb-HQ` ↓515092 ♥18,
 `HuggingFaceFW/fineweb-2` ↓491442 ♥1283; 14 rows visible); Add by ID `Salesforce/wikitext` →
 "Revision: b08601e0… / License: ["cc-by-sa-3.0","gfdl"] / Gated: false / Last modified:
 2024-01-04T16:49:18.000Z / Configs (4): wikitext-103-raw-v1, wikitext-103-v1, wikitext-2-raw-v1,
-wikitext-2-v1 / Splits (3): test, train, validation", 16 rows; Hardware "Dataset:
+wikitext-2-v1 / Splits (3): test, train, validation"; file rows loaded (one row captured; Hardware "Dataset:
 Salesforce/wikitext" "1 of 16 files on disk · 603.3 KB of 613.9 MB verified (0%) · not gated";
 updater after publish `Up to date: v1.38.0 (latest release: v1.38.0). / Last check: 2026-12-26
 15:20:24`; 0 crash lines. Release 498964602, asset digest `sha256:04d48c07…1180ec`, body

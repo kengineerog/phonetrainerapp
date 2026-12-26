@@ -3,7 +3,58 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1 and v1.38.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0 and v1.38.1 work).
+
+## v1.38.1 — 2026-12-26
+
+**Audit-fix release for Rust migration step 3b (Hugging Face metadata and search JSON
+parsing): the `fetchMeta` request order is restored for every invalid metadata body, the
+numeric count rules are stated exactly and pinned by a test, and the v1.38.0 release notes and
+docs are corrected.** No change to the model spec, weights, checkpoints, data formats, dataset
+manifest JSON, the Rust libraries or the engine/tokenizer JNI names. Version code 66,
+`ima_core` 0.4.0.
+
+What changed and why:
+- **`fetchMeta` request order.** The old Kotlin code parsed the metadata body before the
+  datasets-server splits request, so a broken body gave `parse error` with no splits request.
+  v1.38.0 checked only that the body starts with `{`; a malformed body like `{...` still sent
+  the splits request before the core answered `parse error`. Since v1.38.1 `Datasets.fetchMeta`
+  parses the metadata body in the core (`CoreNative.metaJson(id, body, "")`) before the splits
+  request; an invalid body returns `parse error` at once and a failed splits request reuses the
+  pre-built metadata text (no second parse). `metaFromBodies` delegates to a private
+  `metaFromText`; the result object is unchanged.
+- **Numeric count rules pinned and documented.** New Rust test
+  `counts_pin_the_documented_numeric_rule`: search counts use the 64-bit reader (strings
+  trimmed and parsed, `"+5"` accepted, out-of-range strings saturate, JSON integers keep 64
+  bits), metadata `downloads` the 32-bit reader (JSON integer low 32 bits, strings saturated),
+  and `1e400` is an invalid body. `hf.rs` now states the exact `json_long` / `json_int` rules
+  and the known differences from org.json 20240303 (padded or signed numeric strings such as
+  `" 12 "` and `"+5"` give 0 there; numeric strings beyond 64-bit range wrap to the low bits
+  there; `1e400` reads as 0 there). No behaviour change; Hugging Face sends plain integers.
+- **Docs and release notes corrected** (audit findings): `RUST_MIGRATION.md` says search counts
+  use the 64-bit reader and metadata `downloads` the 32-bit reader (it had swapped them); the
+  digest claim is exact (field digests equal for Java org.json and pure Rust, the JNI search
+  digest equals both, the JNI metadata text digest equals the pure Rust text digest — the JNI
+  metadata harness prints a text digest only); the v1.38.0 emulator evidence is stated as
+  measured (search: 20 rows in the saved response, 14 rows in the visible window; metadata:
+  one loaded row captured, manifest and Hardware "1 of 16 files on disk"; Storage `PARTLY
+  INTERNAL`, percent not captured in build 511 — 99% is from v1.37.1). The v1.38.0 GitHub
+  release body is PATCHed with the same corrections.
+
+Checks: Rust host tests 23 passed on Windows (24 on Unix hosts); build 512 `BUILD SUCCESSFUL
+in 3m 50s`, 0 warnings, 141 JVM tests in 21 classes, 0 failed; libraries unchanged (534,408 B
+arm64-v8a, 594,512 B x86_64); APK 12,366,773 B `808d6f75…f85c9ad`, versionCode 66, cert
+`ee3194a2…40853`; emulator (API 37, x86_64, build 512 over v1.38.0 data): install Success,
+`ima_core 0.4.0 (Rust)`, updater before `Up to date: v1.38.1 (latest release: v1.38.0)`
+(15:45:28), Add by ID `Salesforce/wikitext` metadata and row, Hardware after "1 of 16 files
+on disk · 603.3 KB of 613.9 MB verified (0%) · not gated", updater after attempt 0 still
+`latest release: v1.38.0` (15:48:36, lag), attempt 1 `Up to date: v1.38.1 (latest release:
+v1.38.1)` (15:49:03), 0 crash lines; release 498985122. Not checked: the invalid-body path
+against a live server, arm64 device, phone benchmark, gated metadata path.
+
+Components: `Datasets.kt`, `appcore/src/hf.rs` (comments), `appcore/src/hfmeta.rs` (comments
+and one test), `app/build.gradle.kts`, `dist/`, docs. Compatibility: data formats, JNI
+functions and libraries unchanged; APK +376 B.
 
 ## v1.38.0 — 2026-12-26
 
@@ -47,14 +98,14 @@ mean / best): search `fineweb` (50,198 B, 20 rows) org.json 8.38 / 5.51 ms → R
 0.14 / 0.13 ms; `codeparrot/github-code` 8.65 / 7.97 → 1.17 / 1.00 → 1.69 / 1.40 ms;
 `lmsys/lmsys-chat-1m` 0.74 / 0.68 → 0.07 / 0.05 → 0.11 / 0.10 ms; `Trelis/tiny-shakespeare`
 0.30 / 0.24 → 0.02 / 0.02 → 0.06 / 0.05 ms; `allenai/dolma` 0.35 / 0.30 → 0.02 / 0.02 → 0.03 /
-0.03 ms. Field digests are equal in all three tools; the JNI metadata text digest equals the
-pure Rust text digest for all five cases. In this session pure Rust is about 7–17× faster and
+0.03 ms. Field digests are equal for Java and pure Rust; the JNI search digest equals both and
+the JNI metadata text digest equals the pure Rust text digest for all five cases. In this session pure Rust is about 7–17× faster and
 through JNI 5–12× (small inputs are noisy; the JNI time excludes the `JSONObject(text)` read
 in `Datasets.metaFromBodies`). Libraries: `libima_core.so` 534,408 B arm64-v8a (+22,056),
 594,512 B x86_64 (+24,648). Build 511: BUILD SUCCESSFUL in 58s, 0 warnings, 141 tests, 0
 failed; APK 12,366,397 B `04d48c07…1180ec`. Emulator (API 37, x86_64, installed over v1.37.1
 data): `ima_core 0.4.0 (Rust)`; search `fineweb` rows rendered; `Salesforce/wikitext` metadata
-(4 configs, 3 splits, 16 rows); updater before `latest release: v1.37.1`, after `v1.38.0`.
+(4 configs, 3 splits, file rows loaded); updater before `latest release: v1.37.1`, after `v1.38.0`.
 
 Components: `appcore/src/hfmeta.rs` (new), `appcore/src/hf.rs` (shared JSON helpers),
 `appcore/src/lib.rs`, `appcore/src/bridge.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`,

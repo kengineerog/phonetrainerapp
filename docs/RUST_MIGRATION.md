@@ -251,18 +251,19 @@ The independent audit found one behavioural difference and several doc gaps; all
   from the logs, `TESTING.md` overview (20 classes, 19 Rust tests, `CoreHfTest`,
   `TreeBench.java`), step 3a rollback line.
 
-## Step 3b (v1.38.0): Hugging Face metadata and search JSON parsing
+## Step 3b (v1.38.0, audit fixes v1.38.1): Hugging Face metadata and search JSON parsing
 
 The second slice of step 3: the search row extraction of `Datasets.search` and the pure part
 of `Datasets.fetchMeta`. New file `appcore/src/hfmeta.rs` (same `serde_json` 1.0.157; no new
 crate):
 
 * `search_rows(body) -> Vec<SearchRow>` (`id`, `downloads: i64`, `likes: i64`): every object
-  element of the catalogue search response; fields follow org.json `optString` (empty when
-  absent or null; non-string values become their JSON text) and `optLong` (numbers truncated
-  to 32-bit then widened, numeric strings parsed as doubles and truncated, non-numeric → 0);
-  a non-object element stops the page and keeps the rows before it; an invalid body or
-  non-array → no rows. `search_row_fields` is the JNI form: 3 strings per row (id, downloads
+  element of the catalogue search response; `id` follows org.json `optString` (empty when
+  absent or null; non-string values become their JSON text), counts use the 64-bit reader
+  `json_long` (JSON integer as is with saturation above `i64::MAX`, decimals truncated, strings
+  trimmed and parsed as `i64` or a finite `f64`; exact rule and known differences from
+  org.json 20240303 in `hf.rs`); a non-object element stops the page and keeps the rows before
+  it; an invalid body or non-array → no rows. `search_row_fields` is the JNI form: 3 strings per row (id, downloads
   decimal text, likes decimal text).
 * `meta_json(id, body, splits_body) -> String`: the metadata object of `Datasets.fetchMeta`
   built with the rules of the replaced Kotlin code — `cardData.configs[].data_files[]`
@@ -272,7 +273,8 @@ crate):
   `/splits` body first with card names filling gaps (deduplicated, first-seen order), license
   as the compact JSON text of a non-string value (e.g. `["cc-by-sa-3.0","gfdl"]`) or
   `(not declared in cardData)` when empty, `sha` with `lastModified` as fallback, `gated`
-  text (default `"false"`), `lastModified`, `downloads` (default 0). An invalid metadata body
+  text (default `"false"`), `lastModified`, `downloads` (default 0; 32-bit `json_int` reader:
+  a JSON integer's low 32 bits, a string truncated and saturated). An invalid metadata body
   returns "" (Kotlin answers `{"ok":false,"error":"parse error"}` without a splits request);
   an invalid splits body adds no served names. Keys are written in alphabetical order by the
   serde map; the Kotlin callers read keys by name. Deliberate difference: serde_json is strict
@@ -282,11 +284,14 @@ crate):
   splits_body) -> String` (23 functions in total). `CoreNative.kt`: `SearchRow`, fail-safe
   `searchRows` (a malformed row is skipped), `metaJson`.
 * Kotlin callers: `Datasets.search` builds the existing JSONArray rows from `searchRowsOf`;
-  `Datasets.fetchMeta` keeps the HTTP order and the error object, and builds the JSONObject
-  from `metaFromBodies(id, body, splits)`. Tree row JSON, the metadata object keys, the
+  `Datasets.fetchMeta` keeps the HTTP order and the error object; since v1.38.1 it parses the
+  metadata body in the core (`metaJson(id, body, "")`) before the splits request, so every
+  invalid body gives `parse error` without a splits request (v1.38.0 checked only the first
+  character), and builds the JSONObject from `metaFromBodies(id, body, splits)` (or from the
+  pre-built text when the splits request fails). Tree row JSON, the metadata object keys, the
   manifest JSON and the prefs keys are unchanged.
-* Tests: 3 new Rust tests in `hfmeta.rs` (22 host tests on Windows: 7 System checks + 7 hash +
-  5 hf + 3 hfmeta; 23 on Unix hosts). New host JVM test `CoreMetaTest` (3 tests):
+* Tests: 4 new Rust tests in `hfmeta.rs` since v1.38.1 (23 host tests on Windows: 7 System
+  checks + 7 hash + 5 hf + 4 hfmeta; 24 on Unix hosts). New host JVM test `CoreMetaTest` (3 tests):
   `searchRowsOf` against the replaced Kotlin row loop on the saved `fineweb` response and
   invalid/partial bodies; `metaFromBodies` against the replaced Kotlin metadata code on 11
   cases (the five saved real shapes, array dataset_info, empty license, gated strings, numeric
@@ -296,12 +301,40 @@ crate):
   `tools/CoreBench.java` (`-Dima.meta=`; JNI search field digest and metadata text digest),
   `appcore/examples/bench.rs` (`IMA_META_BENCH`) — numbers below.
 * Sizes: `libima_core.so` 534,408 B (arm64-v8a, +22,056), 594,512 B (x86_64, +24,648);
-  APK 12,366,397 B (+20,032); build 511, 58s, 0 warnings.
+  APK 12,366,397 B (+20,032); build 511, 58s, 0 warnings; v1.38.1: APK 12,366,773 B, build
+  512, 3m 50s, libraries unchanged.
 * Not done: the gated metadata path was not triggered on the emulator (no token saved); the
   `JSONObject(text)` read of the returned metadata text stays in Kotlin; `DatasetsResults`,
   `DatasetSummary` JSON and prefs JSON stay in Kotlin (step 3c); the search status line count
   was not captured as a UI node by the emulator script (the rows rendered); no phone
   benchmark.
+
+### v1.38.1 audit fixes (step 3b)
+
+The independent audit found one behavioural difference and several documentation gaps; all
+were fixed:
+
+* `fetchMeta` request order: the old Kotlin code parsed the metadata body before the splits
+  request, but v1.38.0 only checked that the body starts with `{`, so a `{`-prefixed malformed
+  body still sent the splits request. Since v1.38.1 `Datasets.fetchMeta` calls
+  `CoreNative.metaJson(id, body, "")` first; an invalid body returns `parse error` at once and
+  a failed splits request reuses the pre-built text. The result object is unchanged.
+* Numeric rules: `search_rows` counts use the 64-bit `json_long` reader and `meta_json`
+  `downloads` the 32-bit `json_int` reader. `hf.rs` now states the exact rules and the known
+  differences from org.json 20240303 (padded or signed numeric strings such as `" 12 "` and
+  `"+5"` give 0 there; numeric strings beyond 64-bit range wrap to the low bits there;
+  `1e400` reads as 0 there and is an invalid body here). New Rust test
+  `counts_pin_the_documented_numeric_rule`; no non-test Rust code changed, so the libraries
+  are unchanged (534,408 B / 594,512 B).
+* Docs corrected: the swapped 32-bit/64-bit sentence above; the digest claim (field digests
+  equal for Java org.json and pure Rust; the JNI search digest equals both; the JNI metadata
+  text digest equals the pure Rust text digest — the JNI metadata harness prints a text digest
+  only); the v1.38.0 emulator evidence (search: 20 rows in the saved response, 14 visible;
+  metadata: one loaded row captured, manifest and Hardware "1 of 16 files on disk"; Storage
+  `PARTLY INTERNAL`, percent not captured in build 511). The v1.38.0 release body is PATCHed.
+* Left optional (audit's design notes, no behaviour gain): splitting `meta_json` into
+  card/served/assembly helpers, merging `json_long` / `json_int`, CoreNative per-domain
+  facades.
 
 ## Benchmarks
 
@@ -442,7 +475,9 @@ host; no phone benchmark exists.
    tree page parsing and `firstFile` in Rust (v1.37.1: about 5.4–7.0× faster pure, 2.9–3.9×
    through JNI on host; audit fixes v1.37.1); **3b (v1.38.0, done)** `fetchMeta` metadata and `search` rows in Rust (`hfmeta.rs`): host
    search 8.38 ms → 0.49 ms pure / 1.14 ms JNI, wikitext metadata 1.63 → 0.15 / 0.14 ms, equal
-   digests; emulator: `fineweb` search rows and `Salesforce/wikitext` metadata; **next (3c)**
+   digests; emulator: `fineweb` search rows and `Salesforce/wikitext` metadata; audit fixes
+   **v1.38.1**: `fetchMeta` parses the body before the splits request for every invalid body,
+   numeric rules pinned and documented, docs corrected; **next (3c)**
    `DatasetsResults`, `DatasetSummary` JSON and prefs JSON.
 3. **v1.37.0 (done, step 3a)** — Hugging Face tree JSON parsing in `ima_core`
    (`appcore/src/hf.rs`): page rows for `Datasets.fetchTree` and `firstFile` for
@@ -451,8 +486,8 @@ host; no phone benchmark exists.
    21.97 ms vs 3.55 / 4.05 ms pure, 6.41 / 7.70 ms through JNI, equal row checksums; emulator:
    wikitext 16 rows in 5.2 s). Audit fixes **v1.37.1**: trim set, flat rows, docs. Step 3b
    **v1.38.0**: `fetchMeta` card metadata (configs, `data_files` patterns, `dataset_info`,
-   served splits) and `Datasets.search` in `hfmeta.rs` (23 JNI functions in total, 22 Rust
-   tests, `CoreMetaTest`, 141 JVM tests; emulator verified). **Next (step 3c)**:
+   served splits) and `Datasets.search` in `hfmeta.rs` (23 JNI functions in total, 23 Rust
+   tests since v1.38.1, `CoreMetaTest`, 141 JVM tests; emulator verified). **Next (step 3c)**:
    `DatasetsResults`, `DatasetSummary` JSON, the metadata `JSONObject` read and prefs JSON.
 4. **Pure parsing and form modules** — `DownloadText`, `ConfigSplit`, `RestoreIndex`,
    `DatasetsResults`, `DatasetSummary` JSON, prefs JSON, `DatasetsForm` and the remaining form
@@ -471,7 +506,7 @@ host; no phone benchmark exists.
   `hf_token`, `datasets_form_json`, `datasets_summary_json`, `datasets_meta_json`), checkpoints.
 * JNI interfaces unchanged: `Native.*` (engine, 21 functions) and `TokNative.*` (tokenizer).
   New interface: `CoreNative.*` in `libima_core.so`.
-* The APK carries one new library (`libima_core.so`: 534,408 B arm64-v8a, 594,512 B x86_64 in v1.38.0; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157).
+* The APK carries one new library (`libima_core.so`: 534,408 B arm64-v8a, 594,512 B x86_64 in v1.38.1; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface
   depends on the Rust library. Each later step is similarly reversible because the Kotlin

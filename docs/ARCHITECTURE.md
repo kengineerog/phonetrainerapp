@@ -513,7 +513,7 @@ dataset metadata JSON):
   surrogate pair ends in U+FFFD), `tree_row_fields` (4 strings: path, size decimal text,
   sha256, `1`/`0`); 5 host unit tests. Kotlin callers: `Datasets.fetchTree` (per page) and
   `HfAuth.firstFile`.
-* `appcore/src/hfmeta.rs` (v1.38.0; `serde_json` 1.0.157): `search_rows(body)` (`SearchRow`
+* `appcore/src/hfmeta.rs` (v1.38.0, audit fixes v1.38.1; `serde_json` 1.0.157): `search_rows(body)` (`SearchRow`
   `id`, `downloads`, `likes` of each object row of a catalogue search response; a non-object
   stops the page; an invalid body → no rows), `search_row_fields` (3 strings per row: id,
   downloads decimal text, likes decimal text), `meta_json(id, body, splits_body)` (the metadata
@@ -521,9 +521,11 @@ dataset metadata JSON):
   `cardData.dataset_info` object or array, served config/split names first then card names,
   `license` as JSON text or `(not declared in cardData)`, `sha` with `lastModified` fallback,
   `gated` text default `"false"`, `lastModified`, `downloads`; an invalid metadata body → "",
-  an invalid splits body adds no served names); 3 host unit tests. Kotlin callers:
+  an invalid splits body adds no served names); 4 host unit tests. Kotlin callers:
   `Datasets.search` (via `searchRowsOf`) and `Datasets.fetchMeta` (via `metaFromBodies`; the
-  GET order — metadata first, splits only after a body starting with `{` — stays in Kotlin).
+  GET order stays in Kotlin: since v1.38.1 the core parses the metadata body before the splits
+  request, so every invalid body gives `parse error` with no splits request, and the pre-built
+  text is used when the splits request fails).
   Deliberate difference: serde_json is strict on malformed JSON.
 * `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (23 functions since
   v1.38.0: `nativeSearchRows` (a flat `String[]`, 3 strings per row from `search_row_fields`)
