@@ -5,6 +5,50 @@ history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0 and v1.21.0 work).
 
+## v1.22.0 — 2026-12-26
+
+**Vocabulary-masked training loss and evaluation for the automatic prototype.** The automatic
+prototype reported its loss and unseen NLL over all 256,000 output ids, so a model that can only
+pick from its ~11,000-token vocabulary was scored against ~245,000 ids it can never emit (the
+uniform reference was ln 256,000 = 12.453, and reaching it was nearly impossible). Now the loss is
+measured over the built vocabulary.
+
+- Engine (C++): `ModelConfig.vocabMaskHi` (default 0 = off, the old full-256,000 path). When set
+  (2 .. 256,000) the output softmax, the next-token NLL, top-1, the sampled-softmax negatives, the
+  MTP sampled loss and `evaluateChunk` cover only output ids `[0, vocabMaskHi)`; probabilities
+  beyond the mask are zeroed. `Model::vocabLimit()` returns the limit. Weights, the 256,000,000
+  parameter spec, checkpoints and generation are unchanged (`generate` still picks inside
+  `[vocabMin, vocabMax)`).
+- JNI: `setConfig` reads `vocabMaskHi` (absent key = 0, so the Training tab and in-app experiments
+  keep the full-vocab loss), `modelConfigJson` reports it, `evaluateFile` returns the effective
+  `vocabMaskHi` it scored with.
+- App: `AutoPrototype.train` passes `vocabMaskHi = vocabSize` (the built vocabulary). A run stores
+  `vocabLossMask`, the ready detail adds `· loss masked to 11,262 of 256,000 ids`, history entries
+  add `· loss masked to 11,262 ids`. The unseen evaluation stores `evalUniformNll = ln(mask)` and
+  `evalUniformLabel` (for example `9.329 (ln 11,262)`); old results without these keys keep
+  printing `12.453 (ln 256,000)`. `previousLine` compares next-token loss, loss EMA, top-1 and
+  unseen NLL only when both runs have the same `vocabLossMask`; otherwise it prints `loss not
+  compared (previous run scored all 256,000 ids, this run scored 11,262 vocabulary ids)` and only
+  the speed delta.
+- Native libraries: `libima_engine.so` rebuilt for `arm64-v8a` (12,092,456 B) and `x86_64`
+  (11,229,504 B) with NDK 28.2.13676358, CMake 3.31.6, android-29 Release; both still export 769
+  dynamic symbols (21 `Native_*`).
+- Tests: 64 host JVM tests (PrototypeTextTest 39, +5 for the masked loss), 0 failed, 0 warnings.
+  Host harness (`engine/host/host_main.cpp`, not packaged): selftest block `vocabMask … check=ok`;
+  `learn` takes an optional 5th argument for the mask. On the host's forced 8-token pattern
+  (120 tokens, 3 rounds) both the full and the 4,096-masked losses stay near their uniform values,
+  so no learning claim comes from the host run.
+- Emulator (Android 17 x86_64, build 479, installed over v1.21.0 data): the old unmasked result
+  renders exactly as before; a fresh masked Quick run (512 tokens) reached next-token 9.081, loss
+  EMA 15.495, top-1 3.7%, unseen NLL 9.051 vs uniform 9.329 (ln 11,262), checks 7/7, and samples
+  read as word-like text (`confoundssleepsoundsavoidhuntsmen…`); `Train more` (498 tokens) gave
+  next-token 9.097 (+0.017), loss EMA 15.349 (−0.146), top-1 4.2% (+0.5%), unseen 9.109 on the next
+  window. Honest result: the loss is now a real over-the-vocabulary number and the fresh run is
+  slightly better than uniform, but one more small pass does not lower it much.
+- Compatibility: saved results, history entries and checkpoints from earlier versions load and
+  render unchanged; the mask of a run is recorded in its result and history entry. The Training
+  tab and experiments are unchanged (full 256,000-id loss, the old 12.453 reference).
+
 ## v1.21.0 — 2026-12-26
 
 **Saved manual-check options and one-tap `Train more` continuation**

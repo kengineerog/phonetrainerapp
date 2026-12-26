@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (34 tests since v1.20.0, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (39 tests since v1.22.0, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -805,6 +805,70 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.22.0 Vocabulary-masked loss and evaluation (emulator API 37, x86_64, build 479)
+
+* Engine (host build, g++ -O2 -std=c++17, `/tmp/imatest/ima_host2.exe`): `selftest 16` exit 0 with
+  the new block 5 `vocabMask invalidOff=yes limit=2000 maskedEvalNll=8.40878 fullEvalNll=13.2452
+  maskedLossNext=8.13403 maskedTop1=0 check=ok` and all earlier selftest lines unchanged (spec ok,
+  save/load, checkpoint identical, boundaryStopOff check=ok). `learn` on the host's 8-token pattern
+  (120 tokens × 3 rounds, seed 2024): full mask 0 lossNext 12.218 → 11.851 → 11.980, evalNll
+  11.963, top1 0; mask 4096 (uniform ln 4096 = 8.318) lossNext 8.292 → 8.097 → 8.466, evalNll
+  8.336, top1 0.8% once. Both stay near the uniform value: no learning claim from the host run.
+* Native libraries rebuilt with SDK CMake 3.31.6 / NDK 28.2.13676358 (android-29, Release):
+  `x86_64/libima_engine.so` 11,229,504 B (sha256 5d693514…), `arm64-v8a/libima_engine.so`
+  12,092,456 B (sha256 b9025ca3…); 769 defined dynamic symbols and 21 `Native_*` in each.
+* Host build: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → build 479, BUILD
+  SUCCESSFUL in 4m 5s, 0 warnings; 64 host tests (ConfigSplitIndexTest 9 + PrototypeStoreTest 10 +
+  PrototypeTextTest 39 + StreamIdentityTest 6), 0 failed. New PrototypeTextTest cases: masked
+  `unseenSummary` (`uniform reference 9.329 (ln 11,262)`), old label default (`256,000`),
+  `previousLine` mask mismatch (`loss not compared (previous run scored all 256,000 ids, this run
+  scored 11,262 vocabulary ids)` + speed only), numeric compare when both are masked, history
+  suffix `loss masked to 11,262 ids`.
+* Install: APK build 479 (`app/build/outputs/apk/release/app-release.apk` 11,719,796 B, sha256
+  `39d53adca80e46fa8e1590ea1ab52e2d6d81c744de96e5ff19dd9228c44dcab6`, cert SHA-256 `ee3194a2…`),
+  `adb install -r` Success over v1.21.0 data, `versionName=1.22.0`, `versionCode=35`; report
+  header `app: 1.22.0 (versionCode 35)`.
+* Old saved result (unmasked, `proto_1225_205851`): renders exactly as before — `loss: EMA 18.652 ·
+  next-token 11.997 · MTP 8.283`, `unseen: NLL 12.326 (17.78 bits/token) on 128 tokens after the
+  trained part · uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks):
+  next-token loss −0.001 · loss EMA +0.036 · top-1 accuracy −2.1% · unseen NLL +0.493 · speed
+  −0.12 tok/s`, checks 7/7.
+* Fresh masked Quick run (start mode `Start: fresh weights`, budget Quick; build 479): READY at
+  T+174 s, checkpoint `proto_1225_213124`, 32 / 32 chunks · 512 tokens,
+  `loss: EMA 15.495 · next-token 9.081 · MTP 7.515`, `accuracy: top-1 3.7% · MTP top-1 0.0%`,
+  `unseen: NLL 9.051 (13.06 bits/token) on 128 tokens after the trained part · uniform reference
+  9.329 (ln 11,262)`, checks 7/7 (`✓ training: 32 / 32 chunks · 512 tokens …` with the ready
+  detail line `· loss masked to 11,262 of 256,000 ids`), `vs previous Quick run (32 chunks): loss
+  not compared (previous run scored all 256,000 ids, this run scored 11,262 vocabulary ids) ·
+  speed +0.19 tok/s`. Samples: 3 prompts, all ids inside mask [16, 11262), 3/3 readable, each 24
+  tokens, none stopped by boundary (`confoundssleepsoundsavoidhuntsmencloghuntsmenButappears…`,
+  `confoundsenemyittanyButappearsperchancehuntsmen…`, `replensleepsoundsavoidhuntsmenhildrat…`);
+  longer sample 64 tokens, 298 readable characters, `ACL boundary hit: none`. The text is
+  word-like but not fluent.
+* `Train more` from `proto_1225_213124` (continue, same Quick budget, masked → masked): READY at
+  T+162 s, checkpoint `proto_1225_213534`, 32 / 32 chunks · 498 tokens, `loss: EMA 15.349 ·
+  next-token 9.097 · MTP 7.479`, `accuracy: top-1 4.2%`, `unseen: NLL 9.109 (13.14 bits/token) ·
+  uniform reference 9.329 (ln 11,262)`, `vs previous Quick run (32 chunks): next-token loss +0.017
+  · loss EMA −0.146 · top-1 accuracy +0.5% · unseen NLL +0.058 · speed +0.16 tok/s` (like-for-like
+  for the training losses; the unseen NLL is the next 128-token window), checks 7/7, samples
+  word-like (e.g. `The ` → `foilpassingreckon·quish`, 5 tokens, stopped by boundary). History: `#1
+  … · loss masked to 11,262 ids` and `#2 … · loss masked to 11,262 ids`; older entries unchanged
+  (no suffix). Checkpoints: `proto_1225_213534 · VALID LAYOUT`, `proto_1225_213124 · VALID
+  LAYOUT`. 0 FATAL.
+* Updater after the release: before `Check now`: `Installed: v1.22.0 · source:
+  github.com/kengineerog/phonetrainerapp / Up to date: v1.22.0 (latest release: v1.21.0). / Last
+  check: 2026-12-25 21:29:55`; after `Check now`: `Up to date: v1.22.0 (latest release: v1.22.0).
+  / Last check: 2026-12-25 21:42:04`. GitHub release v1.22.0: id 498085740, created
+  2026-12-26T05:41:09Z, published 05:41:38Z, asset `IMA-Trainer-1.22.0.apk` 11,719,796 bytes,
+  digest `sha256:39d53adca80e46fa8e1590ea1ab52e2d6d81c744de96e5ff19dd9228c44dcab6`, state uploaded.
+* Not exercised in this round: the Training tab and experiments with the new library (mask key
+  absent = 0, the old path; the host selftest covers mask 0 and the JNI default), the rebuilt
+  `arm64-v8a` library on a phone, a masked run whose evaluator returns `vocabMaskHi` 0 or fails
+  (handled by the old label branch, unit-tested only), a masked run against a previous masked run
+  with a different vocabulary (same-id comparison required for loss values; only the 11,262 →
+  11,262 case ran), process death during a masked run, export of a masked report/checkpoint (same
+  code as before).
 
 ### v1.21.0 Saved manual-check options and Train more (emulator API 37, x86_64, build 478)
 

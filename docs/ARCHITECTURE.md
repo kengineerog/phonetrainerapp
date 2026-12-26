@@ -175,7 +175,7 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   unknown stream). `short()` is the one-line Checkpoints label. Plain file and stream code, host
   tests in `StreamIdentityTest` (6 tests).
 * `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
-  `UNIFORM_NLL` (ln 256,000), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
+  `UNIFORM_NLL` (ln 256,000, the default label for results saved before v1.22.0), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
   (error text when the processed-token count reaches or passes the stream end),
   `shortStreamError` (error text when fewer than `(budget − 1) × chunkTokens + 2` tokens are left
   from the start position), `streamMismatchError` (error text when the checkpoint's recorded
@@ -188,6 +188,7 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
 * `PrototypeReport` (`PrototypeReport.kt`): the Dashboard card state (`cardState` with its cache,
   `CardState`, `SampleRow`, `CheckRow`), the plain-text report (`report`), `specSummary`, the
   detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `previousLine`,
+  with the v1.22.0 loss-mask rules below,
   `sampleRows`, `sampleMeta`, `sampleSummary`, `longSampleRow`, `longSampleMeta`, `longSampleBlock`,
   `manualLine`, `boundaryHit`, `checkRows`, `budgetName`, `budgetLabel`) and the
   history lines (`historyLines`, `formatHistory`, private `HISTORY_SHOWN = 6`). The report's
@@ -237,7 +238,10 @@ values are described in the README; this is the call structure):
 3. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram, MTP,
    ACL, binary KV) and call `Engine.startTraining` with chunk 16, the selected budget (32 / 128 /
    512 chunks), `streamOffset` and the stream identity; checkpoint only at the end as
-   `proto_<date>_<time>`, with `stream.json` written next to it.
+   `proto_<date>_<time>`, with `stream.json` written next to it. Since v1.22.0 `AutoPrototype.train`
+   also sets `vocabMaskHi = vocabSize` (the built vocabulary, 11,262 in the current data) in the
+   engine config, so the loss, top-1, sampled softmax, MTP sampled loss and evaluation cover only
+   ids `[0, vocabSize)`; the run result stores `vocabLossMask`.
    `AutoPrototype.train` stores the same start index in `Storage.prefs` as `train_resume_tokens`
    (with `train_max_chunks`, `train_chunk_tokens`, `train_ckpt_every`, `train_ckpt_name`,
    `train_token_file` / `train_token_uri`), which `TrainingService` reads back for its start call.
@@ -251,6 +255,11 @@ values are described in the README; this is the call structure):
    `Engine.evaluateFile` or `Engine.evaluateUri` with `EVAL_CHUNKS = 8` chunks of
    `CHUNK_TOKENS = 16`; the result stores `evalNll`, `evalTokens`, `evalChunks`, `evalStartToken`,
    `evalMs` and `evalUniformNll`, or `evalError` when the evaluator fails or returns no tokens.
+   Since v1.22.0 the evaluator JSON reports the mask it scored with (`vocabMaskHi`); when it is
+   `>= 2` the run stores `evalMaskHi`, `evalUniformNll = ln(maskHi)` and `evalUniformLabel`
+   (for example `9.329 (ln 11,262)`), and `unseenSummary` prints that label; when the key is
+   absent (the evaluator returned 0, or a run saved before v1.22.0) `evalUniformNll` stays
+   `UNIFORM_NLL` and the label `256,000`.
 6. **Checks**: `AutoPrototype.buildChecks` adds a check only from a measured value or file
    (`data`, `vocabulary`, `training`, `checkpoint`, `mask`, `samples`, plus `unseen` when `evalNll`
    exists); the `training` check accepts EOS-truncated chunks (`chunks == budget`,
@@ -261,10 +270,16 @@ values are described in the README; this is the call structure):
    first; `historyBeforeRun` seeds one entry from a saved ready result on first use).
 
 `start()` captures the key numbers of the last finished `ready` run in `prevSummary` (budget,
-loss EMA, next-token loss, tokens/s, top-1 accuracy, unseen NLL); the new result stores them as
-`previous`, and the Dashboard builds the "vs previous run" line from them (`previousLine`:
-next-token loss, loss EMA, top-1 accuracy, unseen NLL, speed; a value missing in either run, for
-example unseen NLL in a run saved before v1.14.0, is left out). The history entry (`historyEntry`)
+loss EMA, next-token loss, tokens/s, top-1 accuracy, unseen NLL, and since v1.22.0
+`vocabLossMask`); the new result stores them as `previous`, and the Dashboard builds the
+"vs previous run" line from them (`previousLine`: next-token loss, loss EMA, top-1 accuracy,
+unseen NLL, speed; a value missing in either run, for example unseen NLL in a run saved before
+v1.14.0, is left out). Since v1.22.0 the four loss values are printed only when both runs have
+the same `vocabLossMask` (absent = 0, the old full-256,000 scoring); otherwise `previousLine`
+prints `loss not compared (previous run scored all 256,000 ids, this run scored 11,262 vocabulary
+ids)` and only the speed delta. `PrototypeStore.historyEntry` also stores `vocabLossMask`, and
+`formatHistory` appends `· loss masked to N ids` for masked entries; `readyDetail` appends
+`· loss masked to N of 256,000 ids` to its training line. The history entry (`historyEntry`)
 stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines` prints it as
 `eval` (or `–`). `previousLine` and `historyLines` live in `PrototypeReport`; `historyEntry` and
 `historyFile` live in `PrototypeStore`. A run interrupted by process death is reported as
@@ -438,7 +453,16 @@ stored bit-packed (1 bit per element).
 ### Objective and training loop
 
 `Model::trainStep` computes `L = L_next + α·L_MTP + β·L_halt + γ·L_ponder + δ·L_scope + ε·L_boundary`,
-where `L_next` is full-vocabulary cross-entropy against the real next token. MTP heads predict the
+where `L_next` is full-vocabulary cross-entropy against the real next token. Since v1.22.0
+`ModelConfig.vocabMaskHi` (normalized in `Model::setConfig`: 0 or out of range = off = the old
+path; 2 .. 256,000 = on) limits the loss to output ids `[0, vocabMaskHi)`: `Model::vocabLimit()`
+returns the limit, `outputPath` runs the output softmax over `vocabLimit()` logits and zeroes
+`probs_` beyond the mask, `trainStep` and `evaluateChunk` use those probabilities, `forwardToken`
+picks top-1 over `vocabLimit()`, and `sampleTokens`, `sampledEmbeddingError`, `sampledNll` and
+`backwardMtp` draw their sampled negatives and top-K positives from `[0, limit)`. With mask 0
+the code takes the unchanged full-256,000 path; the weights, the 256,000,000-parameter spec and
+the MTP-head logits are unchanged. `jni.cpp` `applyConfig` reads `vocabMaskHi` (absent key = 0,
+so Training-tab and experiment sessions keep the full-vocab loss) and `modelConfigJson` reports it. MTP heads predict the
 next 1–3 tokens as an auxiliary objective (`mtpTargets` = tokens `i+2 .. i+4`). `runChunk(tokens)`
 calls `forwardToken(tokens[i])` and `trainStep(tokens[i+1], ...)` for `i = 0 .. size-2`, so the
 model input never contains a future token; future tokens appear only as targets.
@@ -472,8 +496,10 @@ and scores up to `maxChunks` chunks of up to `chunkTokens + 1` tokens (clamped t
 `Model::evaluateChunk`: for each chunk the sequence is reset, the model is forwarded token by token
 and `-ln p(next token)` is averaged over the chunk's `tokens.size() − 1` targets. It does not train
 and changes no weight, optimizer state or checkpoint; the sequence is reset at the end of each
-chunk. The result is `{"ok":true,"nll":…,"tokens":…,"chunks":…}` with `nll` weighted by the token
-count of each chunk. The evaluator does not cut chunks at EOS and closes the descriptor.
+chunk. The result is `{"ok":true,"nll":…,"tokens":…,"chunks":…,"vocabMaskHi":…}` with `nll` weighted
+by the token count of each chunk; since v1.22.0 it also carries the mask the session scored with
+(0 = all 256,000 ids, otherwise the softmax covered ids `[0, vocabMaskHi)`). The evaluator does
+not cut chunks at EOS and closes the descriptor.
 
 ### Checkpoints
 

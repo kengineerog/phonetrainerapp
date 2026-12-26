@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-26 (v1.21.0).
+Updated: 2026-12-26 (v1.22.0).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.21.0 (versionCode 34) |
-| Release build | `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17); 59 host JVM tests (9 + 34 + 10 + 6), 0 failed in build 478 (testDebugUnitTest assembleRelease: 2m 53s, 0 warnings) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (unchanged since v1.1.0 through v1.19.1; rebuilt in v1.20.0 from `engine/` with NDK 28.2.13676358, CMake 3.31.6, `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`: x86_64 11,224,584 B, arm64-v8a 12,085,200 B, 769 defined dynamic symbols, 21 `Native_*`) and `libima_tokenizer.so` (rebuilt from `tokenizer/src` in v1.10.0: formatted parallel encoder, progress callback, host tests; no native source changes in v1.2.0–v1.9.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1 or v1.21.0) |
+| Current version | 1.22.0 (versionCode 35) |
+| Release build | `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17); 64 host JVM tests (9 + 39 + 10 + 6), 0 failed in build 479 (testDebugUnitTest assembleRelease: 4m 5s, 0 warnings) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (rebuilt in v1.20.0 and again in v1.22.0 from `engine/` with NDK 28.2.13676358, CMake 3.31.6, `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`: v1.22.0 x86_64 11,229,504 B, arm64-v8a 12,092,456 B, 769 defined dynamic symbols, 21 `Native_*` each; the v1.22.0 library adds the `vocabMaskHi` config and evaluation field) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: v1.21.0 saved manual-check length/boundary choices across a tab switch and a relaunch, `Check now` 64 tokens with the boundary stop off, and a `Train more` continued Quick run (498 tokens, checks 7 / 7); Quick, Standard and Long budget runs, checks, samples, manual check, probe, fresh and continued prototype starts (latest valid and a chosen checkpoint), the Save-checkpoint-during-training guard, the Dashboard run history, the screen data after tab switches (Training, Vocabulary, Experiments, Hardware, Checkpoints, also on a fresh state after `pm clear`), the Dashboard report dialog (READY with and without a saved manual check, STOPPED, RUNNING, fresh no-result, Copy, Share), a fresh-state Quick run on v1.4.1, and the Checkpoints `Export .zip…` flow (picker, cancel, progress, result, archive checked with `unzip -t` and manifest SHA-256), and Checkpoints `Import .zip…` (duplicate name, junk archive, manifest mismatch, valid archive under a new name, engine Verify/load of the imported checkpoint), and activity-recreation handling of the picker flows (process killed while the picker was open: import valid archive and duplicate refusal, export, cancel, Vocabulary text import, Settings and Datasets storage-folder tree pickers, Training token import; font-scale relaunch keeps the tab) verified on v1.8.0 builds 38 and 39, and checkpoint job state across an activity relaunch on v1.9.0 builds 40 and 42 (import and export during a night-mode or font-scale relaunch: progress/result shown on the restored Checkpoints tab, a second job refused while the job runs; export archives passed `unzip -t`; Verify 512 steps / 512 tokens; build 42: tab switch kept the verify line and job results, an activity relaunch cleared only the verify line, the Export tap after the job opened the picker), and the parallel tokenizer on v1.10.0 builds 43 and 44 (internal raw `input.txt` 1.1 MB → 479,873 text tokens + 939 markers = 480,812 ids, 1.8 MB, `parallel, 4 threads, 1443 ms` on build 43 and `1311 ms` on build 44, new stream selected in the picker; build 44: 3.2 MB raw `big_shakespeare.txt` (3 × `input.txt`) → 1,439,619 text tokens + 2,813 markers = 1,442,432 ids, 5.5 MB, `parallel, 4 threads, 3344 ms`; 4-chunk training runs on the new streams saved valid checkpoints `RUN_1225_091941` (build 43) and `RUN_1225_094709` (build 44), 64 steps / 64 tokens, both deleted), and the dataset config/split feature on v1.11.0 builds 452 and 453 (tiny-shakespeare: card `Configs (1): default` / `Splits (2): train, test`, file rows `test.csv · default/test`, `train.csv · default/train`, `input.txt · default/?`, non-data files with no tag on build 453, `test.csv` download → manifest `[default/test]`, old `input.txt` entry `[config/split unknown]`; wikipedia: `Configs (323)`, `Splits (1): train`, file rows `20231101.xx/train-…parquet · 20231101.xx/train`; dolma: `Configs: not reported by Hugging Face metadata`, `Splits: not reported by Hugging Face metadata`), and the Dashboard prototype choices on v1.12.0 builds 454 and 455 (first build after the upgrade kept the old defaults; a fresh Quick run finished READY with 6/6 checks and saved `proto_1225_110754`; `Standard` + `Start: continue from a checkpoint` + chosen checkpoint `proto_1225_034336` stayed after a tab switch, a force-stop + relaunch and font-scale activity recreations; deleting the chosen checkpoint fell back to `Latest valid: proto_1225_110754` and the fallback survived a relaunch; `Start: fresh weights` survived a relaunch; on build 455 the restored choice drove a Quick continued run from `proto_1225_110754`: READY, `start: continued from proto_1225_110754 (512 tokens trained before this run)`, checkpoint `proto_1225_114052`, 6/6 checks, run history 4 runs; the new checkpoint in the list did not replace the chosen one; the v1.13.0 split build 458 (after the review pass; build 457 was the first split build) installed over that data and all eight tabs opened: Dashboard restored the saved choices and the continued READY result, Datasets inspect of `Trelis/tiny-shakespeare` showed `Configs (1): default` / `Splits (2): train, test` and tagged rows, Vocabulary, Training, Hardware CPU topology, Experiments description and token list, Checkpoints listed both valid checkpoints, Settings showed `Installed: v1.13.0 … (latest release: v1.12.0)`); the v1.14.0 builds 459–462 installed over that data, Settings showed `Installed: v1.14.0 … (latest release: v1.13.0)`, and five Quick runs showed the unseen-token line and the `unseen` check (7 / 7 passed): continue `unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)` (builds 459, 460, 461, 462), fresh `11.953 (17.24 bits/token)`, and `vs previous … unseen NLL +0.391` (build 460) / `+0.000` (builds 461 and 462), and build 464 (v1.15.0 split) restored the saved choices and READY result, showed the report dialog (`app: 1.15.0 (versionCode 23)`, checks 7 / 7, history 9 runs), Settings `Up to date: v1.15.0 (latest release: v1.14.0)`, a continued Quick run (`proto_1225_140008`, unseen 12.344, checks 7 / 7, history 10 runs) and a manual check printed in the report; build 465 (v1.15.1) installed over build 464 showed the same checks 7 / 7, history 6 runs, report (`app: 1.15.1 (versionCode 24)`, 10 runs, last manual check) and Settings `Up to date: v1.15.1 (latest release: v1.15.0)` with 0 compiler warnings in the build log, and the token-stream identity binding on v1.19.0 build 472: existing checkpoints showed `stream: not recorded`; a continued run from the unbound `proto_1225_144823` finished READY (148 s, `starts at token 1,024`, 499 tokens, unseen 12.348, checks 7 / 7, checkpoint `proto_1225_174356` = `stream: input.txt_82186.tokens · 9a079d600eb3… · 480,812 tokens`); a continued run from the bound `Latest valid: proto_1225_174356` finished READY (144 s, `starts at token 1,523`, 497 tokens, unseen 11.982, checks 7 / 7, checkpoint `proto_1225_174926`, same stream line); the manual save `manual_1225_180227` carried the same stream and was deleted again; after tokenizing `test.csv` (`test.csv_95402.tokens`), Continue from `proto_1225_174926` was refused after 5 s with the message naming both streams (`… was trained on the token stream input.txt_82186.tokens (fingerprint 9a079d600eb3…); the selected token stream test.csv_95402.tokens is a different stream (fingerprint fb0efecebfaf…) …`), no training and no new checkpoint; no app FATAL (see `docs/TESTING.md` §v1.19.0). v1.19.1 (builds 473/474): the AVD had no SD card during that pass, so a SAF folder on primary storage (`Documents/ima_saf`) was used; tokenized `test.csv` to SAF (`test.csv_63105.tokens`, 52,347 tokens, 12-hex fingerprint `fb0efecebfaf…` equal to the v1.19.0 fingerprint of internal `test.csv_95402.tokens`; the full internal hash was not read); mismatch refused on the SAF stream (6 s); continued Quick runs on the SAF stream READY 147 s from unbound `proto_1225_144823` (checkpoint `proto_1225_182647`) and 152 s from bound `proto_1225_182647` (497 tokens, unseen NLL 12.151, checks 7 / 7, report `token stream: test.csv_63105.tokens (52,347 tokens, SAF folder)`, checkpoint `proto_1225_183855`); hint has the different-stream clause for a bound checkpoint and omits it for the chosen unbound one; export of `PROTO_1225_183855` (9 files with `stream.json`), import as `proto_imp_test` (same stream line, Verify `manifest + blobs verified, loaded`), deleted again (see `docs/TESTING.md` §v1.19.1); then with a virtual SD card (`ima_sd` on `SDCARD`, Settings `microSD (SDCARD)`): tokenized `test.csv` to the card (`test.csv_9331.tokens`, same full SHA-256 as `test.csv_63105.tokens`), continued Quick run from the bound `proto_1225_183855` on the SD stream (same bytes, other name) READY 139 s (report `token stream: test.csv_9331.tokens (52,347 tokens, microSD)`, checkpoint `proto_1225_191506`), manual save after loading unbound `proto_1225_144823` (`MANUAL_1225_192056`, `stream: not recorded`, hint without the clause, deleted again), fresh-weights Quick run READY 156 s (checkpoint `proto_1225_192310`), and the card files, persisted SAF permission and target survived a cold reboot (see `docs/TESTING.md` "v1.19.1 post-release verification"); v1.20.0 (builds 476/477): manual check Length 24/64/128 with Stop at ACL boundary on/off (12 tokens with the stop on; 24/64/128 tokens with it off), fresh-weight Quick run READY 171 s, checkpoint proto_1225_201839, checks 7 / 7, longer sample 64 tokens (ACL boundary hit after 16 tokens), updater Up to date: v1.20.0 (see `docs/TESTING.md` §v1.20.0) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: v1.22.0 old unmasked report unchanged, fresh masked Quick run (512 tokens: next-token 9.081, top-1 3.7%, unseen NLL 9.051 vs uniform 9.329 (ln 11,262), checks 7/7, word-like samples) and `Train more` (498 tokens: next-token 9.097, loss EMA 15.349, top-1 4.2%, unseen 9.109, checks 7/7); earlier v1.21.0 saved manual-check choices across a tab switch and a relaunch, `Check now` 64 tokens with the boundary stop off; Quick, Standard and Long budget runs, checks, samples, manual checkpoint, report, export, history, updater (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -95,14 +95,23 @@ Updated: 2026-12-26 (v1.21.0).
   emulator (`x86_64`). The `arm64-v8a` engine library is built from the same source but has not
   been run on ARM in this cycle.
 * Prototype budgets are tiny: Quick 32 chunks (about 512 token steps), Standard 128 chunks (about
-  2,048), Long 512 chunks (about 8,192). Loss stays high and sample text is short gibberish, not a
-  trained model; the boundary-stopped samples end after a few tokens by design of the ACL
-  controller, and the longer sample (also gibberish at these budgets) shows the output beyond
-  that boundary. Full 256B-token pretraining cannot finish on a phone.
+  2,048), Long 512 chunks (about 8,192). Loss stays near the uniform-guess value at these budgets
+  and the text is word-like but not fluent, not a trained model. Since v1.22.0 the automatic run
+  scores its loss only over the built vocabulary (11,262 ids in the emulator runs): the fresh
+  Quick run (512 tokens) gave next-token 9.081, unseen NLL 9.051 against uniform 9.329 (ln
+  11,262), top-1 3.7%, and the samples read as word tokens
+  (`confoundssleepsoundsavoidhuntsmen…`); runs saved before v1.22.0 scored all 256,000 ids
+  (unseen 11.764–12.453 on that scale) and were near chance. The boundary-stopped samples still
+  end early when the ACL head fires, and the longer sample (boundary stop off, up to 64 tokens)
+  shows the output beyond that boundary (v1.22.0 fresh run: 64 tokens, 298 readable characters,
+  no boundary hit). Full 256B-token pretraining cannot finish on a phone.
 * Held-out evaluation scores 8 chunks × 16 tokens (up to 128 stream tokens) right after the trained
-  part, without cutting chunks at EOS; on the measured Quick runs the unseen NLL was 11.764–12.344
-  against the uniform reference 12.453, so the model is still near chance. Results saved before
-  v1.14.0 have no unseen line or `unseen` check and show `eval –` in the history.
+  part, without cutting chunks at EOS; since v1.22.0 the automatic run scores it over the same
+  masked vocabulary as training and prints the uniform reference ln(vocabSize) = 9.329 (ln
+  11,262). On the measured masked Quick runs the unseen NLL was 9.051 and 9.109 against 9.329
+  (about 0.4 bits/token better than uniform at best), so the model has real but small signal.
+  Results saved before v1.14.0 have no unseen line or `unseen` check and show `eval –` in the
+  history.
 * A chunk stops at EOS, so trained tokens can be fewer than `chunks × chunkTokens` (2,004 of 2,048
   in the measured Standard run); the UI and checks report the real count.
 * Continue from checkpoint trains the selected budget from the stream token index equal to the
@@ -189,23 +198,32 @@ Updated: 2026-12-26 (v1.21.0).
   pinned to the primary workers.
 * The unseen evaluation always scores the 128 tokens after the trained part, so a continued run
   scores a different token window than the run before it; small changes in unseen NLL across runs
-  are not a like-for-like comparison (v1.21.0: 12.326 vs 11.833 on another window).
+  are not a like-for-like comparison (v1.21.0: 12.326 vs 11.833 on another window; v1.22.0: 9.051
+  vs 9.109 on the masked scale).
+* Since v1.22.0 automatic loss numbers are measured over the built vocabulary (11,262 ids in the
+  emulator runs) and are not comparable with results saved before v1.22.0 (all 256,000 ids; the
+  old uniform reference was 12.453). `previousLine` leaves the loss out when two runs scored
+  different id sets and the report names the mask; the Training tab and experiments still use the
+  full 256,000-id loss, and the mask includes the 16 special ids (0–15) as possible targets.
 
 ## Current development priorities
 
 1. Verify the release build on a physical Redmi Note 7 Pro (arm64): automatic prototype, SAF
    microSD storage, foreground service, scheduler, timings.
-2. Improve prototype sample quality further: the loss stays near the uniform-guess value at these
-   small budgets and the text is not fluent. v1.21.0 makes repeated continuation one tap (`Train
-   more`), and the first measured continuation did not lower the loss materially: a Quick
-   continuation from `proto_1225_201839` (512 tokens) trained 498 more tokens (1,010 processed)
-   and gave next-token 11.997 (vs 11.997, −0.001), loss EMA 18.652 (+0.036), top-1 1.2% (vs 3.3%,
-   −2.1%), speed 3.28 tok/s (−0.12); its unseen NLL 12.326 was on the next 128-token window (uniform
-   reference 12.453), not the previous window (11.833). The next lever is the training signal
-   and the model: learning-rate or optimizer schedule, weight-update rule, or vocabulary and
-   architecture choices that lower the loss at the same token count, not more display options
-   or more passes over the same small budget. Smaller follow-up: the automatic longer sample
-   uses the best prompt only (other prompts: use the manual check).
+2. Improve prototype sample quality further: the v1.22.0 vocabulary mask made the loss an honest
+   over-the-vocabulary number and the samples word-like, but the model is still far from useful
+   text. Fresh Quick run (512 tokens, mask 11,262, uniform 9.329): next-token 9.081, loss EMA
+   15.495, top-1 3.7% (chance 0.009%), unseen NLL 9.051 (13.06 bits/token), checks 7/7, samples
+   `confoundssleepsoundsavoidhuntsmen…` (24-token samples no longer stopped at the ACL boundary;
+   the 64-token longer sample had 298 readable characters); one `Train more` pass (498 tokens from
+   `proto_1225_213124`, masked to masked) gave next-token 9.097 (+0.017), loss EMA 15.349
+   (−0.146), top-1 4.2% (+0.5%), unseen NLL 9.109 (+0.058, next window), speed 3.64 tok/s. So the
+   mask fixed the measurement, not the learning: at these budgets the loss stays close to uniform
+   and more passes over the same 512-token budget do not lower it much. The next lever is the
+   learning itself: learning-rate or weight-update rule and schedule, target/context construction,
+   or more trained tokens per run (for example a larger token budget with the masked loss), not
+   more display options. Smaller follow-up: the longer sample uses the best prompt only (other
+   prompts: use the manual check).
 3. Train the remaining declared tensors or remove them from the learned count with a documented
    decision (spec change must be explicit).
 4. Cover the last two checkpoint/stream edge cases with an instrumentation test or a debuggable
@@ -213,6 +231,19 @@ Updated: 2026-12-26 (v1.21.0).
    `stream.json` (ignored → checkpoint treated as unbound) and an unreadable selected stream
    (identity null → accepted), checked through the Checkpoints card and Continue. Then move to
    priority 3 (declared tensors) or back to priority 2 (lower loss at small budgets).
+
+Done in v1.22.0: vocabulary-masked training loss and evaluation for the automatic prototype.
+`ModelConfig.vocabMaskHi` (0 = off) limits the output softmax, next-token NLL, top-1, sampled
+softmax negatives, MTP sampled loss and evaluation to output ids `[0, mask)`; JNI `setConfig`
+reads it (absent = 0), `modelConfigJson` reports it and `evaluateFile` returns the mask it scored
+with. `AutoPrototype.train` sets `vocabMaskHi = vocabSize`, stores `vocabLossMask`, sets
+`evalUniformNll = ln(mask)` with `evalUniformLabel`, names the mask in the ready detail and the
+history, and `previousLine` compares loss values only when both runs scored the same ids (else
+`loss not compared (…)` + speed delta). Old results render unchanged. `libima_engine.so` rebuilt
+for both ABIs (x86_64 11,229,504 B, arm64-v8a 12,092,456 B); host harness selftest/learn extended
+(`vocabMask … check=ok`). Host tests: 64 (PrototypeTextTest 39), 0 failed, 0 warnings. Verified on
+build 479 (see `docs/TESTING.md` §v1.22.0); released as v1.22.0 (release id 498085740, build 479,
+`39d53adc…`).
 
 Done in v1.21.0: the manual-check `Length: 24 / 64 / 128 tokens` spinner and `Stop at ACL boundary`
 switch are saved in `PrototypePrefs` (`proto_manual_len`, `proto_manual_boundary`; defaults 24

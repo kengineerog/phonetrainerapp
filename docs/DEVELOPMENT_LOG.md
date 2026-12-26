@@ -5,6 +5,98 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.22.0: vocabulary-masked loss and evaluation (automatic prototype)
+
+### 1. What problem or opportunity was identified
+
+The last audit and the v1.21.0 measurements showed the automatic prototype's loss
+was stuck near 12.0 while the uniform reference was 12.453 (ln 256,000): a model that can only
+emit its ~11,000-token vocabulary was scored against all 256,000 output ids, most of which it can
+never pick. The loss number could hardly move, and the sample text stayed word fragments.
+
+### 2. What was investigated
+
+`Model::outputPath` ran the softmax over all 256,000 logits, `trainStep` took
+top-1 over all logits, `sampleTokens`/`sampledNll`/`sampledEmbeddingError`/`backwardMtp` drew
+their sampled negatives from the full range, and `evaluateFile`→`evaluateChunk` read the same
+`probs_`. Kotlin built the training config in `AutoPrototype.train`, stored the unseen result in
+`AutoPrototype.run`, formatted it in `PrototypeFormat.unseenSummary`/`PrototypeReport`, compared
+runs in `previousLine` and kept history in `PrototypeStore.historyEntry`. The Training tab and
+the in-app experiments use the same engine session config, so the change had to be opt-in per
+config and default off.
+
+### 3. What changes were implemented
+
+Engine: `ModelConfig.vocabMaskHi` (0 = off), normalized in `Model::setConfig`,
+`Model::vocabLimit()`; `outputPath` softmaxes over `vocabLimit()` and zeroes the tail, the
+training samplers and MTP backward use the limit, `forwardToken`/`trainStep` take top-1 over it;
+mask 0 keeps the old code path bit-exact. JNI: `applyConfig` reads `vocabMaskHi` (default 0),
+`modelConfigJson` writes it, `evaluateFile` returns it. Host harness: `learn` takes an optional
+5th mask argument; selftest block 5 checks invalid values, mask 2000 vs full evaluation, next-token
+loss and top-1. Kotlin: `AutoPrototype.train(..., vocabMaskHi)` sets the config value, `run()`
+computes `maskHi = vocabSize` when it is above `SAMPLE_VOCAB_MIN`, stores `vocabLossMask`, sets
+`evalUniformNll = ln(mask)` and `evalUniformLabel` when the evaluator reports a mask ≥ 2;
+`PrototypeFormat.unseenSummary` prints the label (default `256,000`); `PrototypeReport.previousLine`
+compares the four loss values only when `vocabLossMask` matches, else prints `loss not compared
+(previous run scored all 256,000 ids, this run scored 11,262 vocabulary ids)` with only the speed
+delta; `readyDetail` and `formatHistory` append the mask note; `PrototypeStore.historyEntry` and
+`prevSummary` carry `vocabLossMask`. `libima_engine.so` was rebuilt for both ABIs (the Gradle build
+does not build `engine/`).
+### 4. Which files and components were affected
+
+* `engine/include/ima/model.hpp`, `engine/src/model.cpp`, `engine/src/model_train.cpp`,
+  `engine/src/jni.cpp`, `engine/host/host_main.cpp`
+* `app/src/main/jniLibs/x86_64/libima_engine.so`, `app/src/main/jniLibs/arm64-v8a/libima_engine.so`
+* `app/src/main/java/com/iqmax/ima/Auto.kt`, `PrototypeStore.kt`, `PrototypeFormat.kt`,
+  `PrototypeReport.kt`
+* `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`, `app/build.gradle.kts`
+* `dist/IMA-Trainer-1.22.0.apk` (replaces `dist/IMA-Trainer-1.21.0.apk`)
+* `README.md`, `docs/CHANGELOG.md`, `docs/FEATURES.md`, `docs/ARCHITECTURE.md`,
+  `docs/PROJECT_STATUS.md`, `docs/TESTING.md`, `docs/DEVELOPMENT_LOG.md`
+
+### 5. Why the chosen implementation was appropriate
+
+The mask belongs in the engine because the softmax, NLL, top-1 and the
+sampled losses must agree; a Kotlin-side mask would only rename numbers. Keeping 0 as the default
+preserves the Training tab, experiments and every saved result, and the report names the mask
+wherever a masked loss appears so old and new numbers are never silently compared.
+
+### 6. What tests or checks were performed
+
+Host harness selftest (exit 0, `vocabMask … check=ok`) and two host learn runs (mask 0
+and 4096) on the forced 8-token pattern: both losses stay near uniform, so the host run gives no
+learning claim. Gradle build 479: 64 tests (PrototypeTextTest 39), 0 failed, 0 warnings. Emulator
+API 37 x86_64: the old unmasked report renders unchanged; fresh masked Quick run READY in 174 s
+with next-token 9.081, loss EMA 15.495, top-1 3.7%, unseen NLL 9.051 (13.06 bits/token) vs
+uniform 9.329 (ln 11,262), checks 7/7, samples word-like (`confoundssleepsoundsavoidhuntsmen…`;
+longer sample 298 readable characters, no boundary hit); `Train more` (498 tokens) gave next-token
+9.097 (+0.017), loss EMA 15.349 (−0.146), top-1 4.2% (+0.5%), unseen 9.109 (+0.058, next window),
+checks 7/7; history entries show the mask; checkpoints valid; 0 FATAL. Updater shows
+`Up to date: v1.22.0 (latest release: v1.22.0)`. Released as v1.22.0 (release id 498085740, APK
+11,719,796 B, sha256 `39d53adc…`).
+### 7. What the results were
+
+The mask fixed the measurement and the samples moved from word fragments to word-like text. At
+512 trained tokens the fresh run is only slightly better than uniform over the vocabulary:
+next-token 9.081 and unseen 9.051 against 9.329 (13.06 bits/token against 13.46 uniform), top-1
+3.7% against a 0.009% chance level; the samples are word-like but not fluent, and the three
+24-token samples no longer stopped at the ACL boundary. A second 498-token pass gave next-token
+9.097 (+0.017), loss EMA 15.349 (−0.146), top-1 4.2% (+0.5%), unseen 9.109 on the next window.
+Old unmasked results and history entries render unchanged.
+
+### 8. What remains unresolved
+
+* The mask fixed the measurement, not the learning: at these budgets the loss stays close to
+  uniform and more passes over the same 512-token budget do not lower it much. The next lever is
+  the learning itself (learning rate / weight-update rule, target/context construction, or larger
+  token budgets with the masked loss).
+* The Training tab and in-app experiments still use the full 256,000-id loss (the mask key is
+  absent there = 0); the mask includes the 16 special ids (0–15) as possible targets.
+* The unseen evaluation still scores the next 128-token window, not the same tokens for a
+  continued run; the longer sample uses the best prompt only.
+* Priority 1 (physical phone, arm64 run), priority 3 (declared fixed tensors) and priority 4
+  (corrupted `stream.json` / unreadable stream edge cases) are unchanged.
+
 ## 2026-12-26 — v1.21.0: saved manual-check options and one-tap Train more continuation
 
 ### 1. What problem or opportunity was identified
