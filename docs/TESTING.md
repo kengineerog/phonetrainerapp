@@ -806,6 +806,77 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.21.0 Saved manual-check options and Train more (emulator API 37, x86_64, build 478)
+
+* Why: v1.20.0 follow-ups — the manual-check length and `Stop at ACL boundary` choice reset to
+  24 tokens / on when the Dashboard was rebuilt (tab switch or activity recreation), and a
+  continued run needed two spinner changes and a Start press. `Train more` makes repeated
+  continuation one tap so the `vs previous` line shows the change per pass (priority 2).
+* Code: `PrototypePrefs` gains `MANUAL_LENGTHS` (`intArrayOf(SAMPLE_TOKENS, 64,
+  MAX_CHECK_TOKENS)` = 24 / 64 / 128), `manualLenIndex` / `setManualLenIndex`
+  (`proto_manual_len`, default 0; coerced to 0..2) and `manualStopBoundary` /
+  `setManualStopBoundary` (`proto_manual_boundary`, default true). `DashboardScreen.build()`
+  restores the spinner and the switch; the spinner's `onSelect` and the switch's
+  `OnCheckedChangeListener` save a changed value, and `runManualCheck` saves both again before
+  the check. The `Train more (continue, same budget)` button (`startMore`) is created hidden and
+  shown in the hint block only when `AutoPrototype.validCheckpoints` is not empty and the card
+  state is not `running`; pressing it clears a chosen checkpoint, selects Continue + `Latest
+  valid`, saves the start mode and calls `AutoPrototype.start(ctx, chunks, true, null)` with the
+  budget spinner's chunk count (it does not go through the spinner callback timing). No engine,
+  tokenizer, JNI or native library change; `libima_engine.so` is the v1.20.0 build; 59 host
+  tests unchanged (no new pure helper).
+* Host build: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → build 478, BUILD
+  SUCCESSFUL in 2m 53s, 0 `w:` lines, 59 host tests (ConfigSplitIndexTest 9 + PrototypeStoreTest
+  10 + PrototypeTextTest 34 + StreamIdentityTest 6), 0 failed. APK 11,717,784 B, SHA-256
+  `8a219cee44b0569f17a5e907cf010cbba24868e30e376298f4a353b2e3e855ca`, signed with the same key
+  (cert SHA-256 `ee3194a2…`); installed with `adb install -r` over the v1.20.0 data
+  (`versionName=1.21.0`, `versionCode=34`).
+* Saved manual-check options (`a1.log`, fresh app process): at launch `Length: 24 tokens` and the
+  switch `checked="true"`; set to `Length: 64 tokens` and off -> after a Checkpoints tab switch
+  and back: `Length: 64 tokens`, `checked="false"` -> after `am force-stop` and a new app
+  process: `64 tokens`, `false`. `Check now`: `prompt: "The " · session: loaded checkpoint
+  proto_1225_201839`, 64 tokens, `stopped by boundary: false · 3069 ms · draft checks: 64 ·
+  accepted: 0`, `boundary stop: off · ACL boundary hit after 12 tokens`, `mask: [16, 11262) · all
+  ids inside: true · readable chars: 275`, text `swoln swoln youthswoln youthswolnsteward
+  youthhichswoln measattended swolngentle Isabel  attendedattendedyouthattended swolnued  Taste
+  attendedidlyMargaret  drawsKateattendedsoftINGSattendedINGSsurprisemelted GONZALOyouthattended
+  tonguegentlemeasdeceived tonguemeasattendedswolnheavilyattended`. Set back to `24 tokens` / on
+  -> after a tab switch: `24 tokens`, `true`.
+* `Train more` (`a2.log`): button `Train more (continue, same budget)`; before the press the
+  result badge was `READY` and the hint `Continue (latest valid checkpoint): load proto_1225_201839
+  (512 tokens trained) first, then train the se…`. After the press the badge was `RUNNING`
+  (`step: train`; `chunks 3 / 32 · 34 tokens · 3.50 tok/s`, loss EMA 16.545 · next-token 11.764 at
+  T+11 s) and `READY` at T+166 s: `budget: Quick (32 chunks)`, `start: continued from
+  proto_1225_201839 (512 tokens trained before this run)`, `data: test.csv_9331.tokens`;
+  training `32 / 32 chunks · 498 tokens of max 512 (chunks stop at EOS) · 3.28 tok/s`; loss
+  `EMA 18.652 · next-token 11.997 · MTP 8.283`, top-1 accuracy 1.2%; checkpoint `proto_1225_205851 · 64.1 MB · weights
+  32,000,000 B + manifest ok`; `unseen: NLL 12.326 (17.78 bits/token) on 128 tokens after the
+  trained part · uniform reference 12.453 (ln 256,000)`; checks `7 / 7 passed`; samples
+  `gavestinfer` (2 tokens, boundary true), `gavest` (1), `infer` (1); `LONG SAMPLE (ACL boundary
+  stop off, up to 64 tokens)`: prompt `All:\n`, 64 tokens, readable 280, `stopped by boundary:
+  false · ACL boundary hit after 2 tokens`; `LAST MANUAL CHECK` prints the 64-token/off check
+  above (`64 tokens · readable 275 · all ids inside true · stopped by boundary false · boundary
+  stop off · ACL boundary hit after 12 tokens`); `vs previous Quick run (32 chunks): next-token
+  loss −0.001 · loss EMA +0.036 · top-1 accuracy −2.1% · unseen NLL +0.493 · speed −0.12 tok/s`.
+  The previous run's unseen NLL (11.833) was on tokens 512–639; this run's (12.326) is on tokens
+  1,024–1,151, a different window, so the +0.493 is not like-for-like. Next-token 11.997 →
+  11.997 and loss EMA 18.616 → 18.652 show that 498 more tokens did not lower the loss
+  materially (documented as the v1.21.0 priority-2 finding).
+* Checkpoints tab: `PROTO_1225_205851 · VALID LAYOUT` and `PROTO_1225_201839 · VALID LAYOUT`.
+  Report header `app: 1.21.0 (versionCode 34) · package com.iqmax.ima`; the report dialog was
+  closed with Back this time (not with `CLOSE`).
+* Updater after the release: before `Check now`: `Installed: v1.21.0 · source:
+  github.com/kengineerog/phonetrainerapp / Up to date: v1.21.0 (latest release: v1.20.0). / Last
+  check: 2026-12-25 20:58:23`; after `Check now`: `Up to date: v1.21.0 (latest release: v1.21.0).
+  / Last check: 2026-12-25 21:07:37`. GitHub release v1.21.0: id 498063659, created
+  2026-12-26T05:06:44Z, published 05:07:02Z, asset `IMA-Trainer-1.21.0.apk` 11,717,784 bytes,
+  digest `sha256:8a219cee44b0569f17a5e907cf010cbba24868e30e376298f4a353b2e3e855ca`, state uploaded.
+* Crash buffer: 0 FATAL lines for `com.iqmax.ima`.
+* Not exercised: the `Train more` toast paths (`no valid checkpoint`, `run already active`) and
+  its hidden state after the last valid checkpoint is deleted (visibility is updated in the hint
+  block with the valid list); `Train more` with the Standard or Long budget; a physical phone
+  (arm64 library not run).
+
 ### v1.19.1 post-release verification (2026-12-26): virtual SD card, same-bytes continue, manual save without a stream, fresh weights (build 474, emulator API 37, x86_64)
 
 * Why: the v1.19.1 audit and PROJECT_STATUS priority 4 named the remaining unverified edges:

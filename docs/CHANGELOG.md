@@ -3,7 +3,50 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1 and v1.20.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0 and v1.21.0 work).
+
+## v1.21.0 — 2026-12-26
+
+**Saved manual-check options and one-tap `Train more` continuation**
+
+* What changed: `PrototypePrefs` adds `MANUAL_LENGTHS` (24 / 64 / 128 tokens), `manualLenIndex` /
+  `setManualLenIndex` (`proto_manual_len`, default 0 = 24 tokens) and `manualStopBoundary` /
+  `setManualStopBoundary` (`proto_manual_boundary`, default 1 = stop at the ACL boundary).
+  `DashboardScreen.build()` restores the `Length` spinner and the `Stop at ACL boundary` switch
+  from the app settings; the spinner and switch listeners save a changed value, and
+  `runManualCheck` saves both again before the check. The Dashboard adds the button
+  `Train more (continue, same budget)`: it is visible only while a valid checkpoint exists (and
+  hidden while a run is in progress), sets the start mode to Continue with `Latest valid`, and
+  starts a Continue run with the budget in the spinner (`AutoPrototype.start(ctx, chunks, true,
+  null)`). The Dashboard card description and the manual-check text say that the options are
+  saved. No engine, tokenizer, JNI or native library change; 59 host tests unchanged. APK
+  11,717,784 B, SHA-256 `8a219cee44b0569f17a5e907cf010cbba24868e30e376298f4a353b2e3e855ca`.
+* Why: the v1.20.0 audit follow-up — the manual-check length and boundary choice reset to 24
+  tokens / on when the Dashboard was rebuilt, and a continued run took two spinner changes and a
+  Start press. PROJECT_STATUS priority 2 also asks for more training signal per run: `Train more`
+  makes repeated continuation one tap so the "vs previous" line shows the change per pass.
+* Components: `app/src/main/java/com/iqmax/ima/PrototypePrefs.kt`, `DashboardScreen.kt`,
+  `app/build.gradle.kts` (1.21.0, versionCode 34), README and docs.
+* Compatibility: no data format, checkpoint, vocabulary or result-schema change. Results and
+  manual checks saved by older versions load and render unchanged. Missing preference keys give
+  the old defaults (24 tokens, stop at the boundary on). No APK permission or minSdk change
+  (minSdk 29).
+* Verification (emulator API 37 x86_64, build 478, installed over the v1.20.0 data): the
+  manual-check choice 64 tokens / off survived a tab switch, a `force-stop` and a new app
+  process; `Check now` made 64 tokens, `boundary stop: off`, `ACL boundary hit after 12 tokens`,
+  readable 275; 24 tokens / on survived a tab switch. `Train more` continued from
+  `proto_1225_201839` (512 tokens): READY in 166 s, 32 / 32 chunks · 498 tokens (EOS stop) ·
+  3.28 tok/s, new checkpoint `proto_1225_205851` (VALID LAYOUT, 64.1 MB), checks 7 / 7, 0 FATAL.
+  Honest loss result: next-token 11.997 (vs previous −0.001), loss EMA 18.652 (+0.036), top-1
+  1.2% (vs 3.3%, −2.1%), speed 3.28 tok/s (−0.12); the unseen NLL 12.326 (uniform reference 12.453) was
+  measured on the next 128-token window (tokens 1,024–1,151), not the previous run's window
+  (11.833, tokens 512–639), so that difference is not like-for-like. 498 more tokens did not
+  lower the loss materially. Host tests: 59 (PrototypeTextTest 34), 0 failed, 0 warnings.
+  Details in `docs/TESTING.md` §v1.21.0.
+* Release: GitHub release `v1.21.0`, id 498063659, created 2026-12-26T05:06:44Z, published
+  05:07:02Z, asset `IMA-Trainer-1.21.0.apk` 11,717,784 bytes, digest
+  `sha256:8a219cee44b0569f17a5e907cf010cbba24868e30e376298f4a353b2e3e855ca`. Updater after the
+  release: `Up to date: v1.21.0 (latest release: v1.21.0).`
 
 ## v1.20.0 — 2026-12-26
 

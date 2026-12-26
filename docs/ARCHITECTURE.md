@@ -37,7 +37,7 @@ app/src/main/java/com/iqmax/ima/
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
   PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
-  PrototypePrefs.kt         saved Dashboard prototype choices (budget, start mode, Continue checkpoint)
+  PrototypePrefs.kt         saved Dashboard choices (budget, start mode, Continue checkpoint, manual-check length and boundary switch)
   StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
@@ -230,7 +230,10 @@ values are described in the README; this is the call structure):
    (`proto_budget`, `proto_start_mode`, `proto_continue_ckpt` via `PrototypePrefs`);
    `DashboardScreen` restores them in `build()`, shows `PrototypeFormat.continueHint` under the
    spinners, and clears a chosen checkpoint that is no longer in the valid list (falling back to
-   latest valid).
+   latest valid). The button `Train more (continue, same budget)` (`startMore`) is visible only
+   while a valid checkpoint exists and the saved state is not `running`; it sets the Continue
+   mode with `Latest valid` (`selectedCkpt = null`) and calls `AutoPrototype.start(ctx, chunks,
+   true, null)` with the budget spinner's chunk count.
 3. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram, MTP,
    ACL, binary KV) and call `Engine.startTraining` with chunk 16, the selected budget (32 / 128 /
    512 chunks), `streamOffset` and the stream identity; checkpoint only at the end as
@@ -272,8 +275,11 @@ stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines`
 in `filesDir/experiments/manual_check.json` (`PrototypeStore.saveManualCheck`) and returns the
 prompt, the session used, text, ids, mask bounds, in-mask flag, readable count, boundary flag,
 `maxTokens` (saved, not printed), `stopAtBoundary`, `firstBoundaryStep` and time. The Dashboard
-`Length: 24 / 64 / 128 tokens` spinner and `Stop at ACL boundary` switch are not saved in
-`Storage.prefs`: they reset to 24 tokens / on when `build()` runs again. A new app process starts with fresh
+`Length: 24 / 64 / 128 tokens` spinner and `Stop at ACL boundary` switch are saved in
+`Storage.prefs` since v1.21.0 (`proto_manual_len` = 0..2 into `PrototypePrefs.MANUAL_LENGTHS`, default
+0 = 24 tokens; `proto_manual_boundary` = 1 stop / 0 pass, default 1) via `PrototypePrefs`;
+`DashboardScreen.build()` restores them, their listeners save a changed value, and
+`runManualCheck` saves both again before the check. A new app process starts with fresh
 weights: when `Engine.refreshStatus()` reports 0 `modelProcessedTokens`, it loads the latest valid
 checkpoint (`CheckpointStore.list`, `Engine.loadCheckpoint`) first and records the session it
 used (`loaded checkpoint <name>`, else `current session (untrained: ...)`). It refuses to run

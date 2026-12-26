@@ -5,6 +5,113 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.21.0: saved manual-check options and one-tap Train more continuation
+
+### 1. What problem or opportunity was identified
+
+* The v1.20.0 audit and PROJECT_STATUS named two follow-ups. First, the manual-check
+  `Length: 24 / 64 / 128 tokens` spinner and the `Stop at ACL boundary` switch were local view
+  state: a tab switch or activity recreation reset them to 24 tokens / on. Second, a continued
+  run (the only way to add gradient steps to the current model) took a start-mode spinner
+  change, a checkpoint choice and a Start press every time, and the priority-2 question — does
+  more training lower the loss at these small budgets — had no cheap way to be measured once per
+  pass.
+
+### 2. What was investigated
+
+* `PrototypePrefs` (budget, start mode, Continue checkpoint keys in `Storage.prefs`) and the
+  `DashboardScreen` build/restore pattern (`showCkptChoices`, `loadingChoices`, the hint block
+  that rescans valid checkpoints only when its key changes).
+* `AutoPrototype.start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint)` already does the
+  complete continue pipeline (data reuse, stream identity check, offset check, short-stream
+  check, load, train, checkpoint, unseen evaluation, samples, checks, history, previous line).
+* The native `trainSession` reads the stream from the file descriptor's current position
+  (`Engine.startTrainingSource` seeks to `resumeTokens * 4` first), so a continuation is fully a
+  Kotlin-level flow; no engine change is needed. Priority 3 (declared fixed tensors) would need
+  new update rules in the C++ backward pass and was left for a later round.
+
+### 3. What changes were implemented
+
+* `PrototypePrefs`: `MANUAL_LENGTHS = intArrayOf(AutoPrototype.SAMPLE_TOKENS, 64,
+  AutoPrototype.MAX_CHECK_TOKENS)`, `manualLenIndex` / `setManualLenIndex` (`proto_manual_len`,
+  default 0, clamped 0..2), `manualStopBoundary` / `setManualStopBoundary`
+  (`proto_manual_boundary`, default 1 = stop).
+* `DashboardScreen`: the manual spinner is built from `PrototypePrefs.MANUAL_LENGTHS`, restored
+  with `manualLenIndex`, and its `onSelect` saves a changed value; the switch is restored with
+  `manualStopBoundary` and its `OnCheckedChangeListener` saves a changed value; `runManualCheck`
+  reads the length from `MANUAL_LENGTHS` and saves both choices again before the check. New
+  `autoMoreBtn` (`Train more (continue, same budget)`), created hidden; the hint block shows it
+  only when a valid checkpoint exists and the state is not `running`; `startMore()` clears a
+  chosen checkpoint, selects Continue + `Latest valid`, saves the start mode, and starts
+  `AutoPrototype.start(act, chunks, true, null)` with the budget spinner's chunk count. The card
+  description and the manual-check text mention the saved options and `Train more`.
+* `app/build.gradle.kts`: versionName 1.21.0, versionCode 34. No engine, tokenizer, JNI or
+  native library change; the prebuilt `libima_engine.so` stays the v1.20.0 build.
+
+### 4. Which files and components were affected
+
+* `app/src/main/java/com/iqmax/ima/PrototypePrefs.kt`
+* `app/src/main/java/com/iqmax/ima/DashboardScreen.kt`
+* `app/build.gradle.kts`
+* `dist/IMA-Trainer-1.21.0.apk` (replaces `dist/IMA-Trainer-1.20.0.apk`)
+* `README.md`, `docs/CHANGELOG.md`, `docs/FEATURES.md`, `docs/ARCHITECTURE.md`,
+  `docs/PROJECT_STATUS.md`, `docs/TESTING.md`, `docs/DEVELOPMENT_LOG.md`
+
+### 5. Why the chosen implementation was appropriate
+
+* The saved-manual-options fix follows the existing `PrototypePrefs` pattern (missing keys give
+  the old defaults, so old installs behave as before), and the listeners save only when the
+  value differs, like the budget and start-mode spinners.
+* `Train more` reuses the tested Continue pipeline instead of adding a second training path; it
+  writes the same preferences a user would set by hand, so the UI state after the run matches
+  what actually ran. Starting it directly (not via `setSelection` + `startAuto`) avoids any
+  dependence on spinner callback timing.
+
+### 6. What tests or checks were performed
+
+* `./gradlew --no-daemon testDebugUnitTest assembleRelease`: BUILD SUCCESSFUL in 2m 53s, 0 `w:`
+  lines, 59 host tests (ConfigSplitIndexTest 9 + PrototypeStoreTest 10 + PrototypeTextTest 34 +
+  StreamIdentityTest 6), 0 failed; APK 11,717,784 B, SHA-256 `8a219cee…`, same signing
+  certificate `ee3194a2…`. Installed on the API 37 x86_64 emulator over the v1.20.0 data.
+* Emulator script 1 (`a1.log`): defaults 24 / true; set 64 / off -> tab switch -> `64 tokens`,
+  `checked="false"` -> `am force-stop` + relaunch -> still 64 / off; `Check now` -> 64 tokens,
+  boundary stop off, `ACL boundary hit after 12 tokens`, readable 275, mask all inside; restore
+  24 / on -> survives a tab switch.
+* Emulator script 2 (`a2.log`, `a2b.log`): `Train more` pressed -> RUNNING (`chunks 3 / 32` at
+  T+11 s) -> READY at T+166 s: continued from `proto_1225_201839` (512 tokens), 32 / 32 chunks ·
+  498 tokens (EOS stop) · 3.28 tok/s, EMA 18.652 · next-token 11.997 · MTP 8.283, unseen NLL
+  12.326 (uniform reference 12.453), checks 7 / 7, new checkpoint `proto_1225_205851` (VALID
+  LAYOUT, 64.1 MB), report and Checkpoints card read; 0 FATAL.
+* GitHub release v1.21.0 (id 498063659) created and the asset uploaded
+  (`IMA-Trainer-1.21.0.apk`, 11,717,784 bytes, digest `sha256:8a219cee…`); in-app `Check now`
+  then showed `Up to date: v1.21.0 (latest release: v1.21.0).`
+
+### 7. What the results were
+
+* The manual-check length and boundary switch now persist across tab switches and a new app
+  process, with the old defaults when unset.
+* `Train more` works in one tap: it loaded the newest valid checkpoint, trained the next 498
+  tokens, evaluated, sampled, checked and saved a new checkpoint.
+* Honest priority-2 finding: this continuation did not lower the loss materially. Next-token
+  11.997 -> 11.997 (−0.001), loss EMA 18.616 -> 18.652 (+0.036), top-1 accuracy 3.3% -> 1.2%
+  (−2.1%), speed 3.40 -> 3.28 tok/s. The unseen NLL 12.326 vs 11.833 is measured on a different
+  128-token window (tokens 1,024–1,151 vs 512–639), so it is not comparable; the docs now state
+  this limit. Earlier continues in the run history (#4–#8: next-token 11.911–12.116, top-1
+  0.4–2.8%) show the same pattern: no clear downward trend from more passes of ~500 tokens.
+  Conclusion: more passes over the same small budget are not the lever; the next work on
+  priority 2 must change the training signal (learning-rate/optimizer schedule, update rule)
+  or vocabulary/architecture choices.
+
+### 8. What remains unresolved
+
+* Priority 1 (physical phone, arm64 run) still needs the owner's device.
+* Priority 2: lower the loss at small budgets (training-signal or model changes, not more
+  passes); the automatic longer sample still uses the best prompt only.
+* Priority 3: the ~3.6M declared fixed tensors are still not trained.
+* Priority 4: the corrupted/oversized `stream.json` and unreadable-stream edge cases still need
+  an instrumentation test or debuggable test build; a 256-token manual check and the `Train
+  more` refusal toast paths were not exercised.
+
 ## 2026-12-26 — v1.20.0: longer prototype sample and manual-check controls
 
 ### 1. What problem or opportunity was identified
