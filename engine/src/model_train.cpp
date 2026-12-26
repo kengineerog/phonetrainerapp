@@ -596,7 +596,8 @@ StepMetrics Model::trainStep(int target, const int mtpTargets[3], const CursorHi
     int mtpCnt = 0;
     if (cfg_.mtpEnabled && mtpCached_) {
         for (int p = 0; p < kMtpPositions; ++p) {
-            m.mtpTop1[p] = lastMtpTop1_[p];
+            // Metric top-1 over vocabLimit() since v1.22.1 (the draft value stays full-head).
+            m.mtpTop1[p] = lastMtpMetricTop1_[p];
             if (mtpTargets[p] < 0) continue;
             const float* lg = lastMtpLogits_.data() + static_cast<size_t>(p) * kVocab;
             double nll = sampledNll(lg, mtpTargets[p], 0x900 + p);

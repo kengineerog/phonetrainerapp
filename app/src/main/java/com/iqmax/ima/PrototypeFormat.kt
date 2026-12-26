@@ -12,8 +12,49 @@ import java.util.Locale
  * JVM tests can call them.
  */
 object PrototypeFormat {
+    /** Number of output ids of the model head. */
+    const val VOCAB_SIZE = 256000
+
     /** Uniform-guess cross-entropy over the 256,000 output ids: ln(256,000). */
-    val UNIFORM_NLL = Math.log(256000.0)
+    val UNIFORM_NLL = Math.log(VOCAB_SIZE.toDouble())
+
+    /** Label of the full output head: 256,000 ids. */
+    const val VOCAB_LABEL = "256,000"
+
+    /** Smallest id count the engine treats as a vocabulary mask (0 = off; 1 is normalized to off). */
+    const val MASK_MIN = 2
+
+    /**
+     * Normalized mask count, the same rule the engine uses in `Model::setConfig`: a value in
+     * `[MASK_MIN, VOCAB_SIZE]` is a mask, anything else (0, 1, negative, above the head) is 0 = off.
+     */
+    fun normalizeMask(mask: Int): Int = if (mask in MASK_MIN..VOCAB_SIZE) mask else 0
+
+    /**
+     * Normalized loss mask of a result: 0 = the loss covers all 256,000 output ids (older results
+     * have no `vocabLossMask`), otherwise the scored id count (since v1.22.0). One owner for the
+     * mask rule in the report, history, comparison line and detail text.
+     */
+    fun lossMask(r: JSONObject): Int = normalizeMask(r.optInt("vocabLossMask", 0))
+
+    /**
+     * Mask an automatic run uses for a vocabulary of [vocabSize] ids: the vocabulary size when it is
+     * larger than [minVocab] (the smallest vocabulary that supports masked sampling) and inside the
+     * output head, else 0 (the engine then scores the full 256,000 output ids).
+     */
+    fun vocabMask(vocabSize: Int, minVocab: Int): Int =
+        if (vocabSize > minVocab) normalizeMask(vocabSize) else 0
+
+    /**
+     * Normalized mask an evaluator result scored with: reads `vocabMaskHi` (0 = the full 256,000
+     * ids or no result; other out-of-range values are normalized to 0, as the engine does).
+     */
+    fun evalMask(e: JSONObject): Int =
+        if (e.optBoolean("ok")) normalizeMask(e.optInt("vocabMaskHi", 0)) else 0
+
+    /** Id-count label for a uniform reference: `256,000` for mask 0, `11,262` for a masked run. */
+    fun vocabLabel(mask: Int): String =
+        if (normalizeMask(mask) > 0) String.format(Locale.US, "%,d", mask) else VOCAB_LABEL
 
     /**
      * One line for the held-out evaluation: NLL, bits/token, token count and the uniform reference
@@ -24,7 +65,7 @@ object PrototypeFormat {
      */
     fun unseenSummary(r: JSONObject): String {
         val nll = r.optDouble("evalNll", -1.0)
-        val label = r.optString("evalUniformLabel", "").ifEmpty { "256,000" }
+        val label = r.optString("evalUniformLabel", "").ifEmpty { VOCAB_LABEL }
         return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · uniform reference %.3f (ln %s)",
             nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), r.optDouble("evalUniformNll", UNIFORM_NLL), label)
     }

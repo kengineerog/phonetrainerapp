@@ -212,15 +212,22 @@ int main(int argc, char** argv) {
                   << (samePrefix ? "yes" : "no") << " check=" << (pass ? "ok" : "FAIL") << "\n";
         if (!pass) return 5;
     }
-    // 5. Vocabulary-masked loss (v1.22.0): a mask limits the loss, top-1, sampled softmax and the
-    //    held-out evaluation to ids [0, vocabMaskHi). 0/1 or > kVocab means the full range.
+    // 5. Vocabulary-masked loss (v1.22.0; hardened in v1.22.1): a mask limits the loss, top-1,
+    //    the MTP metric top-1, the sampled softmax and the held-out evaluation to ids
+    //    [0, vocabMaskHi). 0/1 or > kVocab is normalized to off (the full range); kVocab is on
+    //    with the full range. Thresholds compare against ln(mask) and boundary masks are checked.
     {
-        ModelConfig mc = cfg;
-        mc.vocabMaskHi = 1;
-        Model bad(4242);
-        bad.setConfig(mc);
-        bool invalidOff = bad.vocabLimit() == kVocab && bad.config().vocabMaskHi == 0;
+        auto invalid = [&](int v) {
+            ModelConfig c = cfg; c.vocabMaskHi = v; Model m(4242); m.setConfig(c);
+            return m.config().vocabMaskHi == 0 && m.vocabLimit() == kVocab;
+        };
+        bool invalidOff = invalid(0) && invalid(1) && invalid(kVocab + 1) && invalid(-5);
+        ModelConfig fullOnCfg = cfg; fullOnCfg.vocabMaskHi = kVocab;
+        Model fullOn(4242); fullOn.setConfig(fullOnCfg);
+        bool fullOnOk = fullOn.config().vocabMaskHi == kVocab && fullOn.vocabLimit() == kVocab;
         const int mask = 2000;
+        const double unif = std::log(static_cast<double>(mask));
+        ModelConfig mc = cfg;
         mc.vocabMaskHi = mask;
         Model masked(4242);
         masked.setConfig(mc);
@@ -231,13 +238,29 @@ int main(int argc, char** argv) {
         double maskedEval = masked.evaluateChunk(toks, hs);
         double fullEval = full.evaluateChunk(toks, hs);
         auto agg = masked.runChunk(toks, hs, true, false);
+        // MTP metric top-1 after a masked forward must stay inside the mask (one step, no update).
+        masked.forwardToken(toks[0], hs[0]);
+        int mt[3] = {toks[2], toks[3], toks[4]};
+        StepMetrics sm = masked.trainStep(toks[1], mt, hs[1], false);
+        bool mtpMasked = sm.mtpTop1[0] >= 0 && sm.mtpTop1[0] < mask && sm.mtpTop1[1] >= 0 &&
+                         sm.mtpTop1[1] < mask && sm.mtpTop1[2] >= 0 && sm.mtpTop1[2] < mask;
+        // A chunk with ids at or beyond the mask must not crash or produce NaN: out-of-mask
+        // targets score the 1e-12 floor, so the evaluation is above the uniform value.
+        auto wide = makeTokens(16, kVocab, 2718);
+        double wideEval = masked.evaluateChunk(wide, hs);
+        auto wideAgg = masked.runChunk(wide, hs, true, false);
+        bool wideOk = std::isfinite(wideEval) && wideEval > unif && std::isfinite(wideAgg.lossNext) &&
+                      std::isfinite(wideAgg.loss) && wideAgg.lossNext > unif;
         bool finite = std::isfinite(maskedEval) && std::isfinite(agg.lossNext) && std::isfinite(agg.loss) &&
                       agg.top1Acc >= 0.0 && agg.top1Acc <= 1.0;
-        bool pass = invalidOff && masked.vocabLimit() == mask && full.vocabLimit() == kVocab && finite &&
-                    maskedEval > 0.0 && maskedEval < 9.0 && fullEval > 10.5;
-        std::cout << "vocabMask invalidOff=" << (invalidOff ? "yes" : "no") << " limit=" << masked.vocabLimit()
+        bool pass = invalidOff && fullOnOk && masked.vocabLimit() == mask && full.vocabLimit() == kVocab &&
+                    finite && maskedEval > 0.0 && maskedEval < unif + 1.0 && fullEval > maskedEval + 2.0 &&
+                    mtpMasked && wideOk;
+        std::cout << "vocabMask invalidOff=" << (invalidOff ? "yes" : "no") << " fullOn=" << (fullOnOk ? "yes" : "no")
+                  << " limit=" << masked.vocabLimit() << " uniform=" << unif
                   << " maskedEvalNll=" << maskedEval << " fullEvalNll=" << fullEval
                   << " maskedLossNext=" << agg.lossNext << " maskedTop1=" << agg.top1Acc
+                  << " mtpMasked=" << (mtpMasked ? "yes" : "no") << " wideEvalNll=" << wideEval
                   << " check=" << (pass ? "ok" : "FAIL") << "\n";
         if (!pass) return 6;
     }

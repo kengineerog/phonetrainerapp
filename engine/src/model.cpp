@@ -1022,6 +1022,10 @@ void Model::mtpForward(const float* h) {
         }
         int top = argmax(lg, kVocab);
         lastMtpTop1_[p] = top;
+        // v1.22.1: the reported MTP top-1 metric honours vocabMaskHi; lastMtpTop1_ stays the
+        // full-head argmax (the generation draft check re-picks inside [lo, hi) when masked).
+        const int lim = vocabLimit();
+        lastMtpMetricTop1_[p] = (lim < kVocab) ? argmax(lg, lim) : top;
         // Top-32 logits for draft-quality features and top-1 probability estimate.
         const int K = 32;
         float topVal[K];

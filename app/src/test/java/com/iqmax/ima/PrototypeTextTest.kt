@@ -546,4 +546,48 @@ class PrototypeTextTest {
             "    512 tokens · EMA 18.000 · next 9.500 · top-1 2.0% · eval 9.400\n" +
             "    2.39 tok/s · proto_x · loss masked to 11,262 ids", lines[0])
     }
+
+    @Test fun lossMaskNormalizesTheStoredMask() {
+        assertEquals(0, PrototypeFormat.lossMask(JSONObject()))
+        assertEquals(0, PrototypeFormat.lossMask(JSONObject().put("vocabLossMask", 0)))
+        assertEquals(0, PrototypeFormat.lossMask(JSONObject().put("vocabLossMask", 1)))
+        assertEquals(0, PrototypeFormat.lossMask(JSONObject().put("vocabLossMask", -4)))
+        assertEquals(0, PrototypeFormat.lossMask(JSONObject().put("vocabLossMask", 300000)))
+        assertEquals(11262, PrototypeFormat.lossMask(JSONObject().put("vocabLossMask", 11262)))
+        assertEquals(2, PrototypeFormat.lossMask(JSONObject().put("vocabLossMask", 2)))
+        assertEquals(256000, PrototypeFormat.lossMask(JSONObject().put("vocabLossMask", 256000)))
+    }
+
+    @Test fun vocabMaskUsesTheVocabularyThreshold() {
+        assertEquals(11262, PrototypeFormat.vocabMask(11262, 16))
+        assertEquals(17, PrototypeFormat.vocabMask(17, 16))
+        assertEquals(0, PrototypeFormat.vocabMask(16, 16))
+        assertEquals(0, PrototypeFormat.vocabMask(0, 16))
+        assertEquals(0, PrototypeFormat.vocabMask(300000, 16))
+    }
+
+    @Test fun evalMaskNormalizesTheEvaluatorMask() {
+        assertEquals(11262, PrototypeFormat.evalMask(JSONObject().put("ok", true).put("vocabMaskHi", 11262)))
+        assertEquals(0, PrototypeFormat.evalMask(JSONObject().put("ok", true)))
+        assertEquals(0, PrototypeFormat.evalMask(JSONObject().put("ok", true).put("vocabMaskHi", 1)))
+        assertEquals(0, PrototypeFormat.evalMask(JSONObject().put("ok", true).put("vocabMaskHi", 300000)))
+        assertEquals(0, PrototypeFormat.evalMask(JSONObject().put("ok", false).put("vocabMaskHi", 11262)))
+    }
+
+    @Test fun vocabLabelFormatsTheMaskedAndFullIdCounts() {
+        assertEquals("256,000", PrototypeFormat.vocabLabel(0))
+        assertEquals("256,000", PrototypeFormat.vocabLabel(1))
+        assertEquals("11,262", PrototypeFormat.vocabLabel(11262))
+        assertEquals("2", PrototypeFormat.vocabLabel(2))
+        assertEquals("256,000", PrototypeFormat.vocabLabel(300000))
+    }
+
+    @Test fun maskOneIsTreatedAsTheFullHeadInComparisonsAndDetails() {
+        // Mask 1 is normalized to off by the engine; the report must treat it as the full head too.
+        val r = JSONObject().put("budgetChunks", 32).put("vocabLossMask", 1).put("lossNext", 11.90).put("tokensPerSec", 2.4)
+            .put("previous", JSONObject().put("budgetChunks", 32).put("lossNext", 12.00).put("tokensPerSec", 2.4))
+        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.100 · speed +0.00 tok/s",
+            PrototypeReport.previousLine(r))
+        assertTrue(!PrototypeReport.readyDetail(readyResult().put("vocabLossMask", 1)).contains("loss masked"))
+    }
 }

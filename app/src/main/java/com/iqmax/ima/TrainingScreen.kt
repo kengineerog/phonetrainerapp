@@ -125,6 +125,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         live.addV(act.label("Loss EMA (total weighted objective)", 11f, Palette.dim))
         chart2 = LineChartView(act).apply { title = "loss EMA"; lineColor = Palette.purple }
         live.addV(chart2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(96f)))
+        live.addV(act.label("Loss covers all 256,000 output ids (uniform guess ln 256,000 = 12.453). " +
+            "The automatic prototype on the Dashboard masks its loss to the built vocabulary.", 11f, Palette.dim))
         live.addV(act.label("Recurrent depth distribution", 11f, Palette.dim))
         depthHist = BarHistView(act).apply { labels = listOf("fixed/0", "1 cycle", "2 cycles", "3 cycles", "4 cycles"); barColor = Palette.blue }
         live.addV(depthHist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(92f)))

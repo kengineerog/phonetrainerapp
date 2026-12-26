@@ -347,6 +347,7 @@ private:
     std::vector<float> lastMtpProbs_; // 3 * vocab (only when mtp enabled)
     std::vector<float> lastMtpLogits_; // 3 * vocab
     int lastMtpTop1_[3] = {0, 0, 0};
+    int lastMtpMetricTop1_[3] = {0, 0, 0}; // top-1 over vocabLimit(), reported MTP accuracy metric (v1.22.1)
     bool mtpCached_ = false;
     bool lastHintsValid_ = false;
     CursorHints lastHints_;

@@ -237,7 +237,7 @@ object AutoPrototype {
         // (ids [0, vocabSize)) instead of all 256,000 output ids; 0 when the vocabulary is too small
         // for a mask (the native engine then uses the full 256,000 ids). Recorded in the result as
         // vocabLossMask; older results and the Training tab have no mask (0 = full 256,000 ids).
-        val maskHi = vinfo.optInt("vocabSize", 0).let { if (it > SAMPLE_VOCAB_MIN) it else 0 }
+        val maskHi = PrototypeFormat.vocabMask(vinfo.optInt("vocabSize", 0), SAMPLE_VOCAB_MIN)
         res.put("vocabLossMask", maskHi)
         setStep("train", "Training: 0 / $maxChunks chunks")
         progressPm = 0
@@ -292,12 +292,11 @@ object AutoPrototype {
         // The evaluator scores the same vocabulary mask as training (vocabMaskHi in its result;
         // 0 = the full 256,000 ids). The uniform reference is ln(mask) for a masked evaluation, so
         // the unseen NLL is compared with the right baseline (uniform over the scored ids).
-        val evMask = if (ev.optBoolean("ok")) ev.optInt("vocabMaskHi", 0).let { if (it >= 2) it else 0 } else 0
+        val evMask = PrototypeFormat.evalMask(ev)
         res.put("evalStartToken", ev.optLong("startToken")).put("evalChunks", ev.optInt("chunks", 0))
             .put("evalTokens", ev.optInt("tokens", 0)).put("evalMs", ev.optDouble("ms", 0.0))
             .put("evalUniformNll", if (evMask > 0) Math.log(evMask.toDouble()) else PrototypeFormat.UNIFORM_NLL)
-            .put("evalUniformLabel", if (evMask > 0) String.format(Locale.US, "%,d", evMask) else "256,000")
-        if (evMask > 0) res.put("evalMaskHi", evMask)
+            .put("evalUniformLabel", PrototypeFormat.vocabLabel(evMask))
         if (ev.optBoolean("ok") && ev.optInt("tokens", 0) > 0) {
             res.put("evalNll", ev.optDouble("nll", -1.0))
         } else {
