@@ -46,7 +46,7 @@ object CoreNative {
     external fun nativeSha256Fd(fd: Int): Array<String>
     external fun nativeVerifyManifest(dir: String, manifest: String): String
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.2.0 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.2.1 (Rust)`. */
     fun version(): String = nativeVersion()
 
     /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */
@@ -65,6 +65,11 @@ object CoreNative {
     /** SHA-256 of the open descriptor [fd], computed by the Rust core; the core closes [fd]. */
     fun sha256Fd(fd: Int): FileHash = fileHash(nativeSha256Fd(fd))
 
-    /** Checks a checkpoint manifest text against the files in [dir]: empty text = valid, else the error message. */
-    fun verifyManifest(dir: String, manifestText: String): String = nativeVerifyManifest(dir, manifestText)
+    /**
+     * Checks a checkpoint manifest text against the files in [dir]: empty text = valid, else the
+     * error message. Fail-safe: a broken native result becomes an error text, never "valid".
+     */
+    fun verifyManifest(dir: String, manifestText: String): String = runCatching {
+        nativeVerifyManifest(dir, manifestText) ?: "bad manifest result"
+    }.getOrElse { it.message ?: "bad manifest result" }
 }

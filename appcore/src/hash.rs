@@ -1,5 +1,8 @@
 //! Streaming SHA-256 and checkpoint manifest verification (Rust migration step 2, v1.36.0).
 //!
+//! Since v1.36.1 `verify_manifest` also enforces the 64 KiB manifest size cap itself, with the
+//! message of `CheckpointStore` (which keeps its own check as the first line of defence).
+//!
 //! Replaces the Kotlin `MessageDigest` code of the former `Datasets.sha256File`, the SAF
 //! verify step of `Datasets.download`, `StreamIdentity.hash(File)` and the whole
 //! `CheckpointStore.verifyManifest` loop. There are no Android or JNI types here; the bridge is
@@ -125,10 +128,14 @@ fn take60(u: &[u16]) -> String {
 /// - no name is listed twice, every listed file exists and has that SHA-256;
 /// - the five binary blobs are listed with their exact sizes;
 /// - `state.json` is listed and not empty;
-/// - `engram_index.bin` starts with `IMAEIDX1`.
+/// - `engram_index.bin` starts with `IMAEIDX1`;
+/// - the text is at most `MANIFEST_MAX_BYTES` (64 KiB, checked before any file access).
 ///
 /// `Ok(())` when the folder is a valid checkpoint, otherwise the message for the user.
 pub fn verify_manifest(dir: &Path, manifest_text: &str) -> Result<(), String> {
+    if manifest_text.len() as u64 > MANIFEST_MAX_BYTES {
+        return Err("manifest.sha256 is too large".to_string());
+    }
     let mut lines: Vec<&str> = Vec::new();
     for raw in manifest_text.split('\n') {
         let line = raw.trim_end_matches('\r');
@@ -219,7 +226,7 @@ mod tests {
     #[test]
     fn file_and_reader_hash_match_bytes() {
         let d = tmp_dir("file");
-        // 300,000 bytes: more than one 256 KiB read and a short last read.
+        // 300,000 bytes: more than four 64 KiB reads and a short last read.
         let data: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(31) ^ (i >> 5)) as u8).collect();
         let p = d.join("data.bin");
         fs::write(&p, &data).unwrap();
@@ -281,6 +288,12 @@ mod tests {
         let f = File::open(&p).unwrap();
         let fd = f.into_raw_fd();
         assert_eq!(sha256_fd(fd).unwrap(), (sha256_bytes(&data), data.len() as u64));
+        // The core closed the descriptor: Linux lists open descriptors as /proc/self/fd/<n>
+        // (the check is skipped on Unix hosts without procfs, such as macOS).
+        let proc_fd = std::path::Path::new("/proc/self/fd");
+        if proc_fd.is_dir() {
+            assert!(!proc_fd.join(fd.to_string()).exists(), "sha256_fd must close the descriptor");
+        }
         assert!(sha256_fd(-1).is_err());
         let _ = fs::remove_dir_all(&d);
     }
@@ -349,9 +362,16 @@ mod tests {
         // A duplicate entry is refused.
         let dup = format!("{}{}", fx.manifest, first);
         assert_eq!(verify_manifest(d, &dup), Err(format!("duplicate manifest entry: {}", &first[66..])));
-        // A long bad line is shown with its first 60 UTF-16 units only.
+        // A long bad line is shown with its first 60 UTF-16 code units only (Kotlin take(60)).
         let long_bad = "x".repeat(80);
         assert_eq!(verify_manifest(d, &long_bad), Err(format!("bad manifest line: {}", "x".repeat(60))));
+        // The cut counts UTF-16 code units: an emoji is two units, and a cut inside its surrogate
+        // pair becomes U+FFFD in the lossy conversion (never a panic, never a different length).
+        let emoji_bad = format!("{}\u{1F600}zzz", "y".repeat(59));
+        assert_eq!(verify_manifest(d, &emoji_bad), Err(format!("bad manifest line: {}y\u{FFFD}", "y".repeat(58))));
+        // A non-ASCII name is not a plain name.
+        let non_ascii_name = format!("{}  weight\u{1F600}.bin", &first[..64]);
+        assert_eq!(verify_manifest(d, &non_ascii_name), bad(&non_ascii_name));
         let _ = fs::remove_dir_all(d);
     }
 
@@ -413,8 +433,16 @@ mod tests {
     }
 
     #[test]
-    fn manifest_size_constant_matches_kotlin_cap() {
+    fn manifest_cap_is_enforced_and_constants_match_the_engine() {
+        // The five blobs sum to 67,222,352 bytes (sizes in engine/src/checkpoint.cpp).
         assert_eq!(MANIFEST_MAX_BYTES, 65_536);
         assert_eq!(BLOB_SIZES.iter().map(|(_, s)| s).sum::<u64>(), 67_222_352);
+        // The cap is a rule of verify_manifest itself, checked before any file access: an
+        // empty folder is enough to see it. The message is the one Kotlin uses.
+        let d = tmp_dir("cap");
+        assert_eq!(verify_manifest(&d, &"a".repeat(65_537)), Err("manifest.sha256 is too large".into()));
+        // One byte under the cap is not too large: it is checked as a manifest (bad line).
+        assert_eq!(verify_manifest(&d, &"a".repeat(65_536)), Err(format!("bad manifest line: {}", "a".repeat(60))));
+        let _ = fs::remove_dir_all(&d);
     }
 }

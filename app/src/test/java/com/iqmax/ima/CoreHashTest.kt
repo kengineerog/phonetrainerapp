@@ -9,7 +9,8 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * Host JVM tests of the Rust core's hash and manifest functions (v1.36.0, migration step 2),
+ * Host JVM tests of the Rust core's hash and manifest functions (v1.36.0, migration step 2;
+ * cap and UTF-16 checks added in v1.36.1),
  * called through CoreNative against the host build of libima_core (Gradle task buildCoreHost).
  * The Rust crate has the same tests in appcore/src/hash.rs; these check the JNI boundary and
  * the Kotlin wrapper.
@@ -66,6 +67,11 @@ class CoreHashTest {
         assertEquals("", CoreNative.verifyManifest(ckpt.absolutePath, manifest.trimEnd()))
         assertEquals("manifest.sha256 is empty", CoreNative.verifyManifest(ckpt.absolutePath, "\n"))
         assertEquals("bad manifest line: garbage", CoreNative.verifyManifest(ckpt.absolutePath, "garbage\n"))
+        // The 64 KiB cap is enforced by the core too, with the Kotlin message.
+        assertEquals("manifest.sha256 is too large", CoreNative.verifyManifest(ckpt.absolutePath, "x".repeat(65_537)))
+        // 60 UTF-16 code units are shown; a cut inside an emoji becomes U+FFFD.
+        assertEquals("bad manifest line: " + "y".repeat(59) + "\uFFFD",
+            CoreNative.verifyManifest(ckpt.absolutePath, "y".repeat(59) + "\uD83D\uDE00zzz\n"))
 
         // A changed file is named in the message.
         val extra = File(ckpt, "extra.bin").apply { writeBytes("one".toByteArray()) }
