@@ -80,7 +80,8 @@ sync (fresh 1.0× → 0.5× → Apply → tab switch → 0.5× → reset 1.0× �
 (default)); experiment 13 at 32×16 = 512 tokens per arm in 466 s (mask 11,259 ids): ×1.0 total
 15.2047 · next 9.0706 · top-1 3.5% · flips 1.11e-03; ×0.5 15.0106 · 9.1319 · 3.3% · 5.56e-04;
 ×0.25 14.6814 · 9.1955 · 5.7% · 2.78e-04 (MTP 7.3887 → 7.3943 → 7.0138, MTP top-1 0.0%, 0
-FATAL); relaunch: both results read correctly (old note text kept). GitHub release v1.25.0 (id
+FATAL); relaunch: both result cards read correctly (both `#13` rows with their masked arm
+lines; the note texts were read before the relaunch). GitHub release v1.25.0 (id
 498216858, asset 11,727,092 B, digest `sha256:d56493b3…`); updater: before `Up to date: v1.25.0
 (latest release: v1.24.0)`, after `Up to date: v1.25.0 (latest release: v1.25.0)`.
 
@@ -94,11 +95,23 @@ manual choice for experiments.
 
 ### 8. What remains unresolved
 
-A 2,048-token-per-arm run (Standard 128×16) or a masked Dashboard Quick/Standard pass at 0.5×
-with the new engine; a rate schedule (warm-up/decay); a nonzero masked `MTP top-1` on a device
-(0.0% in all arms so far); the `NOT masked` fallback was not triggered on a device; other
-Training-tab settings are still not restored after a tab switch; experiments 1–12 were not
-re-run on the new library; the `arm64-v8a` library was not run; no physical phone.
+A 2,048-token-per-arm run (Standard 128×16) or a masked Dashboard Quick/Standard pass at 0.5×;
+a rate schedule (warm-up/decay); a nonzero masked `MTP top-1` on a device (0.0% in all arms so
+far); the `NOT masked` fallback has no test and was not triggered on a device; the mask note
+should move to a tested `PrototypeFormat` helper; the stored `maskError` repeats "all 256,000
+ids"; `armSummary` has no `Locale.US`; other Training-tab settings are still not restored after
+a tab switch; experiments 1–12 were not re-run on the new library; the `arm64-v8a` library was
+not run; no physical phone.
+
+v1.25.0 audit (docs-only pass; the released APK was not rebuilt; SPEC 7, DESIGN 7, CORRECTNESS
+6, QUALITY 7): the auditor confirmed the build log, the `.so` sizes/hashes (21 exported `Java_*`
+symbols each), the APK/cert/libs, the live release asset and digest, every experiment, relaunch
+and updater number, the spinner restore both ways and the `unseenSummary` equivalence. Fixed in
+docs: the stale "audit follows" placeholder, the relaunch claim (notes were read before the
+relaunch), the "unit-test level" wording for the `NOT masked` branch (no test exists) and the
+`Java_*`/`JNIEXPORT` wording. Recorded for v1.26.0: the Standard-budget experiment-13 run (the
+top next step), a tested `PrototypeFormat` mask-note helper, shorter `maskError`, `Locale.US` in
+`armSummary`, `rateChoiceIndex` tie tests, and the `Experiments` static-defs/I/O mix.
 
 ---
 

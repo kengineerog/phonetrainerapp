@@ -31,7 +31,7 @@ a comment only.
   expression (same output for every input).
 - Engine: `jni.cpp` comment about `vocabMaskHi` callers updated (comment only). `libima_engine.so`
   rebuilt for both ABIs: x86_64 11,234,040 B (sha256 `74e885ac…`), arm64-v8a 12,098,608 B
-  (sha256 `05b1ef13…`), 21 `JNIEXPORT` functions each. No engine logic changed, so the host
+  (sha256 `05b1ef13…`), 21 `Java_*` symbols each (21 `JNIEXPORT` in `jni.cpp`; checked with `llvm-nm`). No engine logic changed, so the host
   selftest was not re-run; the v1.24.0 selftest and golden `learn 8 1 diode 4096` numbers stand.
 - Device measurement, experiment 13 at 512 tokens per arm (emulator API 37 x86_64, build 484,
   `test.csv_9331.tokens` via the virtual SD card, 32×16, loss masked at run time to 11,259 ids,
@@ -48,6 +48,16 @@ a comment only.
 - Compatibility: saved results (including the v1.24.0 16×16 experiment-13 result with its old
   note text), checkpoints, vocabulary locks and reports are unchanged; a config without
   `flipScale` keeps 1.0; experiment IDs 1–12 keep their configs.
+- Audit pass (v1.25.0, docs only — the released APK was not rebuilt): SPEC 7, DESIGN 7,
+  CORRECTNESS 6, QUALITY 7. The auditor confirmed the build log (3m 57s, 76/0 tests, 0
+  warnings), the `.so` sizes/hashes and 21 exported `Java_*` symbols each, the APK/cert/packaged
+  libs, the live release asset and digest, every experiment, relaunch and updater number, the
+  spinner restore both ways and that results 1–12 print no mask note. Gaps recorded in
+  `docs/PROJECT_STATUS.md`: the measurement stops at 512 tokens per arm (the Standard 128×16
+  run is next); the `NOT masked` branch has no test and was not exercised on a device; the mask
+  note should move to a tested `PrototypeFormat` helper; `maskError` repeats "all 256,000 ids";
+  `armSummary` has no `Locale.US`; relaunch wording corrected (notes were read before the
+  relaunch).
 
 ## v1.24.0 — 2026-12-26
 

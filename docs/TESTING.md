@@ -816,8 +816,8 @@ verified build): 11,625,772 bytes, SHA-256
   bytes; `adb install -r` Success over v1.24.0 data (`versionCode=39`, `versionName=1.25.0`).
 * Engine libraries rebuilt for the `jni.cpp` comment change only (SDK CMake 3.31.6, NDK 28.2,
   android-29, Release): x86_64 11,234,040 B (sha256 `74e885acbdbd…`), arm64-v8a 12,098,608 B
-  (sha256 `05b1ef13aa80…`), 21 `JNIEXPORT` functions each (`grep -c JNIEXPORT engine/src/jni.cpp`
-  = 21). No engine logic changed, so the host selftest was not re-run; the v1.24.0 selftest and
+  (sha256 `05b1ef13aa80…`), 21 `Java_*` symbols each (21 `JNIEXPORT` in `engine/src/jni.cpp`;
+  checked by the auditor with `llvm-nm`). No engine logic changed, so the host selftest was not re-run; the v1.24.0 selftest and
   golden `learn 8 1 diode 4096` numbers stand for the same engine code.
 * New unit test `rateChoicesHaveOneOwnerAndRestoreFromTheEngineConfig`: `RATE_CHOICES`,
   `RATE_EXPERIMENT` subset, spinner and arm labels, `rateChoiceIndex` for every offer, 0/NaN →
@@ -841,7 +841,9 @@ verified build): 11,625,772 bytes, SHA-256
 
   Each arm row reads `· loss masked to 11,259 ids`; the recorded list shows the new result
   (`#13 … 2026-12-26 00:38 · done`) above the v1.24.0 16×16 result (`00:00`), which keeps its old
-  note text; both rows and both notes read the same after a force-stop and relaunch. 0 FATAL.
+  note text. After a force-stop and relaunch both result cards read correctly (both `#13` rows
+  and their `· loss masked to 11,259 ids` arm lines); the note texts were read in the session
+  that ran the experiment. 0 FATAL.
   Reading: the flip rate halves and quarters with the rate, lower rates cut the total EMA (mostly
   MTP) and ×0.25 gave the best top-1 (5.7%), but the next-token loss is best at ×1.0 at 512
   tokens too (as at 256), so `AutoPrototype.LEARN_SCALE` stays 1.0.
@@ -851,11 +853,21 @@ verified build): 11,625,772 bytes, SHA-256
   GitHub release v1.25.0: id 498216858, created 2026-12-26T08:52:52Z, published
   2026-12-26T08:53:16Z, asset `IMA-Trainer-1.25.0.apk` 11,727,092 bytes, digest
   `sha256:d56493b32a1074d6904f1141b0ad5f13895eee0029290dac2f49e839637b6c1b`, state uploaded.
-* Not exercised in this round: the `NOT masked` fallback on a device (`streamVocabMask` returns
-  0 on a read failure or an id range outside 2..255,999; unit-test level logic only, not
-  triggered on the device); budgets above 512 tokens per arm; experiments 1–12 on the new
-  library (configs unchanged; 7 not run in-app); the `arm64-v8a` library on a phone; no physical
-  phone.
+* v1.25.0 audit pass (docs only; the released APK was not rebuilt): the auditor confirmed the
+  build log (3m 57s, 76 tests, 0 failed, 0 warnings), the `.so` sizes/hashes and 21 exported
+  `Java_*` symbols each, the APK (versionCode 39, cert `ee3194a2…`, packaged libs 1,243,624 /
+  1,218,008 B), the live release asset and digest, every experiment, relaunch and updater number,
+  the spinner restore both ways, that old results 1–12 print no mask note and that
+  `unseenSummary` is output-equivalent for every branch. Scores: SPEC 7, DESIGN 7, CORRECTNESS 6,
+  QUALITY 7. Gaps recorded in `docs/PROJECT_STATUS.md` (measurement stops at 512 tokens per arm;
+  the `NOT masked` branch is untested and was not exercised on a device; mask note to move into
+  a tested `PrototypeFormat` helper; `maskError` wording repeats the full-head text;
+  `armSummary` without `Locale.US`; relaunch wording corrected here).
+* Not exercised in this round: the `NOT masked` fallback on a device (an arm whose
+  `streamVocabMask` returns 0 on a read failure or an id range outside 2..255,999; only
+  `streamMask` returning 0 for empty/invalid ranges is unit-tested, and the row branch itself
+  has no test yet); budgets above 512 tokens per arm; experiments 1–12 on the new library
+  (configs unchanged; 7 not run in-app); the `arm64-v8a` library on a phone; no physical phone.
 
 ### v1.24.0 Learning-rate scale control, experiment 13 with a stream-masked loss, setConfig threshold fix (emulator API 37, x86_64, build 483)
 
