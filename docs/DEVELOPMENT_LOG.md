@@ -5,6 +5,64 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.32.0: remembered Datasets search results
+
+**Problem.** Since v1.31.0 the Datasets tab remembers its query, inspected dataset and selected
+files, but the search results list itself was rebuilt empty at every tab switch and relaunch
+(documented as an open gap in v1.31.0–v1.31.2). A user who searched, switched to Dashboard to
+compare a number and came back had to search again; offline, the results were gone and could
+not be fetched again.
+
+**Changes.** New `DatasetsResults.kt` (pure `org.json` logic; prefs key `datasets_results_json`
+through `PrefsJson`): `Row(id, downloads, likes)`, `Results(query, savedAt, rows)`, `clamped`,
+`fromSearch(query, arr, savedAt)`, `toJson`/`fromJson`, `load`/`save`. `fromSearch` maps the
+20-row output of `Datasets.search`; query trimmed to 200 characters, ids trimmed to 200, empty
+and repeated ids dropped (the first place stays), downloads/likes clamped to `0..MAX_COUNT`
+(1,000,000,000) with any JSON number read through `Double` (`intOf`), at most 20 rows.
+`DatasetsScreen.build()` loads the saved results and renders them through the new
+`renderResults(res, saved)` with the caption `Saved results for "<query>" · <yyyy-MM-dd HH:mm> —
+tap Search to refresh` (time only when `savedAt > 0`). `doSearch()` renders live rows without
+a caption, saves the result when it has rows, and leaves the saved rows untouched when it has
+none (no hits or offline), so an offline `Search` does not erase the saved list.
+`DatasetsResultsTest` adds 3 host tests.
+
+**Files.** `app/src/main/java/com/iqmax/ima/DatasetsResults.kt` (new), `DatasetsScreen.kt`,
+`app/src/test/java/com/iqmax/ima/DatasetsResultsTest.kt` (new), `app/build.gradle.kts` (1.32.0,
+versionCode 53), docs (`CHANGELOG`, `FEATURES`, `ARCHITECTURE`, `PROJECT_STATUS`, `TESTING`,
+`DEVELOPMENT_LOG`), `README.md`, `dist/IMA-Trainer-1.32.0.apk`. README test list also gained
+`NetErrorTest` (missed in v1.31.2).
+
+**Checks.** Build 499 first run: BUILD FAILED — 2 of the 3 new `DatasetsResultsTest` tests
+failed (`optInt` returned 0 for a `Long` 2,500,000,000 likes value and for a `BigDecimal` 1.9
+downloads value in the host `org.json`). `intOf` now converts any `Number` through `Double`
+and clamps; the test also checks a stored 3,000,000,000 count clamps to `MAX_COUNT`. Rerun:
+BUILD SUCCESSFUL in 2m 22s, 0 warnings, 115 host tests (13 classes), 0 failed; APK 11,779,452
+bytes, SHA-256 `e36e8f724f645ba254fe92afbbc0a41a8abffccec2431fe328ef02ebb772db37`, versionCode
+53, packaged libs unchanged. Emulator API 37 x86_64, build 499 over v1.31.2 data, crash buffer
+cleared: Search `fineweb` online → 20 live rows no caption; relaunch → saved rows with the
+caption and the dataset restored (`.gitignore` checked, `Selected: 1 files · 8 B`); airplane
+mode on (ping `unknown host`), relaunch → saved rows visible offline, no crash; offline Search
+→ `No results or network unavailable.`; relaunch offline → saved rows shown again; online
+again, relaunch → saved rows at the top, `Loaded 9 files for Trelis/tiny-shakespeare`,
+`.gitignore` checked, `Selected: 1 files · 8 B`; 0 `iqmax` lines in `logcat -b crash`; updater
+before `Up to date: v1.32.0 (latest release: v1.31.2). / Last check: 2026-12-26 09:01:45` (09:01:45), after `Up to date: v1.32.0 (latest release: v1.32.0). / Last check: 2026-12-26 09:05:42`.
+
+**Why.** The saved list is the same kind of state as the other remembered forms: one JSON
+object, clamps and fallback, host-tested mapping from the search API array. Keeping the old
+rows when a search returns nothing separates "nothing found now" (for example offline) from
+"these were the last rows you saw"; the caption with query and time makes the age clear, and
+the live search shows no caption. A separate prefs key keeps `datasets_form_json` unchanged,
+so v1.31.x data loads as before.
+
+**Open.** A search with zero real hits online was not exercised (an offline empty result was);
+an Inspect tap on a saved result row offline was not exercised (same Inspect as the catalogue);
+malformed stored `datasets_results_json` on a device (host tests only); the counts are those of
+the search time, not live (the caption says so); activity recreation, a microSD key missing at
+launch and a saved path dropped by `keepListed` on a device stay untested; arm64 library not
+run; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.31.2: one network error text for all Datasets requests (v1.31.1 audit hardening)
 
 **Problem.** The v1.31.1 audit found four leftovers of the same class: (1) `download()` and

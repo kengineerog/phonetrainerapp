@@ -31,6 +31,7 @@ app/src/main/java/com/iqmax/ima/
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2)
   DatasetsForm.kt           saved Datasets-tab inputs: Form (query, datasetId, selected), clamped, toJson/fromJson, keepListed (v1.31.1), load/save in prefs key datasets_form_json (v1.31.0)
+  DatasetsResults.kt        saved Datasets-tab search results: Results (query, savedAt, rows), Row (id, downloads, likes), clamped, fromSearch, toJson/fromJson, load/save in prefs key datasets_results_json (v1.32.0)
   NetError.kt               NetError.TEXT and text(e): one network error text for Datasets requests; pure Kotlin (v1.31.2)
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
   Experiments.kt            TokenSrc, Experiments: runner and file I/O of the controlled experiments (run, streamMask, streamVocabMask, results.json)
@@ -425,8 +426,15 @@ their status line, so offline Search, Inspect and the automatic restore of a sav
 an error instead of closing the app. `download()` and `downloadToFile()` return
 `NetError.text(e)` on failure: `NetError.TEXT` for network exceptions (`UnknownHostException`,
 `SocketException`, `SocketTimeoutException`), the exception message otherwise (v1.31.2). Other
-codes keep their text (gated/unauthorized hint, `HTTP <code>`). The search results list itself
-is not saved.
+codes keep their text (gated/unauthorized hint, `HTTP <code>`).
+
+Since v1.32.0 the last search results are saved too in `DatasetsResults` (prefs key
+`datasets_results_json`): the query, the time and up to 20 rows (id, downloads, likes) of the
+last search that returned rows. `DatasetsScreen.build()` renders them with the caption `Saved
+results for "<query>" · <time> — tap Search to refresh`; a search with rows replaces them and
+shows live rows without a caption; a search with no rows (`No results or network unavailable.`)
+leaves the saved rows in place. The rows come from `DatasetsResults.fromSearch` (trim, drop
+empty and repeated ids, clamp counts to `0..1,000,000,000`, at most 20).
 
 ### Tokenizer (Tokenizer.kt)
 

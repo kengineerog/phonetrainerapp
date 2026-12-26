@@ -3,7 +3,40 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1 and v1.31.2 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2 and v1.32.0 work).
+
+## v1.32.0 — 2026-12-26
+
+**The Datasets tab remembers the last search results.** No change to the model spec, weights,
+checkpoints, engine libraries or the existing saved forms.
+
+- New `DatasetsResults.kt` (pure `org.json` logic; saved in the app settings under
+  `datasets_results_json`): the query of the last search that returned rows, when it ran (epoch
+  milliseconds) and up to 20 rows (id, downloads, likes). Rows come from `Datasets.search`
+  (limit 20, sorted by downloads). Limits: query and ids are trimmed (query ≤ 200 characters,
+  id ≤ 200), empty and repeated ids are dropped (the first place stays), downloads and likes
+  are clamped to `0..1,000,000,000` (any JSON number is read through `Double`, so a count above
+  1e9 clamps instead of wrapping), at most 20 rows. Missing or invalid stored fields fall back
+  to the defaults; a non-object row is skipped.
+- `DatasetsScreen` renders the saved rows in `build()` with the caption `Saved results for
+  "fineweb" · 2026-12-26 08:55 — tap Search to refresh` (the time is shown when `savedAt > 0`).
+  A search that returns rows replaces the saved results (live rows have no caption); a search
+  with no rows (no hits or offline: `No results or network unavailable.`) leaves the saved rows
+  in place, so an offline tap on `Search` does not erase them.
+- Tests: new `DatasetsResultsTest` (3 tests: `fromSearch` mapping and clamps, 20-row cap and
+  round trip, bad stored values). 115 host tests in 13 classes, 0 failed.
+- Build 499: the first run failed 2 of the new test expectations (`JSONObject.optInt` returned
+  0 for a `Long`/`BigDecimal` count in the host `org.json`); fixed by reading any JSON number
+  as `Double` and clamping. Rerun BUILD SUCCESSFUL in 2m 22s, 0 warnings. APK 11,779,452 bytes,
+  SHA-256 `e36e8f724f645ba254fe92afbbc0a41a8abffccec2431fe328ef02ebb772db37`, versionCode 53.
+- Emulator (build 499, installed over v1.31.2 data; crash buffer cleared): Search `fineweb`
+  online → 20 live rows, no caption; relaunch → Datasets: saved rows with the caption, dataset
+  restored (`.gitignore` checked, `Selected: 1 files · 8 B`); airplane mode on (ping `unknown
+  host`), relaunch → saved rows visible offline, no crash; offline Search → `No results or
+  network unavailable.`, relaunch offline → saved rows shown again; online again, relaunch →
+  saved rows at the top, `Loaded 9 files for Trelis/tiny-shakespeare`, `.gitignore` checked,
+  `Selected: 1 files · 8 B`; 0 `iqmax` lines in the crash log; updater before `Up to date: v1.32.0 (latest release: v1.31.2). / Last check: 2026-12-26 09:01:45`,
+  after `Up to date: v1.32.0 (latest release: v1.32.0). / Last check: 2026-12-26 09:05:42`.
 
 ## v1.31.2 — 2026-12-26
 

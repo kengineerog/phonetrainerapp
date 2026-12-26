@@ -11,11 +11,11 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Host engine harness | Spec validation, micro-training, checkpoint roundtrip | `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`, then `./ima_host` (or the CMake host build) |
 | Tokenizer host CLI | BPE training, vocabulary info, encode, roundtrip | `cargo run --release --bin ima_tok -- <train/info/encode/roundtrip> ...` in `tokenizer/` |
 | Tokenizer host tests | Formatted parallel encoder stream layout, `.tmp` cleanup | `cargo test --release` in `tokenizer/` (added in v1.10.0) |
-| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer, the prototype store, the stream identity sidecar, the saved Training-tab form and extra inputs, the Vocabulary-tab inputs, the experiment catalog, the saved Experiments-tab setup and the spinner restore rule (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`, `StreamIdentityTest.kt`, `TrainingFormTest.kt`, `ExperimentDefsTest.kt`, `ExperimentFormTest.kt`, `RestoreIndexTest.kt`, `TrainingExtrasTest.kt`, `VocabularyFormTest.kt`, `DatasetsFormTest.kt`, `NetErrorTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1; stream identity tests in v1.19.0; training-form tests in v1.28.0; experiment catalog and form tests in v1.29.0; restore-index tests in v1.29.1; training-extras and vocabulary-form tests in v1.30.0; saved Datasets-tab form tests in v1.31.0; network error text tests in v1.31.2) |
+| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer, the prototype store, the stream identity sidecar, the saved Training-tab form and extra inputs, the Vocabulary-tab inputs, the experiment catalog, the saved Experiments-tab setup and the spinner restore rule (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`, `StreamIdentityTest.kt`, `TrainingFormTest.kt`, `ExperimentDefsTest.kt`, `ExperimentFormTest.kt`, `RestoreIndexTest.kt`, `TrainingExtrasTest.kt`, `VocabularyFormTest.kt`, `DatasetsFormTest.kt`, `NetErrorTest.kt`, `DatasetsResultsTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1; stream identity tests in v1.19.0; training-form tests in v1.28.0; experiment catalog and form tests in v1.29.0; restore-index tests in v1.29.1; training-extras and vocabulary-form tests in v1.30.0; saved Datasets-tab form tests in v1.31.0; network error text tests in v1.31.2; saved Datasets-tab search result tests in v1.32.0) |
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has twelve JVM unit-test classes since v1.31.2: `ConfigSplitIndexTest`
+The Android app module has thirteen JVM unit-test classes since v1.32.0: `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
@@ -40,7 +40,7 @@ added in v1.31.1: a saved list keeps only listed paths in saved order, trimmed a
 de-duplicated), `NetErrorTest` (2 tests, added in v1.31.2: `UnknownHostException`,
 `ConnectException`, `NoRouteToHostException` and `SocketTimeoutException` give `NetError.TEXT` =
 `network unavailable (no connection or timeout)`; an `IOException` with another message, a
-`RuntimeException` and an exception without a message keep their own text). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
+`RuntimeException` and an exception without a message keep their own text), `DatasetsResultsTest` (3 tests, added in v1.32.0: a search API array becomes the saved rows with trim, dropped empty/repeated ids and bounds; 20-row cap, 200-character id cut and JSON round trip; bad stored values fall back and a 3,000,000,000 count clamps to `MAX_COUNT` instead of wrapping). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
 Kotlin; the other classes use the real `org.json` classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest`. The test classes use no Android classes; the form
@@ -830,6 +830,40 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.32.0 Remembered Datasets search results (emulator API 37, x86_64, build 499)
+
+* Host build 499: the first run failed 2 of the new `DatasetsResultsTest` expectations
+  (`JSONObject.optInt` returned 0 for a `Long`/`BigDecimal` count in the host `org.json`).
+  `intOf` now reads any JSON number through `Double` and clamps it to `0..MAX_COUNT`; the
+  rerun `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` was BUILD
+  SUCCESSFUL in 2m 22s, 0 warnings, 115 tests (13 classes: ConfigSplitIndexTest 9 +
+  DatasetsFormTest 5 + DatasetsResultsTest 3 + ExperimentDefsTest 5 + ExperimentFormTest 4 +
+  NetErrorTest 2 + PrototypeStoreTest 10 + PrototypeTextTest 54 + RestoreIndexTest 4 +
+  StreamIdentityTest 6 + TrainingExtrasTest 5 + TrainingFormTest 5 + VocabularyFormTest 3), 0
+  failed. APK 11,779,452 bytes, SHA-256 `e36e8f72…`, versionCode 53, packaged libs unchanged
+  (x86_64 1,243,624 B, arm64-v8a 1,218,008 B).
+* Emulator build 499, installed over v1.31.2 data; `adb logcat -b crash -c` first. Datasets
+  tab, Search `fineweb` online: 20 live rows (`anisolai/fineweb-tokenized ↓990558 · ♥25`,
+  `HuggingFaceFW/fineweb-edu ↓815743 · ♥1540`, …), no caption.
+* Relaunch → Datasets: the saved rows are shown again with `Saved results for "fineweb" ·
+  2026-12-26 08:55 — tap Search to refresh`; the saved dataset was restored (`.gitignore`
+  checked, `Selected: 1 files · 8 B`). The restore scrolls to the dataset card; the saved rows
+  are at the top of the tab.
+* `cmd connectivity airplane-mode enable` (ping `unknown host huggingface.co`), relaunch →
+  Datasets: the saved rows are visible offline with the caption; no crash.
+* Offline Search: `No results or network unavailable.`; relaunch offline → the saved rows are
+  shown again (the empty search did not erase them); no crash.
+* `cmd connectivity airplane-mode disable` (ping ok), relaunch → Datasets: saved rows at the
+  top; `Loaded 9 files for Trelis/tiny-shakespeare`, `.gitignore` checked, `Selected: 1 files ·
+  8 B`.
+* 0 `iqmax` lines in `logcat -b crash` during the whole run.
+* Updater: before the release, installed v1.32.0 read `Up to date: v1.32.0 (latest release: v1.31.2). / Last check: 2026-12-26 09:01:45`; after publish `Up to date: v1.32.0 (latest release: v1.32.0). / Last check: 2026-12-26 09:05:42`.
+* Not verified: a physical phone; the arm64 library; an Inspect tap on a saved result row
+  offline (the same Inspect as the catalogue; offline Inspect shows the network message,
+  verified in v1.31.1); a search with zero real hits online (offline empty result verified);
+  activity recreation; malformed stored `datasets_results_json` on a device (host tests only);
+  a saved path dropped by `keepListed` on a device.
 
 ### v1.31.2 One network error text for all Datasets requests (emulator API 37, x86_64, build 498)
 
