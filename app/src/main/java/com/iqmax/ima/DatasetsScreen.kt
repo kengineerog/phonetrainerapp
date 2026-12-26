@@ -23,6 +23,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
     private lateinit var detailBox: LinearLayout
     private lateinit var rootScroll: ScrollView
     private lateinit var statusText: TextView
+    private lateinit var downloadText: TextView
     private lateinit var manifestText: TextView
     private var currentMeta: JSONObject? = null
     private var currentId: String = ""
@@ -34,7 +35,20 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
     private var silentChecks = false
     /** True when the running inspection may scroll to the dataset card (v1.32.1: false for a restore under saved results). */
     private var pendingScroll = true
+    /** v1.33.0: the process-wide download batch posts its status here (its own line under statusText). */
+    private val downloadsUi = object : DatasetsDownloads.Ui {
+        override fun downloadStatus(text: String) {
+            if (!::downloadText.isInitialized) return
+            downloadText.text = text
+            downloadText.visibility = View.VISIBLE
+        }
+        override fun downloadDone() { updateManifestText() }
+    }
     private val main = Handler(Looper.getMainLooper())
+
+    override fun onDestroy() {
+        if (DatasetsDownloads.ui === downloadsUi) DatasetsDownloads.ui = null
+    }
 
     override fun build(): View {
         loadingForm = true
@@ -81,8 +95,13 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         c.addView(detailBox)
 
         val st = act.card("Transfer status")
-        statusText = act.label("Idle.", 12f, Palette.text, mono = true)
+        statusText = act.label(DownloadText.IDLE, 12f, Palette.text, mono = true)
         st.addV(statusText)
+        // v1.33.0: the download batch has its own line (DatasetsDownloads): it keeps its progress
+        // and result across tab switches and is not overwritten by inspect / search / restore notes.
+        downloadText = act.label(DatasetsDownloads.status, 12f, Palette.text, mono = true)
+        downloadText.visibility = if (DatasetsDownloads.status.isEmpty()) View.GONE else View.VISIBLE
+        st.addV(downloadText)
         manifestText = act.label("", 11f, Palette.dim, mono = true)
         st.addV(manifestText)
         st.addRow(
@@ -92,6 +111,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         c.addView(st)
         rootScroll = act.screenScroll(c)
         loadingForm = false
+        DatasetsDownloads.ui = downloadsUi
         // v1.31.0: inspect the saved dataset again; the saved file selection (put into `selected`
         // above) is checked when its file list arrives (loadTree keeps only the listed paths).
         // v1.32.1: when saved search results are shown at the top, the restored inspection does
@@ -325,6 +345,8 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun startDownload() {
+        // v1.33.0: one batch at a time (a second worker would write the same .part files).
+        if (DatasetsDownloads.running) { act.toast(DownloadText.BUSY); return }
         if (selected.isEmpty()) { act.toast("Select at least one file"); return }
         if (Storage.safTree(act) == null) {
             android.app.AlertDialog.Builder(act)
@@ -339,6 +361,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun beginDownload() {
+        if (DatasetsDownloads.running) { act.toast(DownloadText.BUSY); return }
         val meta = currentMeta ?: return
         val arr = currentFiles ?: return
         if (selected.isEmpty()) { act.toast("Select at least one file"); return }
@@ -356,26 +379,26 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         val lic = meta.optString("license")
         val id = currentId
         val cs = Datasets.configSplitIndex(meta)
+        // v1.33.0: the batch status lives in DatasetsDownloads (DatasetsScreen shows it through
+        // downloadsUi), so it is still right after a tab switch; one batch runs at a time.
+        DatasetsDownloads.begin(DownloadText.begin(files.size, target.label))
         thread {
             var okCount = 0
             for ((idx, f) in files.withIndex()) {
                 val path = f.optString("path")
                 val (cfg, spl) = cs.resolve(path)
-                main.post { statusText.text = "Downloading ${idx + 1}/${files.size} → ${target.label}: $path\n0 B / ${fmtBytes(f.optLong("size"))}" }
+                DatasetsDownloads.post(DownloadText.progress(idx + 1, files.size, target.label, path, 0, f.optLong("size")))
                 var lastPost = 0L
                 val r = Datasets.download(act, id, rev, path, f.optLong("size"), f.optString("sha256"), categoryOf(id), lic, cfg, spl) { have, total ->
                     val now = System.currentTimeMillis()
                     if (now - lastPost > 120 || have == total) {
                         lastPost = now
-                        main.post { statusText.text = "Downloading ${idx + 1}/${files.size} → ${target.label}: $path\n${fmtBytes(have)} / ${fmtBytes(total)}" }
+                        DatasetsDownloads.post(DownloadText.progress(idx + 1, files.size, target.label, path, have, total))
                     }
                 }
-                if (r.optBoolean("ok")) okCount++ else main.post { statusText.text = "Failed $path: ${r.optString("error")}" }
+                if (r.optBoolean("ok")) okCount++ else DatasetsDownloads.post(DownloadText.failed(path, r.optString("error")))
             }
-            main.post {
-                statusText.text = "Download finished: $okCount/${files.size} files verified → ${target.label}."
-                updateManifestText()
-            }
+            DatasetsDownloads.finish(DownloadText.finished(okCount, files.size, target.label))
         }
     }
 
