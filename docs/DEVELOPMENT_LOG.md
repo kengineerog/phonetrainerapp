@@ -5,6 +5,87 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.27.1: audit follow-ups (visible chunks label, rateNote, synchronized config cache) and the T+184 s correction
+
+### 1. What problem or opportunity was identified
+
+The v1.27.0 audit (SPEC 8, DESIGN 6, CORRECTNESS 7, QUALITY 7) named one factual error and three
+code gaps: the published record said the build-486 fresh Quick run reached READY at T+176 s,
+but the log shows T+184 s (last RUNNING poll T+167 s); the Experiments chunks limit was only a
+placeholder shown when the field is empty, so a user never saw 1..256; the ` · learning rate ×`
+note text was built in `PrototypeReport.readyDetail` and again in the Dashboard spinner lambda;
+`Engine.setConfig` wrote `liveFlipScale` after `withSession` returned, outside the locked call.
+
+### 2. What was investigated
+
+`x6q.log` (build 486 Quick run): RUNNING at T+167 s, READY at T+184 s. `ExperimentsScreen.kt`
+had `setup.addRow(chunksEdit, chunkSpinner, …)` with no label. `PrototypeFormat` already owned
+`rateLabel`/`normalizeScale`, so the note text belongs next to them. `Engine.setConfig` called
+`withSession { Native.setConfig(it, json) }` and then set the cache; making the function
+`@Synchronized` and moving the cache write into the `withSession` lambda puts the write under
+the session read lock and gives concurrent callers one order (the reset swap waits on the write
+lock and sets the cache to 1.0).
+
+### 3. What changes were implemented
+
+* `ExperimentsScreen.kt`: label `Chunks per arm (1..256), then tokens per chunk` above the row.
+* `PrototypeFormat.kt`: `rateNote(scale)` ("" at 1.0, else ` · learning rate ×<rateLabel>`).
+* `PrototypeReport.kt`: `readyDetail` appends `PrototypeFormat.rateNote(...)`.
+* `DashboardScreen.kt`: budget labels append `PrototypeFormat.rateNote(AutoPrototype.learnScale(...))`.
+* `Engine.kt`: `@Synchronized fun setConfig` with the cache write inside `withSession`.
+* `app/build.gradle.kts`: versionName 1.27.1, versionCode 42.
+* `PrototypeTextTest.kt`: new `rateNoteIsEmptyAtOneAndNamesOtherRates`.
+* `dist/IMA-Trainer-1.27.1.apk` replaces the v1.27.0 APK; engine libraries unchanged.
+
+### 4. Files and components affected
+
+`ExperimentsScreen.kt`, `PrototypeFormat.kt`, `PrototypeReport.kt`, `DashboardScreen.kt`,
+`Engine.kt`, `PrototypeTextTest.kt`, `app/build.gradle.kts`, `dist/IMA-Trainer-1.27.1.apk`;
+docs `README.md`, `docs/{CHANGELOG,FEATURES,ARCHITECTURE,PROJECT_STATUS,TESTING,DEVELOPMENT_LOG}.md`
+(plus T+184 s corrections in the v1.27.0 records and a PATCH of the v1.27.0 release body).
+
+### 5. Why the chosen implementation was appropriate
+
+A visible label shows the limit without tapping into the field. One `rateNote` keeps the report
+and the budget label text identical to v1.27.0 (unit-tested). `@Synchronized` plus the cache
+write inside the locked `withSession` needs no new lock and cannot deadlock (no other code takes
+the Engine monitor). A patch release keeps the v1.27.0 APK untouched while the released binary
+gets the visible label and the small fixes.
+
+### 6. What tests or checks were performed
+
+Build: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD SUCCESSFUL in
+3m 25s, 0 warnings, 79 tests (PrototypeTextTest 54), 0 failed; APK 11,728,292 B, sha256
+`08f0f693…`, versionCode 42; `adb install -r` over v1.27.0 data. Emulator API 37 x86_64 build
+487: saved Standard result reads on build 42 (`app: 1.27.1 (versionCode 42)`, 128 chunks, 2,004
+tokens, `learning rate ×0.5` through `rateNote`, EMA 15.318, next 8.933, top-1 3.0%, unseen
+9.016 vs 9.329, checks 7/7); Experiments label read from the UI; budget labels Quick plain,
+Standard/Long `· learning rate ×0.5`; fresh Quick run (512 tokens, rate 1.0, READY at T+182 s):
+EMA 15.495, next 9.081, MTP 7.515, top-1 3.7%, 3.33 cycles, flips 1.11e-03, unseen 9.051 vs
+9.329, 3.23 tok/s, checks 7/7, `proto_1226_025842`, no rate note, vs previous Standard: next
++0.148, EMA +0.177, top-1 +0.7%, unseen +0.035; 0 FATAL. Release v1.27.1 (id 498320407, asset
+11,728,292 B, digest `sha256:08f0f693…`); updater: before `Up to date: v1.27.1 (latest release:
+v1.27.0)`, after `Up to date: v1.27.1 (latest release: v1.27.1)`; v1.27.0 release body PATCHed
+to T+184 s.
+
+### 7. Results
+
+The v1.27.0 record is corrected (T+184 s) in five docs and the v1.27.0 release body; the chunks
+limit is visible on the Experiments tab; the rate-note text and the cache write have one owner
+each; the Quick path reproduces the same numbers on build 487 with no rate note; the saved
+Standard result still reads `learning rate ×0.5`.
+
+### 8. What remains unresolved
+
+One owner for the budget facts (`AutoPrototype.BUDGETS`, `AUTO_STANDARD_CHUNKS`,
+`PrototypeReport.budgetName` can drift); a Dashboard Standard run at 1.0 and a Long run were not
+measured; the Standard run was not repeated on v1.27.1; two concurrent `Engine.setConfig` calls
+were not exercised on a device; `Experiments` still mixes definitions with I/O; the other
+Training-tab settings are not restored after a tab switch; the `arm64-v8a` library was not run;
+no physical phone.
+
+---
+
 ## 2026-12-26 — v1.27.0: budget-dependent automatic learning rate (Quick 1.0, Standard/Long 0.5) and live rate cache
 
 ### 1. What problem or opportunity was identified
@@ -66,8 +147,8 @@ Build: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
 4m 7s, 0 warnings, 78 tests (PrototypeTextTest 53), 0 failed; APK 11,728,128 B, sha256
 `2f9822b5…`, versionCode 41, cert `ee3194a2…`; `adb install -r` over v1.26.0 data. Emulator API
 37 x86_64 build 486: saved Dashboard result read on the new build (`app: 1.27.0 (versionCode
-41)`, unchanged numbers, no rate note); fresh Quick run (512 tokens, rate 1.0, READY at T+176
-s): EMA 15.495, next 9.081, MTP 7.515, top-1 3.7%, 3.33 cycles, flips 1.11e-03, unseen 9.051 vs
+41)`, unchanged numbers, no rate note); fresh Quick run (512 tokens, rate 1.0, READY at T+184 s; last RUNNING
+poll T+167 s): EMA 15.495, next 9.081, MTP 7.515, top-1 3.7%, 3.33 cycles, flips 1.11e-03, unseen 9.051 vs
 9.329, 3.18 tok/s, checks 7/7, `proto_1226_021028`, no rate note, vs previous Quick +0.000;
 fresh Standard run (128 chunks, 2,004 tokens of max 2,048, rate ×0.5, READY at T+659 s): EMA
 15.318, next 8.933, MTP 7.387, top-1 3.0%, MTP top-1 0.1%, 3.30 cycles, flips 5.56e-04, engram

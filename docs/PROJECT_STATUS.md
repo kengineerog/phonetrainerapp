@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-26 (v1.27.0).
+Updated: 2026-12-26 (v1.27.1).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.27.0 (versionCode 41) |
-| Release build | `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17); 78 host JVM tests (9 + 53 + 10 + 6), 0 failed in build 486 (`:app:assembleRelease :app:testDebugUnitTest`, 4m 7s, 0 warnings) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (rebuilt in v1.20.0, v1.22.0 and v1.22.1 from `engine/` with NDK 28.2.13676358, CMake 3.31.6, `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`: v1.22.1 x86_64 11,230,592 B (sha256 `a37bd466…`), arm64-v8a 12,092,984 B (sha256 `005b8480…`), 21 `Native_*` each; v1.22.0 added the `vocabMaskHi` config and evaluation field, v1.22.1 the masked MTP top-1 metric, v1.23.0 `flipScale`/`applyLearnRates`/`learnBase`: x86_64 11,233,712 B (sha256 `34938f9d…`), arm64-v8a 12,098,296 B (sha256 `4f6c5a62…`), 21 `Native_*` each; v1.24.0 `setConfig` applies the bases only when needed, `learnThreshold`: x86_64 11,233,992 B (sha256 `39f48c72…`), arm64-v8a 12,098,576 B (sha256 `eec76474…`), 21 `Native_*` each; v1.25.0 comment-only rebuild of `jni.cpp`: x86_64 11,234,040 B (sha256 `74e885ac…`), arm64-v8a 12,098,608 B (sha256 `05b1ef13…`), 21 `Java_*` each; unchanged in v1.26.0 and v1.27.0, no engine source change) |
+| Current version | 1.27.1 (versionCode 42) |
+| Release build | `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17); 79 host JVM tests (9 + 54 + 10 + 6), 0 failed in build 487 (`:app:assembleRelease :app:testDebugUnitTest`, 3m 25s, 0 warnings) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (rebuilt in v1.20.0, v1.22.0 and v1.22.1 from `engine/` with NDK 28.2.13676358, CMake 3.31.6, `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`: v1.22.1 x86_64 11,230,592 B (sha256 `a37bd466…`), arm64-v8a 12,092,984 B (sha256 `005b8480…`), 21 `Native_*` each; v1.22.0 added the `vocabMaskHi` config and evaluation field, v1.22.1 the masked MTP top-1 metric, v1.23.0 `flipScale`/`applyLearnRates`/`learnBase`: x86_64 11,233,712 B (sha256 `34938f9d…`), arm64-v8a 12,098,296 B (sha256 `4f6c5a62…`), 21 `Native_*` each; v1.24.0 `setConfig` applies the bases only when needed, `learnThreshold`: x86_64 11,233,992 B (sha256 `39f48c72…`), arm64-v8a 12,098,576 B (sha256 `eec76474…`), 21 `Native_*` each; v1.25.0 comment-only rebuild of `jni.cpp`: x86_64 11,234,040 B (sha256 `74e885ac…`), arm64-v8a 12,098,608 B (sha256 `05b1ef13…`), 21 `Java_*` each; unchanged in v1.26.0, v1.27.0 and v1.27.1, no engine source change) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: v1.27.0 saved result unchanged (app 1.27.0 (versionCode 41), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), fresh Quick run reproduces the earlier Quick numbers (EMA 15.495, next 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, 3.33 cycles, flips 1.11e-03, unseen 9.051, checks 7/7, `proto_1226_021028`, no rate note, vs previous +0.000), Dashboard budget labels show `· learning rate ×0.5` for Standard and Long, fresh Standard run at 0.5× (128 chunks, 2,004 tokens of max 2,048, 659 s): EMA 15.318, next 8.933, MTP 7.387, top-1 3.0%, MTP top-1 0.1%, 3.30 cycles, flips 5.56e-04, unseen 9.016 (13.01 bits/token) vs 9.329 (ln 11,262), 3.12 tok/s, 5,039 ms/chunk, checks 7/7, `proto_1226_022006` (64.1 MB, weights 32,000,000 B + manifest ok), report `learning rate ×0.5`, vs previous Quick: next −0.148, EMA −0.177, top-1 −0.7%, unseen −0.035, 0 FATAL; Training-tab rate cache: 0.5× → `Apply config` → tab switch → 0.5×, restored 1.0× (default); updater first check 02:37:48 (29 s after publish) still read `latest release: v1.26.0`, second check `Up to date: v1.27.0 (latest release: v1.27.0)`; v1.26.0 saved result unchanged (app 1.26.0 (versionCode 40), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), experiment 13 at 128×16 = 2,048 tokens per arm (Standard budget, 1,820 s, masked to 11,259 ids): ×1.0 15.7224/9.0803/3.3%, ×0.5 15.4197/8.8233/2.3%, ×0.25 15.4928/8.9681/5.7% (loss/next/top-1), flips 1.11e-03/5.54e-04/2.79e-04, 0 FATAL, all three #13 results read back after a relaunch, updater `Up to date: v1.26.0 (latest release: v1.26.0)`; v1.25.0 saved result unchanged (app 1.25.0 (versionCode 39), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab spinner restores the session rate after `Apply config` + tab switch (0.5× → 0.5×; reset → 1.0× (default)), experiment 13 at 32×16 = 512 tokens per arm (466 s, masked to 11,259 ids): ×1.0 15.2047/9.0706/3.5%, ×0.5 15.0106/9.1319/3.3%, ×0.25 14.6814/9.1955/5.7% (loss/next/top-1), flips 1.11e-03/5.56e-04/2.78e-04, 0 FATAL, results read back after a relaunch, updater `Up to date: v1.25.0 (latest release: v1.25.0)`; v1.24.0 saved result unchanged (app 1.24.0, EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab `Learning-rate scale` spinner set to 0.5× (run done in 29 s: EMA 17.2416, next-token 13.2228, flip rate 3.965e-04), experiment 13 on `test.csv_9331.tokens` (16×16, masked to 11,259 ids: ×1.0 15.0296/9.2594/1.6%, ×0.5 14.5433/9.3235/2.3%, ×0.25 14.0160/9.3363/4.3% loss/next/top-1), updater `Up to date: v1.24.0 (latest release: v1.24.0)`; v1.23.0 saved 0.5 test-build result prints `· learning rate ×0.5`, saved v1.22.1 result unchanged, final build 482 fresh Quick run reproduces v1.22.x (next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262), checks 7/7, no rate note), Training-tab Start (EMA 18.9041, next-token 12.4075, top-1 1.56%), updater `Up to date: v1.23.0 (latest release: v1.23.0)`; v1.22.1 saved v1.22.0 result unchanged, Training-tab mask note, Training-tab Start on the new library (4 chunks, 64 tokens, full-vocab loss: EMA 17.5645, next-token 13.0427, top-1 1.56%) and a fresh masked Quick run (READY in 164 s: next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen NLL 9.051 vs 9.329 (ln 11,262), checks 7/7, masked-to-masked comparison); v1.22.0 old unmasked report unchanged, fresh masked Quick run and `Train more` (498 tokens: next-token 9.097, top-1 4.2%, unseen 9.109, checks 7/7); earlier v1.21.0 saved manual-check choices across a tab switch and a relaunch, `Check now` 64 tokens with the boundary stop off; Quick, Standard and Long budget runs, checks, samples, manual checkpoint, report, export, history, updater (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: v1.27.1 saved Standard result (from v1.27.0) reads on build 42 (`app: 1.27.1 (versionCode 42)`) with `learning rate ×0.5` via `rateNote`; Experiments label `Chunks per arm (1..256), then tokens per chunk` present; budget labels Quick plain, Standard/Long `· learning rate ×0.5`; fresh Quick run (512 tokens, rate 1.0, 182 s): EMA 15.495, next 9.081, MTP 7.515, top-1 3.7%, 3.33 cycles, flips 1.11e-03, unseen 9.051 vs 9.329, 3.23 tok/s, checks 7/7, `proto_1226_025842`, no rate note, vs previous Standard: next +0.148, EMA +0.177, top-1 +0.7%, unseen +0.035, 0 FATAL; updater before `Up to date: v1.27.1 (latest release: v1.27.0)`, after `Up to date: v1.27.1 (latest release: v1.27.1)`; v1.27.0 release body corrected to T+184 s; v1.27.0 saved result unchanged (app 1.27.0 (versionCode 41), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), fresh Quick run reproduces the earlier Quick numbers (EMA 15.495, next 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, 3.33 cycles, flips 1.11e-03, unseen 9.051, checks 7/7, `proto_1226_021028`, no rate note, vs previous +0.000), Dashboard budget labels show `· learning rate ×0.5` for Standard and Long, fresh Standard run at 0.5× (128 chunks, 2,004 tokens of max 2,048, 659 s): EMA 15.318, next 8.933, MTP 7.387, top-1 3.0%, MTP top-1 0.1%, 3.30 cycles, flips 5.56e-04, unseen 9.016 (13.01 bits/token) vs 9.329 (ln 11,262), 3.12 tok/s, 5,039 ms/chunk, checks 7/7, `proto_1226_022006` (64.1 MB, weights 32,000,000 B + manifest ok), report `learning rate ×0.5`, vs previous Quick: next −0.148, EMA −0.177, top-1 −0.7%, unseen −0.035, 0 FATAL; Training-tab rate cache: 0.5× → `Apply config` → tab switch → 0.5×, restored 1.0× (default); updater first check 02:37:48 (29 s after publish) still read `latest release: v1.26.0`, second check `Up to date: v1.27.0 (latest release: v1.27.0)`; v1.26.0 saved result unchanged (app 1.26.0 (versionCode 40), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), experiment 13 at 128×16 = 2,048 tokens per arm (Standard budget, 1,820 s, masked to 11,259 ids): ×1.0 15.7224/9.0803/3.3%, ×0.5 15.4197/8.8233/2.3%, ×0.25 15.4928/8.9681/5.7% (loss/next/top-1), flips 1.11e-03/5.54e-04/2.79e-04, 0 FATAL, all three #13 results read back after a relaunch, updater `Up to date: v1.26.0 (latest release: v1.26.0)`; v1.25.0 saved result unchanged (app 1.25.0 (versionCode 39), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab spinner restores the session rate after `Apply config` + tab switch (0.5× → 0.5×; reset → 1.0× (default)), experiment 13 at 32×16 = 512 tokens per arm (466 s, masked to 11,259 ids): ×1.0 15.2047/9.0706/3.5%, ×0.5 15.0106/9.1319/3.3%, ×0.25 14.6814/9.1955/5.7% (loss/next/top-1), flips 1.11e-03/5.56e-04/2.78e-04, 0 FATAL, results read back after a relaunch, updater `Up to date: v1.25.0 (latest release: v1.25.0)`; v1.24.0 saved result unchanged (app 1.24.0, EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab `Learning-rate scale` spinner set to 0.5× (run done in 29 s: EMA 17.2416, next-token 13.2228, flip rate 3.965e-04), experiment 13 on `test.csv_9331.tokens` (16×16, masked to 11,259 ids: ×1.0 15.0296/9.2594/1.6%, ×0.5 14.5433/9.3235/2.3%, ×0.25 14.0160/9.3363/4.3% loss/next/top-1), updater `Up to date: v1.24.0 (latest release: v1.24.0)`; v1.23.0 saved 0.5 test-build result prints `· learning rate ×0.5`, saved v1.22.1 result unchanged, final build 482 fresh Quick run reproduces v1.22.x (next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262), checks 7/7, no rate note), Training-tab Start (EMA 18.9041, next-token 12.4075, top-1 1.56%), updater `Up to date: v1.23.0 (latest release: v1.23.0)`; v1.22.1 saved v1.22.0 result unchanged, Training-tab mask note, Training-tab Start on the new library (4 chunks, 64 tokens, full-vocab loss: EMA 17.5645, next-token 13.0427, top-1 1.56%) and a fresh masked Quick run (READY in 164 s: next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen NLL 9.051 vs 9.329 (ln 11,262), checks 7/7, masked-to-masked comparison); v1.22.0 old unmasked report unchanged, fresh masked Quick run and `Train more` (498 tokens: next-token 9.097, top-1 4.2%, unseen 9.109, checks 7/7); earlier v1.21.0 saved manual-check choices across a tab switch and a relaunch, `Check now` 64 tokens with the boundary stop off; Quick, Standard and Long budget runs, checks, samples, manual checkpoint, report, export, history, updater (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -324,7 +324,7 @@ card text names the rates. `Engine.liveFlipScale` caches the `flipScale` of the 
 blocking `Engine.configJson()` JNI read remains on the UI thread. The Experiments chunks field
 hint reads `1..256 chunks`. Tests: 78 (PrototypeTextTest 53; +1
 `automaticLearnScaleIsOneForQuickAndHalfForStandardAndLong`), 0 failed, 0 warnings. Device build
-486: fresh Quick run (512 tokens, rate 1.0, 176 s) reproduces the earlier Quick numbers (EMA
+486: fresh Quick run (512 tokens, rate 1.0, 184 s) reproduces the earlier Quick numbers (EMA
 15.495, next 9.081, MTP 7.515, top-1 3.7%, 3.33 cycles, flips 1.11e-03, unseen 9.051 vs 9.329,
 checks 7/7, `proto_1226_021028`, no rate note); fresh Dashboard Standard run (128 chunks, 2,004
 tokens of max 2,048, rate ×0.5, 659 s): EMA 15.318, next 8.933, MTP 7.387, top-1 3.0%, MTP top-1
@@ -339,22 +339,55 @@ Audit pass notes (v1.26.0; docs and two code comments only — the released v1.2
 rebuilt): fixed the ×0.5-vs-×0.25 delta (0.145), the MTP/top-1 wording, the tie-rule comment, the
 ×0.5 top-1 caveat and the v1.26.0 release body.
 
-Open after v1.27.0 (v1.26.0 audit: SPEC 7, DESIGN 6, CORRECTNESS 6, QUALITY 7; its top item and
-three code items are done in v1.27.0; the v1.27.0 audit follows):
+Audit pass notes (v1.27.0; SPEC 8, DESIGN 6, CORRECTNESS 7, QUALITY 7; v1.27.1 fixes the
+items below): the v1.27.0 docs and release body said the build-486 fresh Quick run reached READY
+at T+176 s; the log shows T+184 s (last RUNNING poll T+167 s). The chunks limit was only a
+placeholder. The rate-note text was built in two places. `Engine.setConfig` wrote the cache
+outside the synchronized native call. Still open from the v1.27.0 audit: the budget facts live
+in `AutoPrototype.BUDGETS`, `PrototypeFormat.AUTO_STANDARD_CHUNKS` and `PrototypeReport.budgetName`
+(one `Budget(label, chunks, rate)` entry owner is a follow-up); `AutoPrototype.learnScale` is a
+one-line wrapper around `PrototypeFormat.autoLearnScale`.
+
+Done in v1.27.1: the v1.27.0 audit follow-ups and the T+184 s correction. Experiments: visible
+label `Chunks per arm (1..256), then tokens per chunk` above the chunks row (the placeholder
+stays `1..256 chunks`). `PrototypeFormat.rateNote(scale)` (new, tested: "" at 1.0/0/NaN,
+` · learning rate ×0.5`, `×0.25`, `×2`, `×0.0625`, `×16`) owns the rate note text;
+`PrototypeReport.readyDetail` and the Dashboard budget labels use it. `Engine.setConfig` is
+`@Synchronized` and writes `liveFlipScale` under the session read lock with the native call.
+Tests: 79 (PrototypeTextTest 54; +1 `rateNoteIsEmptyAtOneAndNamesOtherRates`), 0 failed, 0
+warnings, build 487 (3m 25s). Device build 487 (installed over v1.27.0 data): the saved Standard
+result reads on build 42 with `learning rate ×0.5` (through `rateNote`); Experiments label
+present; budget labels unchanged (Quick plain, Standard/Long `· learning rate ×0.5`); fresh
+Quick run (512 tokens, rate 1.0, READY at T+182 s): EMA 15.495, next 9.081, MTP 7.515, top-1
+3.7%, MTP top-1 0.0%, 3.33 cycles, flips 1.11e-03, unseen 9.051 vs 9.329, 3.23 tok/s, checks
+7/7, `proto_1226_025842`, no rate note, vs previous Standard run next +0.148, EMA +0.177, top-1
++0.7%, unseen +0.035; 0 FATAL. Updater: before `Up to date: v1.27.1 (latest release: v1.27.0)`,
+after `Up to date: v1.27.1 (latest release: v1.27.1)`; v1.27.0 release body corrected (T+184 s).
+Docs corrected: T+184 s in the v1.27.0 records (README, CHANGELOG, PROJECT_STATUS, TESTING,
+DEVELOPMENT_LOG) and the v1.27.0 release body. Released as v1.27.1 (release id 498320407, build
+487, `08f0f693…`, asset 11,728,292 B). Full result: `docs/TESTING.md` §v1.27.1.
+
+Open after v1.27.1 (v1.27.0 audit: SPEC 8, DESIGN 6, CORRECTNESS 7, QUALITY 7):
+- Single owner for the budget facts: `AutoPrototype.BUDGETS` (label + chunks),
+  `PrototypeFormat.AUTO_STANDARD_CHUNKS` (rate threshold) and `PrototypeReport.budgetName`
+  (budget name) can drift; a `Budget(label, chunks, rate)` entry list that derives the rate and
+  the labels (and a test that reads the real budgets) is the next refactor. `AutoPrototype.
+  learnScale` is a one-line wrapper around `PrototypeFormat.autoLearnScale`.
 - Measurement gaps: a Dashboard Standard run at 1.0 was not measured (the control is experiment
   13's 2,048-token ×1.0 arm: next 8.8233, mask 11,259 ids, eval on another split); the Long
-  budget at 0.5 is a setting choice, not measured (8,192 tokens ≈ 44 minutes at 3.1 tok/s); a
-  nonzero masked `MTP top-1` was 0.1% in the Standard run (the first nonzero on a device) but is
-  a single run; a rate schedule (warm-up or decay) is untested in the app.
+  budget at 0.5 is a setting choice, not measured (8,192 tokens about 44 minutes at 3.1 tok/s);
+  the 0.1% masked MTP top-1 in the Standard run is a single result; a rate schedule (warm-up or
+  decay) is untested in the app; the Standard run was not repeated on v1.27.1 (rate rule
+  unchanged; the saved Standard result reads with its rate note and `rateNote` is unit-tested).
 - Robustness not exercised on a device: the `NOT masked` path (`streamVocabMask` returning 0) —
   unit-tested through `PrototypeFormat.armMaskNote` but not triggered on a device; a stream whose
-  max id is 0, 1, 255,999 or larger on a device.
+  max id is 0, 1, 255,999 or larger on a device; two concurrent `Engine.setConfig` calls (the
+  `@Synchronized` change is by inspection and unit tests only).
 - Open notes: split the static experiment definitions from the I/O in `Experiments`
   (`streamMask`, `loadResults`); the other Training-tab settings are still not restored after a
-  tab switch (only the rate is); the chunks limit hint was not viewed on screen; the arm numbers
-  repeat in several docs (canonical table in `docs/TESTING.md` §v1.26.0); a Long-size experiment
-  (256×32) was not run; experiments 1–12 were not re-run on the new library; the `arm64-v8a`
-  library not run; no physical phone.
+  tab switch (only the rate is); the arm numbers repeat in several docs (canonical table in
+  `docs/TESTING.md` §v1.26.0); a Long-size experiment (256×32) was not run; experiments 1–12
+  were not re-run on the new library; the `arm64-v8a` library not run; no physical phone.
 
 Done in v1.22.1: the v1.22.0 audit follow-ups. `Model::mtpForward` records a metric top-1 over
 `vocabLimit()` (`lastMtpMetricTop1_`, reported by `trainStep` as `mtpTop1`; `lastMtpTop1_` stays

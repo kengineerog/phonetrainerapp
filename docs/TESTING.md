@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (53 tests since v1.27.0, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -806,6 +806,49 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.27.1 Audit follow-ups (visible chunks label, rateNote, synchronized config cache) (emulator API 37, x86_64, build 487)
+
+* Host build 487: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 3m 25s, 0 warnings, 79 tests (`ConfigSplitIndexTest` 9, `PrototypeTextTest` 54,
+  `PrototypeStoreTest` 10, `StreamIdentityTest` 6), 0 failed. APK 11,728,292 B, sha256
+  `08f0f693f4f3c7c189ef6919ea8cce299996a9ed8dbae7fb705a30284688e843`, versionName 1.27.1,
+  versionCode 42, cert `ee3194a2…`; packaged libs 1,243,624 (`x86_64`) / 1,218,008 (`arm64-v8a`)
+  bytes, unchanged from v1.25.0–v1.27.0 (no engine source change); `adb install -r` Success over
+  v1.27.0 data (`versionName=1.27.1`).
+* New unit test `rateNoteIsEmptyAtOneAndNamesOtherRates`: `rateNote` "" for 1.0, 0.0 and NaN;
+  ` · learning rate ×0.5`, `×0.25`, `×2`, `×0.0625` (0.01) and `×16` (100.0).
+* Correction to the v1.27.0 records: the fresh Quick run on build 486 reached READY at T+184 s
+  (last RUNNING poll at T+167 s), not T+176 s. The v1.27.0 release body on GitHub and the v1.27.0
+  sections of the docs now say T+184 s; the v1.27.0 APK is unchanged.
+* Emulator build 487, installed over v1.27.0 data. Saved Standard result (from v1.27.0) reads on
+  build 42: `app: 1.27.1 (versionCode 42)`, 128 chunks, 2,004 tokens of max 2,048, 3.12 tok/s,
+  5,039 ms/chunk, loss masked to 11,262 of 256,000 ids, `learning rate ×0.5` (through
+  `rateNote`), EMA 15.318, next 8.933, MTP 7.387, top-1 3.0%, MTP top-1 0.1%, 3.30 cycles, flips
+  5.56e-04, engram 0.367, unseen 9.016 (13.01 bits/token) vs 9.329, checks 7/7.
+* Experiments tab: the visible label above the chunks row reads `Chunks per arm (1..256), then
+  tokens per chunk` (first seen on a device in this round).
+* Dashboard budget labels: `Quick: 32 chunks × 16 tokens (512 tokens)`; `Standard: 128 chunks × 16
+  tokens (2,048 tokens) · learning rate ×0.5`; `Long: 512 chunks × 16 tokens (8,192 tokens) ·
+  learning rate ×0.5`.
+* Fresh Quick run (512 tokens, rate 1.0, READY at T+182 s; last RUNNING poll T+170 s): EMA
+  15.495, next 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, 3.33 cycles, flips 1.11e-03, engram
+  0.535, unseen 9.051 vs 9.329 (ln 11,262), 3.23 tok/s, 5,002 ms/chunk, checks 7/7, checkpoint
+  `proto_1226_025842`, no `learning rate` line in the report; vs previous Standard run (128
+  chunks): `next-token loss +0.148 · loss EMA +0.177 · top-1 accuracy +0.7% · unseen NLL +0.035 ·
+  speed +0.11 tok/s`; history #1 `12-26 03:01 · Quick 32 chunks · fresh weights / 512 tokens ·
+  EMA 15.495 · next 9.081 · top-1 3.7% · eval 9.051 / 3.23 tok/s · proto_1226_025842`, #2
+  Standard `02:31`, #3 Quick `02:13`, #4 Quick `12-25 23:21`. 0 FATAL.
+* Updater: before `Installed: v1.27.1 · source: github.com/kengineerog/phonetrainerapp / Up to
+  date: v1.27.1 (latest release: v1.27.0). / Last check: 2026-12-26 02:56:53`; after `Up to
+  date: v1.27.1 (latest release: v1.27.1). / Last check: 2026-12-26 03:05:35`; 0 FATAL. GitHub
+  release v1.27.1: id 498320407, created 2026-12-26T11:04:35Z, published 2026-12-26T11:04:57Z,
+  asset `IMA-Trainer-1.27.1.apk` 11,728,292 bytes, digest
+  `sha256:08f0f693f4f3c7c189ef6919ea8cce299996a9ed8dbae7fb705a30284688e843`, state uploaded.
+* Not exercised on v1.27.1: a Standard or Long run (rate rule unchanged; the saved Standard
+  result reads with its rate note and `rateNote` is unit-tested); the Training-tab rate cache on
+  this build; two concurrent `Engine.setConfig` calls (by inspection and unit tests only); the
+  `arm64-v8a` library on a phone; no physical phone.
+
 ### v1.27.0 Budget-dependent automatic learning rate (Quick 1.0, Standard/Long 0.5) and live rate cache (emulator API 37, x86_64, build 486)
 
 * Host build 486: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
@@ -826,7 +869,8 @@ verified build): 11,625,772 bytes, SHA-256
   chunks × 16 tokens (2,048 tokens) · learning rate ×0.5`, `Long: 512 chunks × 16 tokens (8,192
   tokens) · learning rate ×0.5`.
 * Fresh Quick run (budget Quick, `Start: fresh weights`, data `test.csv_9331.tokens` on the
-  virtual SD card, vocabulary 11,262 reused, READY at T+176 s): EMA 15.495, next-token 9.081,
+  virtual SD card, vocabulary 11,262 reused, READY at T+184 s; last RUNNING poll T+167 s): EMA
+  15.495, next-token 9.081,
   MTP 7.515, top-1 3.7%, MTP top-1 0.0%, 3.33 cycles, flip rate 1.11e-03, engram confidence
   0.535, unseen NLL 9.051 vs 9.329 (ln 11,262), 3.18 tok/s, checks 7/7, checkpoint
   `proto_1226_021028`, loss masked to 11,262 ids, no `learning rate` line in the report; vs

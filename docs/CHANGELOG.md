@@ -3,7 +3,37 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0 and v1.27.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0 and v1.27.1 work).
+
+## v1.27.1 — 2026-12-26
+
+**Audit follow-ups to v1.27.0: the chunks limit is now visible, the learning-rate note has one
+owner, the rate cache is written under a synchronized config call, and the Quick run time is
+corrected.** No change to the model spec, weights, checkpoints, engine libraries or the rate
+rule (Quick 1.0, Standard/Long 0.5).
+
+- ExperimentsScreen: visible label `Chunks per arm (1..256), then tokens per chunk` above the
+  chunks row (the limit was only a placeholder in v1.27.0).
+- PrototypeFormat: new `rateNote(scale)` ("" at 1.0/0/NaN, else ` · learning rate ×<rateLabel>`),
+  used by `PrototypeReport.readyDetail` and the Dashboard budget labels; new test
+  `rateNoteIsEmptyAtOneAndNamesOtherRates`.
+- Engine: `setConfig` is `@Synchronized` and writes `liveFlipScale` under the session read lock
+  with the native call; `resetSession` still resets the cache to 1.0.
+- Correction: the build-486 fresh Quick run reached READY at T+184 s (last RUNNING poll at
+  T+167 s), not T+176 s; corrected in the v1.27.0 docs and release body (APK unchanged).
+- Device measurement (emulator API 37 x86_64, build 487 over v1.27.0 data): saved Standard
+  result reads `app: 1.27.1 (versionCode 42)` with `learning rate ×0.5` through `rateNote`;
+  Experiments label present; fresh Quick run (512 tokens, rate 1.0, READY at T+182 s): EMA
+  15.495 · next 9.081 · MTP 7.515 · top-1 3.7% · 3.33 cycles · flips 1.11e-03 · unseen 9.051 vs
+  9.329 · 3.23 tok/s · checks 7/7 · `proto_1226_025842` · no rate note; vs previous Standard
+  run: next +0.148 · EMA +0.177 · top-1 +0.7% · unseen +0.035; 0 FATAL. Full result:
+  `docs/TESTING.md` §v1.27.1.
+- Tests: 79 JVM tests (`PrototypeTextTest` 54, +1), 0 failed, 0 warnings. APK 11,728,292 B,
+  sha256 `08f0f693f4f3c7c189ef6919ea8cce299996a9ed8dbae7fb705a30284688e843`, versionCode 42;
+  engine libraries unchanged (x86_64 1,243,624 / arm64-v8a 1,218,008 bytes packaged). Release
+  v1.27.1 (id 498320407) with asset `IMA-Trainer-1.27.1.apk`.
+- Compatibility: results, checkpoints, reports and labels unchanged; the report and budget
+  label text is identical to v1.27.0.
 
 ## v1.27.0 — 2026-12-26
 
@@ -27,7 +57,7 @@ to the model spec, weights, checkpoints, engine libraries or generation.
 - ExperimentsScreen: the chunks field hint shows `1..256 chunks`.
 - Device measurement (emulator API 37 x86_64, build 486, `test.csv_9331.tokens` via the virtual
   SD card, vocabulary 11,262 reused, loss masked to 11,262 ids, fresh weights, checks 7/7, 0
-  FATAL): fresh Quick (512 tokens, rate 1.0, 176 s): EMA 15.495 · next 9.081 · MTP 7.515 · top-1
+  FATAL): fresh Quick (512 tokens, rate 1.0, 184 s): EMA 15.495 · next 9.081 · MTP 7.515 · top-1
   3.7% · 3.33 cycles · flips 1.11e-03 · unseen 9.051 vs 9.329 · 3.18 tok/s · no rate note (same
   as v1.23.0); fresh Standard (128 chunks, 2,004 tokens of max 2,048, rate ×0.5, 659 s): EMA
   15.318 · next 8.933 · MTP 7.387 · top-1 3.0% · MTP top-1 0.1% · 3.30 cycles · flips 5.56e-04 ·
