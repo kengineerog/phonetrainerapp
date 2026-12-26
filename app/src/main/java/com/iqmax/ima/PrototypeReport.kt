@@ -404,10 +404,10 @@ object PrototypeReport {
             .append(" of ").append(PrototypeFormat.VOCAB_LABEL).append(" ids")
         // Since v1.23.0 the automatic run records its learning-rate multiplier (engine flipScale);
         // absent (older results, default) or 1.0 prints no note. Since v1.24.0 the stored value is
-        // read through the engine rule (PrototypeFormat.normalizeScale), so a corrupt out-of-range
-        // value shows the rate the engine would use.
-        val rate = PrototypeFormat.normalizeScale(r.optDouble("flipScale", 1.0))
-        if (Math.abs(rate - 1.0) > 1e-6) sb.append(" · learning rate ×").append(PrototypeFormat.rateLabel(rate))
+        // read through the engine rule (PrototypeFormat.rateNote -> normalizeScale, one owner for
+        // the text since v1.27.1), so a corrupt out-of-range value shows the rate the engine would
+        // use.
+        sb.append(PrototypeFormat.rateNote(r.optDouble("flipScale", 1.0)))
         sb.append("\nloss: EMA ").append(PrototypeFormat.f3(r.optDouble("loss", -1.0))).append(" · next-token ").append(PrototypeFormat.f3(r.optDouble("lossNext", -1.0)))
             .append(" · MTP ").append(PrototypeFormat.f3(r.optDouble("lossMtp", -1.0)))
             .append("\n      ACL scope ").append(PrototypeFormat.f3(r.optDouble("lossScope", -1.0))).append(" · boundary ").append(PrototypeFormat.f3(r.optDouble("lossBoundary", -1.0)))

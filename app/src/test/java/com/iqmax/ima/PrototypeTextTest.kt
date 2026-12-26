@@ -701,6 +701,17 @@ class PrototypeTextTest {
         assertEquals(1, PrototypeFormat.rateChoiceIndex(0.375))
     }
 
+    @Test fun rateNoteIsEmptyAtOneAndNamesOtherRates() {
+        assertEquals("", PrototypeFormat.rateNote(1.0))
+        assertEquals("", PrototypeFormat.rateNote(0.0))       // normalized to 1.0
+        assertEquals("", PrototypeFormat.rateNote(Double.NaN))
+        assertEquals(" · learning rate ×0.5", PrototypeFormat.rateNote(0.5))
+        assertEquals(" · learning rate ×0.25", PrototypeFormat.rateNote(0.25))
+        assertEquals(" · learning rate ×2", PrototypeFormat.rateNote(2.0))
+        assertEquals(" · learning rate ×0.0625", PrototypeFormat.rateNote(0.01))
+        assertEquals(" · learning rate ×16", PrototypeFormat.rateNote(100.0))
+    }
+
     @Test fun automaticLearnScaleIsOneForQuickAndHalfForStandardAndLong() {
         assertEquals(128, PrototypeFormat.AUTO_STANDARD_CHUNKS)
         assertEquals(1.0, PrototypeFormat.autoLearnScale(32), 0.0)   // Quick: 512 tokens (v1.23.0 probe: no gain at 0.5)

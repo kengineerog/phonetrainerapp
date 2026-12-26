@@ -86,10 +86,10 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 "Samples are masked to the built vocabulary, so the text decodes. You can also type a prompt and press Check now for a manual check; the length and boundary choice are saved. " +
                 "Standard and Long use learning rate ×0.5 (the best next-token loss at 2,048 tokens in experiment 13); Quick keeps ×1.0. " +
                 "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
-        // Since v1.27.0 the budget label names the automatic learning rate of that budget.
+        // Since v1.27.0 the budget label names the automatic learning rate of that budget; the
+        // note text comes from PrototypeFormat.rateNote (since v1.27.1).
         autoSpinner = act.darkSpinner(AutoPrototype.BUDGETS.map { b ->
-            val s = AutoPrototype.learnScale(b.second)
-            b.first + (if (s == 1.0f) "" else " · learning rate ×" + PrototypeFormat.rateLabel(s.toDouble()))
+            b.first + PrototypeFormat.rateNote(AutoPrototype.learnScale(b.second).toDouble())
         })
         autoSpinner.setSelection(PrototypePrefs.budget(act).coerceIn(0, AutoPrototype.BUDGETS.size - 1), false)
         autoSpinner.onSelect { pos ->

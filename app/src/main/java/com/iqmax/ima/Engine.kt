@@ -109,10 +109,14 @@ object Engine {
      */
     @Volatile var liveFlipScale: Double = 1.0
         private set
-    fun setConfig(json: String): Boolean {
-        val ok = withSession { Native.setConfig(it, json) }
+    // @Synchronized (v1.27.1): concurrent setConfig callers run one after the other, and the cache
+    // write stays under the session read lock with the native set, so liveFlipScale always names
+    // the flipScale of the last accepted call (resetSession sets 1.0 under the write lock).
+    @Synchronized
+    fun setConfig(json: String): Boolean = withSession { s ->
+        val ok = Native.setConfig(s, json)
         if (ok) runCatching { liveFlipScale = PrototypeFormat.normalizeScale(JSONObject(json).optDouble("flipScale", 1.0)) }
-        return ok
+        ok
     }
 
     fun configJson(): JSONObject = try { withSession { JSONObject(Native.configJson(it)) } } catch (e: Exception) { JSONObject() }

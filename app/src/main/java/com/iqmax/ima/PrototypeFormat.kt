@@ -118,6 +118,16 @@ object PrototypeFormat {
         java.math.BigDecimal.valueOf(normalizeScale(scale)).stripTrailingZeros().toPlainString()
 
     /**
+     * Learning-rate note shown after a result detail or a budget label (v1.27.1; one owner for
+     * the text): "" for 1.0 (also for 0 and NaN, which the engine rule normalizes to 1.0), else
+     * " · learning rate ×<rateLabel>" (for example " · learning rate ×0.5").
+     */
+    fun rateNote(scale: Double): String {
+        val s = normalizeScale(scale)
+        return if (s == 1.0) "" else " · learning rate ×" + rateLabel(s)
+    }
+
+    /**
      * Learning-rate choices offered by the Training tab and experiment 13 (v1.25.0): one list for
      * both surfaces. Engine range 0.0625..16; the engine clamps. Experiment 13 compares
      * [RATE_EXPERIMENT], a subset of this list.
