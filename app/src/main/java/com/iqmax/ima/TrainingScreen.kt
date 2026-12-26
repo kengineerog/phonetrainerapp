@@ -74,7 +74,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
 
         val cfg = act.card("Configuration")
         cfg.addV(act.label("Optimizer", 11f, Palette.dim))
-        optSpinner = act.darkSpinner(listOf("IMA-Diode", "IMA-PBF", "IMA-SGDAT"))
+        optSpinner = act.darkSpinner(TrainingForm.OPTIMIZER_LABELS)
         cfg.addV(optSpinner)
         cfg.addV(act.label("Learning-rate scale (flipScale; 1.0 = original bases)", 11f, Palette.dim))
         // Show the rate the native session holds (for example after Apply config and a tab switch),
@@ -83,16 +83,16 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
             PrototypeFormat.rateChoiceIndex(Engine.liveFlipScale))
         cfg.addV(scaleSpinner)
         cfg.addV(act.label("Chunk tokens (context per chunk)", 11f, Palette.dim))
-        chunkSpinner = act.darkSpinner(listOf("8", "16", "24", "32", "48", "64"), 1)
+        chunkSpinner = act.darkSpinner(TrainingForm.CHUNK_TOKENS.map { it.toString() }, TrainingForm.DEFAULT_CHUNK_TOKENS)
         cfg.addV(chunkSpinner)
         cfg.addV(act.label("Max chunks this run (0 = all available)", 11f, Palette.dim))
-        maxChunksEdit = act.edit("4", "4", numeric = true)
+        maxChunksEdit = act.edit(TrainingForm.DEFAULT_MAX_CHUNKS.toString(), TrainingForm.DEFAULT_MAX_CHUNKS.toString(), numeric = true)
         cfg.addV(maxChunksEdit)
         cfg.addV(act.label("Fixed cycles (when adaptive depth is off)", 11f, Palette.dim))
-        cyclesSpinner = act.darkSpinner(listOf("1", "2", "3", "4"), 1)
+        cyclesSpinner = act.darkSpinner(TrainingForm.CYCLES.map { it.toString() }, TrainingForm.DEFAULT_CYCLES)
         cfg.addV(cyclesSpinner)
         cfg.addV(act.label("Checkpoint every N chunks (0 = only at end)", 11f, Palette.dim))
-        ckptSpinner = act.darkSpinner(listOf("1", "2", "4", "8", "0"), 1)
+        ckptSpinner = act.darkSpinner(TrainingForm.CKPT_EVERY.map { it.toString() }, TrainingForm.DEFAULT_CKPT_EVERY)
         cfg.addV(ckptSpinner)
         fun sw(label: String, on: Boolean): SwitchCompat = SwitchCompat(act).apply {
             text = label; textSize = 12f; setTextColor(Palette.text); isChecked = on
@@ -106,9 +106,40 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         swAcl = sw("ACL scope + boundary controllers", true)
         swBinKv = sw("Strict binary KV cache (off = FP reference)", true)
         for (s in listOf(swRecurrent, swAdaptive, swEngram, swNgram, swAssoc, swMtp, swAcl, swBinKv)) cfg.addV(s)
+        // Restore the saved Training-tab form (v1.28.0) before the change listeners are attached, so
+        // applied settings survive a tab switch, an activity recreation and a new app process. The
+        // rate spinner above is not part of the form: it shows the rate of the live native session.
+        val saved = TrainingForm.load(act)
+        optSpinner.setSelection(saved.optimizer, false)
+        chunkSpinner.setSelection(saved.chunkTokens, false)
+        maxChunksEdit.setText(saved.maxChunks.toString())
+        cyclesSpinner.setSelection(saved.cycles, false)
+        ckptSpinner.setSelection(saved.ckptEvery, false)
+        swRecurrent.isChecked = saved.recurrent
+        swAdaptive.isChecked = saved.adaptive
+        swEngram.isChecked = saved.engram
+        swNgram.isChecked = saved.ngram
+        swAssoc.isChecked = saved.assoc
+        swMtp.isChecked = saved.mtp
+        swAcl.isChecked = saved.acl
+        swBinKv.isChecked = saved.binKv
+        cfg.addV(act.label("The configuration is remembered across tab switches and restarts; the rate spinner shows the rate applied to the live session.", 11f, Palette.dim))
+        // Every change is saved at once, so no applied setting is lost.
+        fun saveForm() { TrainingForm.save(act, currentForm()) }
+        optSpinner.onSelect { saveForm() }
+        chunkSpinner.onSelect { saveForm() }
+        cyclesSpinner.onSelect { saveForm() }
+        ckptSpinner.onSelect { saveForm() }
+        for (s in listOf(swRecurrent, swAdaptive, swEngram, swNgram, swAssoc, swMtp, swAcl, swBinKv))
+            s.setOnCheckedChangeListener { _, _ -> saveForm() }
+        maxChunksEdit.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { saveForm() }
+        })
         cfg.addRow(
-            act.button("Apply config") { Engine.setConfig(buildConfigJson()); act.toast("Configuration applied") },
-            act.button("Save as default", primary = false) { Engine.setConfig(buildConfigJson()) }
+            act.button("Apply config") { Engine.setConfig(buildConfigJson()); saveForm(); act.toast("Configuration applied") },
+            act.button("Save as default", primary = false) { Engine.setConfig(buildConfigJson()); saveForm(); act.toast("Saved as default") }
         )
         c.addView(cfg)
 
@@ -291,15 +322,30 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         dlg.show()
     }
 
+    /** Current Configuration form (without the rate, which belongs to the live session). */
+    private fun currentForm(): TrainingForm.Form = TrainingForm.Form(
+        optimizer = optSpinner.selectedItemPosition,
+        chunkTokens = chunkSpinner.selectedItemPosition,
+        maxChunks = maxChunksEdit.text.toString().toIntOrNull() ?: TrainingForm.DEFAULT_MAX_CHUNKS,
+        cycles = cyclesSpinner.selectedItemPosition,
+        ckptEvery = ckptSpinner.selectedItemPosition,
+        recurrent = swRecurrent.isChecked,
+        adaptive = swAdaptive.isChecked,
+        engram = swEngram.isChecked,
+        ngram = swNgram.isChecked,
+        assoc = swAssoc.isChecked,
+        mtp = swMtp.isChecked,
+        acl = swAcl.isChecked,
+        binKv = swBinKv.isChecked
+    )
+
     private fun buildConfigJson(): String {
-        val optimizers = listOf("diode", "pbf", "sgdat")
-        val chunkList = listOf(8, 16, 24, 32, 48, 64)
         val o = JSONObject()
-        o.put("optimizer", optimizers[optSpinner.selectedItemPosition.coerceIn(0, 2)])
+        o.put("optimizer", TrainingForm.OPTIMIZERS[optSpinner.selectedItemPosition.coerceIn(0, TrainingForm.OPTIMIZERS.size - 1)])
         o.put("flipScale", PrototypeFormat.RATE_CHOICES[scaleSpinner.selectedItemPosition.coerceIn(0, PrototypeFormat.RATE_CHOICES.size - 1)])
         o.put("recurrentEnabled", swRecurrent.isChecked)
         o.put("adaptiveDepth", swAdaptive.isChecked)
-        o.put("fixedCycles", cyclesSpinner.selectedItemPosition + 1)
+        o.put("fixedCycles", cyclesSpinner.selectedItemPosition.coerceIn(0, TrainingForm.CYCLES.size - 1) + 1)
         o.put("maxCycles", 4)
         o.put("engramEnabled", swEngram.isChecked)
         o.put("engramNgramEnabled", swEngram.isChecked && swNgram.isChecked)
@@ -315,9 +361,12 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         if (tokenFiles.isEmpty() || tokenSpinner.selectedItemPosition >= tokenFiles.size) refreshTokens()
         if (tokenFiles.isEmpty() || tokenSpinner.selectedItemPosition >= tokenFiles.size) { act.toast("No tokenized file: tokenize a raw dataset first"); return }
         val tf = tokenFiles[tokenSpinner.selectedItemPosition]
-        val maxChunks = maxChunksEdit.text.toString().toIntOrNull() ?: 4
-        val chunk = listOf(8, 16, 24, 32, 48, 64)[chunkSpinner.selectedItemPosition.coerceIn(0, 5)]
-        val ckptEvery = listOf(1, 2, 4, 8, 0)[ckptSpinner.selectedItemPosition.coerceIn(0, 4)]
+        // Read the clamped form (the same owner as the saved settings) and save it again.
+        val form = TrainingForm.clamped(currentForm())
+        TrainingForm.save(act, form)
+        val maxChunks = form.maxChunks
+        val chunk = TrainingForm.CHUNK_TOKENS[form.chunkTokens]
+        val ckptEvery = TrainingForm.CKPT_EVERY[form.ckptEvery]
         val cfgOk = Engine.setConfig(buildConfigJson())
         if (!cfgOk) { act.toast("Config rejected"); return }
         val name = "run_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()

@@ -171,12 +171,8 @@ object PrototypeReport {
         return sb.toString().trimEnd() + "\n"
     }
 
-    private fun budgetName(chunks: Int): String = when (chunks) {
-        32 -> "Quick"
-        128 -> "Standard"
-        512 -> "Long"
-        else -> ""
-    }
+    // One owner for budget names since v1.28.0: PrototypeFormat.AUTO_BUDGETS.
+    private fun budgetName(chunks: Int): String = PrototypeFormat.autoBudgetName(chunks)
 
     /** History lines for the Dashboard card: the newest [HISTORY_SHOWN] runs, three short lines each. */
     private fun historyLines(ctx: Context, max: Int = HISTORY_SHOWN, loaded: JSONArray? = null): List<String> {

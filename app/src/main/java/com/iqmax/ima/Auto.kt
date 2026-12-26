@@ -37,31 +37,27 @@ object AutoPrototype {
     const val EVAL_CHUNKS = 8
     /** First non-special token id: ids 0..15 are specials, 16..271 raw bytes, 272.. learned merges. */
     const val SAMPLE_VOCAB_MIN = 16
+    /** One automatic-prototype budget (v1.28.0): spinner label, chunk count and rate from PrototypeFormat.AUTO_BUDGETS. */
+    data class Budget(val label: String, val chunks: Int, val rate: Float)
+
     /**
      * Learning-rate multiplier the automatic run passes to the engine (`flipScale`) for a run of
-     * [maxChunks] chunks: since v1.27.0 1.0 for Quick (32 chunks = 512 tokens) and 0.5 for
-     * Standard (128 chunks = 2,048 tokens) and Long (512 chunks = 8,192 tokens); every budget
-     * used 1.0 before. Evidence: experiment 13 (fresh start, loss masked to the stream's id range
-     * + 1) at 2,048 tokens per arm gave 0.5 the best next-token loss (8.8233 vs 9.0803 at 1.0 and
-     * 8.9681 at 0.25) and the lowest total loss with half the flip rate, while ×0.25 had the best
-     * top-1 (5.7% vs 2.3% at 0.5); at 256 and 512 tokens next-token was best at 1.0 (512:
-     * 9.0706 vs 9.1319), and the fresh Quick probe at 0.5 (512 tokens, v1.23.0) lowered only the
-     * auxiliary losses (total EMA 15.495 -> 14.842) with no next-token gain (9.081 -> 9.084),
-     * lower top-1 (3.7% -> 2.3%) and a higher unseen NLL (9.051 -> 9.183). Quick keeps 1.0.
-     * Long uses 0.5 as the same longer-budget setting; a Long run is not measured on a device
-     * yet. The Training tab, experiment 13 and the other experiments choose their own rate.
+     * [maxChunks] chunks; the budgets and the rate rule live in PrototypeFormat.AUTO_BUDGETS
+     * (Quick 1.0, Standard and Long 0.5; see autoLearnScale there for the measured evidence).
      */
     fun learnScale(maxChunks: Int): Float = PrototypeFormat.autoLearnScale(maxChunks).toFloat()
     private val PROMPTS = listOf("The ", "First Citizen:\n", "All:\n")
     private const val SAMPLE_BUDGET = 32L * 1024 * 1024
     private const val DATASET_LICENSE = "MIT (LICENSE file in the dataset repository; not in cardData)"
 
-    /** Selectable training budgets: label to max chunks. */
-    val BUDGETS: List<Pair<String, Int>> = listOf(
-        "Quick: 32 chunks × 16 tokens (512 tokens)" to 32,
-        "Standard: 128 chunks × 16 tokens (2,048 tokens)" to 128,
-        "Long: 512 chunks × 16 tokens (8,192 tokens)" to 512
-    )
+    /**
+     * Selectable training budgets (v1.28.0): label, chunk count and rate all come from
+     * PrototypeFormat.AUTO_BUDGETS, so the spinner label, the recorded rate and the report's
+     * budget name share one owner.
+     */
+    val BUDGETS: List<Budget> = PrototypeFormat.AUTO_BUDGETS.map { b ->
+        Budget(PrototypeFormat.autoBudgetLabel(b, CHUNK_TOKENS), b.chunks, b.rate.toFloat())
+    }
 
     private class Cancelled : RuntimeException("Stopped by user")
     private data class Src(val name: String, val file: File?, val uri: Uri?)

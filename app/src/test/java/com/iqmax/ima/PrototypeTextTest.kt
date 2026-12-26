@@ -712,13 +712,27 @@ class PrototypeTextTest {
         assertEquals(" · learning rate ×16", PrototypeFormat.rateNote(100.0))
     }
 
-    @Test fun automaticLearnScaleIsOneForQuickAndHalfForStandardAndLong() {
-        assertEquals(128, PrototypeFormat.AUTO_STANDARD_CHUNKS)
-        assertEquals(1.0, PrototypeFormat.autoLearnScale(32), 0.0)   // Quick: 512 tokens (v1.23.0 probe: no gain at 0.5)
-        assertEquals(1.0, PrototypeFormat.autoLearnScale(64), 0.0)
-        assertEquals(1.0, PrototypeFormat.autoLearnScale(0), 0.0)
-        assertEquals(0.5, PrototypeFormat.autoLearnScale(128), 0.0) // Standard: 2,048 tokens (experiment 13: 0.5 best)
-        assertEquals(0.5, PrototypeFormat.autoLearnScale(512), 0.0) // Long: 8,192 tokens (same longer-budget setting)
+    @Test fun automaticBudgetsOwnNameChunksRateAndRule() {
+        // One table owns the budget facts (v1.28.0): name, chunks and rate.
+        assertEquals(listOf("Quick", "Standard", "Long"), PrototypeFormat.AUTO_BUDGETS.map { it.name })
+        assertEquals(listOf(32, 128, 512), PrototypeFormat.AUTO_BUDGETS.map { it.chunks })
+        assertEquals(listOf(1.0, 0.5, 0.5), PrototypeFormat.AUTO_BUDGETS.map { it.rate })
+        assertEquals("Quick: 32 chunks × 16 tokens (512 tokens)", PrototypeFormat.autoBudgetLabel(PrototypeFormat.AUTO_BUDGETS[0], 16))
+        assertEquals("Standard: 128 chunks × 16 tokens (2,048 tokens)", PrototypeFormat.autoBudgetLabel(PrototypeFormat.AUTO_BUDGETS[1], 16))
+        assertEquals("Long: 512 chunks × 16 tokens (8,192 tokens)", PrototypeFormat.autoBudgetLabel(PrototypeFormat.AUTO_BUDGETS[2], 16))
+        assertEquals("Quick", PrototypeFormat.autoBudgetName(32))
+        assertEquals("Standard", PrototypeFormat.autoBudgetName(128))
+        assertEquals("Long", PrototypeFormat.autoBudgetName(512))
+        assertEquals("", PrototypeFormat.autoBudgetName(16))        // older 16-chunk results keep "16 chunks"
+        assertEquals("", PrototypeFormat.autoBudgetName(0))
+        assertNull(PrototypeFormat.autoBudget(64))
+        assertEquals(32, PrototypeFormat.autoBudget(32)?.chunks)
+        // The rate rule reads the table: each budget's own chunk count gives its own rate.
+        PrototypeFormat.AUTO_BUDGETS.forEach { b -> assertEquals(b.rate, PrototypeFormat.autoLearnScale(b.chunks), 0.0) }
+        assertEquals(1.0, PrototypeFormat.autoLearnScale(0), 0.0)   // below the first budget -> Quick rate
+        assertEquals(1.0, PrototypeFormat.autoLearnScale(64), 0.0)  // 64 chunks: largest budget <= 64 is Quick (v1.23.0 probe: no gain at 0.5)
+        assertEquals(1.0, PrototypeFormat.autoLearnScale(127), 0.0)
+        assertEquals(0.5, PrototypeFormat.autoLearnScale(256), 0.0) // between Standard and Long -> Standard rate
     }
 
     @Test fun armMaskNoteCoversAllArmKinds() {

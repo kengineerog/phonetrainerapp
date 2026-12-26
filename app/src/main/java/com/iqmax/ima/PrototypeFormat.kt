@@ -159,16 +159,45 @@ object PrototypeFormat {
         return RATE_CHOICES.indices.minByOrNull { Math.abs(RATE_CHOICES[it] - s) } ?: 0
     }
 
-    /** Automatic-prototype Standard budget size (128 chunks x 16 tokens = 2,048 tokens); the automatic rate is 0.5 from here up (v1.27.0). */
-    const val AUTO_STANDARD_CHUNKS = 128
+    /** One automatic-prototype budget (v1.28.0, the single owner): its name, chunk count (16 tokens per chunk) and learning-rate scale. */
+    data class AutoBudget(val name: String, val chunks: Int, val rate: Double)
 
     /**
-     * Learning-rate scale of the automatic prototype by budget (v1.27.0): 1.0 for Quick (fewer
-     * than [AUTO_STANDARD_CHUNKS] chunks) and 0.5 for Standard and Long. Experiment 13 at 2,048
-     * tokens per arm gave 0.5 the best next-token loss (8.8233 vs 9.0803 at 1.0 and 8.9681 at
-     * 0.25), while the 256- and 512-token runs and the fresh Quick probe had next-token best at 1.0.
+     * Automatic-prototype budgets: Quick 32 chunks (512 tokens, rate 1.0), Standard 128 chunks
+     * (2,048 tokens, 0.5) and Long 512 chunks (8,192 tokens, 0.5). Quick keeps 1.0 because the
+     * v1.23.0 fresh Quick probe at 0.5 had no next-token gain (9.081 -> 9.084), lower top-1 (2.3%
+     * vs 3.7%) and a higher unseen NLL (9.183 vs 9.051); Standard and Long use 0.5 after
+     * experiment 13 at 2,048 tokens per arm (0.5 next 8.8233 vs 9.0803 at 1.0, 0.257 below; the
+     * Dashboard Standard run at 0.5x gave next 8.933 and unseen 9.016 vs 9.329). Long is the same
+     * longer-budget setting and is not measured on a device yet. The Dashboard budget labels, the
+     * run's `flipScale`, the rate rule and the report's budget name all read this list.
      */
-    fun autoLearnScale(budgetChunks: Int): Double = if (budgetChunks >= AUTO_STANDARD_CHUNKS) 0.5 else 1.0
+    val AUTO_BUDGETS: List<AutoBudget> = listOf(
+        AutoBudget("Quick", 32, 1.0),
+        AutoBudget("Standard", 128, 0.5),
+        AutoBudget("Long", 512, 0.5)
+    )
+
+    /**
+     * Spinner label of one budget: "Standard: 128 chunks × 16 tokens (2,048 tokens)" (v1.28.0; token
+     * total with `Locale.US` grouping, so a comma-decimal locale cannot change it).
+     */
+    fun autoBudgetLabel(b: AutoBudget, chunkTokens: Int): String =
+        "${b.name}: ${b.chunks} chunks × $chunkTokens tokens (" + String.format(Locale.US, "%,d", b.chunks * chunkTokens) + " tokens)"
+
+    /** Budget entry of a run with [chunks] chunks, or null for another chunk count (for example older 16-chunk runs). */
+    fun autoBudget(chunks: Int): AutoBudget? = AUTO_BUDGETS.firstOrNull { it.chunks == chunks }
+
+    /** Budget name of a run with [chunks] chunks ("Quick", "Standard", "Long"), or "" when no budget has that chunk count. */
+    fun autoBudgetName(chunks: Int): String = autoBudget(chunks)?.name ?: ""
+
+    /**
+     * Learning-rate scale of the automatic prototype for a run of [budgetChunks] chunks: the rate
+     * of the largest budget whose chunk count is at most [budgetChunks], or the first budget's
+     * rate below that (Quick 1.0 for 32..127 chunks, Standard/Long 0.5 from 128 chunks up).
+     */
+    fun autoLearnScale(budgetChunks: Int): Double =
+        (AUTO_BUDGETS.lastOrNull { it.chunks <= budgetChunks } ?: AUTO_BUDGETS.first()).rate
 
     /**
      * Mask note of one experiment arm result (v1.26.0; one owner, shared with the arm row):
