@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (44 tests since v1.22.1, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (46 tests since v1.23.0, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -805,6 +805,66 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.23.0 Learning-rate multiplier (flipScale), learning-rate study and mask fixes (emulator API 37, x86_64, builds 481 and 482)
+
+* Host harness (`/tmp/imatest/ima_host4.exe`, g++ -O2 -std=c++17): `selftest 16` exit 0;
+  block 6: `flipScale base=0.0625 scaled=0.25 one=yes four=yes zeroOk=yes nanOk=yes clamp=16 check=ok`;
+  block 5: `vocabMask invalidOff=yes fullOn=yes limit=2000 uniform=7.6009 maskedEvalNll=8.40878
+  fullEvalNll=13.2452 maskedLossNext=8.13403 maskedTop1=0 mtpMasked=yes wideEvalNll=27.631 check=ok`.
+* Host learning runs (`learn 120 3 diode 4096 <flipScale>`, 120 tokens × 3 rounds = 357 steps,
+  loss masked to 4096 ids, uniform NLL ln 4096 = 8.318; logs `learn_fs*.log`, `learn_pbf.log`,
+  `learn_sgdat.log`):
+    * ×1.0 (old): 8.292 → 8.097 → 8.466, evalNll 8.336 (earlier `host2_learn_mask.log`)
+    * ×0.5: 8.572 → 7.756 → 8.074, evalNll 7.860
+    * ×0.25: 8.756 → 8.263 → 8.041, evalNll 7.987
+    * ×0.125: 8.866 → 8.468 → 8.262, evalNll 8.049
+    * ×4: 8.629 → 9.045 → 9.343, evalNll 8.493
+    * ×16: 11.145 → 13.361 → 10.993, evalNll 9.240
+    * IMA-PBF ×1.0: 8.796 → 9.329 → 9.959, evalNll 8.338
+    * IMA-SGDAT ×1.0: 8.221 → 8.475 → 8.576, evalNll 8.026
+* Engine libraries rebuilt (SDK CMake 3.31.6, NDK 28.2, android-29, Release): x86_64 11,233,712 B
+  (sha256 `34938f9d61b8…`), arm64-v8a 12,098,296 B (sha256 `4f6c5a626053…`), 21 `Native_*` each.
+* Host build 481 (probe build with `LEARN_SCALE = 0.5`, not released): `./gradlew --no-daemon
+  testDebugUnitTest assembleRelease` BUILD SUCCESSFUL in 2m 33s, 0 warnings, 71 tests, 0 failed
+  (first run had failed `readyDetailShowsTheLearningRateOnlyWhenItIsNotOne`: `%.4g` printed
+  `0.5000`; `rateLabel` now uses `BigDecimal.stripTrailingZeros`). APK 11,721,856 B, sha256
+  `26c38ac1…`, cert `ee3194a2…`, installed over v1.22.1 data. `d1.py` (`d1.log`):
+    * Saved v1.22.1 result unchanged: `app: 1.23.0 (versionCode 37)`, EMA 15.495, next-token 9.081,
+      MTP 7.515, top-1 3.7%, unseen 9.051 vs 9.329 (ln 11,262, now derived from the label), 7/7 checks.
+    * Fresh Quick run with 0.5: READY at T+167 s, checkpoint `proto_1225_230400`: `loss masked to
+      11,262 of 256,000 ids · learning rate ×0.5`; EMA 14.842, next-token 9.084, MTP 7.129, ACL
+      scope 5.071, boundary 5.480, halt 1.263, ponder 1.000, top-1 2.3%, MTP top-1 0.1%, depth 4.00
+      cycles, flip rate 5.57e-04, unseen NLL 9.183 (13.25 bits/token) vs 9.329, checks 7/7; vs
+      previous: next-token +0.003, EMA −0.653, top-1 −1.4%, unseen +0.132, speed −0.14 tok/s;
+      best sample `hersseventeengamutDisstomachwainthrownmock…` (eight `mock` in a row).
+    * Training tab on the new library (no `flipScale` key = 1.0): note `Loss covers all 256,000
+      output ids (uniform guess ln 256,000 = 12.453)…`; `Start training` done in ~25 s, 4 / 4 chunks,
+      64 tokens, EMA 18.9041, next-token 12.4075, top-1 1.56%, MTP top-1 0.00%, 2.8128 tok/s
+      (355.5 ms/token); 0 FATAL.
+* Final build 482 (`LEARN_SCALE = 1.0`): BUILD SUCCESSFUL, 0 warnings, tests 71
+  (`ConfigSplitIndexTest` 9, `PrototypeTextTest` 46, `PrototypeStoreTest` 10, `StreamIdentityTest`
+  6), 0 failed. APK 11,721,840 B, sha256 `531584cf3bc97786bd3e683bc7da6138d61d68876bf7b65e2554c6d55f109034`,
+  versionName 1.23.0, versionCode 37, cert `ee3194a2…`; `adb install -r` Success over build 481.
+  `e2.py`/`e3.py` (`e2.log`, `e3.log`, `rep_saved05.txt`, `rep_auto1230final.txt`):
+    * Saved 0.5 result (`proto_1225_230400`) opens with `loss masked to 11,262 of 256,000 ids ·
+      learning rate ×0.5`, EMA 14.842, next-token 9.084, top-1 2.3%, unseen 9.183, 7/7 checks (the
+      stored `flipScale` note renders on read-back; history line `loss masked to 11,262 ids`).
+    * Dashboard fresh Quick run with the default 1.0: READY at T+176 s, checkpoint
+      `proto_1225_231823`, 3.48 tok/s · 4633 ms/chunk: EMA 15.495, next-token 9.081, MTP 7.515,
+      top-1 3.7%, MTP top-1 0.0%, unseen NLL 9.051 (13.06 bits/token) vs 9.329 (ln 11,262), checks
+      7/7, no `learning rate` text; vs previous (the 0.5 run): next-token −0.003, EMA +0.653,
+      top-1 +1.4%, unseen −0.132, speed +0.04 tok/s; 0 FATAL.
+* Updater after the release (`upd2.py`, `upd1230.log`): before `Check now`: `Installed: v1.23.0 ·
+  source: github.com/kengineerog/phonetrainerapp / Up to date: v1.23.0 (latest release: v1.22.1). /
+  Last check: 2026-12-25 23:17:58`; after: `Up to date: v1.23.0 (latest release: v1.23.0). / Last
+  check: 2026-12-25 23:23:36`. GitHub release v1.23.0: id 498151790, created 2026-12-26T06:32:29Z,
+  published 2026-12-26T07:22:45Z, asset `IMA-Trainer-1.23.0.apk` 11,721,840 bytes, digest
+  `sha256:531584cf3bc97786bd3e683bc7da6138d61d68876bf7b65e2554c6d55f109034`, state uploaded.
+* Not exercised in this round: the `arm64-v8a` library on a phone; the Experiments tab with the
+  new library; multipliers other than 0.5 on the device (0.25, 0.125, 4, 16 and the optimizer
+  alternatives ran on the host only); a masked Standard/Long run at a lower rate; process death
+  during a run; no physical phone.
 
 ### v1.22.1 Masked MTP top-1 metric, mask helper and Training-tab note (emulator API 37, x86_64, build 480)
 

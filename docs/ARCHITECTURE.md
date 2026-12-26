@@ -178,7 +178,9 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   `VOCAB_SIZE` (256,000), `VOCAB_LABEL` ("256,000"), `MASK_MIN` (2), `normalizeMask` (2..256,000 =
   mask, else 0; the engine rule), `lossMask(result)`, `vocabMask(vocabSize, minVocab)`,
   `evalMask(evaluator result)`, `vocabLabel(mask)` (all since v1.22.1: one owner for the mask rule
-  and label), `UNIFORM_NLL` (ln 256,000, the default label for results saved before v1.22.0), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
+  and label; since v1.23.0 `vocabMask` returns 0 for a vocabulary of 256,000 ids or more,
+  `idsFromLabel(label)` parses a `"11,262"`-style label back to its id count or 0, and
+  `rateLabel(scale)` prints a `flipScale` like `0.5` or `0.25`), `UNIFORM_NLL` (ln 256,000, the default label for results saved before v1.22.0), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
   (error text when the processed-token count reaches or passes the stream end),
   `shortStreamError` (error text when fewer than `(budget − 1) × chunkTokens + 2` tokens are left
   from the start position), `streamMismatchError` (error text when the checkpoint's recorded
@@ -244,7 +246,8 @@ values are described in the README; this is the call structure):
    `proto_<date>_<time>`, with `stream.json` written next to it. Since v1.22.0 `AutoPrototype.train`
    also sets `vocabMaskHi = vocabSize` (the built vocabulary, 11,262 in the current data) in the
    engine config, so the loss, top-1, sampled softmax, MTP sampled loss and evaluation cover only
-   ids `[0, vocabSize)`; the run result stores `vocabLossMask`.
+   ids `[0, vocabSize)`; the run result stores `vocabLossMask`. Since v1.23.0 the same config
+   carries `flipScale` (`AutoPrototype.LEARN_SCALE`, 1.0) and the result stores it as `flipScale`.
    `AutoPrototype.train` stores the same start index in `Storage.prefs` as `train_resume_tokens`
    (with `train_max_chunks`, `train_chunk_tokens`, `train_ckpt_every`, `train_ckpt_name`,
    `train_token_file` / `train_token_uri`), which `TrainingService` reads back for its start call.
@@ -260,10 +263,12 @@ values are described in the README; this is the call structure):
    `evalMs` and `evalUniformNll`, or `evalError` when the evaluator fails or returns no tokens.
    Since v1.22.0 the evaluator JSON reports the mask it scored with (`vocabMaskHi`);
    `PrototypeFormat.evalMask` normalizes it (2..256,000 = mask, else 0, as the engine does) and
-   the run stores `evalUniformNll = ln(mask)` and `evalUniformLabel` (for example
-   `9.329 (ln 11,262)`; the form key `evalMaskHi` was dropped in v1.22.1), and `unseenSummary`
-   prints that label; when the evaluator returned 0 (or for a run saved before v1.22.0)
-   `evalUniformNll` stays `UNIFORM_NLL` and the label `256,000`.
+   the run stores `evalUniformLabel` (for example `9.329 (ln 11,262)`; v1.22.0 also stored
+   `evalUniformNll = ln(mask)`; the form key `evalMaskHi` was dropped in v1.22.1; since v1.23.0
+   `AutoPrototype` writes only the label), and `unseenSummary` derives the uniform NLL from the
+   label through `idsFromLabel` (label wins when valid, else the stored `evalUniformNll`, else
+   `UNIFORM_NLL`); when the evaluator returned 0 (or for a run saved before v1.22.0) the label
+   is `256,000`.
 6. **Checks**: `AutoPrototype.buildChecks` adds a check only from a measured value or file
    (`data`, `vocabulary`, `training`, `checkpoint`, `mask`, `samples`, plus `unseen` when `evalNll`
    exists); the `training` check accepts EOS-truncated chunks (`chunks == budget`,
@@ -283,7 +288,9 @@ the same `vocabLossMask` (absent = 0, the old full-256,000 scoring); otherwise `
 prints `loss not compared (previous run scored all 256,000 ids, this run scored 11,262 vocabulary
 ids)` and only the speed delta. `PrototypeStore.historyEntry` also stores `vocabLossMask`, and
 `formatHistory` appends `· loss masked to N ids` for masked entries; `readyDetail` appends
-`· loss masked to N of 256,000 ids` to its training line. Since v1.22.1 all of these normalize
+`· loss masked to N of 256,000 ids` to its training line. Since v1.23.0 it also appends
+`· learning rate ×<value>` (via `PrototypeFormat.rateLabel`) when the result stores a
+`flipScale` other than 1.0; older results and the default print no note. Since v1.22.1 all of these normalize
 the stored value through `PrototypeFormat.lossMask` (2..256,000, else 0), like the engine. The history entry (`historyEntry`)
 stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines` prints it as
 `eval` (or `–`). `previousLine` and `historyLines` live in `PrototypeReport`; `historyEntry` and
@@ -467,7 +474,14 @@ picks top-1 over `vocabLimit()`, and `sampleTokens`, `sampledEmbeddingError`, `s
 `backwardMtp` draw their sampled negatives and top-K positives from `[0, limit)`. With mask 0
 the code takes the unchanged full-256,000 path; the weights, the 256,000,000-parameter spec and
 the MTP-head logits are unchanged. `jni.cpp` `applyConfig` reads `vocabMaskHi` (absent key = 0,
-so Training-tab and experiment sessions keep the full-vocab loss) and `modelConfigJson` reports it. MTP heads predict the
+so Training-tab and experiment sessions keep the full-vocab loss) and `modelConfigJson` reports it.
+Since v1.23.0 `ModelConfig.flipScale` (default 1.0; `Model::setConfig` maps non-finite or <= 0
+to 1.0 and clamps to 0.0625..16) multiplies every per-tensor base flip probability:
+`Model::applyLearnRates()` computes the bases from the tensor names (emb.codebook 1/16, emb.up
+1/64, out_mix./mtp./acl./mem. 1/128, ctrl. 1/256, else 1/512) times `cfg_.flipScale` and calls
+the optimizer's `setBase`; it runs in the constructor and on every `setConfig`, so 1.0
+reproduces the old bases. `Model::learnBase(tensorId)` returns the effective base. `jni.cpp`
+reads `flipScale` (absent = 1.0) and reports it in `modelConfigJson`. MTP heads predict the
 next 1–3 tokens as an auxiliary objective (`mtpTargets` = tokens `i+2 .. i+4`). `runChunk(tokens)`
 calls `forwardToken(tokens[i])` and `trainStep(tokens[i+1], ...)` for `i = 0 .. size-2`, so the
 model input never contains a future token; future tokens appear only as targets.

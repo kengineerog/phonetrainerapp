@@ -5,6 +5,96 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.23.0: learning-rate multiplier flipScale, learning-rate study, mask follow-ups
+
+### 1. What problem or opportunity was identified
+
+v1.22.x measured the loss honestly (masked to the built vocabulary) but did not improve it: a
+fresh Quick run (512 tokens) sat close to the uniform guess (next-token 9.081 vs ln 11,262 = 9.329)
+and a second pass over the same data did not lower it. The v1.22.1 audit named the next lever as
+priority 2, "the learning itself": the weight-update rule, a learning-rate change or schedule, or
+more tokens. It also left three latent Kotlin follow-ups: `vocabMask(256000)` returned 256,000,
+`lossRange` duplicated the mask rule, and `evalUniformLabel` duplicated state next to
+`evalUniformNll`.
+
+### 2. What was investigated
+
+* `engine/src/optimizer.cpp`: the binary optimizer keeps a per-tensor base flip probability `base`
+  (default 1/512), set from `model.cpp` per tensor name (emb.codebook 1/16, emb.up 1/64,
+  out_mix./mtp./acl./mem. 1/128, ctrl. 1/256, else 1/512) and three rules: IMA-Diode, IMA-PBF,
+  IMA-SGDAT. The three rules and the base were both candidates for the learning rate.
+* Model spec, weights, checkpoints and generation had to stay unchanged: any experiment must be a
+  config knob whose default reproduces the old behavior byte for byte.
+
+### 3. What changes were implemented
+
+* Engine: `ModelConfig.flipScale = 1.0f`; `Model::applyLearnRates()` builds the per-tensor bases
+  from the names times `cfg_.flipScale` and calls the optimizer's `setBase` (constructor and
+  `setConfig`); `Model::setConfig` maps non-finite or <= 0 to 1.0 and clamps to 0.0625..16;
+  `Model::learnBase(tensorId)` exposes a tensor's effective base. `jni.cpp` reads `flipScale`
+  (absent = 1.0) and reports it in `modelConfigJson`. Host `learn` takes a 6th `flipScale`
+  argument; selftest block 6 checks default 0.0625 (emb.codebook), 4× → 0.25, 0/NaN → 1, clamp 16;
+  block 5 adds a `vocabMask(kVocab)` check.
+* Kotlin: `PrototypeFormat.rateLabel(scale)`, `idsFromLabel(label)` (parse `"11,262"` → 11262, 0
+  when invalid or outside 2..256,000); `unseenSummary` derives the uniform NLL from
+  `evalUniformLabel` via `idsFromLabel` (label wins, then stored `evalUniformNll`, then
+  `UNIFORM_NLL`); `AutoPrototype` writes only `evalUniformLabel`; `vocabMask` returns 0 for
+  `vocabSize >= VOCAB_SIZE`; `PrototypeReport.lossRange` uses `normalizeMask`; `AutoPrototype`
+  records `flipScale` (`LEARN_SCALE`, 1.0) and `readyDetail` appends `· learning rate ×<value>`
+  when the stored value is not 1.0.
+* `libima_engine.so` rebuilt for both ABIs, APK rebuilt, version 1.23.0 / versionCode 37.
+
+### 4. Files affected
+
+`engine/include/ima/model.hpp`, `engine/src/model.cpp`, `engine/src/jni.cpp`,
+`engine/host/host_main.cpp`, `app/src/main/java/com/iqmax/ima/{Auto,PrototypeFormat,PrototypeReport}.kt`,
+`app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`, `app/build.gradle.kts`, the prebuilt
+libraries, `dist/`, and the docs.
+
+### 5. Why this implementation
+
+A single multiplier on the existing per-tensor bases needs no new optimizer state, keeps the
+256,000,000-parameter spec and the packed weights identical, and is one config key that older
+callers omit (1.0 = old behavior). It also makes the optimizer comparison possible with the same
+harness argument.
+
+### 6. What tests or checks were performed
+
+Host harness `selftest 16` (exit 0, block 6 `check=ok`), then eight host `learn` runs (diode
+×1.0/0.5/0.25/0.125/4/16, PBF ×1.0, SGDAT ×1.0) on the repeating 8-token pattern masked to 4096
+ids. Gradle `testDebugUnitTest assembleRelease` twice (build 481 with 0.5 as a probe, build 482
+with 1.0 as the release); 71 tests, 0 warnings. Emulator API 37: build 481 saved v1.22.1 result +
+fresh Quick run at 0.5 + Training-tab Start; build 482 saved 0.5 result + fresh Quick run at 1.0;
+updater before/after.
+
+### 7. Results
+
+* Host (uniform 8.318): ×1.0 8.292 → 8.097 → 8.466, eval 8.336 (no net learning);
+  ×0.5 8.572 → 7.756 → 8.074, eval 7.860; ×0.25 8.756 → 8.263 → 8.041, eval 7.987;
+  ×0.125 8.866 → 8.468 → 8.262, eval 8.049; ×4 eval 8.493 and ×16 eval 9.240 (worse);
+  PBF eval 8.338; SGDAT 8.221 → 8.475 → 8.576, eval 8.026. Lower rate learns the repeating
+  pattern below uniform; higher rate destabilizes.
+* Device, fresh Quick (512 real tokens, uniform 9.329): ×0.5 (build 481): EMA 14.842 (from
+  15.495), MTP 7.129 (from 7.515), ACL scope 5.071 (from 6.435), boundary 5.480 (from 6.537),
+  but next-token 9.084 (from 9.081), top-1 2.3% (from 3.7%), MTP top-1 0.1%, depth 4.00 (from
+  3.33), unseen NLL 9.183 (from 9.051), 7/7 checks. So the host gain was memorizing a tiny
+  repeating cycle, not general next-token learning; on real text the lower rate moved only the
+  auxiliary heads. The automatic default stays 1.0.
+* Release build 482 fresh Quick: EMA 15.495, next-token 9.081, MTP 7.515, top-1 3.7%, MTP top-1
+  0.0%, unseen 9.051 (ln 11,262), 7/7 checks, no rate note; the saved 0.5 result shows `· learning
+  rate ×0.5`. Training-tab Start (1.0): EMA 18.9041, next-token 12.4075, top-1 1.56%, 0 FATAL.
+  Updater: `Up to date: v1.23.0 (latest release: v1.23.0).`
+
+### 8. What remains unresolved
+
+The learning-rate lever is measured but not a win on real data at 512 tokens: multipliers other
+than 0.5 were not run on the device; a larger masked budget at a lower rate, a decay schedule and
+other update rules remain untested; the masked `MTP top-1` was nonzero on a device only on the
+0.5 probe build (0.1%); the Experiments tab was not run on a device with the new library; no
+physical phone.
+
+---
+
 ## 2026-12-26 — v1.22.1: masked MTP top-1 metric, one mask owner, Training-tab note
 
 ### 1. What problem or opportunity was identified

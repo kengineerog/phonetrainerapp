@@ -3,7 +3,55 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0 and v1.21.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1 and v1.23.0 work).
+
+## v1.23.0 — 2026-12-26
+
+**Learning-rate multiplier `flipScale`, a measured learning-rate study, and the remaining mask
+fixes.** Priority-2 work on the learning itself; no change to the model spec, weights, checkpoints
+or generation.
+
+- Engine (C++): `ModelConfig.flipScale` (default 1.0; normalized in `Model::setConfig`: non-finite
+  or <= 0 → 1.0, clamped to 0.0625..16). `Model::applyLearnRates()` computes every per-tensor base
+  flip probability (emb.codebook 1/16, emb.up 1/64, out_mix./mtp./acl./mem. 1/128, ctrl. 1/256,
+  else 1/512) times `flipScale` and calls the optimizer's `setBase`; it runs in the constructor and
+  on every `setConfig`, so 1.0 reproduces the old bases. New `Model::learnBase(tensorId)` reports a
+  tensor's effective base. `jni.cpp` `applyConfig` reads `flipScale` (absent = 1.0, so Training-tab
+  and experiment sessions are unchanged) and `modelConfigJson` reports it. `libima_engine.so`
+  rebuilt for both ABIs: x86_64 11,233,712 B (sha256 `34938f9d61b8…`), arm64-v8a 12,098,296 B
+  (sha256 `4f6c5a626053…`), 21 `Native_*` each.
+- Host harness (`engine/host/host_main.cpp`, not packaged): `learn` takes an optional 6th
+  `flipScale` argument and prints it; new selftest block 6 checks the default base (emb.codebook
+  0.0625), 4× → 0.25, 0 and NaN → 1.0, and the clamp (16× → 16); selftest block 5 also checks that
+  `vocabMask(kVocab)` is the full range. `selftest 16` exit 0.
+- Automatic prototype: `AutoPrototype` records `flipScale` in its result (constant `LEARN_SCALE`,
+  1.0) and `PrototypeReport.readyDetail` appends `· learning rate ×<value>` (via
+  `PrototypeFormat.rateLabel`) when the stored value is present and not 1.0; older results and the
+  default print no note.
+- Learning-rate study. Host (`learn 120 3 diode 4096 <scale>`, loss masked to 4096 ids, uniform
+  NLL ln 4096 = 8.318, 120 tokens × 3 rounds = 357 steps on the host's 8-token repeating pattern):
+  ×1.0 8.292 → 8.097 → 8.466 (evalNll 8.336); ×0.5 8.572 → 7.756 → 8.074 (7.860); ×0.25 8.756 →
+  8.263 → 8.041 (7.987); ×0.125 8.866 → 8.468 → 8.262 (8.049); ×4 8.629 → 9.045 → 9.343 (8.493);
+  ×16 11.145 → 13.361 → 10.993 (9.240); IMA-PBF ×1.0 8.796 → 9.329 → 9.959 (8.338); IMA-SGDAT
+  ×1.0 8.221 → 8.475 → 8.576 (8.026). On that repeating pattern a lower rate learns below the
+  uniform loss and a higher rate destabilizes. Device (emulator API 37, fresh Quick, 512 tokens of
+  `test.csv_9331.tokens`, vocabulary 11,262, uniform 9.329): a test build with 0.5 (build 481) gave
+  total EMA 14.842 (from 15.495), MTP 7.129 (from 7.515), ACL scope 5.071 (from 6.435), boundary
+  5.480 (from 6.537), MTP top-1 0.1% (from 0.0%), but next-token 9.084 (from 9.081), top-1 2.3%
+  (from 3.7%), depth 4.00 cycles (from 3.33) and unseen NLL 9.183 (from 9.051) — no clear gain on
+  real text at this budget. The automatic default stays 1.0; the released build 482 fresh Quick
+  run reproduces the v1.22.x numbers (EMA 15.495, next-token 9.081, top-1 3.7%, MTP top-1 0.0%,
+  unseen 9.051, checks 7/7).
+- Latent fixes from the v1.22.1 audit (Kotlin): `PrototypeFormat.vocabMask` returns 0 for
+  `vocabSize >= VOCAB_SIZE` (256,000 is the full head, not a mask, plus tests);
+  `PrototypeReport.lossRange` uses `PrototypeFormat.normalizeMask`; `unseenSummary` derives the
+  uniform NLL from `evalUniformLabel` through new `idsFromLabel(label)` (label wins when valid,
+  else the stored `evalUniformNll`, else `UNIFORM_NLL`), and `AutoPrototype` no longer writes
+  `evalUniformNll` (older results print the same line; ln(11,262) and ln(256,000) are unchanged).
+- Tests: 71 JVM tests (`PrototypeTextTest` 46, +2: label-derived uniform reference and id parsing;
+  learning-rate note and labels), 0 failed, 0 warnings.
+- Compatibility: saved results, checkpoints, vocabulary locks and reports are unchanged; a result
+  saved by v1.23.0 carries `flipScale` (1.0 = no note).
 
 ## v1.22.1 — 2026-12-26
 
