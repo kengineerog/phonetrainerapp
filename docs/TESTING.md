@@ -861,6 +861,14 @@ verified build): 11,625,772 bytes, SHA-256
   check: 2026-12-25 23:23:36`. GitHub release v1.23.0: id 498151790, created 2026-12-26T06:32:29Z,
   published 2026-12-26T07:22:45Z, asset `IMA-Trainer-1.23.0.apk` 11,721,840 bytes, digest
   `sha256:531584cf3bc97786bd3e683bc7da6138d61d68876bf7b65e2554c6d55f109034`, state uploaded.
+* v1.23.0 audit pass (docs only; the released APK was not rebuilt): the auditor confirmed the
+  old-vs-new equivalence at 1.0 (`ima_host3.exe` vs `ima_host4.exe`, `learn 8 1 diode 4096`:
+  `lossNext=8.97663 loss=12.5287 flips=702274 evalNll=8.73243`; at 0.5 `flips=351927`), the
+  packaged `.so` files in the APK contain the `flipScale` string, `dist/` holds only the v1.23.0
+  APK and its sha256 matches, and the documented numbers match the logs. Gaps recorded in
+  `docs/PROJECT_STATUS.md` (no in-app `flipScale` control yet; `setConfig` resets adaptive
+  theta; `unseenSummary` mixed-source edge; `rateLabel` display clamp). Scores: SPEC 6,
+  DESIGN 7, CORRECTNESS 7, QUALITY 7.
 * Not exercised in this round: the `arm64-v8a` library on a phone; the Experiments tab with the
   new library; multipliers other than 0.5 on the device (0.25, 0.125, 4, 16 and the optimizer
   alternatives ran on the host only); a masked Standard/Long run at a lower rate; process death

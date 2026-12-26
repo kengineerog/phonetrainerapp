@@ -27,21 +27,17 @@ or generation.
 - Automatic prototype: `AutoPrototype` records `flipScale` in its result (constant `LEARN_SCALE`,
   1.0) and `PrototypeReport.readyDetail` appends `· learning rate ×<value>` (via
   `PrototypeFormat.rateLabel`) when the stored value is present and not 1.0; older results and the
-  default print no note.
-- Learning-rate study. Host (`learn 120 3 diode 4096 <scale>`, loss masked to 4096 ids, uniform
-  NLL ln 4096 = 8.318, 120 tokens × 3 rounds = 357 steps on the host's 8-token repeating pattern):
-  ×1.0 8.292 → 8.097 → 8.466 (evalNll 8.336); ×0.5 8.572 → 7.756 → 8.074 (7.860); ×0.25 8.756 →
-  8.263 → 8.041 (7.987); ×0.125 8.866 → 8.468 → 8.262 (8.049); ×4 8.629 → 9.045 → 9.343 (8.493);
-  ×16 11.145 → 13.361 → 10.993 (9.240); IMA-PBF ×1.0 8.796 → 9.329 → 9.959 (8.338); IMA-SGDAT
-  ×1.0 8.221 → 8.475 → 8.576 (8.026). On that repeating pattern a lower rate learns below the
-  uniform loss and a higher rate destabilizes. Device (emulator API 37, fresh Quick, 512 tokens of
-  `test.csv_9331.tokens`, vocabulary 11,262, uniform 9.329): a test build with 0.5 (build 481) gave
-  total EMA 14.842 (from 15.495), MTP 7.129 (from 7.515), ACL scope 5.071 (from 6.435), boundary
-  5.480 (from 6.537), MTP top-1 0.1% (from 0.0%), but next-token 9.084 (from 9.081), top-1 2.3%
-  (from 3.7%), depth 4.00 cycles (from 3.33) and unseen NLL 9.183 (from 9.051) — no clear gain on
-  real text at this budget. The automatic default stays 1.0; the released build 482 fresh Quick
-  run reproduces the v1.22.x numbers (EMA 15.495, next-token 9.081, top-1 3.7%, MTP top-1 0.0%,
-  unseen 9.051, checks 7/7).
+  default print no note. No in-app control sends a non-1.0 value yet (Training tab and
+  Experiments build their config without the key, `LEARN_SCALE` is 1.0); the note was verified
+  on the released build 482 with a result saved by the 0.5 probe build 481.
+- Learning-rate study: host harness (`learn 120 3 diode 4096 <scale>`, masked to 4096 ids, uniform
+  8.318, 357 steps on its repeating 8-token pattern) and emulator (fresh Quick, 512 tokens,
+  vocabulary 11,262, uniform 9.329). Host evalNll: ×0.5 7.860, ×0.25 7.987, ×0.125 8.049 and
+  IMA-SGDAT ×1.0 8.026 ended below uniform; ×1.0 8.336, IMA-PBF ×1.0 8.338 and ×4 8.493 did not;
+  ×16 9.240 was worse. Device ×0.5 (probe build 481): total EMA 14.842 (from 15.495) and lower
+  auxiliary losses, but next-token 9.084 (from 9.081), top-1 2.3% (from 3.7%), unseen NLL 9.183
+  (from 9.051) — no clear gain on real text. The automatic default stays 1.0 and the released
+  build 482 fresh Quick run reproduces the v1.22.x numbers. Full table: `docs/TESTING.md` §v1.23.0.
 - Latent fixes from the v1.22.1 audit (Kotlin): `PrototypeFormat.vocabMask` returns 0 for
   `vocabSize >= VOCAB_SIZE` (256,000 is the full head, not a mask, plus tests);
   `PrototypeReport.lossRange` uses `PrototypeFormat.normalizeMask`; `unseenSummary` derives the
@@ -52,6 +48,11 @@ or generation.
   learning-rate note and labels), 0 failed, 0 warnings.
 - Compatibility: saved results, checkpoints, vocabulary locks and reports are unchanged; a result
   saved by v1.23.0 carries `flipScale` (1.0 = no note).
+- Audit pass (v1.23.0, docs only — the released APK was not rebuilt): SPEC 6, DESIGN 7,
+  CORRECTNESS 7, QUALITY 7. The auditor confirmed the old-vs-new equivalence at 1.0, the
+  packaged `flipScale` string and the documented numbers; the open gaps (no in-app `flipScale`
+  control yet, `setConfig` resets the adaptive threshold, `unseenSummary` mixed-source edge,
+  `rateLabel` display clamp) are recorded in `docs/PROJECT_STATUS.md`.
 
 ## v1.22.1 — 2026-12-26
 

@@ -268,7 +268,9 @@ values are described in the README; this is the call structure):
    `AutoPrototype` writes only the label), and `unseenSummary` derives the uniform NLL from the
    label through `idsFromLabel` (label wins when valid, else the stored `evalUniformNll`, else
    `UNIFORM_NLL`); when the evaluator returned 0 (or for a run saved before v1.22.0) the label
-   is `256,000`.
+   is `256,000`. Edge (no released result has this shape): if a stored label is invalid but a
+   masked `evalUniformNll` exists, the line prints that stored NLL with the `ln 256,000` label
+   (follow-up: derive label and NLL from the same fallback).
 6. **Checks**: `AutoPrototype.buildChecks` adds a check only from a measured value or file
    (`data`, `vocabulary`, `training`, `checkpoint`, `mask`, `samples`, plus `unseen` when `evalNll`
    exists); the `training` check accepts EOS-truncated chunks (`chunks == budget`,
@@ -481,7 +483,12 @@ to 1.0 and clamps to 0.0625..16) multiplies every per-tensor base flip probabili
 1/64, out_mix./mtp./acl./mem. 1/128, ctrl. 1/256, else 1/512) times `cfg_.flipScale` and calls
 the optimizer's `setBase`; it runs in the constructor and on every `setConfig`, so 1.0
 reproduces the old bases. `Model::learnBase(tensorId)` returns the effective base. `jni.cpp`
-reads `flipScale` (absent = 1.0) and reports it in `modelConfigJson`. MTP heads predict the
+reads `flipScale` (absent = 1.0) and reports it in `modelConfigJson`. Known side effect
+(v1.23.0): `applyLearnRates()` runs on every `setConfig` and `BinaryOptimizer::setBase` resets
+the adaptive threshold `theta_` to `baseTheta`, so a mid-session `Apply config` resets that
+adaptation (before v1.23.0 `theta_` was kept; follow-up: call `applyLearnRates()` only when
+`flipScale` or the tensor set changes). `PrototypeFormat.rateLabel` prints a stored value
+without clamping it to 0.0625..16 (display only; the engine clamps). MTP heads predict the
 next 1–3 tokens as an auxiliary objective (`mtpTargets` = tokens `i+2 .. i+4`). `runChunk(tokens)`
 calls `forwardToken(tokens[i])` and `trainStep(tokens[i+1], ...)` for `i = 0 .. size-2`, so the
 model input never contains a future token; future tokens appear only as targets.

@@ -69,10 +69,9 @@ updater before/after.
 
 ### 7. Results
 
-* Host (uniform 8.318): ×1.0 8.292 → 8.097 → 8.466, eval 8.336 (no net learning);
-  ×0.5 8.572 → 7.756 → 8.074, eval 7.860; ×0.25 8.756 → 8.263 → 8.041, eval 7.987;
-  ×0.125 8.866 → 8.468 → 8.262, eval 8.049; ×4 eval 8.493 and ×16 eval 9.240 (worse);
-  PBF eval 8.338; SGDAT 8.221 → 8.475 → 8.576, eval 8.026. Lower rate learns the repeating
+* Host (uniform 8.318; full table in `docs/TESTING.md` §v1.23.0): lower rates ended below
+  uniform — ×0.5 eval 7.860, ×0.25 7.987, ×0.125 8.049, SGDAT ×1.0 8.026; ×1.0 8.336 and PBF
+  8.338 did not improve; ×4 8.493 and ×16 9.240 were worse. Lower rate learns the repeating
   pattern below uniform; higher rate destabilizes.
 * Device, fresh Quick (512 real tokens, uniform 9.329): ×0.5 (build 481): EMA 14.842 (from
   15.495), MTP 7.129 (from 7.515), ACL scope 5.071 (from 6.435), boundary 5.480 (from 6.537),
@@ -92,6 +91,15 @@ than 0.5 were not run on the device; a larger masked budget at a lower rate, a d
 other update rules remain untested; the masked `MTP top-1` was nonzero on a device only on the
 0.5 probe build (0.1%); the Experiments tab was not run on a device with the new library; no
 physical phone.
+
+v1.23.0 audit (docs-only pass; the released APK was not rebuilt; SPEC 6, DESIGN 7, CORRECTNESS 7,
+QUALITY 7): the auditor confirmed the 1.0 equivalence against the v1.22.0 harness, the packaged
+`flipScale` string, the single APK in `dist/` and all documented numbers. Gaps, recorded in
+`docs/PROJECT_STATUS.md`: no in-app workflow sends `flipScale` yet (an experiment arm or
+Training-tab control is the next step); `Model::setConfig` re-applies the bases on every call and
+`setBase` resets the adaptive threshold; `unseenSummary` can mix a stored masked NLL with the
+`ln 256,000` label when the stored label is invalid; `rateLabel` does not clamp; the host table
+now lives only in `docs/TESTING.md`.
 
 ---
 

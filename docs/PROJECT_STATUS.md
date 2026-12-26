@@ -241,29 +241,42 @@ Done in v1.23.0: the v1.22.1 audit follow-ups and the priority-2 learning lever.
 `ModelConfig.flipScale` (default 1.0, clamped to 0.0625..16) multiplies every per-tensor base flip
 probability through `Model::applyLearnRates()` (constructor and `setConfig`); `Model::learnBase`
 reports a tensor's base; JNI reads/reports `flipScale` (absent = 1.0); host `learn` takes a 6th
-argument and selftest block 6 checks the default, scaling, 0/NaN → 1 and the clamp. Host study on
-the repeating 8-token pattern (masked to 4096 ids, uniform 8.318): ×1.0 8.292 → 8.097 → 8.466
-(evalNll 8.336), ×0.5 8.572 → 7.756 → 8.074 (7.860), ×0.25 8.756 → 8.263 → 8.041 (7.987), ×0.125
-8.866 → 8.468 → 8.262 (8.049), ×4 8.629 → 9.045 → 9.343 (8.493), ×16 11.145 → 13.361 → 10.993
-(9.240), IMA-PBF 8.796 → 9.329 → 9.959 (8.338), IMA-SGDAT 8.221 → 8.475 → 8.576 (8.026). On the
-device (fresh Quick, 512 real tokens, vocabulary 11,262, uniform 9.329) the test build with 0.5
-gave total EMA 14.842 (from 15.495), MTP 7.129 (from 7.515), ACL scope 5.071 (from 6.435),
-boundary 5.480 (from 6.537), MTP top-1 0.1% (from 0.0%), but next-token 9.084 (from 9.081), top-1
-2.3% (from 3.7%), depth 4.00 cycles (from 3.33) and unseen NLL 9.183 (from 9.051). So a lower
-rate learns a tiny repeating pattern on the host but gives no next-token gain on real text at 512
-tokens: the automatic default stays 1.0 (`AutoPrototype.LEARN_SCALE`), the result records
-`flipScale`, and `readyDetail`/report print `· learning rate ×<value>` only when it is not 1.0.
-Kotlin: `vocabMask(256000)` → 0, `lossRange` uses `normalizeMask`, `unseenSummary` derives the
-uniform NLL from `evalUniformLabel` via `idsFromLabel` (label wins, then stored `evalUniformNll`,
-then `UNIFORM_NLL`), `AutoPrototype` writes only `evalUniformLabel`. Host tests: 71
-(PrototypeTextTest 46), 0 failed, 0 warnings. Verified on builds 481/482 (see `docs/TESTING.md`
-§v1.23.0); released as v1.23.0 (release id 498151790, build 482, `531584cf…`, asset 11,721,840 B).
+argument and selftest block 6 checks the default, scaling, 0/NaN → 1 and the clamp. Study (full
+table in `docs/TESTING.md` §v1.23.0): on the host's repeating 8-token pattern ×0.5 (evalNll 7.860),
+×0.25 (7.987), ×0.125 (8.049) and IMA-SGDAT ×1.0 (8.026) ended below the uniform 8.318, ×1.0
+(8.336), IMA-PBF (8.338) and ×4 (8.493) did not, ×16 (9.240) was worse; on the device fresh Quick
+run (512 real tokens, uniform 9.329) the 0.5 probe build 481 lowered the total EMA (15.495 →
+14.842) and auxiliary losses but not the next-token loss (9.081 → 9.084), with top-1 2.3% (from
+3.7%) and unseen NLL 9.183 (from 9.051). So a lower rate learns a tiny repeating pattern on the
+host but gives no next-token gain on real text at 512 tokens: the automatic default stays 1.0
+(`AutoPrototype.LEARN_SCALE`), the result records `flipScale`, and `readyDetail`/report print
+`· learning rate ×<value>` only when it is not 1.0. Kotlin: `vocabMask(256000)` → 0, `lossRange`
+uses `normalizeMask`, `unseenSummary` derives the uniform NLL from `evalUniformLabel` via
+`idsFromLabel` (label wins, then stored `evalUniformNll`, then `UNIFORM_NLL`), `AutoPrototype`
+writes only `evalUniformLabel`. Host tests: 71 (PrototypeTextTest 46), 0 failed, 0 warnings.
+Verified on builds 481/482; released as v1.23.0 (release id 498151790, build 482, `531584cf…`,
+asset 11,721,840 B).
 
-Open after v1.23.0: run the Experiments tab on a device with the new library; a nonzero masked
-`MTP top-1` was seen on a device only on the 0.5 test build (0.1%); the learning-rate finding
-rests on one host pattern and one 512-token device run per setting (0.25 and 0.125 on host only),
-so a larger masked budget (Standard/Long) at 0.5, a rate schedule, or another update rule remain
-unmeasured; nothing else outstanding.
+Open after v1.23.0 (v1.23.0 audit: SPEC 6, DESIGN 7, CORRECTNESS 7, QUALITY 7):
+- Make the lever usable in the app: no in-app workflow sends `flipScale` yet (`Experiments.kt`
+  `cfg()` and `TrainingScreen.kt` `buildConfigJson()` do not include it, `AutoPrototype.LEARN_SCALE`
+  is fixed at 1.0), so a user cannot test a lower rate on the phone and released runs always
+  record 1.0; the `· learning rate ×` note was exercised only with a result saved by the 0.5 probe
+  build 481 (read back on build 482). Next: an experiment arm (for example learning rate ×1.0 /
+  ×0.5 / ×0.25 with the masked config) and/or a Training-tab control, with the key and its range
+  owned by one Kotlin helper.
+- Engine: `Model::setConfig` now calls `applyLearnRates()` on every call and `setBase` resets the
+  optimizer's adaptive threshold `theta_` to `baseTheta`, so a mid-session `Apply config` resets
+  that adaptation (before v1.23.0 `theta_` was kept; selftest does not cover a second `setConfig`).
+  Apply the bases only when `flipScale` or the tensor set changes.
+- Kotlin: `unseenSummary` prints a stored masked `evalUniformNll` with the `ln 256,000` label when
+  the stored label is invalid (latent; no released result has this shape) — derive label and NLL
+  from one fallback; `rateLabel` prints stored values without the engine's 0.0625..16 clamp and
+  duplicates part of the normalization rule (display only; a shared `normalizeScale` would keep
+  one rule); the `r.has("flipScale")` guard in `readyDetail` is redundant with `optDouble`.
+- Measurements still open: multipliers other than 0.5 on the device; a masked Standard/Long budget
+  at a lower rate; a rate schedule; the Experiments tab on a device with the new library; a
+  nonzero masked `MTP top-1` was seen on a device only on the 0.5 probe build (0.1%).
 
 Done in v1.22.1: the v1.22.0 audit follow-ups. `Model::mtpForward` records a metric top-1 over
 `vocabLimit()` (`lastMtpMetricTop1_`, reported by `trainStep` as `mtpTop1`; `lastMtpTop1_` stays
