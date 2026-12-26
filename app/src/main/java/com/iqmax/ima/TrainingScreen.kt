@@ -55,6 +55,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private var selectedTokenName: String? = null
     /** Result of the last raw-file tokenization, shown on the Run control line while idle. */
     private var tokenizeNote = ""
+    /** Last valid max-chunks count shown or typed in the field (v1.28.1): an empty field keeps it. */
+    private var maxValidChunks = TrainingForm.DEFAULT_MAX_CHUNKS
 
     override fun build(): View {
         // build() makes new views on every tab switch: clear the token-file cache so the first
@@ -83,16 +85,16 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
             PrototypeFormat.rateChoiceIndex(Engine.liveFlipScale))
         cfg.addV(scaleSpinner)
         cfg.addV(act.label("Chunk tokens (context per chunk)", 11f, Palette.dim))
-        chunkSpinner = act.darkSpinner(TrainingForm.CHUNK_TOKENS.map { it.toString() }, TrainingForm.DEFAULT_CHUNK_TOKENS)
+        chunkSpinner = act.darkSpinner(TrainingForm.CHUNK_TOKENS.map { it.toString() }, TrainingForm.chunkTokensIndex(TrainingForm.DEFAULT_CHUNK_TOKENS))
         cfg.addV(chunkSpinner)
         cfg.addV(act.label("Max chunks this run (0 = all available)", 11f, Palette.dim))
         maxChunksEdit = act.edit(TrainingForm.DEFAULT_MAX_CHUNKS.toString(), TrainingForm.DEFAULT_MAX_CHUNKS.toString(), numeric = true)
         cfg.addV(maxChunksEdit)
         cfg.addV(act.label("Fixed cycles (when adaptive depth is off)", 11f, Palette.dim))
-        cyclesSpinner = act.darkSpinner(TrainingForm.CYCLES.map { it.toString() }, TrainingForm.DEFAULT_CYCLES)
+        cyclesSpinner = act.darkSpinner(TrainingForm.CYCLES.map { it.toString() }, TrainingForm.cyclesIndex(TrainingForm.DEFAULT_CYCLES))
         cfg.addV(cyclesSpinner)
         cfg.addV(act.label("Checkpoint every N chunks (0 = only at end)", 11f, Palette.dim))
-        ckptSpinner = act.darkSpinner(TrainingForm.CKPT_EVERY.map { it.toString() }, TrainingForm.DEFAULT_CKPT_EVERY)
+        ckptSpinner = act.darkSpinner(TrainingForm.CKPT_EVERY.map { it.toString() }, TrainingForm.ckptEveryIndex(TrainingForm.DEFAULT_CKPT_EVERY))
         cfg.addV(ckptSpinner)
         fun sw(label: String, on: Boolean): SwitchCompat = SwitchCompat(act).apply {
             text = label; textSize = 12f; setTextColor(Palette.text); isChecked = on
@@ -109,23 +111,29 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         // Restore the saved Training-tab form (v1.28.0) before the change listeners are attached, so
         // applied settings survive a tab switch, an activity recreation and a new app process. The
         // rate spinner above is not part of the form: it shows the rate of the live native session.
-        val saved = TrainingForm.load(act)
-        optSpinner.setSelection(saved.optimizer, false)
-        chunkSpinner.setSelection(saved.chunkTokens, false)
-        maxChunksEdit.setText(saved.maxChunks.toString())
-        cyclesSpinner.setSelection(saved.cycles, false)
-        ckptSpinner.setSelection(saved.ckptEvery, false)
-        swRecurrent.isChecked = saved.recurrent
-        swAdaptive.isChecked = saved.adaptive
-        swEngram.isChecked = saved.engram
-        swNgram.isChecked = saved.ngram
-        swAssoc.isChecked = saved.assoc
-        swMtp.isChecked = saved.mtp
-        swAcl.isChecked = saved.acl
-        swBinKv.isChecked = saved.binKv
+        val saved = TrainingForm.clamped(TrainingForm.load(act))
+        // Show one form in the widgets (domain values -> spinner positions); used for the saved
+        // form at build time and for "Reset defaults".
+        fun showForm(f: TrainingForm.Form) {
+            optSpinner.setSelection(TrainingForm.optimizerIndex(f.optimizer), false)
+            chunkSpinner.setSelection(TrainingForm.chunkTokensIndex(f.chunkTokens), false)
+            maxChunksEdit.setText(f.maxChunks.toString())
+            maxValidChunks = f.maxChunks
+            cyclesSpinner.setSelection(TrainingForm.cyclesIndex(f.fixedCycles), false)
+            ckptSpinner.setSelection(TrainingForm.ckptEveryIndex(f.ckptEvery), false)
+            swRecurrent.isChecked = f.recurrent
+            swAdaptive.isChecked = f.adaptive
+            swEngram.isChecked = f.engram
+            swNgram.isChecked = f.ngram
+            swAssoc.isChecked = f.assoc
+            swMtp.isChecked = f.mtp
+            swAcl.isChecked = f.acl
+            swBinKv.isChecked = f.binKv
+        }
+        showForm(saved)
         cfg.addV(act.label("The configuration is remembered across tab switches and restarts; the rate spinner shows the rate applied to the live session.", 11f, Palette.dim))
         // Every change is saved at once, so no applied setting is lost.
-        fun saveForm() { TrainingForm.save(act, currentForm()) }
+        fun saveForm() { TrainingForm.save(act, TrainingForm.clamped(currentForm())) }
         optSpinner.onSelect { saveForm() }
         chunkSpinner.onSelect { saveForm() }
         cyclesSpinner.onSelect { saveForm() }
@@ -135,11 +143,17 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         maxChunksEdit.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: android.text.Editable?) { saveForm() }
+            override fun afterTextChanged(s: android.text.Editable?) {
+                // Only a valid number is saved and shown to the engine; an empty or partial edit
+                // (field cleared while typing) keeps the last valid count instead of the default.
+                val v = s?.toString()?.toIntOrNull() ?: return
+                maxValidChunks = v.coerceIn(0, TrainingForm.MAX_CHUNKS_LIMIT)
+                saveForm()
+            }
         })
         cfg.addRow(
-            act.button("Apply config") { Engine.setConfig(buildConfigJson()); saveForm(); act.toast("Configuration applied") },
-            act.button("Save as default", primary = false) { Engine.setConfig(buildConfigJson()); saveForm(); act.toast("Saved as default") }
+            act.button("Apply config") { Engine.setConfig(configJson()); saveForm(); act.toast("Configuration applied") },
+            act.button("Reset defaults", primary = false) { showForm(TrainingForm.Form()); saveForm(); act.toast("Defaults restored") }
         )
         c.addView(cfg)
 
@@ -322,13 +336,13 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         dlg.show()
     }
 
-    /** Current Configuration form (without the rate, which belongs to the live session). */
+    /** Current Configuration form as domain values (without the rate, which belongs to the live session). */
     private fun currentForm(): TrainingForm.Form = TrainingForm.Form(
-        optimizer = optSpinner.selectedItemPosition,
-        chunkTokens = chunkSpinner.selectedItemPosition,
-        maxChunks = maxChunksEdit.text.toString().toIntOrNull() ?: TrainingForm.DEFAULT_MAX_CHUNKS,
-        cycles = cyclesSpinner.selectedItemPosition,
-        ckptEvery = ckptSpinner.selectedItemPosition,
+        optimizer = TrainingForm.OPTIMIZERS[optSpinner.selectedItemPosition.coerceIn(0, TrainingForm.OPTIMIZERS.size - 1)],
+        chunkTokens = TrainingForm.CHUNK_TOKENS[chunkSpinner.selectedItemPosition.coerceIn(0, TrainingForm.CHUNK_TOKENS.size - 1)],
+        maxChunks = maxValidChunks,
+        fixedCycles = TrainingForm.CYCLES[cyclesSpinner.selectedItemPosition.coerceIn(0, TrainingForm.CYCLES.size - 1)],
+        ckptEvery = TrainingForm.CKPT_EVERY[ckptSpinner.selectedItemPosition.coerceIn(0, TrainingForm.CKPT_EVERY.size - 1)],
         recurrent = swRecurrent.isChecked,
         adaptive = swAdaptive.isChecked,
         engram = swEngram.isChecked,
@@ -339,35 +353,27 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         binKv = swBinKv.isChecked
     )
 
-    private fun buildConfigJson(): String {
-        val o = JSONObject()
-        o.put("optimizer", TrainingForm.OPTIMIZERS[optSpinner.selectedItemPosition.coerceIn(0, TrainingForm.OPTIMIZERS.size - 1)])
-        o.put("flipScale", PrototypeFormat.RATE_CHOICES[scaleSpinner.selectedItemPosition.coerceIn(0, PrototypeFormat.RATE_CHOICES.size - 1)])
-        o.put("recurrentEnabled", swRecurrent.isChecked)
-        o.put("adaptiveDepth", swAdaptive.isChecked)
-        o.put("fixedCycles", cyclesSpinner.selectedItemPosition.coerceIn(0, TrainingForm.CYCLES.size - 1) + 1)
-        o.put("maxCycles", 4)
-        o.put("engramEnabled", swEngram.isChecked)
-        o.put("engramNgramEnabled", swEngram.isChecked && swNgram.isChecked)
-        o.put("engramAssocEnabled", swEngram.isChecked && swNgram.isChecked && swAssoc.isChecked)
-        o.put("mtpEnabled", swMtp.isChecked)
-        o.put("aclEnabled", swAcl.isChecked)
-        o.put("binaryKvCache", swBinKv.isChecked)
-        return o.toString()
-    }
+    /** Engine config of the current widgets: the form (one owner: TrainingForm.configJson) plus the live rate. */
+    private fun configJson(): String = TrainingForm.configJson(TrainingForm.clamped(currentForm()), liveRate())
+
+    private fun liveRate(): Double =
+        PrototypeFormat.RATE_CHOICES[scaleSpinner.selectedItemPosition.coerceIn(0, PrototypeFormat.RATE_CHOICES.size - 1)]
 
     private fun startTraining() {
         if (Engine.training) { act.toast("Training is already running"); return }
         if (tokenFiles.isEmpty() || tokenSpinner.selectedItemPosition >= tokenFiles.size) refreshTokens()
         if (tokenFiles.isEmpty() || tokenSpinner.selectedItemPosition >= tokenFiles.size) { act.toast("No tokenized file: tokenize a raw dataset first"); return }
         val tf = tokenFiles[tokenSpinner.selectedItemPosition]
-        // Read the clamped form (the same owner as the saved settings) and save it again.
+        // Read the clamped form (the same owner as the saved settings and the engine config), save
+        // it again and show the clamped max-chunks count in the field.
         val form = TrainingForm.clamped(currentForm())
         TrainingForm.save(act, form)
+        maxValidChunks = form.maxChunks
+        if (maxChunksEdit.text.toString().toIntOrNull() != form.maxChunks) maxChunksEdit.setText(form.maxChunks.toString())
         val maxChunks = form.maxChunks
-        val chunk = TrainingForm.CHUNK_TOKENS[form.chunkTokens]
-        val ckptEvery = TrainingForm.CKPT_EVERY[form.ckptEvery]
-        val cfgOk = Engine.setConfig(buildConfigJson())
+        val chunk = form.chunkTokens
+        val ckptEvery = form.ckptEvery
+        val cfgOk = Engine.setConfig(TrainingForm.configJson(form, liveRate()))
         if (!cfgOk) { act.toast("Config rejected"); return }
         val name = "run_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
         // Resume from previous checkpoint if one was loaded: store offset 0 (loaded checkpoint already has weights).

@@ -86,12 +86,14 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 "Samples are masked to the built vocabulary, so the text decodes. You can also type a prompt and press Check now for a manual check; the length and boundary choice are saved. " +
                 "Standard and Long use learning rate ×0.5 (the best next-token loss at 2,048 tokens in experiment 13); Quick keeps ×1.0. " +
                 "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
-        // Label and rate come from the one budget entry (v1.28.0); the rate note text comes from
-        // PrototypeFormat.rateNote (since v1.27.1).
-        autoSpinner = act.darkSpinner(AutoPrototype.BUDGETS.map { b -> b.label + PrototypeFormat.rateNote(b.rate.toDouble()) })
-        autoSpinner.setSelection(PrototypePrefs.budget(act).coerceIn(0, AutoPrototype.BUDGETS.size - 1), false)
+        // Label and rate come from the one budget table (v1.28.0; used directly since v1.28.1):
+        // AutoPrototype.BUDGETS was removed. The rate note text comes from PrototypeFormat.rateNote.
+        autoSpinner = act.darkSpinner(PrototypeFormat.AUTO_BUDGETS.map { b ->
+            PrototypeFormat.autoBudgetLabel(b, AutoPrototype.CHUNK_TOKENS) + PrototypeFormat.rateNote(b.rate)
+        })
+        autoSpinner.setSelection(PrototypePrefs.budget(act).coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size - 1), false)
         autoSpinner.onSelect { pos ->
-            val i = pos.coerceIn(0, AutoPrototype.BUDGETS.size - 1)
+            val i = pos.coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size - 1)
             if (i != PrototypePrefs.budget(act)) PrototypePrefs.setBudget(act, i)
         }
         auto.addV(autoSpinner)
@@ -507,7 +509,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private fun startAuto() {
         if (AutoPrototype.running) { act.toast("Automatic run already active"); return }
         if (Engine.training) { act.toast("A training run is already active. Stop it first."); return }
-        val chunks = AutoPrototype.BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, AutoPrototype.BUDGETS.size - 1)].chunks
+        val chunks = PrototypeFormat.AUTO_BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size - 1)].chunks
         val cont = autoStartSpinner.selectedItemPosition == 1
         AutoPrototype.start(act, chunks, cont, if (cont) selectedCkpt else null)
         refreshAuto()
@@ -534,7 +536,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         PrototypePrefs.setContinueFromCheckpoint(act, true)
         startHintKey = ""
         // Start directly as a Continue run from "latest valid", independent of spinner callback timing.
-        val chunks = AutoPrototype.BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, AutoPrototype.BUDGETS.size - 1)].chunks
+        val chunks = PrototypeFormat.AUTO_BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size - 1)].chunks
         AutoPrototype.start(act, chunks, true, null)
         refreshAuto()
     }

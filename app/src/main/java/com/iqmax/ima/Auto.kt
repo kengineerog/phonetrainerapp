@@ -37,27 +37,9 @@ object AutoPrototype {
     const val EVAL_CHUNKS = 8
     /** First non-special token id: ids 0..15 are specials, 16..271 raw bytes, 272.. learned merges. */
     const val SAMPLE_VOCAB_MIN = 16
-    /** One automatic-prototype budget (v1.28.0): spinner label, chunk count and rate from PrototypeFormat.AUTO_BUDGETS. */
-    data class Budget(val label: String, val chunks: Int, val rate: Float)
-
-    /**
-     * Learning-rate multiplier the automatic run passes to the engine (`flipScale`) for a run of
-     * [maxChunks] chunks; the budgets and the rate rule live in PrototypeFormat.AUTO_BUDGETS
-     * (Quick 1.0, Standard and Long 0.5; see autoLearnScale there for the measured evidence).
-     */
-    fun learnScale(maxChunks: Int): Float = PrototypeFormat.autoLearnScale(maxChunks).toFloat()
     private val PROMPTS = listOf("The ", "First Citizen:\n", "All:\n")
     private const val SAMPLE_BUDGET = 32L * 1024 * 1024
     private const val DATASET_LICENSE = "MIT (LICENSE file in the dataset repository; not in cardData)"
-
-    /**
-     * Selectable training budgets (v1.28.0): label, chunk count and rate all come from
-     * PrototypeFormat.AUTO_BUDGETS, so the spinner label, the recorded rate and the report's
-     * budget name share one owner.
-     */
-    val BUDGETS: List<Budget> = PrototypeFormat.AUTO_BUDGETS.map { b ->
-        Budget(PrototypeFormat.autoBudgetLabel(b, CHUNK_TOKENS), b.chunks, b.rate.toFloat())
-    }
 
     private class Cancelled : RuntimeException("Stopped by user")
     private data class Src(val name: String, val file: File?, val uri: Uri?)
@@ -251,8 +233,9 @@ object AutoPrototype {
         val maskHi = PrototypeFormat.vocabMask(vinfo.optInt("vocabSize", 0), SAMPLE_VOCAB_MIN)
         res.put("vocabLossMask", maskHi)
         // Since v1.23.0 the run records its learning-rate multiplier (engine flipScale); since
-        // v1.27.0 the rate depends on the budget: Quick 1.0, Standard and Long 0.5.
-        val flipScale = learnScale(maxChunks)
+        // v1.27.0 the rate depends on the budget, read from the one budget table
+        // PrototypeFormat.AUTO_BUDGETS (Quick 1.0, Standard and Long 0.5).
+        val flipScale = PrototypeFormat.autoLearnScale(maxChunks).toFloat()
         res.put("flipScale", flipScale.toDouble())
         setStep("train", "Training: 0 / $maxChunks chunks")
         progressPm = 0
