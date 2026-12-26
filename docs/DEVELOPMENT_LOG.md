@@ -5,6 +5,90 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.26.0: experiment 13 at the Standard budget (2,048 tokens per arm), tested armMaskNote, chunks up to 256
+
+### 1. What problem or opportunity was identified
+
+The v1.25.0 audit (SPEC 7, DESIGN 7, CORRECTNESS 6, QUALITY 7) named one measurement gap and
+several small code gaps: the Standard-budget experiment-13 run (the open question the control
+exists for: does a lower learning rate help at a real budget, after 256 and 512 tokens showed
+no next-token gain at ×1.0's expense?); the `NOT masked` arm row had no test and no pure
+helper; `maskError` repeated "all 256,000 ids" in the row; `armSummary` formatted without
+`Locale.US`; `rateChoiceIndex` ties were untested and the rate test was long. The experiment
+chunks field was capped at 64 chunks, so a Standard-size 128×16 budget could not be entered.
+
+### 2. What was investigated
+
+`ExperimentsScreen.runExp` read `chunksEdit` with `coerceIn(1, 64)`; with 128×16 = 2,048 tokens
+(the Dashboard Standard budget) it needed 128 chunks. The arm row text lived inline in
+`ExperimentsScreen.armSummary` and could not be host-tested; `PrototypeFormat` already owned
+`vocabLabel` and the scale rules, so the mask note belongs there. `rateChoiceIndex`'s explicit
+loop and `minByOrNull` both keep the first minimum, so ties (3.0, 0.375) resolve the same way.
+The v1.25.0 experiment-13 results (256 and 512 tokens) were in `experiments/results.json`.
+
+### 3. What changes were implemented
+
+* `PrototypeFormat.kt`: new `armMaskNote(o)` (masked / NOT masked with or without `maskError` /
+  empty without `vocabMaskHi`); `rateChoiceIndex` uses `RATE_CHOICES.indices.minByOrNull { … }`.
+* `Experiments.kt`: stored `maskError` shortened to "stream unreadable or id range not maskable".
+* `ExperimentsScreen.kt`: `armSummary` uses `PrototypeFormat.armMaskNote(o)` and
+  `String.format(Locale.US, …)` (new `java.util.Locale` import); `runExp` accepts 1..256 chunks.
+* `app/build.gradle.kts`: versionName 1.26.0, versionCode 40.
+* `PrototypeTextTest.kt`: new `armMaskNoteCoversAllArmKinds`; the rate test loops over
+  `RATE_CHOICES` and covers the ties.
+* `dist/IMA-Trainer-1.26.0.apk` replaces the v1.25.0 APK; engine libraries unchanged.
+
+### 4. Files and components affected
+
+`PrototypeFormat.kt`, `Experiments.kt`, `ExperimentsScreen.kt`, `PrototypeTextTest.kt`,
+`app/build.gradle.kts`, `dist/IMA-Trainer-1.26.0.apk`; docs `README.md`,
+`docs/{CHANGELOG,FEATURES,ARCHITECTURE,PROJECT_STATUS,TESTING,DEVELOPMENT_LOG}.md`.
+
+### 5. Why the chosen implementation was appropriate
+
+Moving the note into `PrototypeFormat` gives one tested owner next to `vocabLabel`, and the row
+can no longer drift from stored results. `Locale.US` fixes a real display bug on comma-decimal
+locales. Raising the chunks cap to 256 unlocks Standard- and Long-size experiment budgets
+without touching the engine. The 2,048-token run uses the published pipeline with no rebuild
+change to the experiment definition.
+
+### 6. What tests or checks were performed
+
+Build: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD SUCCESSFUL in
+3m 38s, 0 warnings, 77 tests (PrototypeTextTest 52), 0 failed; APK 11,727,416 B, sha256
+`659a9d87…`, versionCode 40, cert `ee3194a2…`; `adb install -r` over v1.25.0 data. Emulator API
+37 x86_64 build 485: Dashboard saved result unchanged (`app: 1.26.0 (versionCode 40)`, EMA
+15.495, next 9.081, top-1 3.7%, unseen 9.051 vs 9.329 (ln 11,262)); experiment 13 with chunks
+`128` × 16 tokens = 2,048 tokens per arm (mask 11,259 ids), `Finished: done` at T+1,820 s:
+×1.0 total 15.7224 · next 9.0803 · MTP 7.6410 · 2.75 cycles · 3.595 tok/s · top-1 3.3% · flips
+1.11e-03; ×0.5 15.4197 · 8.8233 · 7.6953 · 3.62 · 2.963 · 2.3% · 5.54e-04; ×0.25 15.4928 ·
+8.9681 · 7.5488 · 4.00 · 3.468 · 5.7% · 2.79e-04 (MTP top-1 0.0%, scope 0.5/3.3/1.4%, boundary
+0.7/1.1/0.9%, 0 FATAL); arm rows read `· loss masked to 11,259 ids`; relaunch: all three #13
+results read correctly with old notes. GitHub release v1.26.0 (id 498258882, asset 11,727,416 B,
+digest `sha256:659a9d87…`); updater: before `Up to date: v1.26.0 (latest release: v1.25.0)`,
+after `Up to date: v1.26.0 (latest release: v1.26.0)`.
+
+### 7. Results
+
+This is the first positive learning-rate result on real text. At the Standard budget (2,048
+tokens per arm) ×0.5 gives the best next-token loss (8.8233 vs 9.0803 at ×1.0, −0.257 nats, and
+vs 8.9681 at ×0.25, −0.112), the lowest total loss and half the flip rate; ×0.25 gives the best
+top-1 (5.7%), the lowest MTP and a quarter of the flip rate. At 256 and 512 tokens the lower
+rates cut the total EMA/MTP and flip rate but next-token was best at ×1.0. The gain appears
+between 512 and 2,048 tokens on this stream (experiment arm config, fresh start).
+
+### 8. What remains unresolved
+
+The automatic prototype still records 1.0: the finding comes from experiment arms (no
+evaluation, unseen NLL or samples). Next: a Dashboard Standard prototype run at 0.5× (probe or
+budget-dependent rate) to confirm the gain in the full pipeline, then let Standard/Long use
+0.5× if it holds. A nonzero masked `MTP top-1` on a device is still unseen; a rate schedule is
+untested; the `NOT masked` path has a unit test but was not triggered on a device; the Long-size
+budget (256 chunks × 32 tokens) was not run; experiments 1–12 were not re-run; the `arm64-v8a`
+library was not run; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.25.0: v1.24.0 audit follow-ups and experiment 13 at 512 tokens per arm
 
 ### 1. What problem or opportunity was identified

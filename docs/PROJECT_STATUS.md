@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-26 (v1.25.0).
+Updated: 2026-12-26 (v1.26.0).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.25.0 (versionCode 39) |
-| Release build | `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17); 76 host JVM tests (9 + 51 + 10 + 6), 0 failed in build 484 (`:app:assembleRelease :app:testDebugUnitTest`, 0 warnings) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (rebuilt in v1.20.0, v1.22.0 and v1.22.1 from `engine/` with NDK 28.2.13676358, CMake 3.31.6, `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`: v1.22.1 x86_64 11,230,592 B (sha256 `a37bd466…`), arm64-v8a 12,092,984 B (sha256 `005b8480…`), 21 `Native_*` each; v1.22.0 added the `vocabMaskHi` config and evaluation field, v1.22.1 the masked MTP top-1 metric, v1.23.0 `flipScale`/`applyLearnRates`/`learnBase`: x86_64 11,233,712 B (sha256 `34938f9d…`), arm64-v8a 12,098,296 B (sha256 `4f6c5a62…`), 21 `Native_*` each; v1.24.0 `setConfig` applies the bases only when needed, `learnThreshold`: x86_64 11,233,992 B (sha256 `39f48c72…`), arm64-v8a 12,098,576 B (sha256 `eec76474…`), 21 `Native_*` each; v1.25.0 comment-only rebuild of `jni.cpp`: x86_64 11,234,040 B (sha256 `74e885ac…`), arm64-v8a 12,098,608 B (sha256 `05b1ef13…`), 21 `Java_*` each) |
+| Current version | 1.26.0 (versionCode 40) |
+| Release build | `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17); 77 host JVM tests (9 + 52 + 10 + 6), 0 failed in build 485 (`:app:assembleRelease :app:testDebugUnitTest`, 3m 38s, 0 warnings) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (rebuilt in v1.20.0, v1.22.0 and v1.22.1 from `engine/` with NDK 28.2.13676358, CMake 3.31.6, `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`: v1.22.1 x86_64 11,230,592 B (sha256 `a37bd466…`), arm64-v8a 12,092,984 B (sha256 `005b8480…`), 21 `Native_*` each; v1.22.0 added the `vocabMaskHi` config and evaluation field, v1.22.1 the masked MTP top-1 metric, v1.23.0 `flipScale`/`applyLearnRates`/`learnBase`: x86_64 11,233,712 B (sha256 `34938f9d…`), arm64-v8a 12,098,296 B (sha256 `4f6c5a62…`), 21 `Native_*` each; v1.24.0 `setConfig` applies the bases only when needed, `learnThreshold`: x86_64 11,233,992 B (sha256 `39f48c72…`), arm64-v8a 12,098,576 B (sha256 `eec76474…`), 21 `Native_*` each; v1.25.0 comment-only rebuild of `jni.cpp`: x86_64 11,234,040 B (sha256 `74e885ac…`), arm64-v8a 12,098,608 B (sha256 `05b1ef13…`), 21 `Java_*` each; unchanged in v1.26.0, no engine source change) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: v1.25.0 saved result unchanged (app 1.25.0 (versionCode 39), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab spinner restores the session rate after `Apply config` + tab switch (0.5× → 0.5×; reset → 1.0× (default)), experiment 13 at 32×16 = 512 tokens per arm (466 s, masked to 11,259 ids): ×1.0 15.2047/9.0706/3.5%, ×0.5 15.0106/9.1319/3.3%, ×0.25 14.6814/9.1955/5.7% (loss/next/top-1), flips 1.11e-03/5.56e-04/2.78e-04, 0 FATAL, results read back after a relaunch, updater `Up to date: v1.25.0 (latest release: v1.25.0)`; v1.24.0 saved result unchanged (app 1.24.0, EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab `Learning-rate scale` spinner set to 0.5× (run done in 29 s: EMA 17.2416, next-token 13.2228, flip rate 3.965e-04), experiment 13 on `test.csv_9331.tokens` (16×16, masked to 11,259 ids: ×1.0 15.0296/9.2594/1.6%, ×0.5 14.5433/9.3235/2.3%, ×0.25 14.0160/9.3363/4.3% loss/next/top-1), updater `Up to date: v1.24.0 (latest release: v1.24.0)`; v1.23.0 saved 0.5 test-build result prints `· learning rate ×0.5`, saved v1.22.1 result unchanged, final build 482 fresh Quick run reproduces v1.22.x (next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262), checks 7/7, no rate note), Training-tab Start (EMA 18.9041, next-token 12.4075, top-1 1.56%), updater `Up to date: v1.23.0 (latest release: v1.23.0)`; v1.22.1 saved v1.22.0 result unchanged, Training-tab mask note, Training-tab Start on the new library (4 chunks, 64 tokens, full-vocab loss: EMA 17.5645, next-token 13.0427, top-1 1.56%) and a fresh masked Quick run (READY in 164 s: next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen NLL 9.051 vs 9.329 (ln 11,262), checks 7/7, masked-to-masked comparison); v1.22.0 old unmasked report unchanged, fresh masked Quick run and `Train more` (498 tokens: next-token 9.097, top-1 4.2%, unseen 9.109, checks 7/7); earlier v1.21.0 saved manual-check choices across a tab switch and a relaunch, `Check now` 64 tokens with the boundary stop off; Quick, Standard and Long budget runs, checks, samples, manual checkpoint, report, export, history, updater (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: v1.26.0 saved result unchanged (app 1.26.0 (versionCode 40), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), experiment 13 at 128×16 = 2,048 tokens per arm (Standard budget, 1,820 s, masked to 11,259 ids): ×1.0 15.7224/9.0803/3.3%, ×0.5 15.4197/8.8233/2.3%, ×0.25 15.4928/8.9681/5.7% (loss/next/top-1), flips 1.11e-03/5.54e-04/2.79e-04, 0 FATAL, all three #13 results read back after a relaunch, updater `Up to date: v1.26.0 (latest release: v1.26.0)`; v1.25.0 saved result unchanged (app 1.25.0 (versionCode 39), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab spinner restores the session rate after `Apply config` + tab switch (0.5× → 0.5×; reset → 1.0× (default)), experiment 13 at 32×16 = 512 tokens per arm (466 s, masked to 11,259 ids): ×1.0 15.2047/9.0706/3.5%, ×0.5 15.0106/9.1319/3.3%, ×0.25 14.6814/9.1955/5.7% (loss/next/top-1), flips 1.11e-03/5.56e-04/2.78e-04, 0 FATAL, results read back after a relaunch, updater `Up to date: v1.25.0 (latest release: v1.25.0)`; v1.24.0 saved result unchanged (app 1.24.0, EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab `Learning-rate scale` spinner set to 0.5× (run done in 29 s: EMA 17.2416, next-token 13.2228, flip rate 3.965e-04), experiment 13 on `test.csv_9331.tokens` (16×16, masked to 11,259 ids: ×1.0 15.0296/9.2594/1.6%, ×0.5 14.5433/9.3235/2.3%, ×0.25 14.0160/9.3363/4.3% loss/next/top-1), updater `Up to date: v1.24.0 (latest release: v1.24.0)`; v1.23.0 saved 0.5 test-build result prints `· learning rate ×0.5`, saved v1.22.1 result unchanged, final build 482 fresh Quick run reproduces v1.22.x (next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262), checks 7/7, no rate note), Training-tab Start (EMA 18.9041, next-token 12.4075, top-1 1.56%), updater `Up to date: v1.23.0 (latest release: v1.23.0)`; v1.22.1 saved v1.22.0 result unchanged, Training-tab mask note, Training-tab Start on the new library (4 chunks, 64 tokens, full-vocab loss: EMA 17.5645, next-token 13.0427, top-1 1.56%) and a fresh masked Quick run (READY in 164 s: next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen NLL 9.051 vs 9.329 (ln 11,262), checks 7/7, masked-to-masked comparison); v1.22.0 old unmasked report unchanged, fresh masked Quick run and `Train more` (498 tokens: next-token 9.097, top-1 4.2%, unseen 9.109, checks 7/7); earlier v1.21.0 saved manual-check choices across a tab switch and a relaunch, `Check now` 64 tokens with the boundary stop off; Quick, Standard and Long budget runs, checks, samples, manual checkpoint, report, export, history, updater (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -296,29 +296,41 @@ per arm (32×16, masked to 11,259 ids, 466 s): total 15.2047 → 15.0106 → 14.
 default stays 1.0. Released as v1.25.0 (release id 498216858, build 484, `d56493b3…`, asset
 11,727,092 B).
 
-Open after v1.25.0 (v1.25.0 audit: SPEC 7, DESIGN 7, CORRECTNESS 6, QUALITY 7; all v1.24.0 audit
-code items are done):
-- Next measurement (the open question the control exists for): experiment 13 at the Standard
-  budget (128×16 = 2,048 tokens per arm, about 30 minutes on the emulator with the published
-  build 484 — no rebuild needed) or a masked Dashboard Quick/Standard run at 0.5×. 256 and 512
-  tokens agree (next-token best at 1.0, lower rates cut the total EMA/MTP and flip rate, ×0.25
-  gave the best top-1 at 512 tokens: 5.7%), but a 2,000+ token budget is still needed before
-  changing `AutoPrototype.LEARN_SCALE`. A nonzero masked `MTP top-1` on a device is still unseen
-  (0.0% in all arms so far). A rate schedule (warm-up or decay) is untested in the app.
-- Next code round (v1.26.0): move the mask note out of `ExperimentsScreen.armSummary` into a
-  pure, tested `PrototypeFormat` helper (mask > 0, mask 0 with and without `maskError`, absent
-  key — today the `NOT masked` branch has no test and was not exercised on a device); shorten
-  the stored `maskError` text (the row repeats "all 256,000 ids"); give `armSummary`'s
-  `String.format` `Locale.US`; cover `rateChoiceIndex` ties (3.0 → 2×, 0.375 → 0.5×) and shorten
-  the rate test with a loop; `Experiments` still mixes static defs with I/O (`streamMask`,
-  `loadResults`); `TrainingScreen.build()` makes a blocking `Engine.configJson()` JNI read on
-  the UI thread (short; `refreshStatus` uses `tryLock` for the same reason).
-- Robustness not exercised on a device: a stream read failure in `streamVocabMask` (0 → the arm
-  stores `maskError` and prints `NOT masked`) and a stream whose max id is 0, 1, 255,999 or
-  larger on a device.
+Done in v1.26.0: the v1.25.0 audit code items and the Standard-budget measurement. Experiments:
+the chunks field accepts 1..256 chunks (was 1..64), so 128×16 = 2,048 tokens per arm (Standard)
+or 256×32 = 8,192 (Long) can run as experiments. `PrototypeFormat.armMaskNote(result)` (new, one
+owner for the arm row's mask note: masked / NOT masked with or without `maskError` / empty
+without `vocabMaskHi`); `ExperimentsScreen.armSummary` uses it and formats with `Locale.US`;
+the stored `maskError` is shortened to "stream unreadable or id range not maskable";
+`rateChoiceIndex` uses `minByOrNull` (ties: 3.0 → 2×, 0.375 → 0.5×). Tests: 77 (PrototypeTextTest
+52; +1 `armMaskNoteCoversAllArmKinds`), 0 failed, 0 warnings. Device build 485: experiment 13 at
+128×16 = 2,048 tokens per arm (masked to 11,259 ids, 1,820 s): total 15.7224 → 15.4197 →
+15.4928, next 9.0803 → 8.8233 → 8.9681, top-1 3.3% → 2.3% → 5.7%, flips 1.11e-03 → 5.54e-04 →
+2.79e-04 (full table: `docs/TESTING.md` §v1.26.0). At the Standard budget ×0.5 gives the best
+next-token loss (0.257 nats below ×1.0, 0.112 below ×0.25), the lowest total loss and half the
+flip rate; ×0.25 gives the best top-1 (5.7%) and the lowest MTP and flip rate. The automatic
+Dashboard default stays 1.0 in this release. Released as v1.26.0 (release id 498258882, build 485,
+`659a9d87…`, asset 11,727,416 B).
+
+Open after v1.26.0 (all v1.25.0 audit code items are done; the v1.26.0 audit follows):
+- Top priority — confirm the Standard-budget finding in the automatic prototype: the automatic
+  run always records 1.0 (`AutoPrototype.LEARN_SCALE`). Next: run the Dashboard Standard budget
+  at 0.5× (a probe build, or a budget-dependent rate) to see whether the gain holds in the full
+  prototype pipeline (evaluation, unseen NLL, samples); if it does, let Standard/Long use 0.5×
+  (the default Quick budget of 512 tokens showed no gain at 0.5×). Also: a nonzero masked `MTP
+  top-1` on a device is still unseen (0.0% in all arms); a rate schedule (warm-up or decay) is
+  untested in the app.
+- Measurement notes: the 2,048-token run used the experiment arm config and a fresh start; the
+  experiment mask (11,259 ids) differs from the Dashboard mask (11,262); it was the first device
+  run above 64 chunks (the new 1..256 cap) and the first at Standard size.
+- Robustness not exercised on a device: the `NOT masked` path (`streamVocabMask` returning 0) —
+  now unit-tested through `PrototypeFormat.armMaskNote` (mask 0 with and without `maskError`)
+  but not triggered on a device; a stream whose max id is 0, 1, 255,999 or larger on a device.
 - Open notes: the other Training-tab settings are still not restored after a tab switch (only
-  the rate is); an unapplied rate choice is lost on a tab switch (documented); experiments 1–12
-  were not re-run on the new library; the `arm64-v8a` library not run; no physical phone.
+  the rate is); an unapplied rate choice is lost on a tab switch (documented); `Experiments`
+  still mixes static defs with I/O (`streamMask`, `loadResults`); `TrainingScreen.build()` makes
+  a blocking `Engine.configJson()` JNI read on the UI thread (short); experiments 1–12 were not
+  re-run on the new library; the `arm64-v8a` library not run; no physical phone.
 
 Done in v1.22.1: the v1.22.0 audit follow-ups. `Model::mtpForward` records a metric top-1 over
 `vocabLimit()` (`lastMtpMetricTop1_`, reported by `trainStep` as `mtpTop1`; `lastMtpTop1_` stays

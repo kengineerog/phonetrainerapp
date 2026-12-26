@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (51 tests since v1.25.0, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (52 tests since v1.26.0, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -805,6 +805,55 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.26.0 Experiment 13 at the Standard budget (128×16 = 2,048 tokens per arm), tested armMaskNote, chunks up to 256 (emulator API 37, x86_64, build 485)
+
+* Host build 485: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 3m 38s, 0 warnings, 77 tests (`ConfigSplitIndexTest` 9, `PrototypeTextTest` 52,
+  `PrototypeStoreTest` 10, `StreamIdentityTest` 6), 0 failed. APK 11,727,416 B, sha256
+  `659a9d8716a4478f1e581b0b148affc689dbcd577fdfd8f03876b4e75a438d2b`, versionName 1.26.0,
+  versionCode 40, cert `ee3194a2…`; packaged libs 1,243,624 (`x86_64`) / 1,218,008 (`arm64-v8a`)
+  bytes, unchanged from v1.25.0 (no engine source change; the host selftest was not re-run);
+  `adb install -r` Success over v1.25.0 data (`versionName=1.26.0`).
+* New unit test `armMaskNoteCoversAllArmKinds`: masked arm (`· loss masked to 11,259 ids`), mask
+  0 with the v1.26.0 reason, mask 0 without a reason (a v1.24.0 failed-mask result), an older
+  long reason printed as stored, and no note without `vocabMaskHi` (experiments 1–12). The rate
+  test now loops over `RATE_CHOICES` and checks the ties (3.0 → 2×, 0.375 → 0.5×), 0/NaN → 1.0,
+  0.0625 → 0.125×, 16 → 4×.
+* Emulator build 485, installed over v1.25.0 data. Dashboard saved result unchanged: `app: 1.26.0
+  (versionCode 40) · package com.iqmax.ima`, EMA 15.495, next-token 9.081, MTP 7.515, top-1
+  3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262).
+* Experiment 13 on `test.csv_9331.tokens` via the virtual SD card (microSD, 52,347 tokens),
+  chunks field `128` (accepted by the new 1..256 cap; the old cap was 64) × 16 tokens = 2,048
+  tokens per arm (the Standard budget), fresh deterministic start, loss masked at run time to
+  11,259 ids (uniform ln(11,259) = 9.329), `Finished: done` at T+1,820 s:
+
+  | Arm | Total loss | Next-token | MTP | Cycles | tok/s | Flip rate | Top-1 | MTP top-1 | Scope | Boundary |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | ×1.0 (default) | 15.7224 | 9.0803 | 7.6410 | 2.75 | 3.595 | 1.11e-03 | 3.3% | 0.0% | 0.5% | 0.7% |
+  | ×0.5 | 15.4197 | 8.8233 | 7.6953 | 3.62 | 2.963 | 5.54e-04 | 2.3% | 0.0% | 3.3% | 1.1% |
+  | ×0.25 | 15.4928 | 8.9681 | 7.5488 | 4.00 | 3.468 | 2.79e-04 | 5.7% | 0.0% | 1.4% | 0.9% |
+
+  Each arm row reads `· loss masked to 11,259 ids` (new `armMaskNote` path) and `chunks 128×16`;
+  the recorded list shows the new result (`#13 … 2026-12-26 01:11 · done`) above the v1.25.0
+  32×16 result (`00:38`) and the v1.24.0 16×16 result (`00:00`); after a force-stop and relaunch
+  all three result cards read correctly with their masked arm lines and old notes. 0 FATAL.
+  Reading: at the Standard budget the lower rates work where 256 and 512 tokens showed no
+  next-token gain. ×0.5 gives the best next-token loss (8.8233, 0.257 below ×1.0 and 0.112 below
+  ×0.25), the lowest total loss (15.4197) and half the flip rate; ×0.25 gives the best top-1
+  (5.7% vs 3.3% at ×1.0), the lowest MTP (7.5488) and a quarter of the flip rate; ×1.0 has the
+  highest total loss and MTP here (cycles 2.75). The automatic Dashboard default stays 1.0 in
+  this build; a Dashboard Standard run at 0.5× is the next check.
+* Updater: before `Check now` `Installed: v1.26.0 · source: github.com/kengineerog/phonetrainerapp
+  / Up to date: v1.26.0 (latest release: v1.25.0). / Last check: 2026-12-26 01:44:16`; after
+  `Up to date: v1.26.0 (latest release: v1.26.0). / Last check: 2026-12-26 01:47:55`; 0 FATAL.
+  GitHub release v1.26.0: id 498258882, created 2026-12-26T09:47:18Z, published
+  2026-12-26T09:47:30Z, asset `IMA-Trainer-1.26.0.apk` 11,727,416 bytes, digest
+  `sha256:659a9d8716a4478f1e581b0b148affc689dbcd577fdfd8f03876b4e75a438d2b`, state uploaded.
+* Not exercised in this round: the `NOT masked` path on a device (an arm whose `streamVocabMask`
+  returns 0; unit test only); the chunks cap above 128 (256 chunks, Long-size budget); experiments
+  1–12 on the new library (configs unchanged; 7 not run in-app); the `arm64-v8a` library on a
+  phone; no physical phone.
 
 ### v1.25.0 Audit follow-ups and experiment 13 at 512 tokens per arm (emulator API 37, x86_64, build 484)
 

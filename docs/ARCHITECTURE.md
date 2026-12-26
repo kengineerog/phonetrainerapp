@@ -181,7 +181,9 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   0.5, 0.25, 0.125, 2.0, 4.0), `RATE_EXPERIMENT` (the subset 1.0, 0.5, 0.25), `RATE_CHOICE_LABELS`,
   `rateChoiceLabel`, `rateArmLabel`, `rateChoiceIndex` (the nearest choice after `normalizeScale`;
   one owner for the offered rates, used by the Training-tab spinner and experiment 13; since
-  v1.25.0), `lossMask(result)`, `vocabMask(vocabSize, minVocab)`,
+  v1.25.0), `armMaskNote(result)` (the arm row's mask note: `· loss masked to N ids`, `· NOT
+  masked (all 256,000 ids: <maskError>)`, or empty without `vocabMaskHi`; since v1.26.0),
+  `lossMask(result)`, `vocabMask(vocabSize, minVocab)`,
   `evalMask(evaluator result)`, `vocabLabel(mask)` (all since v1.22.1: one owner for the mask rule
   and label; since v1.23.0 `vocabMask` returns 0 for a vocabulary of 256,000 ids or more,
   `idsFromLabel(label)` parses a `"11,262"`-style label back to its id count or 0, and
@@ -405,13 +407,17 @@ external floating-point reference. Since v1.24.0 an arm with `maskToStream` (exp
 `Experiments.streamMask(InputStream)` reads the first 2,000,000 int32 LE tokens of the stream
 and returns highest id + 1 when it is in 2..255,999 (else 0), `streamVocabMask(ctx, tf)`
 opens an internal file or a SAF document for it; the arm result stores `vocabMaskHi` and,
-when it is 0, `maskError`; `armSummary` adds `· loss masked to N ids` (through
-`PrototypeFormat.vocabLabel`) or, when the mask is 0, `· NOT masked (all 256,000 ids: …)`. The
+when it is 0, `maskError` ("stream unreadable or id range not maskable"). Since v1.26.0
+`PrototypeFormat.armMaskNote(result)` builds the row's mask note (`· loss masked to N ids`
+through `vocabLabel`, `· NOT masked (all 256,000 ids: <maskError>)` when the mask is 0, or
+nothing without `vocabMaskHi`) and `armSummary` formats its numbers with `Locale.US`. The
 arm config JSON itself (shown in the description) carries only `flipScale`. Since v1.25.0
 experiment 13's arms come from `PrototypeFormat.RATE_EXPERIMENT` (a subset of `RATE_CHOICES`),
 so the spinner and the experiment share one rate list; the Training-tab spinner starts at
 `rateChoiceIndex(Engine.configJson().optDouble("flipScale", 1.0))`, so it shows the rate the
-native session holds after an `Apply config` and a tab switch.
+native session holds after an `Apply config` and a tab switch. Since v1.26.0 `runExp` accepts
+1..256 chunks (was 1..64), so Standard-size (128×16 = 2,048 tokens per arm) and Long-size
+(256×32 = 8,192) budgets can run as experiments.
 
 ### CheckpointStore (CheckpointStore.kt)
 

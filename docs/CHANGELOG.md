@@ -3,7 +3,45 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0 and v1.25.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0 and v1.26.0 work).
+
+## v1.26.0 — 2026-12-26
+
+**Experiment 13 at the Standard budget (2,048 tokens per arm): a lower learning rate lowers the
+next-token loss there, and the v1.25.0 audit code fixes.** No change to the model spec, weights,
+checkpoints, engine libraries or generation.
+
+- Experiments (Kotlin): the chunks field accepts 1..256 chunks (was 1..64), so a Standard-size
+  (128×16 = 2,048 tokens per arm) or Long-size (256×32 = 8,192) budget can run as an experiment.
+- `PrototypeFormat.armMaskNote(result)` (new, one owner): "" without `vocabMaskHi` (experiments
+  1–12 and pre-v1.24.0 results), " · loss masked to 11,259 ids" (through `vocabLabel`) when the
+  mask is applied, " · NOT masked (all 256,000 ids: <maskError>)" when the stored mask is 0 (no
+  reason printed when a v1.24.0 failed-mask result stored no `maskError`).
+  `ExperimentsScreen.armSummary` uses it and formats with `Locale.US` (a comma-decimal locale can
+  no longer print `loss 15,2047`). The stored `maskError` is shorter: "stream unreadable or id
+  range not maskable".
+- `PrototypeFormat.rateChoiceIndex` uses `minByOrNull` (ties keep the smaller rate: 3.0 → 2×,
+  0.375 → 0.5×); the rate test uses a loop; new test `armMaskNoteCoversAllArmKinds` (masked, mask
+  0 with and without `maskError`, an older long reason as stored, absent key).
+- Device measurement, experiment 13 at 128×16 = 2,048 tokens per arm (emulator API 37 x86_64,
+  build 485, `test.csv_9331.tokens` via the virtual SD card, mask 11,259 ids, uniform 9.329,
+  fresh start, `Finished: done` at T+1,820 s): ×1.0 loss 15.7224 · next 9.0803 · MTP 7.6410 ·
+  2.75 cycles · 3.595 tok/s · flips 1.11e-03 · top-1 3.3% · scope 0.5% · boundary 0.7%; ×0.5
+  15.4197 · 8.8233 · 7.6953 · 3.62 · 2.963 · 5.54e-04 · 2.3% · 3.3% · 1.1%; ×0.25 15.4928 ·
+  8.9681 · 7.5488 · 4.00 · 3.468 · 2.79e-04 · 5.7% · 1.4% · 0.9% (MTP top-1 0.0%, 0 FATAL).
+  At the Standard budget the lower rates work where 256 and 512 tokens showed no next-token
+  gain: ×0.5 gives the best next-token loss (0.257 below ×1.0 and 0.112 below ×0.25), the lowest
+  total loss and half the flip rate; ×0.25 gives the best top-1 (5.7%) and the lowest MTP and
+  flip rate. The automatic Dashboard default stays 1.0 in this release (the default Quick budget
+  showed no gain at 0.5×); a Dashboard Standard prototype run at 0.5× is the next check before
+  Standard/Long could use 0.5×. Full table: `docs/TESTING.md` §v1.26.0.
+- Tests: 77 JVM tests (`PrototypeTextTest` 52, +1), 0 failed, 0 warnings. APK 11,727,416 B,
+  sha256 `659a9d8716a4478f1e581b0b148affc689dbcd577fdfd8f03876b4e75a438d2b`, versionCode 40;
+  engine libraries unchanged (x86_64 1,243,624 / arm64-v8a 1,218,008 bytes packaged). Release
+  v1.26.0 (id 498258882) with asset `IMA-Trainer-1.26.0.apk`.
+- Compatibility: saved results, checkpoints, vocabulary locks and reports are unchanged; a
+  stored long `maskError` from v1.25.0 prints as stored; a config without `flipScale` keeps 1.0;
+  experiment IDs 1–12 keep their configs.
 
 ## v1.25.0 — 2026-12-26
 
