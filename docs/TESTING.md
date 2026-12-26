@@ -30,13 +30,16 @@ JSON round trip, clamping and per-field fallback including non-string file keys 
 1024-character limit, stored experiment ids checked against the catalog) and `RestoreIndexTest`
 (4 tests, added in v1.29.1: a listed key wins over the previous position; a deleted or unknown
 key falls back to the previous position clamped, the first item after a rebuild; a shorter list
-clamps; an empty list gives 0), `TrainingExtrasTest` (4 tests, added in v1.30.0: defaults and
+clamps; an empty list gives 0), `TrainingExtrasTest` (5 tests since v1.30.1, added in v1.30.0: defaults and
 per-field fallback including non-string values and an intentionally empty prompt, round trip,
-live clamps, stored bad values) and `VocabularyFormTest` (3 tests, added in v1.30.0: defaults and
+live clamps, stored bad values; `scopeAndDomainLabelsMatchTheCounts` added in v1.30.1) and `VocabularyFormTest` (3 tests, added in v1.30.0: defaults and
 fallback, round trip, choices and clamp). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
 Kotlin; the other classes use the real `org.json` classes through
 `testImplementation("org.json:json:20240303")`. All run with
-`gradle --no-daemon testDebugUnitTest` and use no Android classes.
+`gradle --no-daemon testDebugUnitTest`. The test classes use no Android classes; the form
+classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `VocabularyForm`) import
+`android.content.Context` for `load`/`save` only, and since v1.30.1 these call `PrefsJson`
+(`Storage.prefs`); the parse, clamp and JSON code they test runs on the host JVM.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
 other verification relies on the build, the host harness/CLI, and emulator runs.
 
@@ -819,6 +822,37 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.30.1 Audit follow-ups (token stream key, label owners, clamped write-back, PrefsJson) (emulator API 37, x86_64, build 494)
+
+* Host build 494: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 3m 31s, 0 warnings, 105 tests (ConfigSplitIndexTest 9 + ExperimentDefsTest 5 +
+  ExperimentFormTest 4 + PrototypeStoreTest 10 + PrototypeTextTest 54 + RestoreIndexTest 4 +
+  StreamIdentityTest 6 + TrainingExtrasTest 5 + TrainingFormTest 5 + VocabularyFormTest 3), 0
+  failed. APK 11,765,728 bytes, SHA-256 `1becc4ea…`, versionCode 48, packaged libs unchanged
+  (x86_64 1,243,624 B, arm64-v8a 1,218,008 B).
+* Emulator build 494, installed over v1.30.0 data. Training tab restored: prompt
+  `Hello_IMA_trainer`, `Sentence`, `Code`, length `12`, max chunks `4`.
+* Typed `0` in the generation length, then `Generate`: completion shown, `tokens: 2053` (one
+  id), `vocab mask: [16, 11262) (byte tokens + merges)`, `all ids inside mask: true`, `scope:
+  sentence`, `draft checks: 1 · accepted: 0`, `stopped by boundary: false`, `1104 ms`; the
+  length field then showed `1` (clamped write-back). Length set back to `12`, max chunks back to
+  `4`; both kept after a relaunch.
+* Vocabulary source switch: a 165-byte file `ima_probe.txt` was pushed to the app's external
+  `raw` folder (`/sdcard/Android/data/com.iqmax.ima/files/raw/`); `Rescan sources` then listed
+  `[internal] ima_probe.txt (165 B)`; selected it (before: `[internal] input.txt (1.1 MB)`) —
+  kept after Dashboard → Vocabulary and after a force-stop and relaunch. Then the probe file
+  was deleted: after `Rescan sources` the source fell back to `[internal] input.txt (1.1 MB)`,
+  also after a relaunch (saved key now that file).
+* 0 app crashes: `logcat -b crash` has no `iqmax` lines; two entries are `uiautomator` helper
+  crashes, not the app.
+* Updater: before the release, installed v1.30.1 read `Up to date: v1.30.1 (latest release:
+  v1.30.0)` (05:59:50); 38 s after publish (06:03:28) `Up to date: v1.30.1 (latest release:
+  v1.30.1)`.
+* Not verified: a physical phone; the arm64 library; the `tokenizeRaw` key fix on a device (no
+  fresh raw tokenization was run); the prompt-over-2048 write-back on a device (host clamp test
+  only); activity recreation; a microSD key missing at launch; malformed stored JSON on a
+  device (host tests only).
 
 ### v1.30.0 Remembered Training generation inputs, token stream and Vocabulary sample budget (emulator API 37, x86_64, build 493)
 

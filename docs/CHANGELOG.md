@@ -3,14 +3,52 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1 and v1.30.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0 and v1.30.1 work).
+
+## v1.30.1 — 2026-12-26
+
+**Audit follow-ups to v1.30.0.** No change to the model spec, weights, checkpoints, engine
+libraries or the saved form formats (same prefs keys: `train_form_json`, `train_extras_json`,
+`exp_form_json`, `vocab_form_json`).
+
+- Training token-stream selection after tokenization: `tokenizeRaw` now passes the key of the new
+  stream itself (file path or SAF URI) to `refreshTokens` instead of its file name, so an internal
+  token file and a microSD stream with the same name can no longer pick the wrong file. The
+  `refreshTokens` argument is now a key (`preferKey`).
+- Spinner label lists have one owner: `TrainingExtras.SCOPE_LABELS` (Auto, Word, Phrase, Sentence,
+  Paragraph, Structural block) and `TrainingExtras.DOMAIN_LABELS` (General, Code);
+  `SCOPE_COUNT` and `DOMAIN_COUNT` follow the lists and `TrainingScreen` uses them.
+- `Generate` writes the clamped inputs back to both fields: a prompt over 2048 characters is shown
+  cut to 2048 characters, and a length outside 1..64 is shown as its clamped value. On the
+  emulator, a typed 0 generated 1 token (`tokens: 2053`, `draft checks: 1`) and the field then
+  showed 1.
+- Spinner callbacks after an adapter rebuild: the Training token-stream picker and the Vocabulary
+  source picker ignore a queued `onItemSelected` from the temporary position 0, so a transient
+  wrong key is never saved.
+- New `PrefsJson.kt` (`load`, `save`, `str`): the saved forms (`TrainingForm`, `TrainingExtras`,
+  `ExperimentForm`, `VocabularyForm`) share one prefs load/save and one string-field parse; no
+  format change.
+- Tests: `TrainingExtrasTest` 5 (new: label lists and their counts); 105 host tests, 0 failed.
+- Build 494: BUILD SUCCESSFUL in 3m 31s, 0 warnings. APK 11,765,728 bytes, SHA-256
+  `1becc4ea0a4e0178e64c0f7318d57bd54a62b50d2edc24f5311899971a7ab57b`, versionCode 48.
+- Emulator (build 494, installed over v1.30.0 data): Training inputs restored from v1.30.0
+  (prompt `Hello_IMA_trainer`, `Sentence`, `Code`, length 12, max chunks 4); typed 0 then
+  `Generate` gave 1 token and the field showed 1; Vocabulary source switched to a probe raw file
+  `ima_probe.txt` (165 B), kept after a tab switch and a relaunch; after deleting the probe file,
+  `Rescan sources` fell back to `[internal] input.txt (1.1 MB)`, also after a relaunch; 0 app
+  crashes; updater before `Up to date: v1.30.1 (latest release: v1.30.0)` (05:59:50), after
+  `Up to date: v1.30.1 (latest release: v1.30.1)` (06:03:28, 38 s after publish).
+- Documentation: the v1.30.0 wording "no Android classes" for `TrainingExtras` and `VocabularyForm`
+  is corrected (they import `android.content.Context` for load/save; the parse/clamp code uses
+  only `org.json`).
 
 ## v1.30.0 — 2026-12-26
 
 **The rest of the Training-tab inputs and the Vocabulary-tab inputs are remembered.** No change
 to the model spec, weights, checkpoints, engine libraries or experiment definitions.
 
-- New `TrainingExtras.kt` (Kotlin, no Android classes; it uses `org.json`): the Training-tab
+- New `TrainingExtras.kt` (form logic with no Android calls, only `org.json`; `load`/`save` use
+  `Storage.prefs` with the Android `Context`, shared in `PrefsJson` since v1.30.1): the Training-tab
   inputs outside the Configuration form — token stream key, generation prompt, scope spinner
   (0..5), domain spinner (0..1) and generation length — are saved as JSON in `Storage.prefs` key
   `train_extras_json` at every change and before a generation, and restored in
@@ -20,7 +58,8 @@ to the model spec, weights, checkpoints, engine libraries or experiment definiti
   (no key, "The quick brown fox", Auto, General, 8 tokens); a stored length over 64 clamps to
   64, below 1 falls back to 8; the live field clamps a typed value to 1..64 (0 is shown and used
   as 1) and `Generate` saves the clamped inputs again. The prompt is kept up to 2048 characters.
-- New `VocabularyForm.kt` (Kotlin, no Android classes; it uses `org.json`): the chosen raw text
+- New `VocabularyForm.kt` (form logic with no Android calls, only `org.json`; `load`/`save` use
+  `Storage.prefs` with the Android `Context`, shared in `PrefsJson` since v1.30.1): the chosen raw text
   source key and the sample-budget spinner position (8/32/64/128 MB, default 32 MB) are saved in
   `Storage.prefs` key `vocab_form_json` and restored under a `loadingForm` guard;
   `VocabularyForm.SAMPLE_MB` is now the one owner of the sample-budget choices.

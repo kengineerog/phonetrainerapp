@@ -44,6 +44,7 @@ app/src/main/java/com/iqmax/ima/
   TrainingForm.kt           saved Training-tab Configuration form: Form (domain values), option lists, clamped, index helpers, toJson/fromJson, configJson (engine keys + flipScale), load/save in prefs key train_form_json (v1.28.0; domain values and configJson since v1.28.1)
   TrainingExtras.kt         saved Training-tab inputs outside the Configuration form: Form (tokenKey, prompt, scope, domain, maxTokens), clamped, toJson/fromJson, load/save in prefs key train_extras_json (v1.30.0)
   VocabularyForm.kt         saved Vocabulary-tab inputs: Form (sourceKey, sampleIndex), SAMPLE_MB (8/32/64/128 MB), clamped, toJson/fromJson, load/save in prefs key vocab_form_json (v1.30.0)
+  PrefsJson.kt              shared prefs JSON helper for the saved forms: load(ctx, key), save(ctx, key, json), str(obj, key, maxLen) (v1.30.1)
   StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
@@ -432,13 +433,21 @@ under a `loadingExtras` guard and saves on every change; `refreshTokens()` does 
 rebuilds the spinner. Stored invalid values fall back to the defaults (no key, "The quick brown
 fox", Auto, General, 8); a stored length over 64 clamps to 64, below 1 falls back to 8.
 
+Since v1.30.1 `refreshTokens(preferKey)` takes the key of the new stream (the path or URI that
+`tokenizeRaw` just wrote, not the file name); `TrainingExtras.SCOPE_LABELS` and `DOMAIN_LABELS`
+are the one owner of the spinner labels (`SCOPE_COUNT` / `DOMAIN_COUNT` follow their sizes);
+`Generate` writes the clamped prompt and length back to both fields; and the token-stream picker
+ignores a queued `onItemSelected` whose position is not the spinner's current position.
+
 ### Vocabulary tab saved inputs (VocabularyForm.kt)
 
 Since v1.30.0 `VocabularyForm` saves the Vocabulary-tab inputs in prefs key `vocab_form_json`:
 the raw source key (file path or SAF URI) and the sample-budget spinner position (`SAMPLE_MB` =
 8/32/64/128 MB, default 32 MB, the one owner of the choices). `VocabularyScreen` restores them in
 `build()` under a `loadingForm` guard and saves on every change; `refreshSources()` selects the
-listed source with the saved key, else the previous position clamped (`restoreIndex`).
+listed source with the saved key, else the previous position clamped (`restoreIndex`). Since
+v1.30.1 the source picker ignores a queued `onItemSelected` whose position is not the spinner's
+current position, like the Training token-stream picker.
 
 ### Experiments (ExperimentDefs.kt, Experiments.kt, ExperimentForm.kt)
 

@@ -5,6 +5,59 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.30.1: audit follow-ups — token stream key, label owners, clamped write-back, PrefsJson
+
+**Problem.** The v1.30.0 audit named five clean-up items: `refreshTokens()` matched a fresh
+tokenization by file name instead of the new stream's key; the scope/domain spinner label lists
+were copied in `TrainingScreen` and `TrainingExtras`; `Generate` clamped the length and the
+prompt but did not show the clamped values in the fields; a queued spinner callback from
+position 0 after an adapter rebuild could save a transient key; and four saved forms each
+repeated the same `Storage.prefs` JSON load/save code. The docs also said the v1.30.0 form
+classes use "no Android classes", but they import `android.content.Context` for load/save.
+
+**Changes.** `refreshTokens(preferKey: String?)` now takes the key; `tokenizeRaw` passes
+`outFile.absolutePath` or `outDoc.uri.toString()`. `TrainingExtras.SCOPE_LABELS` and
+`DOMAIN_LABELS` own the label lists, `SCOPE_COUNT` / `DOMAIN_COUNT` follow their sizes, and
+`TrainingScreen` uses them. `Generate` writes the clamped prompt (≤2048 characters) and length
+(1..64) back to the fields. The Training token-stream picker and the Vocabulary source picker
+ignore an `onItemSelected` whose position is not the spinner's current position. New
+`PrefsJson.kt` (`load`, `save`, `str`) is used by `TrainingForm`, `TrainingExtras`,
+`ExperimentForm` and `VocabularyForm`; JSON format and prefs keys do not change.
+`TrainingExtrasTest` gets `scopeAndDomainLabelsMatchTheCounts` (5 tests).
+
+**Files.** `app/src/main/java/com/iqmax/ima/PrefsJson.kt` (new), `TrainingExtras.kt`,
+`VocabularyForm.kt`, `ExperimentForm.kt`, `TrainingForm.kt`, `TrainingScreen.kt`,
+`VocabularyScreen.kt`, `app/src/test/java/com/iqmax/ima/TrainingExtrasTest.kt`,
+`app/build.gradle.kts` (1.30.1, versionCode 48), docs (`CHANGELOG`, `FEATURES`,
+`ARCHITECTURE`, `PROJECT_STATUS`, `TESTING`, `DEVELOPMENT_LOG`), `README.md`,
+`dist/IMA-Trainer-1.30.1.apk`.
+
+**Checks.** Build 494: BUILD SUCCESSFUL in 3m 31s, 0 warnings, 105 host tests
+(9 + 5 + 4 + 10 + 54 + 4 + 6 + 5 + 5 + 3), 0 failed; APK 11,765,728 bytes, SHA-256
+`1becc4ea0a4e0178e64c0f7318d57bd54a62b50d2edc24f5311899971a7ab57b`, versionCode 48, packaged
+libs unchanged (x86_64 1,243,624 B, arm64-v8a 1,218,008 B). Emulator API 37 x86_64, build 494
+installed over v1.30.0 data: Training inputs restored (prompt `Hello_IMA_trainer`, `Sentence`,
+`Code`, 12, max chunks 4); typed 0 then `Generate` gave 1 token (`tokens: 2053`, `draft checks:
+1`, scope sentence, mask [16, 11262), 1104 ms) and the length field showed 1; Vocabulary source
+switched to a probe raw file `[internal] ima_probe.txt (165 B)`, kept after Dashboard →
+Vocabulary and a relaunch; after deleting the probe file, `Rescan sources` fell back to
+`[internal] input.txt (1.1 MB)`, also after a relaunch; 0 app crashes; updater before
+`Up to date: v1.30.1 (latest release: v1.30.0)` (05:59:50), after `Up to date: v1.30.1 (latest
+release: v1.30.1)` (06:03:28, 38 s after publish).
+
+**Why.** One key type for token-stream selection removes a name collision; one owner for the
+spinner labels removes a copy that could drift; showing the clamped values makes what was used
+visible; ignoring stale spinner callbacks prevents saving a transient key; one prefs helper
+keeps the four forms on the same load/save path.
+
+**Open.** The Training tab still keeps two prefs keys (`train_form_json`, `train_extras_json`);
+folding them into one form would change the stored format and needs its own round. Not verified
+on a device: a fresh raw tokenization after the key fix, the prompt-over-2048 write-back, a
+deleted Training/Experiments file key (only the Vocabulary raw source deletion was exercised),
+activity recreation, the arm64 library, a physical phone.
+
+---
+
 ## 2026-12-26 — v1.30.0: remembered Training generation inputs, token stream and Vocabulary sample budget
 
 **Problem.** After v1.28 and v1.29 saved the Training Configuration form and the Experiments
