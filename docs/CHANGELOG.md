@@ -3,7 +3,35 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1 and v1.29.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0 and v1.29.1 work).
+
+## v1.29.1 — 2026-12-26
+
+**Audit follow-ups to v1.29.0: the spinner restore rule moves to pure Kotlin with host tests, and
+the documentation claims are made exact.** No change to behaviour, the model spec, weights,
+checkpoints, engine libraries or the experiment definitions.
+
+- `restoreIndex()` moved from `Ui.kt` into `RestoreIndex.kt` (pure Kotlin; used by the Training,
+  Vocabulary and Experiments file pickers) and is tested by the new `RestoreIndexTest` (4 tests:
+  a listed key wins over the previous position; a deleted or unknown key falls back to the
+  previous position clamped, the first item after a rebuild; a shorter list clamps; an empty list
+  gives 0).
+- `ExperimentForm` KDoc states the two fallback rules: a stored value that is missing or invalid
+  falls back to the default (experiment 1, 4 chunks, 16 tokens per chunk, no stored files; a
+  stored chunks value over 256 clamps to 256); the live form and a run clamp chunks to 1..256 (a
+  typed 0 is shown and run as 1). `ExperimentFormTest` now also checks numeric and boolean file
+  values (they fall back to the empty key) and its comment is corrected. `chunkTokensIndex` is
+  simplified and duplicate assertions in `ExperimentDefsTest` are removed (same coverage).
+- Documentation: the file fallback is described as "previous position clamped (the first file
+  after a rebuild)", `ExperimentDefs` as Kotlin with no Android classes (it uses `org.json`),
+  the `ExperimentDefsTest` description matches the real checks, README has the v1.29.0 and
+  v1.29.1 emulator rows, ARCHITECTURE moves the TrainingForm text out of the Experiments section
+  into its own section and lists `RestoreIndex.kt`, "activity recreation" is no longer claimed
+  as verified. New known limitation: a saved Experiments file key that is not listed when the tab
+  is built (for example a microSD file before the card is ready) is replaced by the listed
+  fallback file, and the next file change saves that key over the stored one.
+- Tests: 97 host tests, 0 failed. APK 11,752,884 bytes, SHA-256
+  `6606e9605ba853cbb87de2623aaf429720ab9f3b3214b212d315917f5afd55ef`, versionCode 46.
 
 ## v1.29.0 — 2026-12-26
 
@@ -11,7 +39,7 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
 runner.** No change to the model spec, weights, checkpoints, engine libraries or the experiment
 definitions.
 
-- New `ExperimentDefs.kt` (pure Kotlin): `Arm`, `ExperimentDef`, the 13 definitions `DEFS`, the
+- New `ExperimentDefs.kt` (Kotlin, no Android classes; it uses `org.json`): `Arm`, `ExperimentDef`, the 13 definitions `DEFS`, the
   default arm config `cfg`, the chunk choices `CHUNK_TOKENS = [8, 16, 24, 32]` (default 16),
   `MAX_CHUNKS = 256`, `DEFAULT_EXP_ID = 1`, `DEFAULT_CHUNKS = 4`, `def`, `label`, `needsTwoFiles`,
   `describe` and `chunkTokensIndex`. `Experiments.kt` keeps only `TokenSrc`, the cancel flag and
@@ -22,14 +50,17 @@ definitions.
   field (unknown experiment id → 1, chunks below 1 → 4, above 256 → 256, bad chunk tokens → 16,
   file keys only when they are JSON strings, trimmed, at most 1024 characters).
 - `ExperimentsScreen`: the saved setup is restored when the tab is built (start, tab switch,
-  activity recreation, relaunch) and saved on every experiment, chunks, tokens-per-chunk, file A
+  relaunch; activity recreation uses the same path but was not exercised) and saved on every
+  experiment, chunks, tokens-per-chunk, file A
   or file B change and before a run. The chunks field saves only a valid number, keeps the last
   valid value in memory while empty and shows the clamped count (1..256) when the run starts.
   `refreshFiles()` does not save while the form is loading. A saved file key that is no longer
-  listed falls back to the first file.
-- Tests: new `ExperimentDefsTest` (5 tests: 13 unique ids, the default experiment exists, each
-  description non-empty, `needsTwoFiles` equals "any arm uses file B", `chunkTokensIndex` maps
-  only the four choices) and `ExperimentFormTest` (4 tests: defaults, JSON round trip,
+  listed falls back to the previous position clamped (the first file after a rebuild).
+- Tests: new `ExperimentDefsTest` (5 tests: ids 1..13 in order with non-empty titles and
+  questions, expected arm counts, unique labels, experiment 7 has no arms and the `Not run in-app`
+  note, arm config JSON checks, `needsTwoFiles` only for 8 and 9, `describe()` text for 1, 7 and
+  8, `chunkTokensIndex` only on the four choices with 16 as default) and `ExperimentFormTest`
+  (4 tests: defaults, JSON round trip,
   clamping/per-field fallback including non-string file keys and the 1024-character limit,
   stored ids checked against the catalog). `PrototypeTextTest` reads `ExperimentDefs.DEFS`.
   Total 93 host tests, 0 failed.

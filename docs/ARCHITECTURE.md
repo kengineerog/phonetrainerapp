@@ -32,8 +32,9 @@ app/src/main/java/com/iqmax/ima/
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
   Experiments.kt            TokenSrc, Experiments: runner and file I/O of the controlled experiments (run, streamMask, streamVocabMask, results.json)
-  ExperimentDefs.kt         pure catalog: Arm, ExperimentDef, ExperimentDefs (13 definitions, cfg, CHUNK_TOKENS, describe, needsTwoFiles, label, chunkTokensIndex) (v1.29.0)
+  ExperimentDefs.kt         catalog (no Android classes): Arm, ExperimentDef, ExperimentDefs (13 definitions, cfg, CHUNK_TOKENS, describe, needsTwoFiles, label, chunkTokensIndex) (v1.29.0)
   ExperimentForm.kt         saved Experiments-tab setup: Form (expId, chunks, chunkTokens, fileA, fileB), clamped, toJson/fromJson, load/save in prefs key exp_form_json (v1.29.0)
+  RestoreIndex.kt           restoreIndex: spinner index after a rebuild or Rescan (key match, else previous position clamped), pure Kotlin, host-tested (v1.29.1)
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
@@ -410,9 +411,18 @@ layout and calls `EncodeProgress.onProgress(read, written)` on the calling threa
 encoded piece (pieces are returned in batches of up to the thread count). It returns `{ok, bytes,
 tokens, ms, threads, file}` and removes the `.tmp` file on failure. SAF documents cannot be passed as paths, so those streams use `tokenizeStreamTo`.
 
-### Experiments (Experiments.kt)
+### Training tab Configuration form (TrainingForm.kt)
 
-`ExperimentDefs.DEFS` (in `ExperimentDefs.kt`, pure Kotlin, host-tested since v1.29.0) defines the
+Since v1.28.0 the rest of the Configuration form is restored in `TrainingScreen.build()` from
+`TrainingForm.load(act)` and saved on every change (and before a run) in prefs key
+`train_form_json`; the spinner is not part of that form. Since v1.28.1 the form fields are domain
+values, `TrainingForm.configJson(form, flipScale)` is the one builder of the engine config for
+`Apply config` and `Start training`, `Reset defaults` shows and saves the defaults, and the
+max-chunks field saves only a valid number.
+
+### Experiments (ExperimentDefs.kt, Experiments.kt, ExperimentForm.kt)
+
+`ExperimentDefs.DEFS` (in `ExperimentDefs.kt`, no Android classes, host-tested since v1.29.0) defines the
 13 controlled experiments, the default arm config, the chunk-token choices (8/16/24/32, default
 16) and the description text (`describe`). `Experiments.run` creates a fresh
 `Native.create()` session for each arm (same deterministic initial weights), applies the arm
@@ -432,10 +442,7 @@ experiment 13's arms come from `PrototypeFormat.RATE_EXPERIMENT` (a subset of `R
 so the spinner and the experiment share one rate list; since v1.27.0 the Training-tab spinner
 starts at `rateChoiceIndex(Engine.liveFlipScale)` (a cache set by an accepted `Engine.setConfig`
 and reset with a fresh session), so it shows the rate the native session holds after an `Apply
-config` and a tab switch without a JNI read in `build()`. Since v1.28.0 the rest of the
-Configuration form is restored in `TrainingScreen.build()` from `TrainingForm.load(act)` and saved
-on every change (and before a run) in prefs key `train_form_json`; the spinner is not part of
-that form. Since v1.28.1 the form fields are domain values, `TrainingForm.configJson(form, flipScale)` is the one builder of the engine config for `Apply config` and `Start training`, `Reset defaults` shows and saves the defaults, and the max-chunks field saves only a valid number. Since v1.26.0 `runExp` accepts
+config` and a tab switch without a JNI read in `build()`. Since v1.26.0 `runExp` accepts
 1..256 chunks (was 1..64), so Standard-size (128×16 = 2,048 tokens per arm) and Long-size
 (256×32 = 8,192) budgets can run as experiments; since v1.27.1 a visible label above the row
 reads `Chunks per arm (1..256), then tokens per chunk` (the placeholder stays `1..256 chunks`).
@@ -444,8 +451,9 @@ chunkTokens 8/16/24/32, file keys A/B) is restored in `build()` and saved on eve
 before a run (prefs key `exp_form_json`, `Storage.prefs`); the chunks field keeps the last valid
 number while it is empty and shows the clamped count (1..256) when `Run experiment` starts; the
 `loadingForm` guard keeps the restore and `refreshFiles()` from saving half-restored values; a
-stored file key is the internal path or the SAF URI, and a key that no longer matches a listed
-file falls back to the first file.
+stored file key is the internal path or the SAF URI; `restoreIndex` (`RestoreIndex.kt`,
+host-tested in `RestoreIndexTest` since v1.29.1) selects the listed file with that key, else the
+previous position clamped (the first file after a rebuild).
 
 ### CheckpointStore (CheckpointStore.kt)
 

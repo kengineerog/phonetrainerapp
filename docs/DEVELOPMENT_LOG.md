@@ -5,6 +5,63 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.29.1: v1.29.0 audit follow-ups (restoreIndex testable, exact docs)
+
+**Problem.** The v1.29.0 audit (SPEC 7, DESIGN 6, CORRECTNESS 7, QUALITY 6) found documentation
+claims that the evidence did not back: the deleted-file fallback was described as "falls back to
+the first file" while `restoreIndex` actually falls back to the previous position clamped, and
+the fallback was called "host tests only" although no test covered it (the function lived in
+`Ui.kt`, which host tests cannot load); README had no v1.29.0 emulator row; "activity
+recreation" was listed as verified (only tab switch and relaunch were exercised);
+`ExperimentDefs` was called "pure Kotlin" although it imports `org.json`; the
+`ExperimentDefsTest` description did not match the test; an `ExperimentFormTest` comment was
+wrong and numeric/boolean file keys were untested; the ARCHITECTURE Experiments section still
+held the v1.28 TrainingForm text; and a saved microSD file key that is not listable at launch
+was silently replaced (undocumented).
+
+**Investigation.** `restoreIndex` is a pure function (list, key, previous key, previous
+position); only its file location tied it to Android. The screen flow: `build()` loads
+`ExperimentForm`, `refreshFiles()` calls `restoreIndex(picks, tokenKey, prevKey, prevPos)`;
+after a rebuild `prevPos` is 0, so an unknown key selects the first file, while a Rescan keeps
+its position. In `refreshFiles()` the restored selection is written back to `selectedAKey/B`,
+and any later file change saves that key — hence the microSD limitation.
+
+**Changes.**
+- `RestoreIndex.kt` (new, pure Kotlin): `restoreIndex` moved from `Ui.kt` unchanged; KDoc
+  describes the rebuild (prevPos 0) and Rescan cases. `RestoreIndexTest.kt` (new, 4 tests).
+- `ExperimentForm.kt`: KDoc states the two rules — stored invalid value → default (4 chunks,
+  chunks over 256 → 256); live form/run clamp chunks to 1..256 (typed 0 → 1). `clamped` and
+  `fromJson` KDoc updated.
+- `ExperimentFormTest.kt`: comment corrected; non-string file keys (null, number, boolean)
+  checked. `ExperimentDefs.kt`: `chunkTokensIndex` written as a plain block; header says "no
+  Android classes (only `org.json`)". `ExperimentDefsTest.kt`: duplicate assertions removed.
+  `ExperimentsScreen.kt`: comment on the restore rule.
+- Docs: README Experiments bullet, FEATURES row, CHANGELOG v1.29.0 wording corrected and new
+  v1.29.1 section, ARCHITECTURE new `### Training tab Configuration form (TrainingForm.kt)`
+  section (text moved out of the Experiments section; title now names the three experiment
+  files, `RestoreIndex.kt` in the file list), PROJECT_STATUS/TESTING/DEVELOPMENT_LOG v1.29.1
+  entries and limitation. `app/build.gradle.kts`: 1.29.1 / versionCode 46. No behaviour change.
+
+**Why.** Moving the rule to its own file makes the fallback claim testable without Android and
+covers all three file pickers with one test; correcting the wording keeps every doc claim equal
+to what was measured; documenting the microSD-at-launch case is honest until the screen keeps an
+unlisted stored key.
+
+**Checks.** Build 492: BUILD SUCCESSFUL 4m 46s, 0 warnings, 97 tests (9 + 54 + 10 + 6 + 5 + 5 +
+4 + 4), 0 failed. Emulator (x86_64, API 37, release APK over v1.29.0 data): Experiments restored
+the saved setup by file key at launch (experiment 12, chunks 1, tokens per chunk 8, file A
+`input.txt_82186.tokens`, file B `test.csv_95402.tokens`); chunks 3 kept across a tab switch and
+a relaunch, then set back to 1; 0 app crashes. Updater: before `Up to date: v1.29.1 (latest
+release: v1.29.0)` (05:05:25); 34 s after publish still v1.29.0; later `latest release: v1.29.1`.
+
+**Results.** `restoreIndex` is covered by 4 host tests; the docs no longer overstate the v1.29.0
+evidence; no behaviour change on the device.
+
+**Remaining.** Not verified: physical phone, arm64 library, deleted-file fallback in the pickers
+on a device, activity recreation, a microSD key missing at launch (now a documented limitation).
+`ExperimentDefs.cfg` still has its own config key list (different schema); the Training and
+Vocabulary token-stream pickers remain memory-only.
+
 ## 2026-12-26 — v1.29.0: remembered Experiments setup, catalog split from the runner
 
 **Problem.** The Experiments tab lost its setup on every tab switch and relaunch: the experiment,
@@ -55,8 +112,8 @@ three arms (IMA-Diode 17.5796 / next 13.8147, IMA-PBF 16.4977 / 12.8433, IMA-SGD
 a tab switch and a relaunch; 0 app crashes. First script attempts failed on script faults (tab
 lookup retry, wrong tuple unpack, popup items are `CheckedTextView`), not on app faults.
 
-**Results.** Experiments setup survives tab switches, activity recreation and relaunches on the
-emulator; the catalog is covered by 5 host tests; 93 host tests pass. The smoke run shows the
+**Results.** Experiments setup survives tab switches and relaunches on the emulator (activity
+recreation uses the same `build()` path but was not exercised); the catalog is covered by 5 host tests; 93 host tests pass. The smoke run shows the
 runner still works from a restored setup (tiny budget, not a comparison).
 
 **Remaining.** Not verified: physical phone, arm64 library, microSD entries of the Experiments

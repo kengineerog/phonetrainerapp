@@ -11,11 +11,11 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Host engine harness | Spec validation, micro-training, checkpoint roundtrip | `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`, then `./ima_host` (or the CMake host build) |
 | Tokenizer host CLI | BPE training, vocabulary info, encode, roundtrip | `cargo run --release --bin ima_tok -- <train/info/encode/roundtrip> ...` in `tokenizer/` |
 | Tokenizer host tests | Formatted parallel encoder stream layout, `.tmp` cleanup | `cargo test --release` in `tokenizer/` (added in v1.10.0) |
-| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer, the prototype store, the stream identity sidecar, the saved Training-tab form, the experiment catalog and the saved Experiments-tab setup (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`, `StreamIdentityTest.kt`, `TrainingFormTest.kt`, `ExperimentDefsTest.kt`, `ExperimentFormTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1; stream identity tests in v1.19.0; training-form tests in v1.28.0; experiment catalog and form tests in v1.29.0) |
+| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer, the prototype store, the stream identity sidecar, the saved Training-tab form, the experiment catalog, the saved Experiments-tab setup and the spinner restore rule (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`, `StreamIdentityTest.kt`, `TrainingFormTest.kt`, `ExperimentDefsTest.kt`, `ExperimentFormTest.kt`, `RestoreIndexTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1; stream identity tests in v1.19.0; training-form tests in v1.28.0; experiment catalog and form tests in v1.29.0; restore-index tests in v1.29.1) |
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has seven JVM unit-test classes since v1.29.0: `ConfigSplitIndexTest`
+The Android app module has eight JVM unit-test classes since v1.29.1: `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
@@ -27,8 +27,11 @@ added in v1.29.0: 13 unique experiment ids, the default experiment exists, each 
 text is not empty, `needsTwoFiles` equals "any arm uses file B", `chunkTokensIndex` maps only
 the four chunk-token choices) and `ExperimentFormTest` (4 tests, added in v1.29.0: defaults,
 JSON round trip, clamping and per-field fallback including non-string file keys and the
-1024-character limit, stored experiment ids checked against the catalog). All classes except
-`ConfigSplitIndexTest` use the real `org.json` classes through
+1024-character limit, stored experiment ids checked against the catalog) and `RestoreIndexTest`
+(4 tests, added in v1.29.1: a listed key wins over the previous position; a deleted or unknown
+key falls back to the previous position clamped, the first item after a rebuild; a shorter list
+clamps; an empty list gives 0). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure Kotlin;
+the other classes use the real `org.json` classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest` and use no Android classes.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
@@ -814,6 +817,22 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.29.1 Audit follow-ups (restoreIndex in pure Kotlin, docs made exact) (emulator API 37, x86_64, build 492)
+
+* Host build 492: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 4m 46s, 0 warnings, 97 tests (9 + 54 + 10 + 6 + 5 + 5 + 4 + 4), 0 failed. APK
+  11,752,884 bytes, SHA-256 `6606e960…`, versionCode 46, packaged libs unchanged.
+* Emulator build 492, installed over v1.29.0 data: Experiments restored the saved setup by file
+  key at launch — experiment 12, chunks 1, tokens per chunk 8, file A `input.txt_82186.tokens`,
+  file B `test.csv_95402.tokens`. Chunks set to `3`: kept after Dashboard → Experiments and after
+  a force-stop and relaunch (with the same files), then set back to `1`. 0 app crashes.
+* Updater: before the release, installed v1.29.1 read `Up to date: v1.29.1 (latest release:
+  v1.29.0)` (05:05:25); 34 s after publish (05:06:40) still `latest release: v1.29.0`; later
+  `Up to date: v1.29.1 (latest release: v1.29.1)` (see the release body).
+* Not verified: a physical phone; the arm64 library; the deleted-file fallback in the pickers on
+  a device (the rule is host-tested in `RestoreIndexTest`); activity recreation; a microSD file
+  key missing at launch.
+
 ### v1.29.0 Remembered Experiments setup, catalog split (emulator API 37, x86_64, build 491)
 
 * Host build 491: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
@@ -843,8 +862,9 @@ verified build): 11,625,772 bytes, SHA-256
   v1.28.1)` (04:41:53); 30 s after publish (04:43:48) `/releases/latest` still returned v1.28.1;
   04:45:34 `Up to date: v1.29.0 (latest release: v1.29.0)` (last check 04:45:34).
 * Not verified: a physical phone; the arm64 library; the microSD entries of the Experiments file
-  popups (not in the first popup page); a saved file that was deleted (fallback only in host
-  tests); a malformed stored `exp_form_json` on a device.
+  popups (not in the first popup page); a saved file that was deleted (the fallback rule is
+  host-tested in `RestoreIndexTest` since v1.29.1; not exercised on a device); activity
+  recreation; a malformed stored `exp_form_json` on a device.
 
 ### v1.28.1 Audit follow-ups (domain-value form, configJson owner, Reset defaults) (emulator API 37, x86_64, build 490)
 
