@@ -844,6 +844,40 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.36.1 Audit fixes for Rust core step 2 (emulator API 37, x86_64, build 508)
+
+- Rust host tests: `cargo test --release --offline --locked` in `appcore/` → 14 passed,
+  0 failed on Windows (7 System checks + 7 hash/manifest; the Unix descriptor test is
+  `#[cfg(unix)]`, so 15 tests exist on Unix hosts).
+- New assertions: cap boundary (`"a".repeat(65_537)` → `manifest.sha256 is too large`;
+  65,536 bytes → checked as a manifest, bad-line message), emoji bad line (60 UTF-16 code
+  units, cut surrogate pair → U+FFFD), non-ASCII name refused, fd-closed check in
+  `/proc/self/fd`.
+- Android libraries rebuilt (NDK 28.2.13676358, aarch64 with NDK clang + llvm-ar):
+  arm64-v8a 416,728 B (56 SHA-256 hash instructions, 19 JNI exports), x86_64 458,224 B.
+- Build 508 (`:app:assembleRelease :app:testDebugUnitTest`): BUILD SUCCESSFUL in 4m 13s,
+  0 warnings, 135 JVM tests in 19 classes, 0 failed. `CoreHashTest` 3 tests (cap and UTF-16
+  assertions added through JNI). APK 12,239,889 B, SHA-256
+  `11f39267f330184dd3e3f0699051c897403737c687d71cc924c56c21e59e864b`, versionCode 62,
+  versionName 1.36.1, cert SHA-256 `ee3194a2…40853`.
+- Emulator (installed over v1.36.0 data, crash buffer cleared):
+  - Hardware → subtitle "...Computed by the Rust core: ima_core 0.2.1 (Rust)."; Storage
+    `PARTLY INTERNAL` 99% (free 508.0 MB of 510.0 MB, 5 files 2.9 MB, 2 files 1.2 MB
+    internal); Dataset `Salesforce/wikitext` 1 of 16 files, 603.3 KB of 613.9 MB verified
+    (0%); token NOT SET; Vulkan probe only; OpenCL no loader; RAM used 1.82 GB of 3.82 GB.
+  - Datasets → `Salesforce/wikitext` inspected (search field cleared and typed with the
+    soft keyboard hidden), selected `wikitext-2-v1/validation-00000-of-00001.parquet`
+    (603.3 KB, [LFS sha256]) and downloaded it to the microSD SAF folder: "Download finished:
+    1/1 files verified → microSD (SDCARD)."; manifest "5 verified files · 2.9 MB ·
+    0 duplicates".
+  - Settings → Check now before the release: `Up to date: v1.36.1 (latest release: v1.36.0).
+    / Last check: 2026-12-26 13:04:50`; after the release: `Up to date: v1.36.1 (latest
+    release: v1.36.1). / Last check: 2026-12-26 13:25:58`.
+  - 0 `iqmax`/FATAL lines in `logcat -b crash`.
+- Not checked: the cap and UTF-16 rules through a checkpoint zip import on the emulator
+  (covered in Rust and host JNI tests); the `Update.kt` APK hash path (no newer version
+  available); arm64 device run; phone benchmark.
+
 ### v1.36.0 Rust migration step 2: SHA-256 hashing and checkpoint manifest verification (emulator API 37, x86_64, build 507)
 
 * Host: `cargo test --release --locked` in `appcore/` → 14 passed, 0 failed (7 hash tests

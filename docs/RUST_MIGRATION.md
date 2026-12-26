@@ -1,19 +1,19 @@
-# Rust-first migration: evaluation, plan and step record (steps 1–2)
+# Rust-first migration: evaluation, plan and step record (steps 1–2, audit fixes)
 
-Updated: 2026-12-26 (v1.36.0: step 2 completed).
+Updated: 2026-12-26 (v1.36.1: audit fixes for step 2).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.36.0)
+## Where the code is (v1.36.1)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
 | UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,601 lines | ART (JVM) | Gradle |
 | Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 19 files, 2,347 lines, 135 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java` Java baseline) | Rust | 1,379 lines + 172-line bench, 156/86-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java` Java baseline) | Rust | 1,407 lines + 172-line bench, 156/86-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 416,840 B | 458,192 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0) |
+| `libima_core.so` | 416,728 B | 458,224 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -42,7 +42,7 @@ It stays Kotlin when it needs Android APIs (Activity, Views, SAF `DocumentFile`,
 `SharedPreferences`, `NotificationManager`, `Service`, `Process.getElapsedCpuTime()`), when it
 is the thin JNI wrapper, or when moving it would add JNI calls for no measurable benefit.
 
-## Component evaluation (v1.35.0, updated in v1.36.0)
+## Component evaluation (v1.35.0, updated in v1.36.0 and v1.36.1)
 
 | Component | Where | Decision | Reason / step |
 |---|---|---|---|
@@ -53,7 +53,8 @@ is the thin JNI wrapper, or when moving it would add JNI calls for no measurable
 | Form and result parsing (`DatasetsForm`, `DatasetsResults`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`, `DownloadText`, `ConfigSplit`, `RestoreIndex`, `PrototypeStore`, `StreamIdentity`, `NetError`) | Kotlin | Candidate, step 2 | Pure logic with existing host tests; port module by module and keep the tests as the parity oracle through the host library. Measure the JSON parsing and text building before keeping it |
 | HF dataset metadata, tree and search JSON (`Datasets.kt`, `HfAuth.kt` parsing, `DatasetSummary`) | Kotlin + `org.json` | Candidate, step 3 | Real data processing (parse large JSON, build rows, totals); batch the parse into one JNI call per response so the boundary cost is paid once |
 | Manifest verification and file SHA-256 (`Datasets.sha256File`, SAF verify step of `Datasets.download`, `CheckpointStore.verifyManifest`, `StreamIdentity.hash(File)`) | **Rust since v1.36.0** | **Moved (step 2)** | Streaming `sha2` hashing of files and detached SAF descriptors plus the checkpoint manifest rules in `appcore/src/hash.rs`; Java baseline recorded first (124–134 ms vs 85–96 ms per 64 MiB, host); `MessageDigest` remains only in `StreamIdentity.hash(InputStream)` |
-| Checkpoint archive manifest check (`CheckpointStore.verifyManifest`) | **Rust since v1.36.0** | **Moved (step 2)** | Rules and hashing of `manifest.sha256` (same messages as before) in `appcore/src/hash.rs`; Kotlin keeps the 64 KB cap, the manifest read, zip extraction and `BadArchive` |
+| Checkpoint archive manifest check (`CheckpointStore.verifyManifest`) | **Rust since v1.36.0** | **Moved (step 2)** | Rules and hashing of `manifest.sha256` (same messages as before) in `appcore/src/hash.rs`; the 64 KiB cap is enforced in Rust since v1.36.1 too; Kotlin keeps its own cap as the first check, the manifest read, zip extraction and `BadArchive` |
+| APK update hash (`Update.kt`: `MessageDigest` while downloading and `sha256Hex(File)`) | Kotlin | Candidate, step 3 | One update download per release; the size and SHA-256 check of the downloaded APK is security-relevant and cannot be triggered on the emulator without a newer version. Listed in the inventory since the v1.36.1 audit; move only with a testable update path |
 | Dataset download loop and `.part` resume (`Datasets.kt`) | Kotlin | Later | Network + SAF, Android-bound; keep until the parsing and hashing parts are in Rust |
 | Training orchestration (`TrainingService.kt`, `Auto.kt`) | Kotlin | Later | Tied to the foreground service and engine handle; move only pure planning rules |
 | Engine JNI surface (21 `Native_*` functions) | C++ (`jni.cpp`) | Unchanged | Existing interface stays; any port keeps these names and signatures |
@@ -65,7 +66,7 @@ is the thin JNI wrapper, or when moving it would add JNI calls for no measurable
 
 ## Step 1 (v1.35.0, audit fixes v1.35.1): Rust core crate and System checks
 
-New crate `appcore/` (package `ima_core`: 0.1.1 since v1.35.1, 0.2.0 since v1.36.0; cdylib + rlib):
+New crate `appcore/` (package `ima_core`: 0.1.1 since v1.35.1, 0.2.0 since v1.36.0, 0.2.1 since v1.36.1; cdylib + rlib):
 
 * `src/lib.rs` — pure core functions, no Android or JNI types, with 7 host unit tests:
   `version`, `fmt_bytes`, `fmt_fixed`, `percent_of`, `bar`, `mask_token`, `gated`,
@@ -134,8 +135,9 @@ seconds or milliseconds of work. New file `appcore/src/hash.rs` (crate `sha2` 0.
   fail-safe `fileHash`, `sha256File`, `sha256Fd`, `verifyManifest`.
 * Kotlin callers now using the core: `Datasets.sha256File(File)` (throws `IOException` with the
   Rust error text), the SAF verify step of `Datasets.download` (`hashDocument`) and
-  `StreamIdentity.hash(File)`. `MessageDigest` remains only in `StreamIdentity.hash(InputStream)`
-  (a stream without a descriptor). Dead Kotlin `HEX64_RE` and `BLOB_SIZES` were removed.
+  `StreamIdentity.hash(File)`. `MessageDigest` remains in `StreamIdentity.hash(InputStream)`
+  (a stream without a descriptor) and in `Update.kt` (APK update hash, see the inventory and the
+  v1.36.1 audit fixes). Dead Kotlin `HEX64_RE` and `BLOB_SIZES` were removed.
 * AArch64 hardware SHA-256: the `sha2` crate's SHA-2 extension backend is enabled for `aarch64`
   targets only (`asm-aarch64` feature in `appcore/Cargo.toml`; runtime detected with
   `cpufeatures`, software fallback). x86_64 host and emulator builds use the crate's built-in
@@ -143,16 +145,41 @@ seconds or milliseconds of work. New file `appcore/src/hash.rs` (crate `sha2` 0.
   with the NDK clang and `llvm-ar` (see build commands). `llvm-objdump` shows
   `sha256h`/`sha256su0`/`sha256su1` in the arm64 library and `sha256rnds2`/`sha256msg1` in the
   x86_64 library.
-* Tests: 7 new Rust tests in `hash.rs` (14 in the crate): known SHA-256 vectors, empty file,
-  trickling reader, `Interrupted` retry, read error, missing file and directory, descriptor
-  ownership (Unix), valid and CRLF manifests, bad lines (UTF-16 `take(60)`), duplicates, missing
-  file, hash mismatch, blob size, empty `state.json`, engram magic, short engram file and the
-  constants. New host JVM test `CoreHashTest` (3 tests through `CoreNative`): known values,
-  error results, a generated 67 MB checkpoint folder verified plus fault messages.
-  `StreamIdentityTest.hashFile*` runs the Rust file hash. 135 JVM tests in 19 classes.
+* Tests: 8 Rust tests in `hash.rs` (7 run on Windows; the Unix descriptor test runs on Unix
+  hosts, so the crate has 14 tests on Windows and 15 on Unix): known SHA-256 vectors, empty
+  file, trickling reader, `Interrupted` retry, read error, missing file and directory,
+  descriptor ownership and fd closed (Unix), valid and CRLF manifests, bad lines (UTF-16
+  `take(60)`, emoji cut at a surrogate pair, non-ASCII name), duplicates, missing file, hash
+  mismatch, blob size, empty `state.json`, engram magic, short engram file, the manifest cap
+  boundary (65,537 / 65,536 bytes) and the constants. New host JVM test `CoreHashTest` (3 tests
+  through `CoreNative`): known values, error results, a generated 67 MB checkpoint folder
+  verified plus fault messages, cap and UTF-16 cases. `StreamIdentityTest.hashFile*` runs the
+  Rust file hash. 135 JVM tests in 19 classes.
 * Harness fix: `tools/CoreBench.java` had not compiled since v1.35.1 changed
   `nativeWithResult` (it passed six arguments instead of seven); it now passes the base level
   and adds the step 2 benchmarks.
+
+### v1.36.1 audit fixes (step 2)
+
+* `verify_manifest` enforces the 64 KiB cap itself (`manifest.sha256 is too large`, checked
+  before any file access; the Rust constant was test-only before). Tests: 65,537 bytes → too
+  large, 65,536 → checked as a manifest.
+* `CoreNative.verifyManifest` is fail-safe: a native failure or a null/broken result becomes
+  an error text, never "valid".
+* Test gaps closed: emoji bad line cut at 60 UTF-16 code units (lossy U+FFFD, the same text as
+  Kotlin `take(60)`), non-ASCII name refused, fd-closed check in `/proc/self/fd`; stale
+  "256 KiB read" comment corrected; `CoreHashTest` repeats cap and UTF-16 through JNI.
+* Error text note: an unreadable listed file now reports `cannot read <name>: cannot open
+  <path>: <os error>` (Rust) instead of the Kotlin `IOException` text; still a `BadArchive`
+  message for the user.
+* Docs corrections: `MessageDigest` remains in `StreamIdentity.hash(InputStream)` and in
+  `Update.kt` (now in the inventory, step-3 candidate); only the native paths of the 135 JVM
+  tests call through JNI; test counts are 8 in `hash.rs` (7 on Windows, one Unix-only) and 14
+  on Windows / 15 on Unix in the crate.
+* Sizes: `libima_core.so` 416,728 B (arm64-v8a), 458,224 B (x86_64); APK 12,239,889 B.
+* Not done (judged optional): splitting `hash.rs` into hashing and checkpoint manifest
+  modules; an engine-produced golden manifest (the engine host harness was not extended);
+  moving the `Update.kt` APK hash (needs a testable update path).
 
 ## Benchmarks
 
@@ -231,7 +258,9 @@ Reading:
 2. **v1.36.0 (done)** — file SHA-256 hashing and checkpoint manifest verification in
    `ima_core` (`hash.rs`), Java baseline recorded first: about 1.4–1.5× faster on the host, and
    the on-device SAF download verified a 603.3 KB LFS file against its Hugging Face SHA-256.
-   The manifest JSON stays byte-compatible (hash and status fields unchanged).
+   The manifest JSON stays byte-compatible (hash and status fields unchanged). Audit fixes
+   in **v1.36.1** (cap in Rust, fail-safe wrapper, UTF-16/cap/fd tests, doc corrections);
+   `Update.kt` APK hashing is a step-3 candidate.
 3. **Next: HF dataset parsing** — metadata/tree/search JSON parsing and manifest totals in
    `ima_core` (one call per response, batched), replacing the `org.json` loops; measure the
    parse of a real tree response against the Kotlin baseline.
@@ -251,7 +280,7 @@ Reading:
   `hf_token`, `datasets_form_json`, `datasets_summary_json`, `datasets_meta_json`), checkpoints.
 * JNI interfaces unchanged: `Native.*` (engine, 21 functions) and `TokNative.*` (tokenizer).
   New interface: `CoreNative.*` in `libima_core.so`.
-* The APK carries one new library (`libima_core.so`: 416,840 B arm64-v8a, 458,192 B x86_64 in v1.36.0; dependencies `jni` 0.21 and `sha2` 0.10.9).
+* The APK carries one new library (`libima_core.so`: 416,728 B arm64-v8a, 458,224 B x86_64 in v1.36.1; dependencies `jni` 0.21 and `sha2` 0.10.9).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface
   depends on the Rust library. Each later step is similarly reversible because the Kotlin

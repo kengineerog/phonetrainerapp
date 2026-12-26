@@ -481,7 +481,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.2.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.2.1, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`):
@@ -499,9 +499,10 @@ evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System check
   `sha256_fd` — Unix, takes ownership of a detached descriptor; 64 KiB buffer; crate `sha2`
   0.10.9) and `verify_manifest(dir, text)` with the checkpoint rules of
   `Model::loadCheckpoint` (line format, UTF-16 `take(60)`, plain names, duplicate check,
-  per-file SHA-256, five blob sizes, non-empty `state.json`, `IMAEIDX1` magic); 7 host unit
-  tests. Kotlin callers: `Datasets.sha256File`, the SAF verify step of `Datasets.download`,
-  `CheckpointStore.verifyManifest` (keeps the 64 KB cap and throws `BadArchive`),
+  per-file SHA-256, five blob sizes, non-empty `state.json`, `IMAEIDX1` magic, 64 KiB text
+  cap enforced in Rust since v1.36.1); 7 host unit tests run on Windows, 8 on Unix hosts. Kotlin callers: `Datasets.sha256File`, the SAF verify step of `Datasets.download`,
+  `CheckpointStore.verifyManifest` (keeps its 64 KB cap and throws `BadArchive`; the Kotlin
+  wrapper `verifyManifest` is fail-safe),
   `StreamIdentity.hash(File)`.
 * `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (19 functions since
   v1.36.0: `nativeSha256File`, `nativeSha256Fd`, `nativeVerifyManifest`; hash results cross as
@@ -526,12 +527,12 @@ evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System check
   configured) gets `--enable-native-access=ALL-UNNAMED`. `SystemChecksTest` (6 tests; v1.35.1
   adds level assertions to `tokenRowAndResult`) is the parity test of the Rust code; since
   v1.36.0 `CoreHashTest` (3 tests: known SHA-256 values, error results, a generated checkpoint
-  manifest verified and fault messages) calls `sha256File` and `verifyManifest` through
+  manifest verified and fault messages; v1.36.1 adds cap and UTF-16 assertions) calls `sha256File` and `verifyManifest` through
   `CoreNative`, and `StreamIdentityTest.hashFile*` runs the Rust file hash. 135 JVM tests in 19
   classes. The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java` is the
   Java baseline of step 2.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (416,840 B) and `x86_64`
-  (458,192 B), NDK 28.2.13676358, Android 29. Dependencies `jni` 0.21 and `sha2` 0.10.9; the
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (416,728 B) and `x86_64`
+  (458,224 B), NDK 28.2.13676358, Android 29. Dependencies `jni` 0.21 and `sha2` 0.10.9; the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
   fallback, built with NDK clang/llvm-ar), x86_64 uses the built-in SHA-NI backend. The engine
   and tokenizer libraries and their JNI interfaces are unchanged.

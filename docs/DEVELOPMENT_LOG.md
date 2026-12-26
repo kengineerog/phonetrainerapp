@@ -5,6 +5,97 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.36.1: audit fixes for Rust core step 2
+
+### 1. What problem or opportunity was identified
+
+The audit of v1.36.0 found no functional bug in the hashing or manifest rules, but named
+factual errors and weak spots: a false statement in four documents ("`MessageDigest` remains
+only in `StreamIdentity.hash(InputStream)`" — `Update.kt` still hashes the APK), a README
+claim that all 135 JVM tests call through JNI, a Rust manifest cap constant checked only by a
+tautological test while Kotlin kept its own copy of the rule, a manifest test that claimed to
+test the UTF-16 cut but used ASCII, a Unix fd test that did not check that the descriptor was
+closed, a stale "256 KiB read" comment, and `CoreNative.verifyManifest` without the fail-safe
+guard that `fileHash` has. `Update.kt` was also missing from the component inventory.
+
+### 2. What was investigated
+
+Re-read `appcore/src/hash.rs`, the bridge and `CoreNative.kt`, the four migrated Kotlin
+callers plus every remaining `MessageDigest` use (`StreamIdentity.hash(InputStream)` and
+`Update.kt` lines 213 and 363), the Kotlin cap check in `CheckpointStore.verifyManifest`
+(message `manifest.sha256 is too large`), and the related claims in README, CHANGELOG,
+RUST_MIGRATION, ARCHITECTURE, PROJECT_STATUS, TESTING and FEATURES. The audit's proposals were
+weighed: moving the checkpoint rules into a separate module and adding an engine-produced
+golden manifest were judged churn/not available in this step; moving `Update.kt` hashing was
+rejected for now because the APK hash guards the updater and the path cannot be triggered on
+the emulator without a newer release.
+
+### 3. What changes were implemented
+
+- `verify_manifest` now rejects text longer than 64 KiB first, with the Kotlin message;
+  `CheckpointStore` keeps its own check as the first line of defence.
+- `CoreNative.verifyManifest` wraps the native call in `runCatching` and turns a null or
+  broken result into an error text.
+- Tests: cap boundary (65,537 / 65,536 bytes), emoji bad line (60 UTF-16 code units, cut
+  surrogate pair → U+FFFD), non-ASCII name, fd-closed check via `/proc/self/fd`, corrected
+  comments and doc lines; `CoreHashTest` repeats the cap and UTF-16 cases through JNI.
+- Core version 0.2.1 (`Cargo.toml`, `Cargo.lock`, lib version test, `CoreNative.kt` doc):
+  behaviour changed (new rejection path), so the library version moves like v1.35.1 did.
+- Docs: corrected all findings, added `Update.kt` to the inventory as a step-3 candidate,
+  documented the new error text for unreadable listed files, updated counts, sizes and the
+  benchmark-free audit record.
+
+### 4. Which files and components were affected
+
+`appcore/src/hash.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`, `appcore/src/lib.rs`
+(version test), `app/src/main/java/com/iqmax/ima/CoreNative.kt`,
+`app/src/test/java/com/iqmax/ima/CoreHashTest.kt`, `app/build.gradle.kts` (1.36.1 / 62),
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`, `README.md`, `docs/*`.
+
+### 5. Why the chosen implementation was appropriate
+
+The changes are small and local: the cap rule now lives where the manifest is checked, the
+Kotlin wrapper can no longer turn a broken native result into "valid", and the tests pin the
+behaviour the audit could not confirm. Keeping `hash.rs` as one module avoids restructuring a
+module that just passed parity review; the update hash stays in Kotlin until the updater path
+can be tested end to end.
+
+### 6. What tests or checks were performed
+
+`cargo test --release --offline --locked` in `appcore/`; rebuild of both Android libraries
+with NDK 28.2.13676358 (aarch64 with NDK clang and llvm-ar), `llvm-strip`, `llvm-objdump`
+(56 SHA-256 instructions in arm64), `llvm-nm` (19 exports); Gradle build 508
+`:app:assembleRelease :app:testDebugUnitTest` (log `/tmp/imatest/g1361.log`); `apksigner`
+certificate check; emulator (API 37, x86_64) install over v1.36.0 data, Hardware tab,
+Datasets SAF re-download of the wikitext parquet, Settings updater check before and after
+the release, crash buffer; GitHub release v1.36.1 with the APK digest check.
+
+### 7. What the results were
+
+Rust: 14 passed on Windows (15 exist on Unix hosts). Build 508: BUILD SUCCESSFUL in 4m 13s,
+0 warnings, 135 JVM tests in 19 classes, 0 failed. Libraries 416,728 B (arm64-v8a) and
+458,224 B (x86_64); APK 12,239,889 B, SHA-256
+`11f39267f330184dd3e3f0699051c897403737c687d71cc924c56c21e59e864b`, versionCode 62, same
+certificate. Emulator: subtitle `ima_core 0.2.1 (Rust).`; "Download finished: 1/1 files
+verified → microSD (SDCARD)." for the 603.3 KB LFS parquet; manifest 5 verified files ·
+2.9 MB · 0 duplicates; updater before `Up to date: v1.36.1 (latest release: v1.36.0)`,
+after `Up to date: v1.36.1 (latest release: v1.36.1)`; 0 crash lines. Release 498875001 with
+asset digest `sha256:11f39267…`.
+
+### 8. What remains unresolved
+
+- The cap and UTF-16 rules were not driven through a checkpoint zip import on the emulator
+  (the folder check runs in Rust and host JNI tests).
+- `Update.kt` still hashes the APK with `MessageDigest`; it is a step-3 candidate that needs
+  an update path test.
+- `hash.rs` still holds both hashing and the checkpoint manifest rules; splitting them is an
+  optional refactor.
+- The audit would also like an engine-produced golden manifest; the engine host harness was
+  not extended in this pass.
+- No phone benchmark and no arm64 device run, as before.
+
+---
+
 ## 2026-12-26 — v1.36.0: Rust migration step 2 — streaming SHA-256 and checkpoint manifest verification
 
 ### 1. What problem or opportunity was identified

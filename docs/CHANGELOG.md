@@ -5,6 +5,45 @@ history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0 and v1.35.1 work).
 
+## v1.36.1 — 2026-12-26
+
+**Audit fixes for Rust-first migration step 2: one core version, cap and UTF-16 checks in the
+manifest verifier, corrected documentation.** No new feature; no change to the model spec,
+weights, checkpoints, data formats, dataset manifest JSON or JNI interfaces (still 19 core
+functions). Version code 62, `ima_core` 0.2.1.
+
+What changed and why:
+- `appcore/src/hash.rs`: `verify_manifest` enforces the 64 KiB `manifest.sha256` cap itself
+  (`manifest.sha256 is too large`, before any file access), the same message as Kotlin. Why:
+  the Rust copy of the cap was checked only by a test, so the two copies of the rule could
+  drift. Tests: cap boundary (65,537 bytes → too large; 65,536 → checked as a manifest), a bad
+  line with an emoji cut at 60 UTF-16 code units (lossy U+FFFD, the same text as Kotlin
+  `take(60)`), a non-ASCII name, and the Unix descriptor test now asserts that `sha256_fd`
+  closed the fd (`/proc/self/fd`).
+- `CoreNative.verifyManifest` (Kotlin): fail-safe wrapper; a native failure or a broken result
+  becomes an error text, never "valid".
+- `CoreHashTest`: the cap and UTF-16 cases also run through JNI (still 3 test methods).
+- Docs: corrected the statement that `MessageDigest` remains only in
+  `StreamIdentity.hash(InputStream)` — `Update.kt` still hashes the APK (stream hash while
+  downloading, `sha256Hex(File)`); it is now in the component inventory as a step-3 candidate.
+  Corrected the README claim that all 135 host JVM tests call through JNI (only the native
+  paths do) and the Rust test counts (8 tests in `hash.rs`: 7 on Windows, the Unix fd test on
+  Unix hosts; 14 on Windows / 15 on Unix in the crate). Documented that an unreadable listed
+  checkpoint file now reports the Rust error text (`cannot read <name>: cannot open …`).
+
+Components: `appcore/` (`hash.rs`, `Cargo.toml`, `Cargo.lock`, lib version test),
+`CoreNative.kt`, `CoreHashTest.kt`, `libima_core.so` (both ABIs), docs. Compatibility: data
+formats, engine/tokenizer interfaces and JNI names unchanged; the only observable difference
+is one more error text for an unreadable file listed in a checkpoint manifest.
+
+Checks: `cargo test --release --offline --locked` 14 passed on Windows; build 508 `BUILD
+SUCCESSFUL in 4m 13s`, 0 warnings, 135 host JVM tests in 19 classes, 0 failed; APK 12,239,889
+bytes `11f39267f330184dd3e3f0699051c897403737c687d71cc924c56c21e59e864b`, versionCode 62, cert
+SHA-256 `ee3194a2…40853`; emulator (API 37, x86_64, build 508 over v1.36.0 data): `ima_core
+0.2.1 (Rust)`, SAF re-download of the 603.3 KB wikitext parquet verified by the Rust descriptor
+hash, manifest 5 verified files · 2.9 MB, 0 crash lines; updater before `Up to date: v1.36.1
+(latest release: v1.36.0)`, after `Up to date: v1.36.1 (latest release: v1.36.1)`.
+
 ## v1.36.0 — 2026-12-26
 
 **Rust-first migration step 2: streaming SHA-256 hashing and checkpoint manifest verification
