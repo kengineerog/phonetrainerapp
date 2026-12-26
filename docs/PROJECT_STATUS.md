@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-26 (v1.22.0).
+Updated: 2026-12-26 (v1.22.1).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.22.0 (versionCode 35) |
-| Release build | `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17); 64 host JVM tests (9 + 39 + 10 + 6), 0 failed in build 479 (testDebugUnitTest assembleRelease: 4m 5s, 0 warnings) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (rebuilt in v1.20.0 and again in v1.22.0 from `engine/` with NDK 28.2.13676358, CMake 3.31.6, `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`: v1.22.0 x86_64 11,229,504 B, arm64-v8a 12,092,456 B, 769 defined dynamic symbols, 21 `Native_*` each; the v1.22.0 library adds the `vocabMaskHi` config and evaluation field) |
+| Current version | 1.22.1 (versionCode 36) |
+| Release build | `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17); 69 host JVM tests (9 + 44 + 10 + 6), 0 failed in build 480 (testDebugUnitTest assembleRelease: 2m 22s, 0 warnings) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (rebuilt in v1.20.0, v1.22.0 and v1.22.1 from `engine/` with NDK 28.2.13676358, CMake 3.31.6, `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`: v1.22.1 x86_64 11,230,592 B (sha256 `a37bd466…`), arm64-v8a 12,092,984 B (sha256 `005b8480…`), 21 `Native_*` each; v1.22.0 added the `vocabMaskHi` config and evaluation field, v1.22.1 the masked MTP top-1 metric) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: v1.22.0 old unmasked report unchanged, fresh masked Quick run (512 tokens: next-token 9.081, top-1 3.7%, unseen NLL 9.051 vs uniform 9.329 (ln 11,262), checks 7/7, word-like samples) and `Train more` (498 tokens: next-token 9.097, loss EMA 15.349, top-1 4.2%, unseen 9.109, checks 7/7); earlier v1.21.0 saved manual-check choices across a tab switch and a relaunch, `Check now` 64 tokens with the boundary stop off; Quick, Standard and Long budget runs, checks, samples, manual checkpoint, report, export, history, updater (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: v1.22.1 saved v1.22.0 result unchanged, Training-tab mask note, Training-tab Start on the new library (4 chunks, 64 tokens, full-vocab loss: EMA 17.5645, next-token 13.0427, top-1 1.56%) and a fresh masked Quick run (READY in 164 s: next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen NLL 9.051 vs 9.329 (ln 11,262), checks 7/7, masked-to-masked comparison); v1.22.0 old unmasked report unchanged, fresh masked Quick run and `Train more` (498 tokens: next-token 9.097, top-1 4.2%, unseen 9.109, checks 7/7); earlier v1.21.0 saved manual-check choices across a tab switch and a relaunch, `Check now` 64 tokens with the boundary stop off; Quick, Standard and Long budget runs, checks, samples, manual checkpoint, report, export, history, updater (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -205,11 +205,11 @@ Updated: 2026-12-26 (v1.22.0).
   emulator runs) and are not comparable with results saved before v1.22.0 (all 256,000 ids; the
   old uniform reference was 12.453). `previousLine` leaves the loss out when two runs scored
   different id sets and the report names the mask; the Training tab and experiments still use the
-  full 256,000-id loss, and the mask includes the 16 special ids (0–15) as possible targets.
-  `MTP top-1` in the accuracy line is still an argmax over all 256,000 ids (the MTP draft check
-  needs picks inside `[lo, hi)`), so only the MTP sampled loss is masked; `top-1` itself is
-  masked. A target id at or beyond the mask scores as the 1e-12 floor (the automatic run masks to
-  the stream's vocabulary size, so it cannot hit this; a hand-set smaller mask would).
+  full 256,000-id loss (the Training tab's Live metrics card says so), and the mask includes the
+  16 special ids (0–15) as possible targets. Since v1.22.1 `MTP top-1` is scored over the same
+  masked ids as `top-1` (the generation draft check keeps the full-head value internally). A
+  target id at or beyond the mask scores as the 1e-12 floor (the automatic run masks to the
+  stream's vocabulary size, so it cannot hit this; a hand-set smaller mask would).
 
 ## Current development priorities
 
@@ -237,14 +237,21 @@ Updated: 2026-12-26 (v1.22.0).
    (identity null → accepted), checked through the Checkpoints card and Continue. Then move to
    priority 3 (declared tensors) or back to priority 2 (lower loss at small budgets).
 
-Follow-ups named by the v1.22.0 audit (next release, so the published APK stays valid): score
-the `mtpTop1` metric over `vocabLimit()` while leaving `lastMtpTop1_` (the generation draft check)
-unchanged; give the mask-validity rule and the `256,000` label one owner in `PrototypeFormat`
-(`lossMask`, `maskLabel`) and either drop the unused `evalMaskHi` or derive the uniform label
-from it; add a one-line note under the Training-tab loss charts that its loss covers all 256,000
-ids; harden the host selftest (compare against ln(mask) instead of fixed numbers, check the
-boundary masks 0, 1, kVocab, kVocab+1 and an out-of-mask target); run one Training-tab Start on
-the emulator with the new library to exercise the absent-key JNI path on a device.
+Done in v1.22.1: the v1.22.0 audit follow-ups. `Model::mtpForward` records a metric top-1 over
+`vocabLimit()` (`lastMtpMetricTop1_`, reported by `trainStep` as `mtpTop1`; `lastMtpTop1_` stays
+the full-head draft value), so `MTP top-1` is on the masked scale. `PrototypeFormat` owns the
+mask rule and label (`VOCAB_SIZE`, `VOCAB_LABEL`, `MASK_MIN`, `normalizeMask`, `lossMask`,
+`vocabMask`, `evalMask`, `vocabLabel`, matching the engine 2..256,000); `AutoPrototype` and
+`PrototypeReport` use them; the unused `evalMaskHi` key is removed. The Training tab's Live
+metrics card notes that its loss covers all 256,000 output ids (uniform 12.453). Host selftest
+block 5 hardened (ln(mask) thresholds, boundary masks, masked MTP metric, out-of-mask chunk:
+`mtpMasked=yes wideEvalNll=27.631 check=ok`). `libima_engine.so` rebuilt (x86_64 11,230,592 B,
+arm64-v8a 12,092,984 B). Host tests: 69 (PrototypeTextTest 44), 0 failed, 0 warnings. Verified on
+build 480: Training-tab Start on the new library (4 chunks, 64 tokens, full-vocab loss: EMA
+17.5645, next-token 13.0427, top-1 1.56%), fresh masked Quick run (same numbers as v1.22.0:
+next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329, checks 7/7), old result
+unchanged (see `docs/TESTING.md` §v1.22.1); released as v1.22.1 (release id 498113420, build 480,
+`5b28d83b…`).
 
 Done in v1.22.0: vocabulary-masked training loss and evaluation for the automatic prototype.
 `ModelConfig.vocabMaskHi` (0 = off) limits the output softmax, next-token NLL, top-1, sampled

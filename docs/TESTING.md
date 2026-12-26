@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (39 tests since v1.22.0, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (44 tests since v1.22.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -805,6 +805,61 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.22.1 Masked MTP top-1 metric, mask helper and Training-tab note (emulator API 37, x86_64, build 480)
+
+* Engine (host build, g++ -O2 -std=c++17, `/tmp/imatest/ima_host3.exe`): `selftest 16` exit 0; the
+  hardened block 5 prints `vocabMask invalidOff=yes fullOn=yes limit=2000 uniform=7.6009
+  maskedEvalNll=8.40878 fullEvalNll=13.2452 maskedLossNext=8.13403 maskedTop1=0 mtpMasked=yes
+  wideEvalNll=27.631 check=ok`; earlier lines unchanged (spec ok 256000000 / 32000000 / 64000000,
+  save/load, checkpoint blobs identical=yes, boundaryStopOff check=ok). The host `learn` harness
+  was not rerun (the loss path did not change; only the MTP metric).
+* Libraries rebuilt (SDK CMake 3.31.6, NDK 28.2.13676358, android-29 Release): x86_64 11,230,592 B
+  (sha256 a37bd466e9de…), arm64-v8a 12,092,984 B (sha256 005b8480d1d9…), 21 `Native_*` each.
+* Host build 480: `./gradlew --no-daemon testDebugUnitTest assembleRelease` BUILD SUCCESSFUL in
+  2m 22s, 0 warnings; 69 host tests (ConfigSplitIndexTest 9 + PrototypeStoreTest 10 +
+  PrototypeTextTest 44 + StreamIdentityTest 6), 0 failed. New PrototypeTextTest cases: lossMask
+  normalization (absent, 0, 1, negative, 300000 → 0; 2, 11262, 256000 kept), vocabMask threshold
+  (17 → 17, 16 → 0, 0 → 0, 300000 → 0), evalMask (ok + 11262 → 11262; absent, 1, 300000 or not ok
+  → 0), vocabLabel (0/1 → 256,000; 11262 → 11,262; 2 → 2; 300000 → 256,000), and mask 1 treated
+  as the full head by previousLine and readyDetail. First run: 69 tests, 1 failed
+  (evalMask(300000) was not capped at the head); the helper was changed to `normalizeMask`
+  2..256,000 like the engine, then green.
+* Install: APK 11,720,444 B, sha256 `5b28d83be6e6bf38a15ed7cce324d958d86acc7b313f7980e7deae927635596f`,
+  cert `ee3194a2…`; `adb install -r` Success over v1.22.0 data; report header `app: 1.22.1
+  (versionCode 36)`.
+* Emulator (c1.log, c2.log; rep_auto1221.txt): the saved v1.22.0 masked result (`proto_1225_213534`)
+  renders unchanged: `loss: EMA 15.349 · next-token 9.097 · MTP 7.479`, `top-1 4.2% · MTP top-1
+  0.0%`, `unseen: NLL 9.109 (13.14 bits/token) · uniform reference 9.329 (ln 11,262)`, `vs
+  previous Quick run (32 chunks): next-token loss +0.017 · loss EMA −0.146 · top-1 accuracy +0.5%
+  · unseen NLL +0.058 · speed +0.16 tok/s`, checks 7/7.
+* Training tab (c2.log): the note is shown: `Loss covers all 256,000 output ids (uniform guess ln
+  256,000 = 12.453). The automatic prototype on the Dashboard masks its loss to the built
+  vocabulary.` `Start training` pressed with the defaults (4 max chunks, chunk 16; the config
+  JSON has no mask key): `State: running` / `running · service active` at T+13 s, `done` at
+  T+30 s; `State: done`, `Chunks: 4 / 4 (total 4)`, `Tokens (run): 64 (model 64)`, `Loss (EMA):
+  17.5645`, `Loss next-token: 13.0427`, `Loss MTP: 6.7413`, `Top-1 acc: 1.56%`, `MTP top-1 acc:
+  0.00%`, `Tokens/s: 2.7383 tok/s · 365.2 ms/token`. The loss is on the full 256,000-id scale
+  (uniform 12.453): the Training tab still trains unmasked, as designed.
+* Dashboard fresh Quick run on build 480 (c2.log): READY at T+164 s, checkpoint
+  `proto_1225_221907`: `loss: EMA 15.495 · next-token 9.081 · MTP 7.515`, `accuracy: top-1 3.7% ·
+  MTP top-1 0.0%`, `unseen: NLL 9.051 (13.06 bits/token) · uniform reference 9.329 (ln 11,262)`,
+  checks 7/7, ready detail `loss masked to 11,262 of 256,000 ids`; `vs previous Quick run (32
+  chunks): next-token loss −0.017 · loss EMA +0.146 · top-1 accuracy −0.5% · unseen NLL −0.058 ·
+  speed −0.06 tok/s` (masked → masked); 0 FATAL. The numbers equal the v1.22.0 fresh run (only the
+  MTP metric changed). `MTP top-1 0.0%` is measured over the 11,262 masked ids now; the host
+  selftest checks that the metric value stays inside the mask.
+* Updater after the release: before `Check now`: `Installed: v1.22.1 · source:
+  github.com/kengineerog/phonetrainerapp / Up to date: v1.22.1 (latest release: v1.22.0). / Last
+  check: 2026-12-25 22:15:12`; after: `Up to date: v1.22.1 (latest release: v1.22.1). / Last
+  check: 2026-12-25 22:25:08`. GitHub release v1.22.1: id 498113420, created
+  2026-12-26T06:23:39Z, published 06:24:09Z, asset `IMA-Trainer-1.22.1.apk` 11,720,444 bytes,
+  digest `sha256:5b28d83be6e6bf38a15ed7cce324d958d86acc7b313f7980e7deae927635596f`, state uploaded.
+* Not exercised in this round: the Experiments tab on a device with the new library (same
+  absent-key JNI path as the Training tab, which was run); the rebuilt `arm64-v8a` library on a
+  phone; a masked MTP top-1 value above 0.0% on the device (the host selftest covers the range
+  rule); MTP draft agreement during masked generation with the new library (the draft path is
+  unchanged and the `generate` selftest line is unchanged).
 
 ### v1.22.0 Vocabulary-masked loss and evaluation (emulator API 37, x86_64, build 479)
 

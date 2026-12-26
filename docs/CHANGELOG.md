@@ -5,6 +5,45 @@ history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0 and v1.21.0 work).
 
+## v1.22.1 — 2026-12-26
+
+**Finish the vocabulary mask: MTP top-1 metric, one mask owner, Training-tab note.** Follow-up to
+the v1.22.0 audit, no change to the loss, the weights or the model.
+
+- Engine (C++): `Model::mtpForward` records a second, metric-only top-1 over `vocabLimit()`
+  (`lastMtpMetricTop1_`); `trainStep` reports it as `mtpTop1`, so "MTP top-1" in a masked run is
+  on the same 11,262-id scale as top-1. `lastMtpTop1_` stays the full-head argmax for the
+  generation draft check (which re-picks inside `[lo, hi)` when masked). Mask 0 is unchanged (the
+  metric equals the full-head argmax). Weights, spec (256,000,000 parameters, 32,000,000 B
+  payload), checkpoints and generation are unchanged. `libima_engine.so` rebuilt for both ABIs:
+  x86_64 11,230,592 B (sha256 `a37bd466…`), arm64-v8a 12,092,984 B (sha256 `005b8480…`),
+  21 `Native_*` each.
+- Host harness (`engine/host/host_main.cpp`, not packaged): selftest block 5 hardened — compares
+  against ln(mask), checks the boundary masks (0, 1, `kVocab` + 1 and negative are off; `kVocab`
+  is a valid full-range mask), checks that the masked MTP metric stays inside the mask, and
+  checks that a chunk with ids at or beyond the mask does not crash or give NaN (1e-12 floor,
+  27.631). Output: `vocabMask invalidOff=yes fullOn=yes limit=2000 uniform=7.6009
+  maskedEvalNll=8.40878 fullEvalNll=13.2452 maskedLossNext=8.13403 maskedTop1=0 mtpMasked=yes
+  wideEvalNll=27.631 check=ok`, exit 0; earlier selftest lines unchanged.
+- App (Kotlin): `PrototypeFormat` owns the mask rule and the label, matching the engine
+  (`normalizeMask` 2..256,000 = mask, else 0; `lossMask(result)`, `vocabMask(vocabSize, minVocab)`,
+  `evalMask(evaluator result)`, `vocabLabel(mask)`, `VOCAB_SIZE`, `VOCAB_LABEL`, `MASK_MIN`).
+  `AutoPrototype` and `PrototypeReport` (history, comparison line, ready detail) use them; the
+  stored-but-unread `evalMaskHi` key is removed (results keep `evalUniformNll` and
+  `evalUniformLabel`; old results still print 12.453 (ln 256,000)). The Training tab adds the
+  line "Loss covers all 256,000 output ids (uniform guess ln 256,000 = 12.453). The automatic
+  prototype on the Dashboard masks its loss to the built vocabulary."
+- Tests: 69 host JVM tests (PrototypeTextTest 44, +5 for the mask helpers, out-of-range
+  normalization and mask-1 handling), 0 failed, 0 warnings.
+- Emulator (Android 17 x86_64, build 480, installed over v1.22.0 data): saved v1.22.0 masked
+  result unchanged; Training-tab note shown and `Start training` (4 chunks, 64 tokens, no mask
+  key) finished done with full-vocab loss (EMA 17.5645, next-token 13.0427, top-1 1.56%);
+  Dashboard fresh Quick run reproduced the masked numbers (EMA 15.495, next-token 9.081, top-1
+  3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262)), checks 7/7, masked-to-masked
+  comparison, 0 FATAL.
+- Compatibility: saved results and history entries from v1.22.0 (and earlier) render the same;
+  the mask helper treats 1 and values above 256,000 as off, like the engine.
+
 ## v1.22.0 — 2026-12-26
 
 **Vocabulary-masked training loss and evaluation for the automatic prototype.** The automatic

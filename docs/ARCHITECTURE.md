@@ -175,7 +175,10 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   unknown stream). `short()` is the one-line Checkpoints label. Plain file and stream code, host
   tests in `StreamIdentityTest` (6 tests).
 * `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
-  `UNIFORM_NLL` (ln 256,000, the default label for results saved before v1.22.0), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
+  `VOCAB_SIZE` (256,000), `VOCAB_LABEL` ("256,000"), `MASK_MIN` (2), `normalizeMask` (2..256,000 =
+  mask, else 0; the engine rule), `lossMask(result)`, `vocabMask(vocabSize, minVocab)`,
+  `evalMask(evaluator result)`, `vocabLabel(mask)` (all since v1.22.1: one owner for the mask rule
+  and label), `UNIFORM_NLL` (ln 256,000, the default label for results saved before v1.22.0), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
   (error text when the processed-token count reaches or passes the stream end),
   `shortStreamError` (error text when fewer than `(budget − 1) × chunkTokens + 2` tokens are left
   from the start position), `streamMismatchError` (error text when the checkpoint's recorded
@@ -255,11 +258,12 @@ values are described in the README; this is the call structure):
    `Engine.evaluateFile` or `Engine.evaluateUri` with `EVAL_CHUNKS = 8` chunks of
    `CHUNK_TOKENS = 16`; the result stores `evalNll`, `evalTokens`, `evalChunks`, `evalStartToken`,
    `evalMs` and `evalUniformNll`, or `evalError` when the evaluator fails or returns no tokens.
-   Since v1.22.0 the evaluator JSON reports the mask it scored with (`vocabMaskHi`); when it is
-   `>= 2` the run stores `evalMaskHi`, `evalUniformNll = ln(maskHi)` and `evalUniformLabel`
-   (for example `9.329 (ln 11,262)`), and `unseenSummary` prints that label; when the key is
-   absent (the evaluator returned 0, or a run saved before v1.22.0) `evalUniformNll` stays
-   `UNIFORM_NLL` and the label `256,000`.
+   Since v1.22.0 the evaluator JSON reports the mask it scored with (`vocabMaskHi`);
+   `PrototypeFormat.evalMask` normalizes it (2..256,000 = mask, else 0, as the engine does) and
+   the run stores `evalUniformNll = ln(mask)` and `evalUniformLabel` (for example
+   `9.329 (ln 11,262)`; the form key `evalMaskHi` was dropped in v1.22.1), and `unseenSummary`
+   prints that label; when the evaluator returned 0 (or for a run saved before v1.22.0)
+   `evalUniformNll` stays `UNIFORM_NLL` and the label `256,000`.
 6. **Checks**: `AutoPrototype.buildChecks` adds a check only from a measured value or file
    (`data`, `vocabulary`, `training`, `checkpoint`, `mask`, `samples`, plus `unseen` when `evalNll`
    exists); the `training` check accepts EOS-truncated chunks (`chunks == budget`,
@@ -279,7 +283,8 @@ the same `vocabLossMask` (absent = 0, the old full-256,000 scoring); otherwise `
 prints `loss not compared (previous run scored all 256,000 ids, this run scored 11,262 vocabulary
 ids)` and only the speed delta. `PrototypeStore.historyEntry` also stores `vocabLossMask`, and
 `formatHistory` appends `· loss masked to N ids` for masked entries; `readyDetail` appends
-`· loss masked to N of 256,000 ids` to its training line. The history entry (`historyEntry`)
+`· loss masked to N of 256,000 ids` to its training line. Since v1.22.1 all of these normalize
+the stored value through `PrototypeFormat.lossMask` (2..256,000, else 0), like the engine. The history entry (`historyEntry`)
 stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines` prints it as
 `eval` (or `–`). `previousLine` and `historyLines` live in `PrototypeReport`; `historyEntry` and
 `historyFile` live in `PrototypeStore`. A run interrupted by process death is reported as
@@ -561,10 +566,11 @@ Dashboard ──► PrototypeReport.cardState() ──► auto card, checks, sam
   fluent, not a trained model. Since v1.22.0 the automatic run masks the loss and the evaluation
   to the built vocabulary (`vocabMaskHi`), so its uniform reference is ln(vocabSize) = 9.329
   (ln 11,262) and the fresh Quick run measured next-token 9.081 and unseen 9.051; the Training
-  tab and in-app experiments keep the full head (uniform ln 256,000 = 12.453). `mtpTop1` is
-  still an argmax over all 256,000 ids because the MTP draft check needs picks inside `[lo, hi)`;
-  only the MTP sampled loss is masked, and `MTP top-1` in a masked run is not on the masked
-  scale.
+  tab and in-app experiments keep the full head (uniform ln 256,000 = 12.453; the Training tab's
+  Live metrics card notes this since v1.22.1). Since v1.22.1 `mtpForward` also records a metric
+  top-1 over `vocabLimit()` (`lastMtpMetricTop1_`) that `trainStep` reports as `mtpTop1`, so
+  `MTP top-1` in a masked run is on the masked scale; `lastMtpTop1_` stays the full-head argmax
+  for the draft check, which re-picks inside `[lo, hi)` when masked.
 * **Chunk EOS truncation**: a chunk never trains across EOS, so the trained token count can be less
   than `chunks × chunkTokens`; the checks and detail text report the real count and the maximum.
 * **Persistent prototype state**: `prototype.json` keeps the last result across restarts; old

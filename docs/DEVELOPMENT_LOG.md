@@ -5,6 +5,114 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.22.1: masked MTP top-1 metric, one mask owner, Training-tab note
+
+### 1. What problem or opportunity was identified
+
+The v1.22.0 audit named six follow-ups so the new loss measurement would be consistent and honest
+everywhere: "MTP top-1" in the accuracy line was still an argmax over all 256,000 ids next to a
+masked top-1; the mask-validity rule and the "256,000" label were copied across several Kotlin
+places; the stored `evalMaskHi` key was never read; the Training tab showed its full-vocab loss
+with no note; the host selftest used fixed thresholds and did not check boundary masks, the
+masked MTP metric or an out-of-mask target; and the Training-tab JNI default path (mask key
+absent = off) had not been run on a device with the new library.
+
+### 2. What was investigated
+
+* `Model::mtpForward` (engine/src/model.cpp) set `lastMtpTop1_[p] = argmax(lg, kVocab)`;
+  `trainStep` copied it to `StepMetrics::mtpTop1` for the accuracy aggregate, and
+  `Model::generate` (model_infer.cpp) also read `lastMtpTop1_` as the draft pick (re-picked inside
+  `[lo, hi)` when a mask is active). One value served two purposes, so the metric could not
+  simply be changed.
+* Kotlin mask sites: Auto.kt (`maskHi` = vocabSize > SAMPLE_VOCAB_MIN; evaluator `vocabMaskHi >= 2`),
+  PrototypeReport.kt (history, `lossRange`, `previousLine`, `readyDetail`) and
+  PrototypeFormat.kt (`UNIFORM_NLL`, label default). The engine normalizes the mask in
+  `Model::setConfig` / `vocabLimit()`: 2..256,000 is a mask, anything else is 0 (off).
+* TrainingScreen.kt build order (Run control card, then Live metrics card with the loss charts)
+  and the c1.log script failure (the note is below the Start button, so the first script's
+  downward search missed the button).
+
+### 3. What changes were implemented
+
+* Engine: new member `lastMtpMetricTop1_[3]`; `mtpForward` fills it with `argmax(lg, vocabLimit())`
+  when the mask is active (full-head `top` otherwise) and keeps `lastMtpTop1_` unchanged;
+  `trainStep` reports `lastMtpMetricTop1_` in `StepMetrics::mtpTop1`.
+* Host harness selftest block 5 rewritten: `invalid(v)` checks 0, 1, kVocab + 1 and -5 are
+  normalized to off; `kVocab` is a valid full-range mask; thresholds compare against ln(mask)
+  (`maskedEval < unif + 1.0`, `fullEval > maskedEval + 2.0`); one masked `forwardToken` +
+  `trainStep(update=false)` checks `mtpTop1[p]` stays inside the mask; a wide chunk
+  (`makeTokens(16, kVocab)`) must give finite values above uniform in `evaluateChunk` and
+  `runChunk`.
+* Kotlin: PrototypeFormat gains `VOCAB_SIZE = 256000`, `VOCAB_LABEL = "256,000"`, `MASK_MIN = 2`,
+  `normalizeMask`, `lossMask`, `vocabMask`, `evalMask`, `vocabLabel` (all mirroring the engine
+  rule); `UNIFORM_NLL` uses `VOCAB_SIZE`, `unseenSummary` uses `VOCAB_LABEL`; Auto.kt uses
+  `vocabMask` and `evalMask`, writes `evalUniformLabel` via `vocabLabel` and no longer writes
+  `evalMaskHi`; PrototypeReport uses `lossMask`/`vocabLabel`/`VOCAB_LABEL` in history,
+  `lossRange`, `previousLine`, `readyDetail`.
+* TrainingScreen: a dim line under the loss EMA chart: "Loss covers all 256,000 output ids
+  (uniform guess ln 256,000 = 12.453). The automatic prototype on the Dashboard masks its loss to
+  the built vocabulary."
+* Tests: five new PrototypeTextTest cases for the helpers and mask-1 handling (44 total);
+  `app/build.gradle.kts` 1.22.1 / 36. `libima_engine.so` rebuilt for both ABIs.
+
+### 4. Which files and components were affected
+
+* `engine/include/ima/model.hpp`, `engine/src/model.cpp`, `engine/src/model_train.cpp`,
+  `engine/host/host_main.cpp`
+* `app/src/main/jniLibs/x86_64/libima_engine.so`, `app/src/main/jniLibs/arm64-v8a/libima_engine.so`
+* `app/src/main/java/com/iqmax/ima/PrototypeFormat.kt`, `Auto.kt`, `PrototypeReport.kt`,
+  `TrainingScreen.kt`
+* `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`, `app/build.gradle.kts`
+* `dist/IMA-Trainer-1.22.1.apk` (replaces `dist/IMA-Trainer-1.22.0.apk`)
+* `README.md`, `docs/CHANGELOG.md`, `docs/FEATURES.md`, `docs/ARCHITECTURE.md`,
+  `docs/PROJECT_STATUS.md`, `docs/TESTING.md`, `docs/DEVELOPMENT_LOG.md`
+
+### 5. Why the chosen implementation was appropriate
+
+* A second metric-only field keeps the generation draft check exactly as it was (it needs ids in
+  the generation range) while making the reported accuracy consistent with the masked loss.
+* Putting the mask rule in `PrototypeFormat` mirrors the engine's single normalization point and
+  removes the `>= 2` / `> 16` / literal "256,000" copies; the helper tests found the one gap
+  (values above 256,000 were not capped) before the build shipped.
+* The Training-tab note changes text only; the training path and the config stay as they were.
+
+### 6. What tests or checks were performed
+
+* Host: `g++ -O2 -std=c++17` harness (`/tmp/imatest/ima_host3.exe`), `selftest 16` exit 0 with
+  `vocabMask invalidOff=yes fullOn=yes limit=2000 uniform=7.6009 maskedEvalNll=8.40878
+  fullEvalNll=13.2452 maskedLossNext=8.13403 maskedTop1=0 mtpMasked=yes wideEvalNll=27.631
+  check=ok`, all earlier lines unchanged. Host `learn` not rerun (loss path unchanged).
+* Libraries: CMake 3.31.6 builds of both ABIs; x86_64 11,230,592 B, arm64-v8a 12,092,984 B.
+* Gradle: first run 69 tests, 1 failed (`evalMask(300000)`), fixed with `normalizeMask`; second
+  run BUILD SUCCESSFUL in 2m 22s, 0 warnings, 69 tests (9 / 10 / 44 / 6), 0 failed. APK 11,720,444 B,
+  sha256 `5b28d83b…`.
+* Emulator API 37 x86_64, build 480 over v1.22.0 data: saved v1.22.0 result unchanged; Training
+  tab note shown; `Start training` done in ~30 s with EMA 17.5645, next-token 13.0427, top-1
+  1.56%, MTP top-1 0.00%, 2.7383 tok/s; fresh Quick masked run READY in 164 s with EMA 15.495,
+  next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262), checks 7/7,
+  masked-to-masked deltas, 0 FATAL. Updater after release: latest v1.22.1.
+
+### 7. What the results were
+
+* The mask is now consistent end to end: loss, top-1, MTP top-1 and evaluation of an automatic
+  run all cover the 11,262 vocabulary ids; the optimizer and the samples did not change (the fresh
+  run reproduced the v1.22.0 numbers exactly).
+* The Training tab was exercised on the device with the new library and confirmed to run
+  unmasked (next-token 13.04 on the 256,000-id scale, uniform 12.453), with a visible note.
+* Released as v1.22.1 (release id 498113420, APK 11,720,444 B, sha256 `5b28d83b…`).
+
+### 8. What remains unresolved
+
+* Priority 2 is still the main open item: the loss is honest now but the model is only slightly
+  better than uniform at these budgets (next-token 9.081, unseen 9.051 vs 9.329; top-1 3.7%),
+  and more passes over the same 512-token budget do not lower it much. The next lever is the
+  learning itself (learning-rate or weight-update rule, target/context construction, or larger
+  masked token budgets).
+* The Experiments tab was not rerun on the device with the new library (same absent-key path as
+  the Training tab); the arm64-v8a library is still untested on a physical phone; priority 3
+  (declared fixed tensors) and priority 4 (corrupted `stream.json` / unreadable stream edge cases)
+  are unchanged; the longer sample still uses the best prompt only.
+
 ## 2026-12-26 — v1.22.0: vocabulary-masked loss and evaluation (automatic prototype)
 
 ### 1. What problem or opportunity was identified
