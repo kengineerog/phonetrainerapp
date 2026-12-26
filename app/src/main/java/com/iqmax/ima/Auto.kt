@@ -38,18 +38,20 @@ object AutoPrototype {
     /** First non-special token id: ids 0..15 are specials, 16..271 raw bytes, 272.. learned merges. */
     const val SAMPLE_VOCAB_MIN = 16
     /**
-     * Learning-rate multiplier the automatic run passes to the engine (`flipScale`, since v1.23.0):
-     * the per-tensor base flip probability is multiplied by this value. It stays 1.0 (the
-     * original bases): on the host's repeating 8-token pattern a lower rate (0.5, 0.25) learned
-     * below the uniform loss in 357 steps where 1.0 did not (4 and 16 were worse), but on the
-     * device's fresh Quick run with 0.5 (512 real tokens) the total EMA fell 15.495 -> 14.842
-     * (MTP 7.515 -> 7.129, ACL scope 6.435 -> 5.071, boundary 6.537 -> 5.480) while the next-token
-     * loss did not move (9.081 -> 9.084), top-1 fell (3.7% -> 2.3%) and the unseen NLL rose
-     * (9.051 -> 9.183). That is not a clear gain, so the automatic default stays 1.0; a future
-     * budget or objective change can set this constant. The Training tab and experiments do not
-     * send the key and keep 1.0 too.
+     * Learning-rate multiplier the automatic run passes to the engine (`flipScale`) for a run of
+     * [maxChunks] chunks: since v1.27.0 1.0 for Quick (32 chunks = 512 tokens) and 0.5 for
+     * Standard (128 chunks = 2,048 tokens) and Long (512 chunks = 8,192 tokens); every budget
+     * used 1.0 before. Evidence: experiment 13 (fresh start, loss masked to the stream's id range
+     * + 1) at 2,048 tokens per arm gave 0.5 the best next-token loss (8.8233 vs 9.0803 at 1.0 and
+     * 8.9681 at 0.25) and the lowest total loss with half the flip rate, while ×0.25 had the best
+     * top-1 (5.7% vs 2.3% at 0.5); at 256 and 512 tokens next-token was best at 1.0 (512:
+     * 9.0706 vs 9.1319), and the fresh Quick probe at 0.5 (512 tokens, v1.23.0) lowered only the
+     * auxiliary losses (total EMA 15.495 -> 14.842) with no next-token gain (9.081 -> 9.084),
+     * lower top-1 (3.7% -> 2.3%) and a higher unseen NLL (9.051 -> 9.183). Quick keeps 1.0.
+     * Long uses 0.5 as the same longer-budget setting; a Long run is not measured on a device
+     * yet. The Training tab, experiment 13 and the other experiments choose their own rate.
      */
-    const val LEARN_SCALE = 1.0f
+    fun learnScale(maxChunks: Int): Float = PrototypeFormat.autoLearnScale(maxChunks).toFloat()
     private val PROMPTS = listOf("The ", "First Citizen:\n", "All:\n")
     private const val SAMPLE_BUDGET = 32L * 1024 * 1024
     private const val DATASET_LICENSE = "MIT (LICENSE file in the dataset repository; not in cardData)"
@@ -252,8 +254,9 @@ object AutoPrototype {
         // vocabLossMask; older results and the Training tab have no mask (0 = full 256,000 ids).
         val maskHi = PrototypeFormat.vocabMask(vinfo.optInt("vocabSize", 0), SAMPLE_VOCAB_MIN)
         res.put("vocabLossMask", maskHi)
-        // Since v1.23.0 the run also records its learning-rate multiplier (engine flipScale).
-        val flipScale = LEARN_SCALE
+        // Since v1.23.0 the run records its learning-rate multiplier (engine flipScale); since
+        // v1.27.0 the rate depends on the budget: Quick 1.0, Standard and Long 0.5.
+        val flipScale = learnScale(maxChunks)
         res.put("flipScale", flipScale.toDouble())
         setStep("train", "Training: 0 / $maxChunks chunks")
         progressPm = 0

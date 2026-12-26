@@ -84,8 +84,13 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 "It uses an existing token stream or raw file first; if none exist it downloads Trelis/tiny-shakespeare/input.txt (1.1 MB, public) from Hugging Face. " +
                 "Train more continues from the newest valid checkpoint with the same budget, so each run trains the next tokens and the vs-previous line shows the change. " +
                 "Samples are masked to the built vocabulary, so the text decodes. You can also type a prompt and press Check now for a manual check; the length and boundary choice are saved. " +
+                "Standard and Long use learning rate ×0.5 (the best next-token loss at 2,048 tokens in experiment 13); Quick keeps ×1.0. " +
                 "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
-        autoSpinner = act.darkSpinner(AutoPrototype.BUDGETS.map { it.first })
+        // Since v1.27.0 the budget label names the automatic learning rate of that budget.
+        autoSpinner = act.darkSpinner(AutoPrototype.BUDGETS.map { b ->
+            val s = AutoPrototype.learnScale(b.second)
+            b.first + (if (s == 1.0f) "" else " · learning rate ×" + PrototypeFormat.rateLabel(s.toDouble()))
+        })
         autoSpinner.setSelection(PrototypePrefs.budget(act).coerceIn(0, AutoPrototype.BUDGETS.size - 1), false)
         autoSpinner.onSelect { pos ->
             val i = pos.coerceIn(0, AutoPrototype.BUDGETS.size - 1)

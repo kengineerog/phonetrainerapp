@@ -149,6 +149,17 @@ object PrototypeFormat {
         return RATE_CHOICES.indices.minByOrNull { Math.abs(RATE_CHOICES[it] - s) } ?: 0
     }
 
+    /** Automatic-prototype Standard budget size (128 chunks x 16 tokens = 2,048 tokens); the automatic rate is 0.5 from here up (v1.27.0). */
+    const val AUTO_STANDARD_CHUNKS = 128
+
+    /**
+     * Learning-rate scale of the automatic prototype by budget (v1.27.0): 1.0 for Quick (fewer
+     * than [AUTO_STANDARD_CHUNKS] chunks) and 0.5 for Standard and Long. Experiment 13 at 2,048
+     * tokens per arm gave 0.5 the best next-token loss (8.8233 vs 9.0803 at 1.0 and 8.9681 at
+     * 0.25), while the 256- and 512-token runs and the fresh Quick probe had next-token best at 1.0.
+     */
+    fun autoLearnScale(budgetChunks: Int): Double = if (budgetChunks >= AUTO_STANDARD_CHUNKS) 0.5 else 1.0
+
     /**
      * Mask note of one experiment arm result (v1.26.0; one owner, shared with the arm row):
      * "" when the arm has no `vocabMaskHi` (experiments 1-12, and failed arms saved before

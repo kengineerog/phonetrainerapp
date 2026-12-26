@@ -77,9 +77,10 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         optSpinner = act.darkSpinner(listOf("IMA-Diode", "IMA-PBF", "IMA-SGDAT"))
         cfg.addV(optSpinner)
         cfg.addV(act.label("Learning-rate scale (flipScale; 1.0 = original bases)", 11f, Palette.dim))
-        // Show the rate the native session holds (for example after Apply config and a tab switch).
+        // Show the rate the native session holds (for example after Apply config and a tab switch),
+        // from Engine's cache of the last accepted config: no JNI call on the UI thread (v1.27.0).
         scaleSpinner = act.darkSpinner(PrototypeFormat.RATE_CHOICE_LABELS,
-            PrototypeFormat.rateChoiceIndex(Engine.configJson().optDouble("flipScale", 1.0)))
+            PrototypeFormat.rateChoiceIndex(Engine.liveFlipScale))
         cfg.addV(scaleSpinner)
         cfg.addV(act.label("Chunk tokens (context per chunk)", 11f, Palette.dim))
         chunkSpinner = act.darkSpinner(listOf("8", "16", "24", "32", "48", "64"), 1)

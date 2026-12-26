@@ -701,6 +701,15 @@ class PrototypeTextTest {
         assertEquals(1, PrototypeFormat.rateChoiceIndex(0.375))
     }
 
+    @Test fun automaticLearnScaleIsOneForQuickAndHalfForStandardAndLong() {
+        assertEquals(128, PrototypeFormat.AUTO_STANDARD_CHUNKS)
+        assertEquals(1.0, PrototypeFormat.autoLearnScale(32), 0.0)   // Quick: 512 tokens (v1.23.0 probe: no gain at 0.5)
+        assertEquals(1.0, PrototypeFormat.autoLearnScale(64), 0.0)
+        assertEquals(1.0, PrototypeFormat.autoLearnScale(0), 0.0)
+        assertEquals(0.5, PrototypeFormat.autoLearnScale(128), 0.0) // Standard: 2,048 tokens (experiment 13: 0.5 best)
+        assertEquals(0.5, PrototypeFormat.autoLearnScale(512), 0.0) // Long: 8,192 tokens (same longer-budget setting)
+    }
+
     @Test fun armMaskNoteCoversAllArmKinds() {
         // Masked arm (experiment 13 since v1.24.0): comma label through vocabLabel.
         assertEquals(" · loss masked to 11,259 ids", PrototypeFormat.armMaskNote(JSONObject().put("vocabMaskHi", 11259)))

@@ -86,7 +86,7 @@ object Engine {
         var busy = false
         val wl = sessionLock.writeLock(); wl.lock()
         try {
-            if (training) busy = true else { old = ptr; ptr = fresh; sessionStream = null }
+            if (training) busy = true else { old = ptr; ptr = fresh; sessionStream = null; liveFlipScale = 1.0 }
         } finally { wl.unlock() }
         if (busy) { runCatching { Native.destroy(fresh) }; return "a training run is active" }
         if (old != 0L) runCatching { Native.destroy(old) }
@@ -102,7 +102,18 @@ object Engine {
         } catch (e: Exception) { JSONObject().put("state", "idle") }
     }
 
-    fun setConfig(json: String): Boolean = withSession { Native.setConfig(it, json) }
+    /**
+     * flipScale the live session holds (v1.27.0): set by [setConfig] when the engine accepts the
+     * config and reset to 1.0 with a fresh session. The Training-tab spinner reads this cache
+     * instead of making a JNI call in build() on the UI thread.
+     */
+    @Volatile var liveFlipScale: Double = 1.0
+        private set
+    fun setConfig(json: String): Boolean {
+        val ok = withSession { Native.setConfig(it, json) }
+        if (ok) runCatching { liveFlipScale = PrototypeFormat.normalizeScale(JSONObject(json).optDouble("flipScale", 1.0)) }
+        return ok
+    }
 
     fun configJson(): JSONObject = try { withSession { JSONObject(Native.configJson(it)) } } catch (e: Exception) { JSONObject() }
 

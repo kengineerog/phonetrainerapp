@@ -51,7 +51,7 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         fileASpinner.onSelect { pos -> tokenPicks.getOrNull(pos)?.let { selectedAKey = tokenKey(it) } }
         fileBSpinner.onSelect { pos -> tokenPicks.getOrNull(pos)?.let { selectedBKey = tokenKey(it) } }
         setup.addV(fileBSpinner)
-        chunksEdit = act.edit("4", "4 chunks", numeric = true)
+        chunksEdit = act.edit("4", "1..256 chunks", numeric = true)
         chunkSpinner = act.darkSpinner(listOf("8", "16", "24", "32"), 1)
         setup.addRow(chunksEdit, chunkSpinner, act.button("Rescan") { refreshFiles() })
         setup.addRow(
