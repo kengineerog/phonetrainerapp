@@ -57,6 +57,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private lateinit var autoHistoryHolder: LinearLayout
     private var historySig = ""
     private lateinit var manualPrompt: EditText
+    private lateinit var manualLenSpinner: Spinner
+    private lateinit var manualBoundarySw: androidx.appcompat.widget.SwitchCompat
     private lateinit var manualBtn: android.widget.Button
     private lateinit var manualOut: TextView
     private var samplesSig = ""
@@ -76,7 +78,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         c.addView(head)
 
         val auto = act.card("Automatic prototype (one tap)",
-            "Press Start: get data, build the vocabulary, tokenize, train, save a checkpoint, make 3 sample completions (best first), " +
+            "Press Start: get data, build the vocabulary, tokenize, train, save a checkpoint, make 3 sample completions (best first) plus one longer sample with the ACL boundary stop off (up to 64 tokens), " +
                 "score the model on unseen tokens that follow the trained part and run automatic checks. " +
                 "It uses an existing token stream or raw file first; if none exist it downloads Trelis/tiny-shakespeare/input.txt (1.1 MB, public) from Hugging Face. " +
                 "Samples are masked to the built vocabulary, so the text decodes. You can also type a prompt and press Check now for a manual check. " +
@@ -169,9 +171,19 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         manual.addView(act.label("MANUAL CHECK", 10f, Palette.accent, bold = true).apply {
             letterSpacing = 0.08f; setPadding(0, act.dp(8f), 0, 0)
         })
-        manual.addView(act.label("Type a prompt, then press Check now: the app runs one masked completion with the current model and shows the ids, the mask and the result. The automatic run already makes 3 samples by itself.", 10.5f, Palette.dim))
+        manual.addView(act.label("Type a prompt, pick a length and whether the ACL boundary may stop the completion, then press Check now: the app runs one masked completion with the current model and shows the ids, the mask and the result. The automatic run already makes 3 samples by itself, plus a longer sample with the boundary stop off.", 10.5f, Palette.dim))
         manualPrompt = act.edit("The ", "prompt for the manual check")
         manual.addV(manualPrompt, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = act.dp(4f) })
+        manualLenSpinner = act.darkSpinner(listOf("Length: 24 tokens", "Length: 64 tokens", "Length: 128 tokens"))
+        manualLenSpinner.setSelection(0, false)
+        manual.addV(manualLenSpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = act.dp(4f) })
+        manualBoundarySw = androidx.appcompat.widget.SwitchCompat(act).apply {
+            text = "Stop at ACL boundary"
+            textSize = 12f
+            setTextColor(Palette.text)
+            isChecked = true
+        }
+        manual.addV(manualBoundarySw)
         manualBtn = act.button("Check now") { runManualCheck() }
         manual.addRow(manualBtn)
         manualOut = act.label("", 11f, Palette.text, mono = true)
@@ -356,8 +368,10 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 PrototypeFormat.continueHint(load.name, processed, chosen != null, load.stream != null)
             }
         }
-        val sSig = cs.samples.joinToString("|") { "${it.best}:${it.prompt}:${it.text}:${it.meta}" }
-        if (cs.samples.isEmpty()) {
+        val lrow = cs.longSample
+        val sSig = cs.samples.joinToString("|") { "${it.best}:${it.prompt}:${it.text}:${it.meta}" } +
+            (if (lrow != null) "|LONG:${lrow.prompt}:${lrow.text}:${lrow.meta}" else "")
+        if (cs.samples.isEmpty() && lrow == null) {
             autoSampleBox.visibility = View.GONE
             samplesSig = ""
         } else {
@@ -380,6 +394,18 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                     autoSamplesHolder.addView(tv)
                     autoSamplesHolder.addView(act.label(s.meta, 10.5f, Palette.dim))
                 }
+                if (lrow != null) {
+                    val head = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, act.dp(10f), 0, 0) }
+                    head.addView(act.chip("LONGER", Palette.blue, Palette.blueDim))
+                    head.addView(act.label(" prompt: \"" + lrow.prompt.replace("\n", "\\n") + "\" · ACL boundary stop off", 11f, Palette.dim, mono = true),
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    autoSamplesHolder.addView(head)
+                    val lv = act.label(if (lrow.text.isEmpty()) "(no printable text)" else lrow.text, 14f, Palette.text, mono = true)
+                    if (lrow.text.isEmpty()) lv.setTextColor(Palette.dim)
+                    lv.setPadding(0, act.dp(2f), 0, 0)
+                    autoSamplesHolder.addView(lv)
+                    autoSamplesHolder.addView(act.label(lrow.meta, 10.5f, Palette.dim))
+                }
             }
         }
     }
@@ -401,16 +427,21 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             "tokens: ${jo.optInt("tokens")} · ids: ${jo.optString("ids")}\n" +
             "mask: [${jo.optInt("maskMin")}, ${jo.optInt("maskMax")}) · all ids inside: ${jo.optBoolean("inMask")} · readable chars: ${jo.optInt("readable")}\n" +
             "stopped by boundary: ${jo.optBoolean("stoppedByBoundary")} · ${String.format("%.0f", jo.optDouble("ms", 0.0))} ms" +
-            " · draft checks: ${jo.optInt("draftChecks")} · accepted: ${jo.optInt("acceptedDrafts")}"
+            " · draft checks: ${jo.optInt("draftChecks")} · accepted: ${jo.optInt("acceptedDrafts")}" +
+            (if (jo.has("stopAtBoundary")) "\nboundary stop: " + (if (jo.optBoolean("stopAtBoundary", true)) "on" else "off") +
+                " · " + PrototypeReport.boundaryHit(jo.optInt("firstBoundaryStep", -1)) else "")
     }
 
     private fun runManualCheck() {
         val prompt = manualPrompt.text.toString()
+        val lengths = intArrayOf(AutoPrototype.SAMPLE_TOKENS, 64, AutoPrototype.MAX_CHECK_TOKENS)
+        val len = lengths[manualLenSpinner.selectedItemPosition.coerceIn(0, lengths.size - 1)]
+        val boundary = manualBoundarySw.isChecked
         manualBtn.isEnabled = false
         manualOut.text = "Checking with the current model…"
         thread {
             val jo = try {
-                AutoPrototype.manualCheck(act, prompt)
+                AutoPrototype.manualCheck(act, prompt, len, boundary)
             } catch (t: Throwable) {
                 JSONObject().put("ok", false).put("error", t.message ?: t.toString())
             }

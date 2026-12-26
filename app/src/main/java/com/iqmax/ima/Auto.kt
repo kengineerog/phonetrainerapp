@@ -29,6 +29,10 @@ object AutoPrototype {
     const val DATASET_FILE = "input.txt"
     const val CHUNK_TOKENS = 16
     const val SAMPLE_TOKENS = 24
+    /** Length of the longer automatic sample that ignores the ACL boundary stop (the engine caps a completion at 128 tokens). */
+    const val LONG_SAMPLE_TOKENS = 64
+    /** Longest completion a manual check can ask for. */
+    const val MAX_CHECK_TOKENS = 128
     /** Held-out evaluation after training: chunks read from the stream after the trained tokens. */
     const val EVAL_CHUNKS = 8
     /** First non-special token id: ids 0..15 are specials, 16..271 raw bytes, 272.. learned merges. */
@@ -270,6 +274,7 @@ object AutoPrototype {
             .put("sampleIds", s.optString("ids")).put("sampleStoppedByBoundary", s.optBoolean("stoppedByBoundary", false))
             .put("sampleVocabMin", SAMPLE_VOCAB_MIN).put("sampleVocabMax", vocabSize)
             .put("sampleCandidates", s.optJSONArray("candidates") ?: JSONArray())
+            .put("longSample", s.optJSONObject("long") ?: JSONObject()).put("longSampleMax", LONG_SAMPLE_TOKENS)
 
         // 7. Held-out evaluation: score the trained session (forward pass only, no weight change)
         //    on the next EVAL_CHUNKS chunks of the same stream, after the tokens training consumed.
@@ -544,12 +549,13 @@ object AutoPrototype {
     /**
      * One masked completion with the current session (used by the automatic samples, the manual
      * check and the Training-tab probe, so all three take the same path). Picks are limited to
-     * [lo, hi) by the native engine. Returns tokens, cleaned text, readable count, mask bounds,
-     * inMask, boundary stop, scope/boundary/cycles, draft stats, acceptance rate and ms.
+     * [lo, hi) by the native engine. [stopAtBoundary] false lets generation pass an ACL scope
+     * boundary. Returns tokens, cleaned text, readable count, mask bounds,
+     * inMask, boundary stop, boundary stop flag, first boundary step, scope/boundary/cycles, draft stats, acceptance rate and ms.
      * Blocking: call off the UI thread.
      */
-    fun maskedCompletion(promptIds: IntArray, maxTokens: Int, lo: Int, hi: Int, scope: Int = 0, domain: Int = 0): JSONObject {
-        val r = Engine.generate(promptIds, maxTokens, scope, domain, lo, hi)
+    fun maskedCompletion(promptIds: IntArray, maxTokens: Int, lo: Int, hi: Int, scope: Int = 0, domain: Int = 0, stopAtBoundary: Boolean = true): JSONObject {
+        val r = Engine.generate(promptIds, maxTokens, scope, domain, lo, hi, stopAtBoundary)
         val arr = r.optJSONArray("tokens") ?: JSONArray()
         val out = IntArray(arr.length()) { arr.optInt(it) }
         val (text, readable) = cleanText(out)
@@ -561,6 +567,7 @@ object AutoPrototype {
             .put("text", text).put("readable", readable)
             .put("maskMin", mlo).put("maskMax", mhi).put("inMask", inMask)
             .put("stoppedByBoundary", r.optBoolean("stoppedByBoundary", false))
+            .put("stopAtBoundary", stopAtBoundary).put("firstBoundaryStep", r.optInt("firstBoundaryStep", -1))
             .put("scope", r.optInt("scope")).put("boundary", r.optInt("boundary")).put("cycles", r.optInt("cycles"))
             .put("draftChecks", r.optInt("draftChecks", 0)).put("acceptedDrafts", r.optInt("acceptedDrafts", 0))
             .put("acceptanceRate", r.optDouble("acceptanceRate", 0.0)).put("ms", r.optDouble("ms", 0.0))
@@ -576,7 +583,10 @@ object AutoPrototype {
      * Generates short completions for three prompts with the trained session and decodes them with the
      * vocabulary. Picks are masked to [SAMPLE_VOCAB_MIN, vocabSize), i.e. raw byte tokens and learned
      * merges, so every generated id decodes to text. Candidates are sorted best first: most readable
-     * letters/digits, then longest text.
+     * letters/digits, then longest text. After that, the best prompt is generated again for up to
+     * [LONG_SAMPLE_TOKENS] tokens with the ACL boundary stop off (`long`), so a sample that an early
+     * boundary ended can be read at full length; the longer sample records the boundary-stop flag
+     * and the token count after which a boundary would have stopped it.
      */
     private fun sample(ctx: Context, vocabSize: Int): JSONObject {
         if (Tokenizer.handle == 0L) Tokenizer.load(ctx)
@@ -595,9 +605,18 @@ object AutoPrototype {
         val all = JSONArray()
         for (c in cands) all.put(c)
         val b = cands.first()
+        checkCancel()
+        val lp = b.optString("prompt")
+        val lc = maskedCompletion(intArrayOf(1) + Tokenizer.encode(lp), LONG_SAMPLE_TOKENS, SAMPLE_VOCAB_MIN, vocabSize, stopAtBoundary = false)
+        val ltoks = lc.optJSONArray("tokens") ?: JSONArray()
+        val long = JSONObject().put("prompt", lp).put("text", lc.optString("text")).put("tokens", ltoks.length())
+            .put("ids", idsText(ltoks.mid(24))).put("maskMin", lc.optInt("maskMin")).put("maskMax", lc.optInt("maskMax"))
+            .put("inMask", lc.optBoolean("inMask")).put("readable", lc.optInt("readable"))
+            .put("stoppedByBoundary", lc.optBoolean("stoppedByBoundary", false))
+            .put("firstBoundaryStep", lc.optInt("firstBoundaryStep", -1)).put("ms", lc.optDouble("ms", 0.0))
         return JSONObject().put("text", b.optString("text")).put("prompt", b.optString("prompt"))
             .put("tokens", b.optInt("tokens")).put("ids", b.optString("ids"))
-            .put("stoppedByBoundary", b.optBoolean("stoppedByBoundary", false)).put("candidates", all)
+            .put("stoppedByBoundary", b.optBoolean("stoppedByBoundary", false)).put("candidates", all).put("long", long)
     }
 
     /**
@@ -638,12 +657,14 @@ object AutoPrototype {
 
     /**
      * Manual check (on demand): one masked completion with a prompt typed by the user, through the
-     * same helper as the automatic samples. A new app process starts from fresh weights, so when the
+     * same helper as the automatic samples. [maxTokens] is clamped to [1, MAX_CHECK_TOKENS]
+     * (default [SAMPLE_TOKENS]); [stopAtBoundary] false lets the completion pass an ACL scope
+     * boundary. A new app process starts from fresh weights, so when the
      * session has not trained yet the latest valid checkpoint is loaded first; the result records
      * which session was used. It does not change the saved automatic prototype result.
      * Blocking: call off the UI thread.
      */
-    fun manualCheck(ctx: Context, prompt: String, maxTokens: Int = SAMPLE_TOKENS): JSONObject {
+    fun manualCheck(ctx: Context, prompt: String, maxTokens: Int = SAMPLE_TOKENS, stopAtBoundary: Boolean = true): JSONObject {
         if (running || Engine.training) return JSONObject().put("ok", false).put("error", "A training run is active. Wait for it to end, then check.")
         if (Tokenizer.handle == 0L) Tokenizer.load(ctx)
         if (Tokenizer.handle == 0L) return JSONObject().put("ok", false).put("error", "No vocabulary loaded yet. Run the automatic prototype first.")
@@ -665,7 +686,8 @@ object AutoPrototype {
             session = "current session (${st.optLong("modelProcessedTokens")} tokens processed)"
         }
         val text = prompt.ifEmpty { "The " }
-        val c = maskedCompletion(intArrayOf(1) + Tokenizer.encode(text), maxTokens.coerceIn(1, 64), SAMPLE_VOCAB_MIN, vocabSize)
+        val len = maxTokens.coerceIn(1, MAX_CHECK_TOKENS)
+        val c = maskedCompletion(intArrayOf(1) + Tokenizer.encode(text), len, SAMPLE_VOCAB_MIN, vocabSize, stopAtBoundary = stopAtBoundary)
         val toks = c.optJSONArray("tokens") ?: JSONArray()
         val jo = JSONObject().put("ok", true).put("time", System.currentTimeMillis())
             .put("prompt", text).put("session", session)
@@ -673,6 +695,8 @@ object AutoPrototype {
             .put("tokens", toks.length()).put("ids", idsText(toks))
             .put("maskMin", c.optInt("maskMin")).put("maskMax", c.optInt("maskMax")).put("inMask", c.optBoolean("inMask"))
             .put("stoppedByBoundary", c.optBoolean("stoppedByBoundary", false))
+            .put("stopAtBoundary", stopAtBoundary).put("maxTokens", len)
+            .put("firstBoundaryStep", c.optInt("firstBoundaryStep", -1))
             .put("ms", c.optDouble("ms", 0.0)).put("draftChecks", c.optInt("draftChecks", 0))
             .put("acceptedDrafts", c.optInt("acceptedDrafts", 0))
         PrototypeStore.saveManualCheck(ctx, jo)

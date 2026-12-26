@@ -32,7 +32,8 @@ object PrototypeReport {
         val samples: List<SampleRow> = emptyList(),
         val sampleSummary: String = "",
         val checks: List<CheckRow> = emptyList(),
-        val history: List<String> = emptyList()
+        val history: List<String> = emptyList(),
+        val longSample: SampleRow? = null
     )
 
     @Volatile private var cardCacheFor: JSONObject? = null
@@ -53,7 +54,7 @@ object PrototypeReport {
         val history = historyLines(ctx)
         val st = r.optString("status")
         val cs = if (st == "ready") {
-            CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r), history)
+            CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r), history, longSampleRow(r))
         } else when (st) {
             "error" -> CardState("error", "ERROR", 0, series, otherDetail(r), history = history)
             "stopped" -> CardState("stopped", "STOPPED", 0, series, otherDetail(r), history = history)
@@ -145,6 +146,8 @@ object PrototypeReport {
                             sb.append("   ").append(s.meta).append("\n")
                         }
                     }
+                    val longBlock = longSampleBlock(r)
+                    if (longBlock.isNotEmpty()) sb.append(longBlock)
                 }
                 "stopped", "error", "interrupted" -> sb.append(otherDetail(r)).append("\n")
                 // load() reports a "running" file from a closed process as "interrupted", so a running
@@ -156,12 +159,7 @@ object PrototypeReport {
         val manual = PrototypeStore.loadManualCheck(ctx)
         if (manual != null && manual.optBoolean("ok")) {
             sb.append("\nLAST MANUAL CHECK (not part of the automatic result)\n")
-            sb.append("prompt: \"").append(manual.optString("prompt").replace("\n", "\\n")).append("\" · session: ")
-                .append(manual.optString("session")).append("\n")
-            sb.append("text: \"").append(manual.optString("text").replace("\n", "\\n")).append("\" · ")
-                .append(manual.optInt("tokens")).append(" tokens · readable ").append(manual.optInt("readable"))
-                .append(" · all ids inside ").append(manual.optBoolean("inMask")).append(" · stopped by boundary ")
-                .append(manual.optBoolean("stoppedByBoundary")).append("\n")
+            sb.append(manualLine(manual)).append("\n")
         }
         val hist = runCatching { PrototypeStore.loadHistory(ctx) }.getOrNull()
         val hn = hist?.length() ?: 0
@@ -269,6 +267,50 @@ object PrototypeReport {
         val lo = r.optInt("sampleVocabMin", AutoPrototype.SAMPLE_VOCAB_MIN)
         val hi = r.optInt("sampleVocabMax", 0)
         return "$n prompts · all ids inside mask [$lo, $hi): $inMask/$n · with readable text: $readable/$n"
+    }
+
+    /** One line: after how many tokens the ACL boundary first fired (its step), or that it never fired. */
+    internal fun boundaryHit(step: Int): String = if (step >= 0) "ACL boundary hit after $step tokens" else "ACL boundary hit: none"
+
+    /** Meta line of the longer automatic sample (ACL boundary stop off). */
+    internal fun longSampleMeta(c: JSONObject): String =
+        "${c.optInt("tokens")} tokens · mask [${c.optInt("maskMin", AutoPrototype.SAMPLE_VOCAB_MIN)}, ${c.optInt("maskMax", 0)}): " +
+            (if (c.optBoolean("inMask", false)) "all ids inside" else "ids outside") +
+            " · readable chars: ${c.optInt("readable", 0)} · stopped by boundary: ${c.optBoolean("stoppedByBoundary", false)}" +
+            " · " + boundaryHit(c.optInt("firstBoundaryStep", -1))
+
+    /** The longer automatic sample as a Dashboard row, or null when the result has none (results before v1.20.0). */
+    internal fun longSampleRow(r: JSONObject): SampleRow? {
+        val c = r.optJSONObject("longSample") ?: return null
+        if (c.length() == 0 || (c.optInt("tokens", 0) <= 0 && c.optString("text").isEmpty())) return null
+        return SampleRow(c.optString("prompt"), c.optString("text"), longSampleMeta(c), false)
+    }
+
+    /** Report block of the longer automatic sample, or "" when the result has none. */
+    internal fun longSampleBlock(r: JSONObject): String {
+        val c = r.optJSONObject("longSample") ?: return ""
+        if (c.length() == 0 || (c.optInt("tokens", 0) <= 0 && c.optString("text").isEmpty())) return ""
+        val max = r.optInt("longSampleMax", AutoPrototype.LONG_SAMPLE_TOKENS)
+        val sb = StringBuilder()
+        sb.append("\nLONG SAMPLE (ACL boundary stop off, up to ").append(max).append(" tokens)\n")
+        sb.append("prompt: \"").append(c.optString("prompt").replace("\n", "\\n")).append("\"\n")
+        sb.append("text: \"").append(c.optString("text").replace("\n", "\\n")).append("\"\n")
+        sb.append(longSampleMeta(c)).append("\n")
+        return sb.toString()
+    }
+
+    /** Text of the last manual check in the report. Old saved checks (before v1.20.0) print without the boundary-stop fields. */
+    internal fun manualLine(manual: JSONObject): String {
+        val sb = StringBuilder()
+        sb.append("prompt: \"").append(manual.optString("prompt").replace("\n", "\\n")).append("\" · session: ")
+            .append(manual.optString("session")).append("\n")
+        sb.append("text: \"").append(manual.optString("text").replace("\n", "\\n")).append("\" · ")
+            .append(manual.optInt("tokens")).append(" tokens · readable ").append(manual.optInt("readable"))
+            .append(" · all ids inside ").append(manual.optBoolean("inMask")).append(" · stopped by boundary ")
+            .append(manual.optBoolean("stoppedByBoundary"))
+        if (manual.has("stopAtBoundary")) sb.append(" · boundary stop ").append(if (manual.optBoolean("stopAtBoundary", true)) "on" else "off")
+        if (manual.has("firstBoundaryStep")) sb.append(" · ").append(boundaryHit(manual.optInt("firstBoundaryStep", -1)))
+        return sb.toString()
     }
 
     internal fun checkRows(r: JSONObject): List<CheckRow> {

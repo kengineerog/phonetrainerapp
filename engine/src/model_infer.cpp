@@ -8,7 +8,7 @@
 namespace ima {
 
 GenerationResult Model::generate(const std::vector<int>& prompt, const CursorHints& hints,
-                                 int maxNewTokens, int vocabMin, int vocabMax) {
+                                 int maxNewTokens, int vocabMin, int vocabMax, bool stopAtBoundary) {
     const auto t0 = std::chrono::steady_clock::now();
     GenerationResult res;
     maxNewTokens = std::clamp(maxNewTokens, 1, 256);
@@ -59,8 +59,13 @@ GenerationResult Model::generate(const std::vector<int>& prompt, const CursorHin
                     break;
             }
             if (endOfScope) {
-                res.stoppedByBoundary = true;
-                break;
+                // Record the first boundary even when the stop is off, so the caller can say
+                // after how many tokens the ACL boundary would have ended the completion.
+                if (res.firstBoundaryStep < 0) res.firstBoundaryStep = step;
+                if (stopAtBoundary) {
+                    res.stoppedByBoundary = true;
+                    break;
+                }
             }
         }
 

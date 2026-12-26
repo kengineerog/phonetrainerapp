@@ -143,9 +143,9 @@ object Engine {
         return r
     }
 
-    /** Greedy generation. [vocabMin]..[vocabMax] masks picks to ids that decode with the built vocabulary (0/0 = all 256K ids). Refused with an error while training is active. */
-    fun generate(prompt: IntArray, maxTokens: Int, scope: Int, domain: Int, vocabMin: Int = 0, vocabMax: Int = 0): JSONObject =
-        withModelIfIdle { JSONObject(Native.generate(it, prompt, maxTokens, scope, 0, domain, vocabMin, vocabMax)) }
+    /** Greedy generation. [vocabMin]..[vocabMax] masks picks to ids that decode with the built vocabulary (0/0 = all 256K ids). With [stopAtBoundary] false an ACL scope boundary does not end generation. Refused with an error while training is active. */
+    fun generate(prompt: IntArray, maxTokens: Int, scope: Int, domain: Int, vocabMin: Int = 0, vocabMax: Int = 0, stopAtBoundary: Boolean = true): JSONObject =
+        withModelIfIdle { JSONObject(Native.generate(it, prompt, maxTokens, scope, 0, domain, vocabMin, vocabMax, stopAtBoundary)) }
             ?: JSONObject().put("error", TRAINING_BUSY).put("tokens", JSONArray())
 
     /**

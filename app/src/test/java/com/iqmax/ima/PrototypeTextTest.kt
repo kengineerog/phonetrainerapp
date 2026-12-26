@@ -391,6 +391,54 @@ class PrototypeTextTest {
             JSONArray().put(JSONObject().put("tokens", 1)))))
     }
 
+    @Test fun boundaryHitNamesTheStepOrNone() {
+        assertEquals("ACL boundary hit after 6 tokens", PrototypeReport.boundaryHit(6))
+        assertEquals("ACL boundary hit after 0 tokens", PrototypeReport.boundaryHit(0))
+        assertEquals("ACL boundary hit: none", PrototypeReport.boundaryHit(-1))
+    }
+
+    @Test fun longSampleRowAndBlockUseTheVerifiedFields() {
+        val long = JSONObject().put("prompt", "The ").put("text", "First Citizen:\nBefore we proceed")
+            .put("tokens", 64).put("maskMin", 16).put("maskMax", 11262).put("inMask", true)
+            .put("readable", 33).put("stoppedByBoundary", false).put("firstBoundaryStep", 4).put("ms", 2100.0)
+        val r = JSONObject().put("longSample", long).put("longSampleMax", 64)
+        val row = PrototypeReport.longSampleRow(r)!!
+        assertEquals("The ", row.prompt)
+        assertEquals("First Citizen:\nBefore we proceed", row.text)
+        assertFalse(row.best)
+        assertEquals("64 tokens · mask [16, 11262): all ids inside · readable chars: 33 · stopped by boundary: false · ACL boundary hit after 4 tokens", row.meta)
+        assertEquals("\nLONG SAMPLE (ACL boundary stop off, up to 64 tokens)\n" +
+            "prompt: \"The \"\n" +
+            "text: \"First Citizen:\\nBefore we proceed\"\n" +
+            "64 tokens · mask [16, 11262): all ids inside · readable chars: 33 · stopped by boundary: false · ACL boundary hit after 4 tokens\n",
+            PrototypeReport.longSampleBlock(r))
+        val none = JSONObject().put("longSample", JSONObject(long.toString()).put("firstBoundaryStep", -1))
+        assertTrue(PrototypeReport.longSampleMeta(none.getJSONObject("longSample")).endsWith(" · ACL boundary hit: none"))
+    }
+
+    @Test fun resultsWithoutALongSampleHaveNoLongRowOrBlock() {
+        assertNull(PrototypeReport.longSampleRow(JSONObject()))
+        assertNull(PrototypeReport.longSampleRow(JSONObject().put("longSample", JSONObject())))
+        assertNull(PrototypeReport.longSampleRow(JSONObject().put("longSample", JSONObject().put("tokens", 0).put("text", ""))))
+        assertEquals("", PrototypeReport.longSampleBlock(JSONObject()))
+        assertEquals("", PrototypeReport.longSampleBlock(JSONObject().put("longSample", JSONObject())))
+    }
+
+    @Test fun manualLineKeepsOldFormatAndAddsBoundaryStopFields() {
+        val old = JSONObject().put("ok", true).put("prompt", "The ").put("session", "loaded checkpoint proto_x")
+            .put("text", "MIRAN").put("tokens", 3).put("readable", 5).put("inMask", true).put("stoppedByBoundary", true)
+        assertEquals("prompt: \"The \" · session: loaded checkpoint proto_x\n" +
+            "text: \"MIRAN\" · 3 tokens · readable 5 · all ids inside true · stopped by boundary true",
+            PrototypeReport.manualLine(old))
+        val off = JSONObject(old.toString()).put("stoppedByBoundary", false).put("tokens", 64)
+            .put("stopAtBoundary", false).put("firstBoundaryStep", 6)
+        assertEquals("prompt: \"The \" · session: loaded checkpoint proto_x\n" +
+            "text: \"MIRAN\" · 64 tokens · readable 5 · all ids inside true · stopped by boundary false · boundary stop off · ACL boundary hit after 6 tokens",
+            PrototypeReport.manualLine(off))
+        val on = JSONObject(old.toString()).put("stoppedByBoundary", true).put("stopAtBoundary", true).put("firstBoundaryStep", 3)
+        assertTrue(PrototypeReport.manualLine(on).endsWith("stopped by boundary true · boundary stop on · ACL boundary hit after 3 tokens"))
+    }
+
     // ---- PrototypeReport: spec and history ----
 
     @Test fun specSummaryFormatsComponentsAndShape() {

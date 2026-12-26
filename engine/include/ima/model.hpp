@@ -89,6 +89,9 @@ struct GenerationResult {
     double acceptanceRate = 0.0;
     double ms = 0.0;
     bool stoppedByBoundary = false;
+    // Step (number of tokens already generated) at which the ACL boundary check first fired,
+    // or -1 when it never fired. Recorded even when stopAtBoundary is off.
+    int firstBoundaryStep = -1;
     double scopeConf = 0.0;
 };
 
@@ -140,9 +143,12 @@ public:
 
     // Autoregressive completion with ACL scope/boundary control and MTP draft
     // verification. Resets the sequence state first. Greedy picks are masked to
-    // [vocabMin, vocabMax); 0/0 means the full 256K output range.
+    // [vocabMin, vocabMax); 0/0 means the full 256K output range. With
+    // stopAtBoundary false an ACL scope boundary does not end generation (the
+    // result still records the step of the first boundary).
     GenerationResult generate(const std::vector<int>& prompt, const CursorHints& hints,
-                              int maxNewTokens, int vocabMin = 0, int vocabMax = 0);
+                              int maxNewTokens, int vocabMin = 0, int vocabMax = 0,
+                              bool stopAtBoundary = true);
 
     // Checkpoints (atomic write + integrity verification + crash-safe load).
     bool saveCheckpoint(const std::string& dir, const std::string& tag, std::string* error = nullptr);
