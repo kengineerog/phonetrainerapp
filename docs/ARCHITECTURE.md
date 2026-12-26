@@ -127,7 +127,9 @@ swap is in progress it returns the last saved status instead of waiting.
   `vocab.lock` and (for a non-null identity) `stream.json` into the checkpoint directory, and
   sets `sessionStream` to that identity (null for the Training tab) before `training` becomes
   false; an error run clears it.
-* `generate(prompt, maxTokens, scope, domain, vocabMin, vocabMax)` calls `Native.generate`.
+* `generate(prompt, maxTokens, scope, domain, vocabMin, vocabMax, stopAtBoundary = true)` calls
+  `Native.generate` (since v1.20.0 with the boundary-stop flag; false lets the completion pass an
+  ACL scope boundary, and `firstBoundaryStep` still records where a boundary fired).
 * `evaluateFile(file, startToken, maxChunks, chunkTokens)` and `evaluateUri(uri, ...)` call
   `Native.evaluateFile` through `withModelIfIdle` (read lock; refused while training): the stream
   is opened, seeks to `startToken × 4` bytes (int32 LE ids) and the native evaluator scores up to
@@ -186,7 +188,8 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
 * `PrototypeReport` (`PrototypeReport.kt`): the Dashboard card state (`cardState` with its cache,
   `CardState`, `SampleRow`, `CheckRow`), the plain-text report (`report`), `specSummary`, the
   detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `previousLine`,
-  `sampleRows`, `sampleMeta`, `sampleSummary`, `checkRows`, `budgetName`, `budgetLabel`) and the
+  `sampleRows`, `sampleMeta`, `sampleSummary`, `longSampleRow`, `longSampleMeta`, `longSampleBlock`,
+  `manualLine`, `boundaryHit`, `checkRows`, `budgetName`, `budgetLabel`) and the
   history lines (`historyLines`, `formatHistory`, private `HISTORY_SHOWN = 6`). The report's
   `token stream:` line prints the storage as `microSD` (`saf`), `SAF folder` (`saf_folder`) or
   `internal` (any other value). Inputs: saved data
@@ -236,8 +239,10 @@ values are described in the README; this is the call structure):
    (with `train_max_chunks`, `train_chunk_tokens`, `train_ckpt_every`, `train_ckpt_name`,
    `train_token_file` / `train_token_uri`), which `TrainingService` reads back for its start call.
 4. **Sample**: three prompts through `maskedCompletion(promptIds, 24, 16, vocabSize)` (one
-   `Engine.generate` with the `[16, vocabSize)` mask, text cleaning, readable count, `inMask`);
-   candidates are sorted best first (readable characters, then text length).
+   `Engine.generate` with the `[16, vocabSize)` mask and the boundary stop on, text cleaning,
+   readable count, `inMask`); candidates are sorted best first (readable characters, then text
+   length). Since v1.20.0 the best prompt is generated again for `LONG_SAMPLE_TOKENS = 64` tokens
+   with `stopAtBoundary = false` into result keys `longSample` / `longSampleMax`.
 5. **Unseen evaluation**: `evaluateUnseen(tk, streamOffset + trainedTokens)` calls
    `Engine.evaluateFile` or `Engine.evaluateUri` with `EVAL_CHUNKS = 8` chunks of
    `CHUNK_TOKENS = 16`; the result stores `evalNll`, `evalTokens`, `evalChunks`, `evalStartToken`,
@@ -261,18 +266,19 @@ stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines`
 `historyFile` live in `PrototypeStore`. A run interrupted by process death is reported as
 `interrupted` on the next load (`PrototypeStore.load`).
 
-`manualCheck(ctx, prompt, maxTokens=24)` runs one masked completion through `maskedCompletion`
-with the typed prompt, stores it in `filesDir/experiments/manual_check.json`
-(`PrototypeStore.saveManualCheck`) and returns the prompt, the session used, text, ids, mask
-bounds, in-mask flag, readable count, boundary flag and time. A new app process starts with fresh
+`manualCheck(ctx, prompt, maxTokens=24, stopAtBoundary=true)` runs one masked completion through
+`maskedCompletion` with the typed prompt (`maxTokens` clamped to 1..128 since v1.20.0), stores it
+in `filesDir/experiments/manual_check.json` (`PrototypeStore.saveManualCheck`) and returns the
+prompt, the session used, text, ids, mask bounds, in-mask flag, readable count, boundary flag,
+`maxTokens`, `stopAtBoundary`, `firstBoundaryStep` and time. A new app process starts with fresh
 weights: when `Engine.refreshStatus()` reports 0 `modelProcessedTokens`, it loads the latest valid
 checkpoint (`CheckpointStore.list`, `Engine.loadCheckpoint`) first and records the session it
 used (`loaded checkpoint <name>`, else `current session (untrained: ...)`). It refuses to run
 while `AutoPrototype.running` or `Engine.training` is true, and never changes `prototype.json`.
 
 `PrototypeReport.cardState(ctx, live)` converts the saved result (or live status while running)
-into a `CardState`: state, badge, progress, loss series, detail text, sample rows, sample summary
-and check rows. The built state is cached against the saved result object, so the 1.5 s Dashboard ticker does not
+into a `CardState`: state, badge, progress, loss series, detail text, sample rows, sample summary,
+check rows and the longer sample row (`longSample`, since v1.20.0). The built state is cached against the saved result object, so the 1.5 s Dashboard ticker does not
 rebuild strings every tick. Saved results from v1.1.0 (no `inMask`/`readable` candidate fields, no
 `checks`) are shown with the v1.1.0 ranking rule (longest text first) and a note that the mask was
 not re-checked.

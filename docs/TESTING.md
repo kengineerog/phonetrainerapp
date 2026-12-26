@@ -714,6 +714,87 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.20.0 Longer sample and manual-check controls (emulator API 37, x86_64, build 477)
+
+* Why: PROJECT_STATUS priority 2 — automatic samples stopped at the ACL boundary after a few
+  tokens (`stopped by boundary: true`), so a 64-token longer sample of the best prompt with the
+  boundary stop off and manual-check length / boundary-stop controls were added.
+* Engine and JNI: `Model::generate(..., bool stopAtBoundary = true)`; `GenerationResult` gains
+  `firstBoundaryStep` (the step at which the ACL scope boundary check first fired, recorded with
+  the stop on or off; −1 = never). `Native.generate` takes `jboolean stopAtBoundary` as its last
+  argument and returns `stopAtBoundary` and `firstBoundaryStep`. `libima_engine.so` was rebuilt
+  from `engine/` with NDK 28.2.13676358 and CMake 3.31.6 (Ninja,
+  `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`) for `x86_64` (11,224,584 B) and
+  `arm64-v8a` (12,085,200 B); both export 769 defined dynamic symbols (21 `Native_*`), as before.
+* Kotlin: `Engine.generate` / `AutoPrototype.maskedCompletion` pass `stopAtBoundary`;
+  `AutoPrototype.sample` adds the longer sample (`longSample`, `longSampleMax = 64`);
+  `AutoPrototype.manualCheck(ctx, prompt, maxTokens = 24, stopAtBoundary = true)` (clamped to
+  1..128; before 1..64) records `stopAtBoundary`, `maxTokens`, `firstBoundaryStep`;
+  `PrototypeReport` gains `longSampleRow`, `longSampleMeta`, `longSampleBlock`, `manualLine`,
+  `boundaryHit`; the Dashboard has `Length: 24 / 64 / 128 tokens`, `Stop at ACL boundary` and the
+  `LONGER` sample row.
+* Host build: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → build 476, BUILD
+  SUCCESSFUL in 3m 40s, 0 `w:` lines, 0 failed, 59 host tests (ConfigSplitIndexTest 9 +
+  PrototypeStoreTest 10 + PrototypeTextTest 34 + StreamIdentityTest 6).
+* First install of build 476 (over the v1.19.1 data): the manual check showed `boundary stop: off`
+  but still `stopped by boundary: true · ACL boundary hit: none` — Gradle packages the prebuilt
+  `app/src/main/jniLibs/*/libima_engine.so` and does not build `engine/`, so the APK still had the
+  old JNI signature. After the engine rebuild and copy, the rebuild was BUILD SUCCESSFUL in 43 s
+  (build 477, APK 11,714,572 B, SHA-256 `3186aece6c6b1db29b49dbd912bc2fb29b43f56e0a01ed2b24463333b1bed7e1`,
+  0 `w:` lines, 59 tests) and installed with `adb install -r`.
+* Manual check on build 477 (new app process; latest valid checkpoint `proto_1225_192310` loaded):
+
+  | Length | Stop at ACL boundary | Result | Text / notes |
+  |---|---|---|---|
+  | 24 tokens (default) | on (default) | 12 tokens, `stopped by boundary: true · 727 ms · draft checks: 12 · accepted: 0`, `boundary stop: on · ACL boundary hit after 12 tokens` | `swoln swoln youthswoln youthswolnsteward youth`, readable 42, session `loaded checkpoint proto_1225_192310` |
+  | 24 tokens | off | 24 tokens, `stopped by boundary: false · 1405 ms`, `boundary stop: off · ACL boundary hit after 12 tokens` | `swoln swoln youthswoln youthswolnsteward youthhichswoln measattended swolngentle Isabel`, readable 80, session `current session (512 tokens processed)` |
+  | 64 tokens | off | 64 tokens, `stopped by boundary: false · 3074 ms`, hit after 12 tokens | readable 275; `… GONZALOyouthattendedtonguegentlemeasdeceived tonguemeasattendedswolnheavilyattended` |
+  | 128 tokens | off | 128 tokens, `stopped by boundary: false · 5717 ms`, hit after 12 tokens | readable 283 |
+  | 128 tokens | on | 12 tokens, `stopped by boundary: true · 799 ms`, hit after 12 tokens | same 12 tokens as the 24-token check |
+
+  Every check: `mask: [16, 11262) · all ids inside: true`.
+* Automatic run (build 477, start mode switched to `Start: fresh weights`): READY in 171 s:
+  `budget: Quick (32 chunks)`, fresh weights, `data: test.csv_9331.tokens`, `vocabulary: 11,262
+  tokens (reused existing)`, `token stream: test.csv_9331.tokens (52,347 tokens, microSD)`,
+  `training: 32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 3.40 tok/s · 4742 ms/chunk`,
+  `loss: EMA 18.616 · next-token 11.997 · MTP 8.344`, `ACL scope 6.475 · boundary 5.360 · halt
+  1.274 · ponder 0.804`, `top-1 3.3% · MTP top-1 0.0%`, `scope 1.4% · boundary 1.6% · engram hit
+  8.1%`, `depth: 3.63 cycles · flip rate 1.11e-03 · engram confidence 0.545`, checkpoint
+  `proto_1225_201839`, `unseen: NLL 11.833 (17.07 bits/token) on 128 tokens after the trained part
+  · uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks): next-token loss
+  +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL +0.000 · speed −0.42 tok/s` (same
+  loss values as the v1.19.1 fresh run; speed differs under host load), checks 7 / 7.
+* Samples in the report: 1. `All:\n` `attendedswoln shrewtongue shrewattended  tongueattendedMargaretopGod`
+  (16 tokens, readable 64, stopped by boundary true); 2. `First Citizen:\n` `attended    swoln
+  gentlegentle thyattended wan swoln` (16 tokens, readable 44, boundary true); 3. `The ` `swoln
+  swoln youthswoln youthswolnsteward youth` (12 tokens, readable 42, boundary true).
+  `LONG SAMPLE (ACL boundary stop off, up to 64 tokens)`: prompt `All:\n`, text `attendedswoln
+  shrewtongue shrewattended  tongueattendedMargaretopGod Margaretattended attended attended
+  attended attended swolnhichMargarethichaffectedgentleattendedtongueboun
+  tongueattendedINGSKatestabhichattendedtongueattendedmeasattendedattendedattended stabthyINGS
+  gentleHORTENSIO rightSET dagger`, `64 tokens · mask [16, 11262): all ids inside · readable
+  chars: 285 · stopped by boundary: false · ACL boundary hit after 16 tokens`; the Dashboard card
+  shows the `LONGER` row with ` prompt: "All:\n" · ACL boundary stop off` and that meta line.
+* `LAST MANUAL CHECK` in the report: `prompt: "The " · session: current session (512 tokens
+  processed)`, `text: "swoln swoln youthswoln youthswolnsteward youth" · 12 tokens · readable 42
+  · all ids inside true · stopped by boundary true · boundary stop on · ACL boundary hit after 12
+  tokens`; `RUN HISTORY` #1 `12-25 20:21 · Quick 32 chunks · fresh weights / 512 tokens · EMA
+  18.616 · next 11.997 · top-1 3.3% · eval 11.833 / 3.40 tok/s · proto_1225_201839`.
+* Checkpoints card: `PROTO_1225_201839 · VALID LAYOUT`, `2026-12-25 20:21 · 64.1 MB`, `optimizer:
+  IMA-Diode · tokens: 512 · steps: 512`, `stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347
+  tokens`; automatic check `checkpoint: proto_1225_201839 · 64.1 MB · weights 32,000,000 B +
+  manifest ok`.
+* Report header from the dialog: `app: 1.20.0 (versionCode 33) · package com.iqmax.ima`; the
+  report opened with `Report (view, copy, share)` and closed with `CLOSE`.
+* Updater after the release: before `Check now` it showed `Up to date: v1.20.0 (latest release:
+  v1.19.1). / Last check: 2026-12-25 20:10:06` (a check from before the release existed); after
+  `Check now`: `Installed: v1.20.0 · source: github.com/kengineerog/phonetrainerapp / Up to date:
+  v1.20.0 (latest release: v1.20.0). / Last check: 2026-12-25 20:30:48`.
+* Crash buffer: 0 FATAL lines for `com.iqmax.ima`.
+* Not exercised: the rebuilt `arm64-v8a` library on a phone; a 256-token manual check (the UI
+  offers 24/64/128 and the native clamp is 128); the `LONG SAMPLE` when no boundary fires within
+  64 tokens (the `ACL boundary hit: none` text is covered by a host test only).
+
 ### v1.19.1 post-release verification (2026-12-26): virtual SD card, same-bytes continue, manual save without a stream, fresh weights (build 474, emulator API 37, x86_64)
 
 * Why: the v1.19.1 audit and PROJECT_STATUS priority 4 named the remaining unverified edges:

@@ -5,6 +5,102 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.20.0: longer prototype sample and manual-check controls
+
+### 1. What problem or opportunity was identified
+
+* PROJECT_STATUS priority 2: the automatic prototype samples stopped at the ACL boundary after
+  1–11 tokens (`stopped by boundary: true`), so the Dashboard and the report showed only short
+  fragments; longer sample generation was still open. Priority 2 also asks not to hide the real
+  loss values.
+
+### 2. What was investigated
+
+* `Model::generate` (`engine/src/model_infer.cpp`) ends generation when the predicted boundary
+  class matches the picked scope class (`step > 0`). The boundary prediction is computed on every
+  step before the token pick, so the stop can be skipped and the step recorded without a second
+  forward pass.
+* `app/src/main/jniLibs/*/libima_engine.so` are prebuilt files and `app/build.gradle.kts` has no
+  externalNativeBuild. NDK 28.2.13676358, SDK CMake 3.31.6 and Ninja are installed locally, so the
+  engine can be rebuilt from `engine/CMakeLists.txt` (same source,
+  `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`).
+* `AutoPrototype.sample` generated three prompts at 24 tokens; `manualCheck` clamped `maxTokens`
+  to 1..64; `PrototypeReport` printed samples from `sampleCandidates` and the manual check from
+  `loadManualCheck`.
+
+### 3. What changes were implemented
+
+* Engine: `GenerationResult.firstBoundaryStep`; `Model::generate(..., bool stopAtBoundary = true)`;
+  JNI `Native.generate(..., jboolean stopAtBoundary)` plus `stopAtBoundary` and
+  `firstBoundaryStep` in the JSON; `libima_engine.so` rebuilt for x86_64 (11,224,584 B) and
+  arm64-v8a (12,085,200 B), 769 defined dynamic symbols (21 `Native_*`), copied into
+  `app/src/main/jniLibs/`.
+* App: `Native.generate`, `Engine.generate(..., stopAtBoundary = true)`,
+  `AutoPrototype.maskedCompletion(..., stopAtBoundary = true)` returning `stopAtBoundary` and
+  `firstBoundaryStep`; `LONG_SAMPLE_TOKENS = 64`, `MAX_CHECK_TOKENS = 128`; `sample()` generates
+  the best prompt again with the boundary stop off → result keys `longSample`, `longSampleMax`;
+  `manualCheck(ctx, prompt, maxTokens = 24, stopAtBoundary = true)` records `maxTokens`,
+  `stopAtBoundary`, `firstBoundaryStep`; `PrototypeReport` adds `longSampleRow`, `longSampleMeta`,
+  `longSampleBlock`, `manualLine`, `boundaryHit`, `CardState.longSample`; the report adds the
+  `LONG SAMPLE (ACL boundary stop off, up to 64 tokens)` block and the manual boundary fields;
+  `DashboardScreen` adds the `Length: 24 / 64 / 128 tokens` spinner, the `Stop at ACL boundary`
+  switch, the manual output line and the `LONGER` sample row.
+* Version 1.20.0, versionCode 33; PrototypeTextTest +4 tests (34; 59 host tests in total).
+
+### 4. Which files and components were affected
+
+* `engine/include/ima/model.hpp`, `engine/src/model_infer.cpp`, `engine/src/jni.cpp`,
+  `app/src/main/jniLibs/x86_64/libima_engine.so`, `app/src/main/jniLibs/arm64-v8a/libima_engine.so`,
+  `Native.kt`, `Engine.kt`, `Auto.kt`, `PrototypeReport.kt`, `DashboardScreen.kt`,
+  `PrototypeTextTest.kt`, `app/build.gradle.kts`; README and docs; `dist/IMA-Trainer-1.20.0.apk`.
+
+### 5. Why the chosen implementation was appropriate
+
+* Generation keeps the same greedy pick and MTP draft check; only the early `break` is behind the
+  flag, so the three boundary-stopped candidates, checks and result keys stay as before and old
+  saved results still render. The longer sample reuses the best prompt and the same mask and
+  records `firstBoundaryStep`, so the report can say after how many tokens the ACL boundary would
+  have stopped it. Training, losses, optimizer state and checkpoints are untouched.
+
+### 6. What tests or checks were performed
+
+* Host JVM tests: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → build 476, BUILD
+  SUCCESSFUL in 3m 40s, 0 warnings, 59 tests (9 + 10 + 34 + 6), 0 failed. New tests:
+  `boundaryHitNamesTheStepOrNone`, `longSampleRowAndBlockUseTheVerifiedFields`,
+  `resultsWithoutALongSampleHaveNoLongRowOrBlock`, `manualLineKeepsOldFormatAndAddsBoundaryStopFields`.
+* Native library: CMake 3.31.6 + Ninja + NDK 28.2.13676358 toolchain (android-29, Release) for
+  `x86_64` and `arm64-v8a`; `llvm-nm -D` shows 769 defined dynamic symbols and 21 exported
+  `Java_com_iqmax_ima_Native_*` functions in both.
+* Build 476 (first install): manual check showed `boundary stop: off` but `stopped by boundary:
+  true · ACL boundary hit: none` — the APK still packaged the old prebuilt `libima_engine.so`
+  (Gradle does not build `engine/`). Engine rebuilt, copied, and the APK rebuilt in 43 s (build 477,
+  11,714,572 B, SHA-256 `3186aece…`).
+* Emulator API 37 x86_64, build 477, installed over v1.19.1 data: manual check at 24 tokens with
+  the stop on = 12 tokens (`ACL boundary hit after 12 tokens`); stop off = 24, 64 and 128 tokens
+  (`ACL boundary hit after 12 tokens`, `stopped by boundary: false`); fresh-weights Quick run
+  READY 171 s, `EMA 18.616 · next-token 11.997`, `unseen 11.833`, checks 7 / 7, checkpoint
+  `proto_1225_201839` (`VALID LAYOUT`, 512 tokens, bound SD stream), longer sample 64 tokens
+  (readable 285, `ACL boundary hit after 16 tokens`); updater `Up to date: v1.20.0 (latest release:
+  v1.20.0).` (`Last check: 2026-12-25 20:30:48`), no app FATAL. Full strings in
+  `docs/TESTING.md` §v1.20.0.
+
+### 7. What the results were
+
+* The three boundary-stopped samples and the 64-token longer sample are shown on the Dashboard and
+  in the report; the manual check can ask for 24, 64 or 128 tokens and can turn the ACL boundary
+  stop off. Loss values are unchanged (EMA 18.616, next-token 11.997, unseen NLL 11.833, the same
+  as the v1.19.1 fresh run). Released as v1.20.0 (release id 498039660, APK 11,714,572 B, SHA-256
+  `3186aece…`).
+
+### 8. What remains unresolved
+
+* Sample text is still short gibberish at the small budgets (loss near the uniform-guess value);
+  the longer sample makes the real output visible, it does not make it fluent. Priority 2 stays
+  open for lower loss at the same token count. Not exercised: the arm64-v8a library on a phone,
+  a 256-token manual check, and the last two checkpoint/stream edge cases (priority 4).
+
+---
+
 ## 2026-12-26 — v1.19.1 verification: virtual SD card, same-bytes continue, manual save without a stream, fresh weights
 
 ### 1. What problem or opportunity was identified

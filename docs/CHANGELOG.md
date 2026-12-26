@@ -3,7 +3,42 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0 and v1.19.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0 v1.19.1 and v1.20.0 work).
+
+## v1.20.0 — 2026-12-26
+
+**Longer prototype sample with the ACL boundary stop off; manual-check length and boundary options**
+
+* What changed: `Model::generate` takes `stopAtBoundary` (default true) and records
+  `firstBoundaryStep` (the token count after which the ACL scope boundary check first fired, even
+  when the stop is off); the JNI `Native.generate` call takes the flag as its last argument and
+  returns `stopAtBoundary` and `firstBoundaryStep`. `libima_engine.so` was rebuilt for `arm64-v8a`
+  (12,085,200 B) and `x86_64` (11,224,584 B) with NDK 28.2.13676358, CMake 3.31.6 and
+  `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release` (the engine library is prebuilt and
+  not compiled by Gradle). `Engine.generate` and `AutoPrototype.maskedCompletion` pass the flag.
+  The automatic run adds one longer sample (`longSample`, `longSampleMax = 64`): the best prompt
+  again for up to 64 tokens with the boundary stop off. The manual check gets a
+  `Length: 24 / 64 / 128 tokens` spinner and a `Stop at ACL boundary` switch (default on); the
+  saved check records `maxTokens` (clamped to 1..128, before 1..64), `stopAtBoundary` and
+  `firstBoundaryStep`. The Dashboard card shows a `LONGER` row (prompt with `ACL boundary stop
+  off`, text, meta), the report adds a `LONG SAMPLE (ACL boundary stop off, up to 64 tokens)`
+  block after the samples, and the manual output and the report's `LAST MANUAL CHECK` add
+  `boundary stop on/off` and `ACL boundary hit after N tokens` / `ACL boundary hit: none` (old
+  saved manual checks print unchanged). Training, losses and checks are unchanged: the
+  fresh-weight Quick run reports the same EMA 18.616, next-token 11.997 and unseen NLL 11.833 as
+  on v1.19.1.
+* Why: PROJECT_STATUS priority 2 — samples stopped at the ACL boundary after 1–11 tokens and a
+  longer sample was still open.
+* Affected: `engine/include/ima/model.hpp`, `engine/src/model_infer.cpp`, `engine/src/jni.cpp`,
+  `app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_engine.so`, `Native.kt`, `Engine.kt`, `Auto.kt`,
+  `PrototypeReport.kt`, `DashboardScreen.kt`, `PrototypeTextTest.kt` (4 new tests: 34; 59 host
+  tests in total), `app/build.gradle.kts` (version 1.20.0, versionCode 33).
+* Verification: emulator API 37 x86_64, build 477 (first build 476 still packaged the old
+  prebuilt engine library, so the boundary-stop-off path still stopped at the boundary). See
+  `docs/TESTING.md` §v1.20.0.
+* Not exercised: the rebuilt `arm64-v8a` library on a phone, a 256-token manual check (UI offers
+  24/64/128), and the `LONG SAMPLE` when the boundary never fires within 64 tokens (host-tested
+  text only).
 
 ## v1.19.1 — 2026-12-26
 
