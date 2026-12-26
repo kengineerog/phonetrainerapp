@@ -5,6 +5,94 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.37.1: audit fixes for Rust core step 3a (HF tree parsing)
+
+### 1. What problem or opportunity was identified
+
+The independent audit of v1.37.0 found one real behavioural difference and several
+documentation gaps: `firstFile` kept non-breaking spaces that Kotlin `trim()` removes; the JNI
+row format was an escaped text protocol for no benefit; the surrogate cut and serde
+strictness were not named as deviations; docs overstated the speedups and sample counts; the
+TESTING overview still described 19 test classes; RUST_MIGRATION had no 3a rollback line.
+
+### 2. What was investigated
+
+Re-read `appcore/src/hf.rs`, `bridge.rs`, `CoreNative.kt`, `CoreHfTest.kt`; reproduced the
+replaced `HfAuth.firstFile` from git (`4353d6e~1`) and the old `fetchTree` loop; measured
+Kotlin `Char.isWhitespace()` / `String.trim()` on U+00A0, U+2007, U+202F (all trimmed) and
+the 512-unit cut with an emoji (`take(512)` ends in a lone high surrogate); recomputed all
+ratios from the saved logs (`treebench_java_1370.txt`, `bench_rust_1370.txt`,
+`corebench_1370.txt`); checked `CoreBench.java` timing scope (it times `CoreNative.parseTree`
+only, no `JSONObject` build).
+
+### 3. What changes were implemented
+
+- `hf.rs`: `kotlin_ws` adds `'\u{A0}'`, `'\u{202F}'` (U+2007 lies inside U+2000..=U+200A);
+  removed `escape`/`encode_tree_row`, added `tree_row_fields` (4 strings per row); shared
+  `tree_array`; no `is_finite` on JSON numbers; `take_utf16` fast path; module docs state the
+  U+FFFD cut and serde strictness.
+- `bridge.rs`: `nativeParseTree` returns a flat `String[]`, 4 elements per row.
+- `CoreNative.kt`: `parseTree` reads 4-field groups, fails safe on null/short rows; `unescape`
+  removed.
+- `CoreHfTest.kt`: added the old-Kotlin `firstFile` oracle (11 bodies incl. U+00A0/U+2007/
+  U+202F), 512-unit cut and lone-surrogate comparison, flat-row lossless test, digit-only path.
+- `HfAuth.kt`: doc comment names the trim set, 512 units and the U+FFFD cut.
+- Version: crate 0.3.1 (lib version test), app 1.37.1 / 64; libraries rebuilt.
+
+### 4. Which files and components were affected
+
+`appcore/src/hf.rs`, `appcore/src/bridge.rs`, `appcore/src/lib.rs`, `appcore/Cargo.toml`,
+`appcore/Cargo.lock`, `CoreNative.kt`, `HfAuth.kt`, `CoreHfTest.kt`,
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`, `app/build.gradle.kts`, `dist/`,
+docs.
+
+### 5. Why the chosen implementation was appropriate
+
+Adding the three characters makes `first_file` match the replaced Kotlin for all Unicode
+whitespace that Kotlin trims, and the oracle test now proves parity against the old code in
+both directions. The flat `String[]` removes a private escape grammar between Rust and Kotlin
+while keeping the same JNI signature (`String[]`). U+FFFD is kept for a cut pair (no broken
+surrogate in the app), now documented as a deliberate difference. Doc numbers were replaced by
+same-session measurements and the JNI scope is named.
+
+### 6. What tests or checks were performed
+
+`cargo test --release --offline --locked` (19 passed); x86_64 and arm64-v8a libraries rebuilt
+with NDK 28.2.13676358, stripped, 21 exports each; Rust bench, `TreeBench.java` and
+`CoreBench.java` re-run in one session with checksum comparison; Gradle build 510
+`:app:assembleRelease :app:testDebugUnitTest` (log `/tmp/imatest/g1371.log`); emulator
+(API 37, x86_64) install over v1.37.0 data, Hardware subtitle, Settings updater before the
+release, Datasets Add by ID `Salesforce/wikitext` row count, Hardware after, crash buffer;
+GitHub release v1.37.1 with digest check; updater after the release; release body PATCH.
+
+### 7. What the results were
+
+Rust 19 tests passed (5 hf). Build 510: BUILD SUCCESSFUL in 3m 50s, 0 warnings, 138 JVM tests
+in 20 classes, 0 failed (`CoreHfTest` 3 tests, including the expanded oracle). Libraries
+512,352 B (arm64-v8a) and 569,864 B (x86_64); APK 12,346,365 B
+`196253a72a6f1d4f981b5374a471e4d95590aecb3a5d2da77bfafeebab44d7b1`, versionCode 64.
+Benchmarks (same session, mean / best): fineweb page 1 org.json 24.73 / 23.28 ms, Rust pure
+3.55 / 3.00 ms, JNI 6.41 / 5.43 ms; page 2 21.97 / 18.90, 4.05 / 3.37, 7.70 / 6.52 ms; Trelis
+0.09 / 0.08, 0.01 / 0.01, 0.07 / 0.06 ms; checksums equal. Emulator: install Success;
+`ima_core 0.3.1 (Rust)`; Storage `PARTLY INTERNAL` 99% (free 508.0 MB of 510.0 MB, 5 files
+2.9 MB, 2 files 1.2 MB internal); wikitext 16 distinct rows in 5.2 s; Hardware `Dataset:
+Salesforce/wikitext` "1 of 16 files on disk · 603.3 KB of 613.9 MB verified (0%) · not
+gated"; updater before `Up to date: v1.37.1 (latest release: v1.37.0). / Last check:
+2026-12-26 14:37:27`, after `Up to date: v1.37.1 (latest release: v1.37.1). / Last check:
+2026-12-26 14:42:03`; 0 crash lines. Release 498935604 with asset digest `sha256:196253a7…`.
+
+### 8. What remains unresolved
+
+- `CoreNative` keeps all 21 JNI functions and three helper types in one object; splitting the
+  Kotlin facades per domain (`CoreHf`, `CoreHash`) is a possible later cleanup, not needed for
+  behaviour.
+- `org.json` remains for `fetchMeta`, `search`, `DatasetsResults`, `DatasetSummary` and prefs
+  JSON (step 3b).
+- Not checked on device: gated-access path (no token saved), arm64 device, phone benchmark.
+- The JNI benchmark is not ported to Android; host-only numbers remain.
+
+---
+
 ## 2026-12-26 — v1.37.0: Rust core step 3a — Hugging Face tree JSON parsing
 
 ### 1. What problem or opportunity was identified

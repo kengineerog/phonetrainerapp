@@ -15,7 +15,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has nineteen JVM unit-test classes since v1.36.0 (eighteen since v1.34.0): `ConfigSplitIndexTest`
+The Android app module has twenty JVM unit-test classes since v1.37.0 (nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
@@ -49,18 +49,24 @@ classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `Vocabul
 `android.content.Context` for `load`/`save` only, and since v1.30.1 these call `PrefsJson`
 (`Storage.prefs`); the parse, clamp and JSON code they test runs on the host JVM.
 Since v1.35.0 the Rust core crate `appcore/` has host unit tests (`cargo test --release` in
-`appcore/`): 14 since v1.36.0 — numbers and mask, storage targets, dataset share, token row and
-result, GPU stages, CPU and RAM, JNI field order, plus 7 hash and manifest tests in `hash.rs`
+`appcore/`): 19 since v1.37.1 (14 since v1.36.0) — numbers and mask, storage targets, dataset
+share, token row and result, GPU stages, CPU and RAM, JNI field order, 7 hash and manifest
+and 5 HF tree tests (`hash.rs`, `hf.rs`)
 (known SHA-256 vectors, trickling and interrupted readers, error results, descriptor ownership,
 valid/CRLF manifest, bad lines, duplicates, missing file, hash mismatch, blob sizes, empty
 `state.json`, engram magic). The Gradle task `buildCoreHost` builds the host library before
 `testDebugUnitTest`; the host benchmarks are `cargo run --release --example bench` in `appcore/`
-(pure Rust, including the 64 MiB SHA-256 and `verify_manifest` workloads), `tools/HashBench.java`
-(Java `MessageDigest` baseline) and `tools/CoreBench.java` (through JNI; commands in its
-header; fixed in v1.36.0 for the 7-argument `nativeWithResult`). Since v1.36.0 `CoreHashTest`
-(3 tests, in the nineteen classes: known SHA-256 values, error results, a generated checkpoint
+(pure Rust, including the 64 MiB SHA-256 and `verify_manifest` workloads and the tree bench
+with `IMA_TREE_BENCH`), `tools/HashBench.java` (Java `MessageDigest` baseline),
+`tools/TreeBench.java` (org.json baseline of the tree parse replaced in v1.37.0) and
+`tools/CoreBench.java` (through JNI, `-Dima.tree=`; commands in its header; fixed in v1.36.0
+for the 7-argument `nativeWithResult`). Since v1.36.0 `CoreHashTest`
+(3 tests, in the twenty classes: known SHA-256 values, error results, a generated checkpoint
 folder verified with fault messages) calls `sha256File` and `verifyManifest` through
-`CoreNative`, and `StreamIdentityTest.hashFile*` runs the Rust file hash.
+`CoreNative`; since v1.37.0 `CoreHfTest` (3 tests: parity with the replaced `fetchTree` loop,
+flat row layout, `firstFile` against the replaced Kotlin oracle incl. non-breaking spaces and
+the 512-unit cut) calls `parseTree` and `firstFile`, and `StreamIdentityTest.hashFile*` runs
+the Rust file hash.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
 other verification relies on the build, the host harness/CLI, and emulator runs.
 
@@ -844,13 +850,57 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.37.1 Audit fixes for Rust core step 3a (emulator API 37, x86_64, build 510)
+
+- Rust host tests: `cargo test --release --offline --locked` → 19 passed, 0 failed on Windows
+  (20 tests exist on Unix hosts). `hf.rs` tests: file rows, size/LFS fallbacks, bad and
+  partial bodies, `firstFile` rules incl. U+00A0/U+2007/U+202F and the emoji cut, flat row
+  fields.
+- Host JVM tests: 138 in 20 classes, 0 failed. `CoreHfTest` (3 tests) now compares
+  `HfAuth.firstFile` with the replaced Kotlin function (org.json + `trim()` + `take(512)`) on
+  11 bodies (including NBSP, figure space, narrow NBSP), checks `parseTree` against the old
+  loop on 8 bodies, the flat 4-field row layout with tabs/newlines/backslashes, and that a
+  cut surrogate pair gives U+FFFD where the old `take(512)` gave a lone high surrogate.
+- Benchmarks (host, one session: Windows x86_64, Rust 1.100.1 release, JDK 25), mean / best:
+
+  | Page | org.json (replaced loop) | Rust pure | `CoreNative.parseTree` via JNI | rows, checksum |
+  |---|---:|---:|---:|---|
+  | fineweb page 1 (299,548 B) | 24.73 / 23.28 ms | 3.55 / 3.00 ms | 6.41 / 5.43 ms | 885, `484be455…` equal |
+  | fineweb page 2 (324,739 B) | 21.97 / 18.90 ms | 4.05 / 3.37 ms | 7.70 / 6.52 ms | 1,000, `88933c56…` equal |
+  | Trelis tree (881 B) | 0.09 / 0.08 ms | 0.01 / 0.01 ms | 0.07 / 0.06 ms | 9, `1ea47f8e…` equal |
+
+  The JNI time covers `CoreNative.parseTree` (parse, return, Kotlin field decode); the
+  `JSONObject` row build in `Datasets.fetchTree` is not included. Pure Rust about 5.4–7.0×
+  faster, JNI 2.9–3.9× in this session; host load moves these numbers (v1.37.0 run: 29.5–29.0
+  ms org.json).
+- Android libraries rebuilt: arm64-v8a 512,352 B, x86_64 569,864 B; 21 JNI exports each.
+- Build 510: BUILD SUCCESSFUL in 3m 50s, 0 warnings, 138 tests; APK 12,346,365 B, SHA-256
+  `196253a72a6f1d4f981b5374a471e4d95590aecb3a5d2da77bfafeebab44d7b1`, versionCode 64,
+  versionName 1.37.1, cert SHA-256 `ee3194a2…40853`.
+- Emulator (install `Success` over v1.37.0 data, crash buffer cleared):
+  - Hardware subtitle "...Computed by the Rust core: ima_core 0.3.1 (Rust)."; Storage
+    `PARTLY INTERNAL` 99% (free 508.0 MB of 510.0 MB, 5 files 2.9 MB, 2 files 1.2 MB
+    internal).
+  - Datasets → Add by ID `Salesforce/wikitext` (typed after clearing the old query): 16
+    distinct rows in 5.2 s (flat rows: `.gitattributes 1.1 KB [git]`, `README.md 10.2 KB
+    [git]`, `wikitext-2-v1/validation-00000-of-00001.parquet 603.3 KB [LFS sha256] ·
+    wikitext-2-v1/validation`, train shards 148.6–149.8 MB); manifest "5 verified files ·
+    2.9 MB · 0 duplicates"; Hardware after: `Dataset: Salesforce/wikitext` "1 of 16 files on
+    disk · 603.3 KB of 613.9 MB verified (0%) · not gated".
+  - Settings → Check now before the release: `Installed: v1.37.1 · Up to date: v1.37.1
+    (latest release: v1.37.0). / Last check: 2026-12-26 14:37:27`; after the release:
+    `Up to date: v1.37.1 (latest release: v1.37.1). / Last check: 2026-12-26 14:42:03`.
+  - 0 `iqmax`/FATAL lines in `logcat -b crash`.
+- Not checked: arm64 device, phone benchmark, gated-access path, fineweb Inspect (unchanged
+  from v1.37.0).
+
 ### v1.37.0 Rust migration step 3a: Hugging Face tree JSON parsing (emulator API 37, x86_64, build 509)
 
 - Rust host tests: `cargo test --release --offline --locked` in `appcore/` → 19 passed,
   0 failed on Windows (7 System checks + 7 hash/manifest + 5 `hf`; 20 tests exist on Unix
   hosts, where the fd test also runs).
 - Host JVM tests: 138 in 20 classes, 0 failed. New `CoreHfTest` (3 tests: parity with the
-  replaced `fetchTree` loop on 10 sample bodies, escaped row decode, `firstFile` rules and the
+  replaced `fetchTree` loop on 8 sample bodies, row decode, `firstFile` rules and the
   512-unit cut); `HfAuthTest` 4 tests now run through the Rust `firstFile`.
 - Benchmarks (host: Windows x86_64, Rust 1.100.1 release, JDK 25; real saved tree API pages;
   mean / best): `tools/TreeBench.java` (org.json 20240303, replaced code) vs Rust pure vs

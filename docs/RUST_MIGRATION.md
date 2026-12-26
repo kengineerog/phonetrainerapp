@@ -1,19 +1,19 @@
-# Rust-first migration: evaluation, plan and step record (steps 1–3a)
+# Rust-first migration: evaluation, plan and step record (steps 1–3a, audit fixes)
 
-Updated: 2026-12-26 (v1.37.0: step 3a — HF tree JSON parsing).
+Updated: 2026-12-26 (v1.37.1: audit fixes for step 3a).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.37.0)
+## Where the code is (v1.37.1)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,642 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 20 files, 2,442 lines, 138 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java` Java baselines) | Rust | 1,686 lines + 225-line bench, 205/86/84-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,630 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 20 files, 2,472 lines, 138 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java` Java baselines) | Rust | 1,705 lines + 225-line bench, 205/86/84-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 514,032 B | 570,792 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0) |
+| `libima_core.so` | 512,352 B | 569,864 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -42,7 +42,7 @@ It stays Kotlin when it needs Android APIs (Activity, Views, SAF `DocumentFile`,
 `SharedPreferences`, `NotificationManager`, `Service`, `Process.getElapsedCpuTime()`), when it
 is the thin JNI wrapper, or when moving it would add JNI calls for no measurable benefit.
 
-## Component evaluation (v1.35.0, updated in v1.36.0 and v1.36.1)
+## Component evaluation (v1.35.0, updated in v1.36.0, v1.36.1, v1.37.0 and v1.37.1)
 
 | Component | Where | Decision | Reason / step |
 |---|---|---|---|
@@ -51,7 +51,7 @@ is the thin JNI wrapper, or when moving it would add JNI calls for no measurable
 | Tokenizer: encode, decode, parallel file encode, BPE trainer, vocab format | Rust | Already Rust | Moved in v1.10.0; host CLI and tests; measured in earlier rounds |
 | System checks texts and numbers (`SystemChecks`) | **Rust since v1.35.0** | **Moved (step 1)** | Pure deterministic logic, 6 existing JUnit tests as parity oracle, visible on the Hardware tab; small and safe first step |
 | Form and result parsing (`DatasetsForm`, `DatasetsResults`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`, `DownloadText`, `ConfigSplit`, `RestoreIndex`, `PrototypeStore`, `StreamIdentity`, `NetError`) | Kotlin | Candidate, step 2 | Pure logic with existing host tests; port module by module and keep the tests as the parity oracle through the host library. Measure the JSON parsing and text building before keeping it |
-| HF tree JSON parsing (`Datasets.fetchTree` page rows, `HfAuth.firstFile`) | **Rust since v1.37.0** | **Moved (step 3a)** | `appcore/src/hf.rs` with `serde_json`: same rules as the replaced Kotlin loops; one JNI call per page; baseline fineweb page 2 34.27 ms (org.json) vs 4.02 ms pure, 10.11 ms through JNI (host); equal row checksums |
+| HF tree JSON parsing (`Datasets.fetchTree` page rows, `HfAuth.firstFile`) | **Rust since v1.37.0** | **Moved (step 3a; audit fixes v1.37.1)** | `appcore/src/hf.rs` with `serde_json`: rules of the replaced Kotlin loops (trim set incl. non-breaking spaces since v1.37.1), flat 4-string row array per file; one JNI call per page; host, same session: fineweb page 2 21.97 ms (org.json) vs 4.05 ms pure, 7.70 ms through JNI (excl. JSONObject build); equal row checksums |
 | Remaining HF JSON (`fetchMeta` card metadata, `Datasets.search`, `DatasetsResults`, `DatasetSummary` JSON, prefs JSON) | Kotlin + `org.json` | Candidate, step 3b | Metadata is small but nested (configs, data_files, dataset_info, served splits); move after 3a with the same parity-oracle approach |
 | Manifest verification and file SHA-256 (`Datasets.sha256File`, SAF verify step of `Datasets.download`, `CheckpointStore.verifyManifest`, `StreamIdentity.hash(File)`) | **Rust since v1.36.0** | **Moved (step 2)** | Streaming `sha2` hashing of files and detached SAF descriptors plus the checkpoint manifest rules in `appcore/src/hash.rs`; Java baseline recorded first (124–134 ms vs 85–96 ms per 64 MiB, host); `MessageDigest` remains in `StreamIdentity.hash(InputStream)` and in `Update.kt` (see its row) |
 | Checkpoint archive manifest check (`CheckpointStore.verifyManifest`) | **Rust since v1.36.0** | **Moved (step 2)** | Rules and hashing of `manifest.sha256` (same messages as before) in `appcore/src/hash.rs`; the 64 KiB cap is enforced in Rust since v1.36.1 too; Kotlin keeps its own cap as the first check, the manifest read, zip extraction and `BadArchive` |
@@ -197,27 +197,34 @@ helper. New file `appcore/src/hf.rs` (crate `serde_json` 1.0.157, serde 1.0.230;
   body or a non-array gives no rows; non-string field values become their JSON text like
   org.json `optString` on the JVM.
 * `first_file(body) -> String`: replaces `HfAuth.firstFile` — non-object elements skipped,
-  `"type":"file"`, the path must be a string, trimmed with the Kotlin `Char.isWhitespace()`
-  set, empty paths skipped, cut to 512 UTF-16 code units; invalid body → "".
-* `encode_tree_row`: the JNI text form `path \t size \t sha256 \t lfs` with `\`, tab, CR and
-  LF escaped in path and sha256; `CoreNative.unescape` is the reverse.
-* Bridge: `nativeParseTree(body) -> String[]`, `nativeFirstFile(body) -> String` (21 functions
-  in total). `CoreNative.kt`: `TreeFile`, fail-safe `parseTree` (a malformed row is skipped,
-  never a made-up row), `firstFile`. `Datasets.fetchTree` builds the rows of the existing
+  `"type":"file"`, the path must be a string, trimmed with the Kotlin `String.trim()` set
+  (v1.37.1 adds U+00A0, U+2007 and U+202F, proven against the old Kotlin by `CoreHfTest`),
+  empty paths skipped, cut to 512 UTF-16 code units; a cut surrogate pair ends in U+FFFD (the
+  old Kotlin `take(512)` kept a lone high surrogate — deliberate difference, as is strict
+  serde_json on malformed JSON); invalid body → "".
+* `tree_row_fields` (v1.37.1): the JNI form of one row is 4 strings (path, size decimal text,
+  sha256, `1`/`0`); the bridge returns them flat, four elements per row, so tabs, newlines and
+  backslashes need no escaping (the v1.37.0 escaped `path \t size \t sha256 \t lfs` text and
+  Kotlin `unescape` were removed).
+* Bridge: `nativeParseTree(body) -> String[]` (flat, 4 strings per row since v1.37.1),
+  `nativeFirstFile(body) -> String` (21 functions in total). `CoreNative.kt`: `TreeFile`,
+  fail-safe `parseTree` (a malformed row is skipped, never a made-up row), `firstFile`. `Datasets.fetchTree` builds the rows of the existing
   JSONArray from the core per page; `HfAuth.firstFile` calls the core. `org.json` remains for
   `fetchMeta`, `search`, `DatasetsResults`, `DatasetSummary` and prefs JSON (step 3b).
 * Tests: 5 new Rust tests in `hf.rs` (19 in the crate on Windows: 7 System checks + 7 hash +
   5 hf; 20 on Unix hosts). New host JVM test `CoreHfTest` (3 tests through `CoreNative`:
-  parity with the replaced Kotlin loop on 10 bodies including invalid and partial ones, escaped
-  row decode with tab/newline/backslash in a path, first-file rules and the 512-unit cut);
+  parity with the replaced Kotlin loop on 8 bodies including invalid and partial ones, flat
+  row layout with tab/newline/backslash in a path, first file against the replaced Kotlin
+  oracle on 11 bodies incl. U+00A0/U+2007/U+202F and the 512-unit cut with an emoji);
   `HfAuthTest.firstFileOfTree` and 3 more HfAuth tests run through Rust. 138 JVM tests in 20
   classes. `DatasetSummary.fromTree` (totals) is unchanged; on the device the totals of the
   parsed rows are the same ("0 of 1132 files on disk · 0 B of 301.72 GB verified (0%)").
 * Benchmarks: `tools/TreeBench.java` (new; org.json 20240303, the replaced loop),
   `tools/CoreBench.java` (`-Dima.tree=`; JNI plus the Kotlin row decode),
   `appcore/examples/bench.rs` (`IMA_TREE_BENCH=`) — numbers below.
-* Sizes: `libima_core.so` 514,032 B (arm64-v8a, +97,304), 570,792 B (x86_64, +112,568);
-  APK 12,348,105 B (+108,216).
+* Sizes: v1.37.0 `libima_core.so` 514,032 B (arm64-v8a, +97,304), 570,792 B (x86_64,
+  +112,568), APK 12,348,105 B (+108,216); v1.37.1 512,352 B and 569,864 B, APK 12,346,365 B
+  (the measured growth includes `hf.rs`; `serde_json` alone was not measured separately).
 * Dependency note: the local cargo cache had serde_json 1.0.154 with serde 1.0.229, which is
   yanked; the first resolution ran online and pinned serde 1.0.230 / serde_json 1.0.157 in
   `Cargo.lock`. Later builds use `--offline --locked`.
@@ -225,6 +232,23 @@ helper. New file `appcore/src/hf.rs` (crate `serde_json` 1.0.157, serde 1.0.230;
   the emulator (no token saved); `HuggingFaceFW/fineweb` Inspect did not finish within a 117 s
   emulator wait (its tree has more than 25 pages; the fetch loop stops at 20 pages — old
   behaviour, not a crash); no phone benchmark.
+
+### v1.37.1 audit fixes (step 3a)
+
+The independent audit found one behavioural difference and several doc gaps; all were fixed:
+
+* `kotlin_ws` lacked U+00A0, U+2007 and U+202F (Kotlin `trim()` removes them, Java's
+  `Character.isWhitespace` does not, so the first port copied the wrong set): through host
+  JNI, `firstFile` returned `\u00A0a.txt\u00A0` where the old Kotlin returned `a.txt`. Fixed
+  and covered by an old-Kotlin oracle in `CoreHfTest`.
+* The escaped row text format was replaced by a flat `String[]` (4 strings per row); no
+  format to keep in sync across Rust and Kotlin.
+* Cleanups: shared `tree_array` helper, no redundant `is_finite` on JSON numbers, no UTF-16
+  buffer for paths of at most 512 bytes.
+* The U+FFFD surrogate cut and serde_json strictness are documented deviations.
+* Docs: 8 sample bodies (not 10), JNI benchmark scope (no JSONObject build), speedup ranges
+  from the logs, `TESTING.md` overview (20 classes, 19 Rust tests, `CoreHfTest`,
+  `TreeBench.java`), step 3a rollback line.
 
 ## Benchmarks
 
@@ -296,27 +320,32 @@ Reading:
   downloaded over SAF was verified against the Hugging Face SHA-256 by the Rust descriptor
   hash), not speed.
 
-### Step 3a (HF tree parsing, v1.37.0)
+### Step 3a (HF tree parsing, v1.37.0; numbers from v1.37.1, flat rows)
 
 Host only: Windows x86_64, Rust 1.100.1 release, JDK 25, org.json 20240303 (the JSON library
 of the host JVM tests). Real saved tree API pages: fineweb page 1 (299,548 bytes: 115
 directories + 885 files), fineweb page 2 via the Link cursor (324,739 bytes: 1,000 LFS
 parquet files), Trelis/tiny-shakespeare (881 bytes: 9 files). Each tool parses the page
-repeatedly (4 warm-up, 7 runs Java; 3 warm-up, 15 runs Rust/JNI):
+repeatedly (4 warm-up, 7 runs Java; 3 warm-up, 15 runs Rust/JNI), all three in one session:
 
-| Page | Java org.json (replaced `fetchTree`), mean / best | Rust `hf::parse_tree` (pure), mean / best | `CoreNative.parseTree` through JNI (incl. Kotlin decode), mean / best | Rows | Row checksum |
+| Page | Java org.json (replaced `fetchTree`), mean / best | Rust `hf::parse_tree` (pure), mean / best | `CoreNative.parseTree` through JNI (flat rows, incl. Kotlin field decode), mean / best | Rows | Row checksum |
 |---|---:|---:|---:|---:|---|
-| fineweb page 1 | 31.84 / 29.50 ms (10.2 MB/s) | 3.80 / 3.10 ms (96.7 MB/s) | 10.37 / 7.41 ms (40.4 MB/s) | 885 | `484be455…` equal |
-| fineweb page 2 | 34.27 / 28.96 ms (11.2 MB/s) | 4.02 / 3.38 ms (96.0 MB/s) | 10.11 / 8.46 ms (38.4 MB/s) | 1,000 | `88933c56…` equal |
-| Trelis tree | 0.09 / 0.08 ms | 0.01 / 0.01 ms | 0.08 / 0.07 ms | 9 | `1ea47f8e…` equal |
+| fineweb page 1 | 24.73 / 23.28 ms (12.9 MB/s) | 3.55 / 3.00 ms (99.7 MB/s) | 6.41 / 5.43 ms (55.2 MB/s) | 885 | `484be455…` equal |
+| fineweb page 2 | 21.97 / 18.90 ms (17.2 MB/s) | 4.05 / 3.37 ms (96.3 MB/s) | 7.70 / 6.52 ms (49.8 MB/s) | 1,000 | `88933c56…` equal |
+| Trelis tree | 0.09 / 0.08 ms | 0.01 / 0.01 ms | 0.07 / 0.06 ms | 9 | `1ea47f8e…` equal |
 
 The row checksum is SHA-256 over `path|size|sha256|lfs\n` of every parsed row, printed by all
 three harnesses; equality means the Java baseline, the pure Rust parser and the JNI path with
-the Kotlin decode produced the same rows in the same order. Pure Rust is about 8.6–9.5×
-faster than the replaced loop; through JNI (one call per page, plus the Kotlin row decode and
-JSON object build) about 3.4–4.0× faster. `hf::first_file` also parses the whole page (like
-the old Kotlin function): best 2.86 ms and 2.84 ms pure on the two fineweb pages, 0.01 ms on
-the Trelis page. No phone benchmark exists.
+the Kotlin field decode produced the same rows in the same order. Pure Rust is about 5.4–7.0×
+faster than the replaced loop (mean: 6.97× and 5.42×); through JNI 2.9–3.9× (mean: 3.86× and
+2.85×). The JNI time covers the call, the return of the flat array and the Kotlin field
+decode; the `JSONObject` row build in `Datasets.fetchTree` is not included, so the gain in
+the screen's real loop is somewhat lower. Host load moves these numbers: the v1.37.0 run of
+the same tools measured org.json 31.84 / 34.27 ms, Rust pure 3.80 / 4.02 ms and JNI 10.37 /
+10.11 ms (with the escaped row text of that version); the ratios quoted in v1.37.0 docs were
+corrected here (pure 8.4–9.5×, JNI 3.1–4.0×, mean 3.07–3.39×). `hf::first_file` also parses
+the whole page (like the old Kotlin function): best 2.91 ms and 2.76 ms pure on the two
+fineweb pages, 0.01 ms on the Trelis page. No phone benchmark exists.
 
 ## Roadmap (each step is one release: code, build, emulator check, docs, push)
 
@@ -328,14 +357,15 @@ the Trelis page. No phone benchmark exists.
    The manifest JSON stays byte-compatible (hash and status fields unchanged). Audit fixes
    in **v1.36.1** (cap in Rust, fail-safe wrapper, UTF-16/cap/fd tests, doc corrections);
    `Update.kt` APK hashing is a step-3 candidate. Step 3 is split: **3a (v1.37.0, done)**
-   tree page parsing and `firstFile` in Rust (about 8.6–9.5× faster pure, 3.4–4.0× through JNI
-   on host); **next (3b)** `fetchMeta` card metadata, `search`, `DatasetsResults`,
+   tree page parsing and `firstFile` in Rust (v1.37.1: about 5.4–7.0× faster pure, 2.9–3.9×
+   through JNI on host; audit fixes v1.37.1); **next (3b)** `fetchMeta` card metadata, `search`, `DatasetsResults`,
    `DatasetSummary` and prefs JSON.
 3. **v1.37.0 (done, step 3a)** — Hugging Face tree JSON parsing in `ima_core`
    (`appcore/src/hf.rs`): page rows for `Datasets.fetchTree` and `firstFile` for
-   `HfAuth.firstFile`, one JNI call per page; baseline recorded first (host: 29.5–29.0 ms
-   org.json vs 3.1–3.4 ms Rust pure, 7.4–8.5 ms through JNI, equal row checksums; emulator:
-   wikitext 16 rows, codeparrot/github-code 1,132 files over 2 pages). **Next (step 3b)**:
+   `HfAuth.firstFile`, one JNI call per page; baseline recorded first (v1.37.0 host: 29.5–29.0 ms
+   org.json vs 3.1–3.4 ms Rust pure, 7.4–8.5 ms through JNI; v1.37.1 same-session: 24.73 /
+   21.97 ms vs 3.55 / 4.05 ms pure, 6.41 / 7.70 ms through JNI, equal row checksums; emulator:
+   wikitext 16 rows in 5.2 s). Audit fixes **v1.37.1**: trim set, flat rows, docs. **Next (step 3b)**:
    `fetchMeta` card metadata (configs, `data_files` patterns, `dataset_info`, served splits),
    `Datasets.search`, `DatasetsResults`, `DatasetSummary` and prefs JSON in `ima_core`, with
    the existing JUnit tests as parity oracle.
@@ -355,13 +385,16 @@ the Trelis page. No phone benchmark exists.
   `hf_token`, `datasets_form_json`, `datasets_summary_json`, `datasets_meta_json`), checkpoints.
 * JNI interfaces unchanged: `Native.*` (engine, 21 functions) and `TokNative.*` (tokenizer).
   New interface: `CoreNative.*` in `libima_core.so`.
-* The APK carries one new library (`libima_core.so`: 514,032 B arm64-v8a, 570,792 B x86_64 in v1.37.0; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157).
+* The APK carries one new library (`libima_core.so`: 512,352 B arm64-v8a, 569,864 B x86_64 in v1.37.1; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface
   depends on the Rust library. Each later step is similarly reversible because the Kotlin
   caller and the JNI function names stay the same. Step 2 rollback: restore the Kotlin
   `MessageDigest` loops in `Datasets.kt`, `CheckpointStore.kt` and `StreamIdentity.kt`; the Rust
   library can stay, because no data format or engine interface depends on the hash code.
+  Step 3a rollback: restore the two Kotlin `JSONArray` loops in `Datasets.fetchTree` and
+  `HfAuth.firstFile` (they are reproduced in `CoreHfTest`); the tree row JSON shape is
+  unchanged; the Rust library can stay.
 
 ## Build and test commands (steps 1–3a)
 

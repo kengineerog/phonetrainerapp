@@ -5,6 +5,63 @@ history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0 and v1.35.1 work).
 
+## v1.37.1 — 2026-12-26
+
+**Audit-fix release for Rust migration step 3a (Hugging Face tree JSON parsing): trim parity
+with Kotlin, a simpler JNI row layout, and corrected measurements in the docs.** No change to
+the model spec, weights, checkpoints, data formats, dataset manifest JSON or the
+engine/tokenizer JNI names. Version code 64, `ima_core` 0.3.1.
+
+What changed and why:
+- **`firstFile` trim set fixed.** The Kotlin `String.trim()` whitespace set in `hf.rs` lacked
+  U+00A0 (NBSP), U+2007 (figure space) and U+202F (narrow NBSP), which Kotlin removes but
+  Java's `Character.isWhitespace` does not. The v1.37.0 Rust code kept them at both ends of a
+  path; measured through host JNI, `firstFile` returned ` a.txt ` where the old
+  Kotlin returned `a.txt`. All three are now trimmed. `CoreHfTest` compares `HfAuth.firstFile`
+  with a reproduced old-Kotlin oracle (org.json + `trim()` + `take(512)`) on 11 bodies
+  including the non-breaking spaces.
+- **Flat JNI row layout.** `nativeParseTree` returns a flat `String[]`, 4 strings per row
+  (path, size decimal text, sha256, `1`/`0`). The custom escaped `path \t size \t sha256 \t
+  lfs` text format (`encode_tree_row`, Kotlin `unescape`/split) is removed, about 60 lines of
+  cross-language contract gone; JNI strings carry tabs, newlines and backslashes unchanged.
+  `Datasets.fetchTree` and the row JSON keys (`path`, `size`, `sha256`, `lfs`) are unchanged.
+- **Deliberate differences documented.** A path cut at 512 UTF-16 units inside a surrogate
+  pair ends in U+FFFD (the old Kotlin `take(512)` kept a lone high surrogate); serde_json is
+  strict on malformed JSON (no single quotes or trailing commas) where org.json was lenient.
+  Both are stated in `hf.rs`, `HfAuth.kt` and `docs/RUST_MIGRATION.md`.
+- Small cleanups in `hf.rs`: shared `tree_array` helper, no redundant `is_finite` on JSON
+  numbers, `take_utf16` returns short and ASCII paths without a UTF-16 buffer.
+- **Docs corrected** (the audit found the v1.37.0 text overstated the measurements):
+  `CoreHfTest` parity uses 8 sample bodies (not 10); the JNI benchmark times
+  `CoreNative.parseTree` only and excludes the `JSONObject` row build; speedup wording now
+  follows the logs (v1.37.0: pure 8.4–9.5×, JNI 3.1–4.0×); `TESTING.md` overview updated to 20
+  classes, 19 Rust tests, `CoreHfTest`, `TreeBench.java`; a step 3a rollback line added to
+  `RUST_MIGRATION.md`.
+- `serde_json` size attribution softened: the measured growth is +97,304 B (arm64-v8a) and
+  +112,568 B (x86_64) for v1.37.0 including `hf.rs`; v1.37.1 is 512,352 B / 569,864 B
+  (smaller than v1.37.0 by 1,680 / 928 B after the flat-row change).
+
+Measurements (host: Windows x86_64, Rust 1.100.1 release, JDK 25; one session, mean / best):
+fineweb page 1 (299,548 B, 885 rows) org.json 24.73 / 23.28 ms → Rust pure 3.55 / 3.00 ms →
+`CoreNative.parseTree` through JNI 6.41 / 5.43 ms; fineweb page 2 (324,739 B, 1,000 rows)
+21.97 / 18.90 → 4.05 / 3.37 → 7.70 / 6.52 ms; Trelis tree (881 B, 9 rows) 0.09 / 0.08 → 0.01 /
+0.01 → 0.07 / 0.06 ms. Row checksums equal in all three tools. Ratios vary with host load
+(the v1.37.0 baseline run measured 29.5–29.0 ms org.json); in this session pure Rust is about
+5.4–7.0× faster and through JNI 2.9–3.9×.
+
+Components: `appcore/src/hf.rs`, `appcore/src/bridge.rs`, `appcore/src/lib.rs`,
+`appcore/Cargo.toml`, `appcore/Cargo.lock`, `CoreNative.kt`, `HfAuth.kt`, `CoreHfTest.kt`,
+`libima_core.so` (both ABIs), `app/build.gradle.kts`, docs. Compatibility: data formats and
+engine/tokenizer interfaces unchanged; `CoreNative.nativeParseTree` returns a flat `String[]`
+(4 elements per row, same array type); tree row JSON unchanged.
+
+Checks: `cargo test --release --offline --locked` 19 passed; build 510 `BUILD SUCCESSFUL in
+3m 50s`, 0 warnings, 138 JVM tests in 20 classes, 0 failed; APK 12,346,365 bytes `196253a7…d7b1`,
+versionCode 64, cert `ee3194a2…40853`; emulator (API 37, x86_64, build 510 over v1.37.0 data):
+`ima_core 0.3.1 (Rust)`, `Salesforce/wikitext` 16 rows in 5.2 s, updater before
+`Up to date: v1.37.1 (latest release: v1.37.0)`, after `Up to date: v1.37.1 (latest release:
+v1.37.1)`, 0 crash lines; release 498935604.
+
 ## v1.37.0 — 2026-12-26
 
 **Rust-first migration step 3a: Hugging Face tree JSON parsing moves to the Rust core, with the

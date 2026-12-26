@@ -481,10 +481,11 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.3.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.3.1, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
-`verify_manifest`); step 3a (v1.37.0) added `src/hf.rs` (Hugging Face tree JSON parsing):
+`verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
+tree JSON parsing):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -504,13 +505,16 @@ evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System check
   `CheckpointStore.verifyManifest` (keeps its 64 KB cap and throws `BadArchive`; the Kotlin
   wrapper `verifyManifest` is fail-safe),
   `StreamIdentity.hash(File)`.
-* `appcore/src/hf.rs` (v1.37.0, `serde_json` 1.0.157): `parse_tree(body)` (file rows of one
-  HF tree API page: `type == "file"` only, LFS size/oid or plain size, non-object element
-  stops the page, invalid body → no rows), `first_file(body)` (first file path, Kotlin trim,
-  512 UTF-16 units), `encode_tree_row` (`path \t size \t sha256 \t lfs`, escaped); 5 host
-  unit tests. Kotlin callers: `Datasets.fetchTree` (per page) and `HfAuth.firstFile`.
+* `appcore/src/hf.rs` (v1.37.0, audit fixes v1.37.1; `serde_json` 1.0.157): `parse_tree(body)`
+  (file rows of one HF tree API page: `type == "file"` only, LFS size/oid or plain size,
+  non-object element stops the page, invalid body → no rows), `first_file(body)` (first file
+  path, Kotlin `String.trim()` set incl. U+00A0/U+2007/U+202F, 512 UTF-16 units; a cut
+  surrogate pair ends in U+FFFD), `tree_row_fields` (4 strings: path, size decimal text,
+  sha256, `1`/`0`); 5 host unit tests. Kotlin callers: `Datasets.fetchTree` (per page) and
+  `HfAuth.firstFile`.
 * `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (21 functions since
-  v1.37.0: `nativeParseTree` (one `String[]` of `encode_tree_row` rows) and `nativeFirstFile`;
+  v1.37.0 (flat since v1.37.1): `nativeParseTree` (a flat `String[]`, 4 strings per row from
+  `tree_row_fields`) and `nativeFirstFile`;
   since v1.36.0 `nativeSha256File`, `nativeSha256Fd`, `nativeVerifyManifest`; hash results cross
   as `String[3]` = hex, bytes, error, the manifest check as one `String` with empty = valid); a
   `Check` crosses as `String[5]` (title, chip, detail, percent decimal text, level ordinal
@@ -536,12 +540,13 @@ evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System check
   adds level assertions to `tokenRowAndResult`) is the parity test of the Rust code; since
   v1.36.0 `CoreHashTest` (3 tests: known SHA-256 values, error results, a generated checkpoint
   manifest verified and fault messages; v1.36.1 adds cap and UTF-16 assertions) calls `sha256File` and `verifyManifest` through
-  `CoreNative`; since v1.37.0 `CoreHfTest` (3 tests: parity with the replaced tree loop, row
-  text decode, first file) calls `parseTree` and `firstFile`; `StreamIdentityTest.hashFile*` runs
-  the Rust file hash. 138 JVM tests in 20 classes. The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java` is the
-  Java baseline of step 2.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (514,032 B) and `x86_64`
-  (570,792 B), NDK 28.2.13676358, Android 29. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+  `CoreNative`; since v1.37.0 `CoreHfTest` (3 tests: parity with the replaced tree loop and the
+  old-Kotlin `firstFile` oracle, flat 4-field row layout, non-breaking-space trim and the
+  512-unit cut) calls `parseTree` and `firstFile`; `StreamIdentityTest.hashFile*` runs
+  the Rust file hash. 138 JVM tests in 20 classes. The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java` and
+  `tools/TreeBench.java` are the Java baselines of steps 2 and 3a.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (512,352 B) and `x86_64`
+  (569,864 B), NDK 28.2.13676358, Android 29. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
   fallback, built with NDK clang/llvm-ar), x86_64 uses the built-in SHA-NI backend. The engine
