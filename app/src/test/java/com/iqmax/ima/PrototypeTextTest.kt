@@ -689,18 +689,31 @@ class PrototypeTextTest {
         assertTrue(PrototypeFormat.RATE_CHOICES.containsAll(PrototypeFormat.RATE_EXPERIMENT))
         assertEquals(listOf("1.0× (default)", "0.5×", "0.25×", "0.125×", "2×", "4×"), PrototypeFormat.RATE_CHOICE_LABELS)
         assertEquals(listOf("×1.0 (default)", "×0.5", "×0.25"), PrototypeFormat.RATE_EXPERIMENT.map { PrototypeFormat.rateArmLabel(it) })
-        // Engine config round trip: the spinner restores the rate the session holds.
-        assertEquals(0, PrototypeFormat.rateChoiceIndex(1.0))
-        assertEquals(1, PrototypeFormat.rateChoiceIndex(0.5))
-        assertEquals(2, PrototypeFormat.rateChoiceIndex(0.25))
-        assertEquals(3, PrototypeFormat.rateChoiceIndex(0.125))
-        assertEquals(4, PrototypeFormat.rateChoiceIndex(2.0))
-        assertEquals(5, PrototypeFormat.rateChoiceIndex(4.0))
+        // Engine config round trip: each offered rate maps back to its own spinner index.
+        PrototypeFormat.RATE_CHOICES.forEachIndexed { i, v -> assertEquals(i, PrototypeFormat.rateChoiceIndex(v)) }
+        // Edge values: 0 and NaN mean 1.0; the clamp keeps 0.0625 nearest to 0.125 and 16 nearest to 4x.
         assertEquals(0, PrototypeFormat.rateChoiceIndex(0.0))
         assertEquals(0, PrototypeFormat.rateChoiceIndex(Double.NaN))
-        // A rate outside the list maps to the nearest offer (after the engine clamp for 0.0625).
         assertEquals(3, PrototypeFormat.rateChoiceIndex(0.0625))
         assertEquals(5, PrototypeFormat.rateChoiceIndex(16.0))
+        // Ties go to the smaller rate: 3.0 -> 2x (not 4x), 0.375 -> 0.5x (not 0.25x).
         assertEquals(4, PrototypeFormat.rateChoiceIndex(3.0))
+        assertEquals(1, PrototypeFormat.rateChoiceIndex(0.375))
+    }
+
+    @Test fun armMaskNoteCoversAllArmKinds() {
+        // Masked arm (experiment 13 since v1.24.0): comma label through vocabLabel.
+        assertEquals(" · loss masked to 11,259 ids", PrototypeFormat.armMaskNote(JSONObject().put("vocabMaskHi", 11259)))
+        // Mask 0 with the stored reason (v1.26.0 text).
+        assertEquals(" · NOT masked (all 256,000 ids: stream unreadable or id range not maskable)",
+            PrototypeFormat.armMaskNote(JSONObject().put("vocabMaskHi", 0).put("maskError", "stream unreadable or id range not maskable")))
+        // Mask 0 without a reason (a v1.24.0 failed-mask result stored no maskError).
+        assertEquals(" · NOT masked (all 256,000 ids)", PrototypeFormat.armMaskNote(JSONObject().put("vocabMaskHi", 0)))
+        // An older long reason is printed as stored (no duplicate "all 256,000 ids" text is added).
+        assertEquals(" · NOT masked (all 256,000 ids: stream unreadable; loss scored over all 256,000 ids)",
+            PrototypeFormat.armMaskNote(JSONObject().put("vocabMaskHi", 0).put("maskError", "stream unreadable; loss scored over all 256,000 ids")))
+        // Experiments 1-12 and results saved before v1.24.0 carry no mask key: no note.
+        assertEquals("", PrototypeFormat.armMaskNote(JSONObject().put("loss", 12.5)))
+        assertEquals("", PrototypeFormat.armMaskNote(JSONObject()))
     }
 }

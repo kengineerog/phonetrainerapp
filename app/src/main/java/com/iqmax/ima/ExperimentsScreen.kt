@@ -8,6 +8,7 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import org.json.JSONObject
+import java.util.Locale
 import kotlin.concurrent.thread
 
 class ExperimentsScreen(act: MainActivity) : Screen(act) {
@@ -130,7 +131,9 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         val fb = tokenPicks.getOrNull(fileBSpinner.selectedItemPosition) ?: fa
         if (def.arms.isNotEmpty() && fa == null) { act.toast("No tokenized file: tokenize a raw dataset first"); return }
         if (def.id in listOf(8, 9) && fb == null) { act.toast("Experiment ${def.id} needs token files A and B"); return }
-        val chunks = (chunksEdit.text.toString().toIntOrNull() ?: 4).coerceIn(1, 64)
+        // Up to 256 chunks (since v1.26.0; was 64): 128x16 or 256x32 = 2,048 / 8,192 tokens per
+        // arm, the Dashboard Standard and Long budgets, can be run as experiments.
+        val chunks = (chunksEdit.text.toString().toIntOrNull() ?: 4).coerceIn(1, 256)
         val chunkTokens = listOf(8, 16, 24, 32)[chunkSpinner.selectedItemPosition.coerceIn(0, 3)]
         val profile = ProfileStore.current(act)
         running = true; Experiments.cancelRequested = false
@@ -150,12 +153,8 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
     private fun armSummary(label: String, o: JSONObject): String {
         if (o.length() == 0) return "• $label: no data"
         if (o.optString("state") == "error") return "• $label: error ${o.optString("error")}"
-        val maskNote = if (!o.has("vocabMaskHi")) "" else {
-            val mask = o.optInt("vocabMaskHi", 0)
-            if (mask > 0) " · loss masked to ${PrototypeFormat.vocabLabel(mask)} ids"
-            else " · NOT masked (all 256,000 ids: ${o.optString("maskError", "no mask")})"
-        }
-        return String.format("• %s: loss %.4f · next %.4f · mtp %.4f · cycles %.2f · %.3f tok/s · flips %.2e\n   top1 %.1f%% · mtp-top1 %.1f%% · scope %.1f%% · boundary %.1f%% · chunks %d×%d · file %s",
+        val maskNote = PrototypeFormat.armMaskNote(o)
+        return String.format(Locale.US, "• %s: loss %.4f · next %.4f · mtp %.4f · cycles %.2f · %.3f tok/s · flips %.2e\n   top1 %.1f%% · mtp-top1 %.1f%% · scope %.1f%% · boundary %.1f%% · chunks %d×%d · file %s",
             label, o.optDouble("loss", -1.0), o.optDouble("lossNext", -1.0), o.optDouble("lossMtp", -1.0), o.optDouble("avgCycles", 0.0),
             o.optDouble("tokensPerSec", 0.0), o.optDouble("flipRate", 0.0), o.optDouble("top1Acc", 0.0) * 100, o.optDouble("mtpTop1Acc", 0.0) * 100,
             o.optDouble("scopeAcc", 0.0) * 100, o.optDouble("boundaryAcc", 0.0) * 100, o.optInt("chunksDone"), o.optInt("chunkTokens"), o.optString("tokenFile")) +

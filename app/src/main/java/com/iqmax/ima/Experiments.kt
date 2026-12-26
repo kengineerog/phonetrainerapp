@@ -183,7 +183,7 @@ object Experiments {
                     st.put("vocabMaskHi", maskHi)
                     // An unreadable stream or an id range outside 2..255,999 leaves the arm on the
                     // full head; the row says so instead of promising an ln(mask) scale.
-                    if (maskHi == 0) st.put("maskError", "stream unreadable or id range not maskable; loss scored over all 256,000 ids")
+                    if (maskHi == 0) st.put("maskError", "stream unreadable or id range not maskable")
                 }
             } catch (t: Throwable) {
                 st = JSONObject().put("state", "error").put("error", t.message ?: t.toString())

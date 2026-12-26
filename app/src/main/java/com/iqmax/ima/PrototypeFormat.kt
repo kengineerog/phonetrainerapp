@@ -143,11 +143,24 @@ object PrototypeFormat {
      */
     fun rateChoiceIndex(scale: Double): Int {
         val s = normalizeScale(scale)
-        var best = 0
-        for (i in 1 until RATE_CHOICES.size) {
-            if (Math.abs(RATE_CHOICES[i] - s) < Math.abs(RATE_CHOICES[best] - s)) best = i
-        }
-        return best
+        // minByOrNull keeps the first minimum, so a tie goes to the smaller rate (3.0 -> 2x, 0.375 -> 0.5x).
+        return RATE_CHOICES.indices.minByOrNull { Math.abs(RATE_CHOICES[it] - s) } ?: 0
+    }
+
+    /**
+     * Mask note of one experiment arm result (v1.26.0; one owner, shared with the arm row):
+     * "" when the arm has no `vocabMaskHi` (experiments 1-12, and failed arms saved before
+     * v1.25.0), " · loss masked to 11,259 ids" when the mask is applied (through [vocabLabel]),
+     * and " · NOT masked (all 256,000 ids: <maskError>)" when the stored mask is 0, because the
+     * stream could not be read or its id range was not maskable, so the loss covers all
+     * 256,000 ids. A mask-0 arm without `maskError` prints without the reason.
+     */
+    fun armMaskNote(o: JSONObject): String {
+        if (!o.has("vocabMaskHi")) return ""
+        val mask = o.optInt("vocabMaskHi", 0)
+        if (mask > 0) return " · loss masked to ${vocabLabel(mask)} ids"
+        val why = o.optString("maskError", "").trim()
+        return " · NOT masked (all 256,000 ids" + (if (why.isEmpty()) ")" else ": $why)")
     }
 
     /** Three-decimal number, or "–" for a missing negative value. */
