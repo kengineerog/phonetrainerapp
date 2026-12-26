@@ -34,12 +34,17 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
     @Volatile private var building = false
     @Volatile private var cancelBuild = false
     private val main = Handler(Looper.getMainLooper())
-    private val sampleMB = listOf(8, 32, 64, 128)
+    /** True while the saved inputs are put into the widgets (v1.30.0): listeners do not save then. */
+    private var loadingForm = false
 
     override fun build(): View {
         // build() makes new views on every tab switch: clear the scanned-source cache so the first
         // refresh() rescans and refills the spinner instead of "(no raw text files found)".
         sources = emptyList(); lastSourceScan = 0L
+        loadingForm = true
+        // Saved Vocabulary-tab inputs (v1.30.0: VocabularyForm, vocab_form_json).
+        val saved = VocabularyForm.clamped(VocabularyForm.load(act))
+        selectedSourceKey = saved.sourceKey.ifEmpty { null }
         val c = act.vbox()
         val info = act.card("Tokenizer version lock", "IAM byte-level BPE (Rust, Android NDK). Token ids are frozen after construction: any change to the vocabulary file breaks the SHA-256 trailer.")
         infoText = act.label("", 12f, Palette.text, mono = true)
@@ -53,14 +58,15 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         val build = act.card("Construct vocabulary (256,000 tokens)", "Target is fixed at 256,000 (16 special + 256 byte tokens + 255,728 merges). Training is incremental and bounded by the sample budget.")
         build.addV(act.label("Raw text source (from downloaded datasets or app files):", 11f, Palette.dim))
         sourceSpinner = act.darkSpinner(listOf("(no raw text files found)"))
-        sourceSpinner.onSelect { pos -> sources.getOrNull(pos)?.let { selectedSourceKey = sourceKey(it) } }
+        sourceSpinner.onSelect { pos -> sources.getOrNull(pos)?.let { selectedSourceKey = sourceKey(it) }; if (!loadingForm) saveForm() }
         build.addV(sourceSpinner)
         build.addRow(
             act.button("Rescan sources") { refreshSources() },
             act.button("Import text via SAF") { importText() }
         )
         build.addV(act.label("Sample budget:", 11f, Palette.dim))
-        sampleSpinner = act.darkSpinner(sampleMB.map { "$it MB" }, 1)
+        sampleSpinner = act.darkSpinner(VocabularyForm.SAMPLE_MB.map { "$it MB" }, saved.sampleIndex)
+        sampleSpinner.onSelect { if (!loadingForm) saveForm() }
         build.addV(sampleSpinner)
         progressBar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
         build.addV(progressBar)
@@ -82,8 +88,17 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         testOut = act.label("", 12f, Palette.text, mono = true)
         test.addV(testOut)
         c.addView(test)
+        loadingForm = false
         return act.screenScroll(c)
     }
+
+    /** Current Vocabulary-tab inputs as a form (v1.30.0); the saved prefs hold this directly. */
+    private fun currentForm(): VocabularyForm.Form = VocabularyForm.Form(
+        sourceKey = selectedSourceKey ?: sources.getOrNull(sourceSpinner.selectedItemPosition)?.let { sourceKey(it) } ?: "",
+        sampleIndex = if (::sampleSpinner.isInitialized) sampleSpinner.selectedItemPosition else VocabularyForm.DEFAULT_SAMPLE_INDEX
+    )
+
+    private fun saveForm() { VocabularyForm.save(act, VocabularyForm.clamped(currentForm())) }
 
     override fun refresh() {
         if (!::infoText.isInitialized) return
@@ -102,6 +117,8 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
     private fun sourceKey(s: RawSource) = s.file?.absolutePath ?: s.uri?.toString() ?: s.name
 
     private fun refreshSources() {
+        val wasLoading = loadingForm
+        loadingForm = true
         val prevKey = selectedSourceKey ?: sources.getOrNull(sourceSpinner.selectedItemPosition)?.let { sourceKey(it) }
         val prevPos = sourceSpinner.selectedItemPosition
         val list = ArrayList<RawSource>()
@@ -142,6 +159,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         val idx = restoreIndex(sources, { sourceKey(it) }, prevKey, prevPos)
         sourceSpinner.select(idx)
         selectedSourceKey = sources.getOrNull(idx)?.let { sourceKey(it) }
+        loadingForm = wasLoading
     }
 
     private fun importText() {
@@ -183,7 +201,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         if (building) { act.toast("Vocabulary build already running"); return }
         if (sources.isEmpty()) { refreshSources(); if (sources.isEmpty()) { act.toast("No raw text source: download a dataset first"); return } }
         val src = sources[sourceSpinner.selectedItemPosition.coerceIn(0, sources.size - 1)]
-        val budgetBytes = sampleMB[sampleSpinner.selectedItemPosition.coerceIn(0, sampleMB.size - 1)].toLong() * 1024 * 1024
+        val budgetBytes = VocabularyForm.SAMPLE_MB[sampleSpinner.selectedItemPosition.coerceIn(0, VocabularyForm.SAMPLE_MB.size - 1)].toLong() * 1024 * 1024
         building = true; cancelBuild = false
         progressBar.progress = 0
         val out = Tokenizer.vocabFile(act)

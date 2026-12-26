@@ -48,27 +48,36 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private lateinit var genMax: EditText
     private lateinit var genPrompt: EditText
     private lateinit var genOut: TextView
-    private data class TokenPick(val label: String, val name: String, val size: Long, val file: File?, val uri: Uri?)
+    private data class TokenPick(val label: String, val name: String, val size: Long, val file: File?, val uri: Uri?, val key: String)
     private var tokenFiles: List<TokenPick> = emptyList()
     private var lastTokenScan = 0L
-    /** Name of the token stream chosen in the spinner; kept while that file still exists. */
-    private var selectedTokenName: String? = null
+    /** Key of the token stream chosen in the spinner (path, URI or name); kept while that file still exists. */
+    private var selectedTokenKey: String? = null
     /** Result of the last raw-file tokenization, shown on the Run control line while idle. */
     private var tokenizeNote = ""
     /** Last valid max-chunks count shown or typed in the field (v1.28.1): an empty field keeps it. */
     private var maxValidChunks = TrainingForm.DEFAULT_MAX_CHUNKS
+    /** Last valid generation length shown or typed in the Generation-probe field (v1.30.0). */
+    private var maxValidGenMax = TrainingExtras.DEFAULT_GEN_MAX
+    /** True while the saved non-Configuration inputs are put into the widgets (v1.30.0): listeners do not save then. */
+    private var loadingExtras = false
 
     override fun build(): View {
         // build() makes new views on every tab switch: clear the token-file cache so the first
         // refresh() rescans and refills the spinner instead of "(no tokenized files yet)".
         tokenFiles = emptyList(); lastTokenScan = 0L
+        loadingExtras = true
+        // Saved non-Configuration inputs (v1.30.0: TrainingExtras, train_extras_json).
+        val savedExtras = TrainingExtras.clamped(TrainingExtras.load(act))
+        selectedTokenKey = savedExtras.tokenKey.ifEmpty { null }
         val c = act.vbox()
         c.addView(act.card("Training engine", "Pure 1-bit native engine (C++/JNI). Each step updates binary weights + binary momentum through the selected optimizer; checkpoints are written atomically with SHA-256 manifests."))
 
         val data = act.card("Token stream")
         data.addV(act.label("Tokenized file (.tokens, int32 LE):", 11f, Palette.dim))
         tokenSpinner = act.darkSpinner(listOf("(no tokenized files yet)"))
-        tokenSpinner.onSelect { pos -> tokenFiles.getOrNull(pos)?.let { selectedTokenName = it.name } }
+        // v1.30.0: the chosen stream is saved in TrainingExtras (train_extras_json) on every change.
+        tokenSpinner.onSelect { pos -> tokenFiles.getOrNull(pos)?.let { selectedTokenKey = it.key }; if (!loadingExtras) saveExtras() }
         data.addV(tokenSpinner)
         data.addRow(act.button("Rescan files") { refreshTokens() }, act.button("Go to Vocabulary") { act.selectTab(2) })
         data.addRow(act.button("Import .tokens via SAF") { importTokens() }, act.button("Tokenize raw file…") { tokenizeRaw() })
@@ -193,40 +202,65 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                 "Ids above the built vocabulary and special ids 0–15 are never picked."))
 
         val gen = act.card("Autocomplete / generation probe", "Runs the current session model with ACL scope control, boundary stop and MTP draft verification.")
-        genPrompt = act.edit("The quick brown fox")
+        // Saved Generation-probe inputs (v1.30.0: TrainingExtras, train_extras_json).
+        genPrompt = act.edit(savedExtras.prompt)
         gen.addV(genPrompt)
-        genScope = act.darkSpinner(listOf("Auto", "Word", "Phrase", "Sentence", "Paragraph", "Structural block"))
-        genDomain = act.darkSpinner(listOf("General", "Code"))
+        genScope = act.darkSpinner(listOf("Auto", "Word", "Phrase", "Sentence", "Paragraph", "Structural block"), savedExtras.scope)
+        genDomain = act.darkSpinner(listOf("General", "Code"), savedExtras.domain)
         gen.addRow(genScope, genDomain)
-        genMax = act.edit("8", "8", numeric = true)
+        genMax = act.edit(savedExtras.maxTokens.toString(), "8", numeric = true)
+        maxValidGenMax = savedExtras.maxTokens
         gen.addRow(genMax, act.button("Generate", primary = true) { runGenerate() })
+        genScope.onSelect { if (!loadingExtras) saveExtras() }
+        genDomain.onSelect { if (!loadingExtras) saveExtras() }
+        genPrompt.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { if (!loadingExtras) saveExtras() }
+        })
+        genMax.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                // Like the max-chunks field: only a valid number is saved; an empty edit keeps the last one.
+                val v = s?.toString()?.toIntOrNull() ?: return
+                maxValidGenMax = v.coerceIn(1, TrainingExtras.GEN_MAX_LIMIT)
+                if (!loadingExtras) saveExtras()
+            }
+        })
         genOut = act.label("", 12f, Palette.text, mono = true)
         gen.addV(genOut)
         c.addView(gen)
+        loadingExtras = false
         return act.screenScroll(c)
     }
 
     private fun refreshTokens(prefer: String? = null) {
-        val prevKey = prefer ?: selectedTokenName ?: tokenFiles.getOrNull(tokenSpinner.selectedItemPosition)?.name
+        val wasLoading = loadingExtras
+        loadingExtras = true
+        val prevKey = selectedTokenKey ?: tokenFiles.getOrNull(tokenSpinner.selectedItemPosition)?.key
         val prevPos = tokenSpinner.selectedItemPosition
         val picks = ArrayList<TokenPick>()
         val files = Engine.tokenizedDir().listFiles()?.filter { it.name.endsWith(".tokens") }?.sortedByDescending { it.lastModified() } ?: emptyList()
-        for (f in files) picks.add(TokenPick("[internal] ${f.name} (${fmtBytes(f.length())} · ~${f.length() / 4} tokens)", f.name, f.length(), f, null))
+        for (f in files) picks.add(TokenPick("[internal] ${f.name} (${fmtBytes(f.length())} · ~${f.length() / 4} tokens)", f.name, f.length(), f, null, f.absolutePath))
         val t = Storage.target(act)
         val tag = if (t.removable) "[microSD]" else "[SAF]"
         if (t.saf && t.ok) {
             for (d in Storage.safTokenDocs(act).sortedByDescending { it.lastModified() }) {
                 val name = d.name ?: continue
-                picks.add(TokenPick("$tag $name (${fmtBytes(d.length())} · ~${d.length() / 4} tokens)", name, d.length(), null, d.uri))
+                picks.add(TokenPick("$tag $name (${fmtBytes(d.length())} · ~${d.length() / 4} tokens)", name, d.length(), null, d.uri, d.uri.toString()))
             }
         }
         tokenFiles = picks
         lastTokenScan = android.os.SystemClock.elapsedRealtime()
         val names = if (picks.isEmpty()) listOf("(no tokenized files yet)") else picks.map { it.label }
         tokenSpinner.adapter = android.widget.ArrayAdapter(act, android.R.layout.simple_spinner_item, names).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-        val idx = restoreIndex(picks, { it.name }, prevKey, prevPos)
+        // prefer is a file name (for example the stream just tokenized); the saved and current keys are paths/URIs.
+        val wantKey = if (prefer != null) picks.firstOrNull { it.name == prefer }?.key ?: prevKey else prevKey
+        val idx = restoreIndex(picks, { it.key }, wantKey, prevPos)
         tokenSpinner.select(idx)
-        selectedTokenName = picks.getOrNull(idx)?.name
+        selectedTokenKey = picks.getOrNull(idx)?.key
+        loadingExtras = wasLoading
     }
 
     private fun importTokens() {
@@ -356,6 +390,17 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     /** Engine config of the current widgets: the form (one owner: TrainingForm.configJson) plus the live rate. */
     private fun configJson(): String = TrainingForm.configJson(TrainingForm.clamped(currentForm()), liveRate())
 
+    /** Non-Configuration Training-tab inputs as a form (v1.30.0); the saved prefs hold this directly. */
+    private fun currentExtras(): TrainingExtras.Form = TrainingExtras.Form(
+        tokenKey = selectedTokenKey ?: tokenFiles.getOrNull(tokenSpinner.selectedItemPosition)?.key ?: "",
+        prompt = if (::genPrompt.isInitialized) genPrompt.text.toString() else TrainingExtras.DEFAULT_PROMPT,
+        scope = if (::genScope.isInitialized) genScope.selectedItemPosition else TrainingExtras.DEFAULT_SCOPE,
+        domain = if (::genDomain.isInitialized) genDomain.selectedItemPosition else TrainingExtras.DEFAULT_DOMAIN,
+        maxTokens = maxValidGenMax
+    )
+
+    private fun saveExtras() { TrainingExtras.save(act, TrainingExtras.clamped(currentExtras())) }
+
     private fun liveRate(): Double =
         PrototypeFormat.RATE_CHOICES[scaleSpinner.selectedItemPosition.coerceIn(0, PrototypeFormat.RATE_CHOICES.size - 1)]
 
@@ -422,10 +467,15 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
 
     private fun runGenerate() {
         if (Engine.training) { act.toast("Stop training before generating"); return }
-        val prompt = genPrompt.text.toString()
-        val scope = genScope.selectedItemPosition // 0 auto, 1..5 explicit
-        val domain = genDomain.selectedItemPosition
-        val maxTok = (genMax.text.toString().toIntOrNull() ?: 8).coerceIn(1, 64)
+        // The clamped inputs are saved again and shown back, like the Configuration form on a run (v1.30.0).
+        val ex = TrainingExtras.clamped(currentExtras())
+        TrainingExtras.save(act, ex)
+        maxValidGenMax = ex.maxTokens
+        if (genMax.text.toString().toIntOrNull() != ex.maxTokens) genMax.setText(ex.maxTokens.toString())
+        val prompt = ex.prompt
+        val scope = ex.scope // 0 auto, 1..5 explicit
+        val domain = ex.domain
+        val maxTok = ex.maxTokens
         genOut.text = "Generating…"
         thread {
             try {
