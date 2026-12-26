@@ -227,9 +227,13 @@ histogram), foreground training service with notification actions (pause/resume/
   Each run records its start: the default fresh-weights mode resets the session to the same
   deterministic weights, and the continue mode loads the latest valid checkpoint or the chosen valid
   checkpoint first (see the start-mode and checkpoint spinners above). The budget is tiny: this gives a functional prototype (valid checkpoint, real
-  generation), not a trained model. With the Quick budget the next-token loss stays near the
-  uniform-guess value (12.01 against 12.45 for a uniform guess over 256,000 ids), so the sample is
-  short readable gibberish; use Standard or Long for more training tokens.
+  generation), not a trained model. Since v1.22.0 the automatic run scores its loss and its
+  evaluation only over the built vocabulary (11,262 ids in the current data; uniform guess
+  9.329), so a fresh Quick run prints next-token about 9.08 and unseen 9.05 against 9.329, top-1
+  3.7%, and the samples are word-like but not fluent text (`confoundssleepsoundsavoidhuntsmen…`);
+  use Standard or Long for more training tokens. The Training tab and the experiments still score
+  all 256,000 output ids (uniform guess 12.45), so their loss is about 12 and is not comparable
+  with the automatic run.
 
 * **Datasets**: Hugging Face search, metadata/license/revision inspection via the HF API, per-file
   tree listing with real sizes, individual shard selection, resumable HTTP Range downloads
@@ -538,7 +542,9 @@ loader availability; the app repeats the same discovery at runtime.
   saved before v1.22.0 (masked to all 256,000 ids; the report and history name the mask and the
   vs-previous line leaves the loss out when the two runs scored different id sets). The Training
   tab and in-app experiments still train and evaluate with the full 256,000-id output, and the
-  mask includes the 16 special ids (0–15) as possible targets.
+  mask includes the 16 special ids (0–15) as possible targets. `MTP top-1` in the accuracy line
+  is still an argmax over all 256,000 ids (the MTP draft check must pick from the generation
+  range), so only the MTP sampled loss is masked; `top-1` itself is masked.
 * The mask makes the loss an honest over-the-vocabulary number, but the model is still far from
   useful text: at 512 trained tokens the fresh run is only slightly better than a uniform guess
   over the 11,262 ids (next-token 9.081 vs 9.329; unseen 9.051 vs 9.329; top-1 3.7% against a

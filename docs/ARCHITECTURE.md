@@ -499,7 +499,10 @@ and changes no weight, optimizer state or checkpoint; the sequence is reset at t
 chunk. The result is `{"ok":true,"nll":…,"tokens":…,"chunks":…,"vocabMaskHi":…}` with `nll` weighted
 by the token count of each chunk; since v1.22.0 it also carries the mask the session scored with
 (0 = all 256,000 ids, otherwise the softmax covered ids `[0, vocabMaskHi)`). The evaluator does
-not cut chunks at EOS and closes the descriptor.
+not cut chunks at EOS and closes the descriptor. The mask must cover every token id the
+stream can contain (the automatic run masks to the stream's vocabulary size): a target id at or
+beyond `vocabMaskHi` has probability 0 in `probs_` and scores as the 1e-12 floor (NLL 27.63),
+so a hand-set mask smaller than the largest token id would report that floor.
 
 ### Checkpoints
 
@@ -554,9 +557,14 @@ Dashboard ──► PrototypeReport.cardState() ──► auto card, checks, sam
   the loaded vocabulary. The MTP draft check uses the same mask. This applies to automatic samples,
   the manual check and the Training-tab probe.
 * **Honest tiny-budget reporting**: Quick (512 token steps), Standard (~2,048) and Long (~8,192) are
-  prototype budgets; the app shows measured losses and says the sample is short gibberish, not a
-  trained model. Uniform-guess cross-entropy over 256,000 ids is 12.45; the Quick next-token loss
-  stays near it.
+  prototype budgets; the app shows measured losses and says the samples are word-like but not
+  fluent, not a trained model. Since v1.22.0 the automatic run masks the loss and the evaluation
+  to the built vocabulary (`vocabMaskHi`), so its uniform reference is ln(vocabSize) = 9.329
+  (ln 11,262) and the fresh Quick run measured next-token 9.081 and unseen 9.051; the Training
+  tab and in-app experiments keep the full head (uniform ln 256,000 = 12.453). `mtpTop1` is
+  still an argmax over all 256,000 ids because the MTP draft check needs picks inside `[lo, hi)`;
+  only the MTP sampled loss is masked, and `MTP top-1` in a masked run is not on the masked
+  scale.
 * **Chunk EOS truncation**: a chunk never trains across EOS, so the trained token count can be less
   than `chunks × chunkTokens`; the checks and detail text report the real count and the maximum.
 * **Persistent prototype state**: `prototype.json` keeps the last result across restarts; old

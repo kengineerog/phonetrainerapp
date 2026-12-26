@@ -50,10 +50,11 @@ Updated: 2026-12-26 (v1.22.0).
   least `(budget − 1) × chunk + 2`) is refused before training, for fresh and continued runs
   alike. After the samples, the run scores the trained session on the next 8 chunks × 16 tokens
   of the same stream after the part this run trained (forward pass only: no weight, optimizer or
-  checkpoint change); the detail line `unseen: NLL 12.344 (17.81
-  bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)` shows
-  the held-out NLL next to the uniform-guess value, the `unseen` check is added when tokens were
-  scored, the run history stores `eval`, and the vs-previous line adds `unseen NLL` when both
+  checkpoint change); since v1.22.0 the automatic run scores it over the same masked
+  vocabulary as training, so the detail line reads for example `unseen: NLL 9.051 (13.06
+  bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)` (an
+  unmasked result saved before v1.22.0 keeps `12.453 (ln 256,000)`), showing the held-out NLL
+  next to the uniform-guess value; the `unseen` check is added when tokens were scored, the run history stores `eval`, and the vs-previous line adds `unseen NLL` when both
   runs have it. The budget, start mode and chosen checkpoint are saved in the
   app settings and restored after a tab switch, an activity recreation or a new process; a chosen
   checkpoint that no longer exists falls back to `Latest valid`. The button `Train more (continue, same budget)`
@@ -205,6 +206,10 @@ Updated: 2026-12-26 (v1.22.0).
   old uniform reference was 12.453). `previousLine` leaves the loss out when two runs scored
   different id sets and the report names the mask; the Training tab and experiments still use the
   full 256,000-id loss, and the mask includes the 16 special ids (0–15) as possible targets.
+  `MTP top-1` in the accuracy line is still an argmax over all 256,000 ids (the MTP draft check
+  needs picks inside `[lo, hi)`), so only the MTP sampled loss is masked; `top-1` itself is
+  masked. A target id at or beyond the mask scores as the 1e-12 floor (the automatic run masks to
+  the stream's vocabulary size, so it cannot hit this; a hand-set smaller mask would).
 
 ## Current development priorities
 
@@ -231,6 +236,15 @@ Updated: 2026-12-26 (v1.22.0).
    `stream.json` (ignored → checkpoint treated as unbound) and an unreadable selected stream
    (identity null → accepted), checked through the Checkpoints card and Continue. Then move to
    priority 3 (declared tensors) or back to priority 2 (lower loss at small budgets).
+
+Follow-ups named by the v1.22.0 audit (next release, so the published APK stays valid): score
+the `mtpTop1` metric over `vocabLimit()` while leaving `lastMtpTop1_` (the generation draft check)
+unchanged; give the mask-validity rule and the `256,000` label one owner in `PrototypeFormat`
+(`lossMask`, `maskLabel`) and either drop the unused `evalMaskHi` or derive the uniform label
+from it; add a one-line note under the Training-tab loss charts that its loss covers all 256,000
+ids; harden the host selftest (compare against ln(mask) instead of fixed numbers, check the
+boundary masks 0, 1, kVocab, kVocab+1 and an out-of-mask target); run one Training-tab Start on
+the emulator with the new library to exercise the absent-key JNI path on a device.
 
 Done in v1.22.0: vocabulary-masked training loss and evaluation for the automatic prototype.
 `ModelConfig.vocabMaskHi` (0 = off) limits the output softmax, next-token NLL, top-1, sampled

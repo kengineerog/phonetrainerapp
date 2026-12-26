@@ -33,6 +33,12 @@ measured over the built vocabulary.
 - Native libraries: `libima_engine.so` rebuilt for `arm64-v8a` (12,092,456 B) and `x86_64`
   (11,229,504 B) with NDK 28.2.13676358, CMake 3.31.6, android-29 Release; both still export 769
   dynamic symbols (21 `Native_*`).
+- Known gaps (follow-up release): `MTP top-1` in the accuracy line is still an argmax over all
+  256,000 ids (the MTP draft check must pick inside `[lo, hi)`), so only the MTP sampled loss is
+  masked; the Training tab and experiments show no mask hint (their loss covers all 256,000 ids);
+  the mask-validity rule and the `256,000` label are repeated in several Kotlin places; the form
+  key `evalMaskHi` is stored but not read; a target id at or beyond the mask scores as the 1e-12
+  floor (the automatic run masks to the stream's vocabulary, so it cannot hit this).
 - Tests: 64 host JVM tests (PrototypeTextTest 39, +5 for the masked loss), 0 failed, 0 warnings.
   Host harness (`engine/host/host_main.cpp`, not packaged): selftest block `vocabMask … check=ok`;
   `learn` takes an optional 5th argument for the mask. On the host's forced 8-token pattern

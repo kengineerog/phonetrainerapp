@@ -96,6 +96,13 @@ Old unmasked results and history entries render unchanged.
   continued run; the longer sample uses the best prompt only.
 * Priority 1 (physical phone, arm64 run), priority 3 (declared fixed tensors) and priority 4
   (corrupted `stream.json` / unreadable stream edge cases) are unchanged.
+* v1.22.0 audit follow-ups (kept for the next release so the published APK stays valid):
+  `mtpTop1` is still an argmax over all 256,000 ids (only the MTP sampled loss is masked; the
+  draft value `lastMtpTop1_` must stay in generation order); the mask rule and `256,000` label
+  are repeated in several Kotlin sites (`lossMask`/`maskLabel` helper planned); `evalMaskHi` is
+  stored but not read; no Training-tab mask hint; host selftest thresholds use fixed numbers
+  instead of ln(mask); no device run of the Training-tab JNI default path; a target at or beyond
+  the mask scores as the 1e-12 floor (not reachable from the automatic run).
 
 ## 2026-12-26 — v1.21.0: saved manual-check options and one-tap Train more continuation
 
