@@ -1,0 +1,262 @@
+//! Hugging Face dataset JSON parsing (Rust migration step 3a, v1.37.0).
+//!
+//! Replaces the `org.json` loops of two functions:
+//! - `parse_tree`: one page of the tree API (`/api/datasets/<id>/tree/<rev>?recursive=true`),
+//!   the files that `Datasets.fetchTree` keeps: entries with `"type": "file"` only, in page
+//!   order, with the size and `sha256` of the `lfs` object when one exists (the same rules as
+//!   the replaced Kotlin loop: `lfs?.optLong("size", size) ?: size`, `lfs?.optString("oid", "")`,
+//!   `lfs != null`). An element that is not an object stops the page and keeps the rows before
+//!   it (Kotlin `getJSONObject(i)` throws inside `runCatching`); an invalid body or a body that
+//!   is not an array gives no rows.
+//! - `first_file`: the first file path of a tree page (`HfAuth.firstFile`): non-object
+//!   elements are skipped, the path must be a JSON string, it is trimmed like Kotlin
+//!   `String.trim()` and cut to 512 UTF-16 code units.
+//!
+//! `encode_tree_row` is the text form that crosses JNI as one `String` per row:
+//! `path \t size \t sha256 \t lfs` (backslash, tab, CR and LF escaped in path and sha256);
+//! `CoreNative.parseTree` decodes it. There are no Android or JNI types here.
+
+use serde_json::Value;
+
+/// One file row of a tree API page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeFile {
+    pub path: String,
+    pub size: i64,
+    pub sha256: String,
+    pub lfs: bool,
+}
+
+/// JSON number or numeric string to a long, like org.json `optLong` + `JSON.toLong`
+/// (`1.9` → 1, `"12"` → 12, `"1.9"` → 1, `null`/missing/other → `None`).
+fn json_long(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(i)
+            } else if let Some(u) = n.as_u64() {
+                Some(if u > i64::MAX as u64 { i64::MAX } else { u as i64 })
+            } else {
+                n.as_f64().filter(|f| f.is_finite()).map(|f| f.trunc() as i64)
+            }
+        }
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() {
+                None
+            } else if let Ok(i) = t.parse::<i64>() {
+                Some(i)
+            } else {
+                t.parse::<f64>().ok().filter(|f| f.is_finite()).map(|f| f.trunc() as i64)
+            }
+        }
+        _ => None,
+    }
+}
+
+/// org.json `optString(key, "")` for a value: strings as is, `null`/missing → "", other JSON
+/// values as their text (a number `5` → `"5"`, like `JSONObject.optString` on the JVM).
+fn json_string(v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// File rows of one tree API page, in page order. See the module docs for the rules.
+pub fn parse_tree(body: &str) -> Vec<TreeFile> {
+    let arr = match serde_json::from_str::<Value>(body) {
+        Ok(Value::Array(a)) => a,
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for v in &arr {
+        let o = match v.as_object() {
+            Some(o) => o,
+            None => break,
+        };
+        if o.get("type").and_then(|t| t.as_str()) != Some("file") {
+            continue;
+        }
+        let lfs = o.get("lfs").and_then(|l| l.as_object());
+        let outer = json_long(o.get("size"));
+        let size = lfs.and_then(|l| json_long(l.get("size"))).or(outer).unwrap_or(0);
+        let sha256 = lfs.map(|l| json_string(l.get("oid"))).unwrap_or_default();
+        out.push(TreeFile {
+            path: json_string(o.get("path")),
+            size,
+            sha256,
+            lfs: lfs.is_some(),
+        });
+    }
+    out
+}
+
+/// `Char.isWhitespace()` of Kotlin (the set `String.trim()` uses).
+fn kotlin_ws(c: char) -> bool {
+    matches!(c,
+        '\u{9}'..='\u{D}' | '\u{1C}'..='\u{1F}' | ' ' | '\u{1680}' | '\u{2000}'..='\u{200A}'
+        | '\u{2028}' | '\u{2029}' | '\u{205F}' | '\u{3000}')
+}
+
+/// First `max` UTF-16 code units of a string (Kotlin `String.take(max)`); a cut surrogate pair
+/// becomes U+FFFD in the lossy conversion (paths are ASCII in practice).
+fn take_utf16(s: &str, max: usize) -> String {
+    let units: Vec<u16> = s.encode_utf16().collect();
+    if units.len() <= max {
+        s.to_string()
+    } else {
+        String::from_utf16_lossy(&units[..max])
+    }
+}
+
+/// First file path of a tree API page (`HfAuth.firstFile`): entries with `"type": "file"`,
+/// a string `path`, trimmed; empty paths are skipped; the answer is cut to 512 UTF-16 code
+/// units. An invalid body or a body that is not an array gives "".
+pub fn first_file(body: &str) -> String {
+    let arr = match serde_json::from_str::<Value>(body) {
+        Ok(Value::Array(a)) => a,
+        _ => return String::new(),
+    };
+    for v in &arr {
+        let o = match v.as_object() {
+            Some(o) => o,
+            None => continue,
+        };
+        if o.get("type").and_then(|t| t.as_str()) != Some("file") {
+            continue;
+        }
+        let p = match o.get("path") {
+            Some(Value::String(s)) => s.as_str(),
+            _ => continue,
+        };
+        let p = p.trim_matches(kotlin_ws);
+        if !p.is_empty() {
+            return take_utf16(p, 512);
+        }
+    }
+    String::new()
+}
+
+fn escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => o.push_str("\\\\"),
+            '\t' => o.push_str("\\t"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            _ => o.push(c),
+        }
+    }
+    o
+}
+
+/// JNI text of one row: `path \t size \t sha256 \t lfs` with `\`, tab, CR and LF escaped in
+/// path and sha256; `lfs` is `1` or `0`. `CoreNative.parseTree` is the matching decoder.
+pub fn encode_tree_row(f: &TreeFile) -> String {
+    format!("{}\t{}\t{}\t{}", escape(&f.path), f.size, escape(&f.sha256), if f.lfs { "1" } else { "0" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f(path: &str, size: i64, sha256: &str, lfs: bool) -> TreeFile {
+        TreeFile { path: path.to_string(), size, sha256: sha256.to_string(), lfs }
+    }
+
+    #[test]
+    fn tree_page_keeps_files_with_lfs_size_and_sha() {
+        let body = r#"[
+            {"type":"directory","oid":"aaa","size":0,"path":"data"},
+            {"type":"file","oid":"b1","size":2146705281,"lfs":{"oid":"3a0807726a8795de006571be5543f9b4fb405aefb5b00c11a9067184444cf355","size":2146705281,"pointerSize":135},"path":"data/001_00004.parquet"},
+            {"type":"file","oid":"b2","size":8,"path":".gitignore"},
+            {"type":"file","oid":"b3","size":2307,"path":".gitattributes"},
+            {"type":"file","oid":"b4","path":"no-size.txt"}
+        ]"#;
+        let rows = parse_tree(body);
+        assert_eq!(rows, vec![
+            f("data/001_00004.parquet", 2_146_705_281, "3a0807726a8795de006571be5543f9b4fb405aefb5b00c11a9067184444cf355", true),
+            f(".gitignore", 8, "", false),
+            f(".gitattributes", 2307, "", false),
+            f("no-size.txt", 0, "", false),
+        ]);
+        assert_eq!(rows.iter().map(|r| r.size).sum::<i64>(), 2_146_707_596);
+    }
+
+    #[test]
+    fn tree_page_size_and_lfs_fallbacks() {
+        // lfs without size falls back to the outer size; a numeric string counts; doubles truncate.
+        let body = r#"[
+            {"type":"file","size":500,"lfs":{"oid":"ab"},"path":"a"},
+            {"type":"file","size":"12","path":"b"},
+            {"type":"file","size":1.9,"path":"c"},
+            {"type":"file","size":-5,"path":"d"},
+            {"type":"file","size":null,"path":"e"},
+            {"type":"file","size":7,"lfs":{"oid":"cd","size":"9"},"path":"f"},
+            {"type":"file","size":7,"lfs":null,"path":"g"}
+        ]"#;
+        assert_eq!(parse_tree(body), vec![
+            f("a", 500, "ab", true),
+            f("b", 12, "", false),
+            f("c", 1, "", false),
+            f("d", -5, "", false),
+            f("e", 0, "", false),
+            f("f", 9, "cd", true),
+            f("g", 7, "", false),
+        ]);
+    }
+
+    #[test]
+    fn tree_page_bad_and_partial_bodies() {
+        assert!(parse_tree("").is_empty());
+        assert!(parse_tree("garbage").is_empty());
+        assert!(parse_tree(r#"{"type":"file","path":"a"}"#).is_empty());
+        assert!(parse_tree("[]").is_empty());
+        // Other types are skipped; type missing, null and non-string too.
+        let body = r#"[
+            {"path":"dir-or-unknown"},
+            {"type":null,"path":"x"},
+            {"type":5,"path":"y"},
+            {"type":"file","path":"ok"}
+        ]"#;
+        assert_eq!(parse_tree(body), vec![f("ok", 0, "", false)]);
+        // A non-object element stops the page and keeps the rows before it (Kotlin getJSONObject throws).
+        let body = r#"[{"type":"file","path":"one"},{"type":"file","path":"two"},"oops",{"type":"file","path":"three"}]"#;
+        assert_eq!(parse_tree(body), vec![f("one", 0, "", false), f("two", 0, "", false)]);
+        // Non-string path/oid take their JSON text, like org.json optString on the JVM.
+        let body = r#"[{"type":"file","path":5,"size":3,"lfs":{"oid":7,"size":3}}]"#;
+        assert_eq!(parse_tree(body), vec![f("5", 3, "7", true)]);
+    }
+
+    #[test]
+    fn first_file_rules() {
+        assert_eq!(first_file(r#"[{"type":"directory","path":"data"},{"type":"file","path":"data/train.parquet"},{"type":"file","path":"other"}]"#), "data/train.parquet");
+        assert_eq!(first_file(r#"[{"type":"directory","path":"data"}]"#), "");
+        assert_eq!(first_file("[]"), "");
+        assert_eq!(first_file("garbage"), "");
+        assert_eq!(first_file(r#"[{"type":"file","path":"   "},{"type":"file"}]"#), "");
+        assert_eq!(first_file(r#"[{"type":"file","path":" a.txt "}]"#), "a.txt");
+        // Non-object elements are skipped here (Kotlin optJSONObject(i) ?: continue).
+        assert_eq!(first_file(r#"["x",{"type":"file","path":"\ta.txt\n"}]"#), "a.txt");
+        // A non-string path is skipped.
+        assert_eq!(first_file(r#"[{"type":"file","path":5},{"type":"file","path":"b.txt"}]"#), "b.txt");
+        // Cut to 512 UTF-16 code units.
+        let long = "p".repeat(600);
+        let body = format!(r#"[{{"type":"file","path":"{}"}}]"#, long);
+        assert_eq!(first_file(&body), "p".repeat(512));
+        // Emoji: 2 UTF-16 code units each; a cut inside a pair becomes U+FFFD.
+        let emoji = format!("{}😀tail", "e".repeat(511));
+        let body = format!(r#"[{{"type":"file","path":"{}"}}]"#, emoji);
+        assert_eq!(first_file(&body), format!("{}e\u{FFFD}", "e".repeat(510)));
+    }
+
+    #[test]
+    fn row_text_form_escapes_fields() {
+        assert_eq!(encode_tree_row(&f("a/b.parquet", 42, "deadbeef", true)), "a/b.parquet\t42\tdeadbeef\t1");
+        assert_eq!(encode_tree_row(&f("plain.txt", 0, "", false)), "plain.txt\t0\t\t0");
+        assert_eq!(encode_tree_row(&f("tab\there\nnew\rline\\x", -3, "sha\t\\", false)), "tab\\there\\nnew\\rline\\\\x\t-3\tsha\\t\\\\\t0");
+    }
+}

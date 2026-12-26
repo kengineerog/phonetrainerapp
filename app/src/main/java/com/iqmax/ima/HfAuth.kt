@@ -4,7 +4,6 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -57,16 +56,7 @@ object HfAuth {
     fun accessError(message: String): Result = Result(Status.NOT_CHECKED, "Access not checked: $message")
 
     /** First file path of a tree API array (entries with type "file"); "" when there is none. */
-    fun firstFile(body: String): String = runCatching {
-        val arr = JSONArray(body)
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("type") != "file") continue
-            val p = (o.opt("path") as? String ?: "").trim()
-            if (p.isNotEmpty()) return p.take(512)
-        }
-        ""
-    }.getOrElse { "" }
+    fun firstFile(body: String): String = CoreNative.firstFile(body)
 
     private fun get(url: String, token: String, ranged: Boolean = false, follow: Boolean = true): Pair<Int, String> {
         var c: HttpURLConnection? = null

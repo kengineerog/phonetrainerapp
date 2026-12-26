@@ -206,16 +206,13 @@ object Datasets {
             val (code, body, link) = get(ctx, next)
             if (code != 200) return Pair(out, if (code == 0) NET_ERROR else "HTTP $code" + if (code == 401 || code == 403) " (gated: add token)" else "")
             runCatching {
-                val arr = JSONArray(body)
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    if (o.optString("type") != "file") continue
-                    val lfs = o.optJSONObject("lfs")
+                // v1.37.0: the Rust core parses the tree page; Kotlin only builds the rows.
+                for (f in CoreNative.parseTree(body)) {
                     out.put(JSONObject()
-                        .put("path", o.optString("path"))
-                        .put("size", lfs?.optLong("size", o.optLong("size", 0)) ?: o.optLong("size", 0))
-                        .put("sha256", lfs?.optString("oid", "") ?: "")
-                        .put("lfs", lfs != null))
+                        .put("path", f.path)
+                        .put("size", f.size)
+                        .put("sha256", f.sha256)
+                        .put("lfs", f.lfs))
                 }
             }
             next = null

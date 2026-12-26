@@ -2,7 +2,11 @@
 //! full card refresh (all seven rows), plus the step 2 workloads (v1.36.0): streaming SHA-256 of
 //! a 64 MiB file (the same file as tools/HashBench.java and tools/CoreBench.java,
 //! `<temp>/ima-bench-64m.bin`) and one checkpoint manifest verification (67,222,352 bytes in
-//! six files). Run: `cargo run --release --example bench` in `appcore/`.
+//! six files), plus the step 3a workload (v1.37.0): parsing real Hugging Face tree API pages.
+//! Run: `cargo run --release --example bench` in `appcore/`. The tree pages are given with
+//! `IMA_TREE_BENCH=<file>[;<file>...]` (for example the saved fineweb page 1 and page 2, see
+//! tools/TreeBench.java); the printed checksum must equal the one from tools/TreeBench.java
+//! (Java org.json baseline) and tools/CoreBench.java (through JNI).
 
 use std::hint::black_box;
 use std::io::Write;
@@ -137,6 +141,54 @@ fn bench(name: &str, n: u32, mut f: impl FnMut() -> usize) -> usize {
     sink
 }
 
+/// Tree JSON parse bench: every file named in `IMA_TREE_BENCH` (semicolon separated) is parsed
+/// with `hf::parse_tree` (and `hf::first_file`), timed, and reduced to a checksum over the rows
+/// `path|size|sha256|lfs\n` that the Java baselines print too.
+fn bench_tree() {
+    use sha2::{Digest, Sha256};
+    let list = std::env::var("IMA_TREE_BENCH").unwrap_or_default();
+    if list.trim().is_empty() {
+        println!("tree parse: set IMA_TREE_BENCH=<file>[;<file>...] to time real tree pages");
+        return;
+    }
+    for path in list.split(';').filter(|p| !p.trim().is_empty()) {
+        let body = std::fs::read_to_string(path).unwrap();
+        let bytes = body.len();
+        let mut rows = Vec::new();
+        for _ in 0..3 {
+            rows = ima_core::hf::parse_tree(&body);
+        }
+        let runs = 15;
+        let mut best = f64::MAX;
+        let mut sum = 0.0;
+        for _ in 0..runs {
+            let t = Instant::now();
+            rows = ima_core::hf::parse_tree(&body);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            best = best.min(ms);
+            sum += ms;
+        }
+        let total: i64 = rows.iter().map(|r| r.size).sum();
+        let mut h = Sha256::new();
+        for r in &rows {
+            h.update(format!("{}|{}|{}|{}\n", r.path, r.size, r.sha256, if r.lfs { "1" } else { "0" }).as_bytes());
+        }
+        let sha: String = h.finalize().iter().map(|b| format!("{:02x}", b)).collect();
+        let name = Path::new(path).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
+        println!("Rust parse_tree {}: {} bytes, {} rows, total {} bytes, mean {:.2} ms, best {:.2} ms, {:.1} MB/s (best)",
+            name, bytes, rows.len(), total, sum / runs as f64, best, bytes as f64 / 1e6 / (best / 1000.0));
+        println!("  checksum {}", sha);
+        let mut best1 = f64::MAX;
+        for _ in 0..runs {
+            let t = Instant::now();
+            let p = ima_core::hf::first_file(&body);
+            best1 = best1.min(t.elapsed().as_secs_f64() * 1000.0);
+            black_box(p.len());
+        }
+        println!("  first_file: best {:.2} ms", best1);
+    }
+}
+
 fn main() {
     println!("{}", ima_core::version());
     let n = 1_000_000u32;
@@ -169,4 +221,5 @@ fn main() {
     });
     println!("(sink {} bytes)", black_box(sink).min(1));
     bench_hash();
+    bench_tree();
 }

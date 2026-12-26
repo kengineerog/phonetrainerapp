@@ -4,7 +4,9 @@
 //! - the pure texts and numbers of the Hardware-tab "System checks" card (v1.35.0, formerly the
 //!   Kotlin object `SystemChecks`): no I/O, no state, deterministic;
 //! - streaming SHA-256 and checkpoint manifest verification (`hash.rs`, v1.36.0, migration step
-//!   2): file and file-descriptor hashing plus the manifest rules of `Model::loadCheckpoint`.
+//!   2): file and file-descriptor hashing plus the manifest rules of `Model::loadCheckpoint`;
+//! - Hugging Face tree JSON parsing (`hf.rs`, v1.37.0, migration step 3a): the file rows of a
+//!   tree API page (`Datasets.fetchTree`) and the first file path (`HfAuth.firstFile`).
 //!
 //! The crate has no Android or JNI types; the JNI bridge is `bridge.rs` and the Kotlin side is
 //! `CoreNative.kt` plus the existing callers (`SystemChecks.kt`, `Datasets.kt`,
@@ -13,6 +15,7 @@
 
 mod bridge;
 pub mod hash;
+pub mod hf;
 
 pub const STORAGE_TITLE: &str = "Storage target";
 pub const TOKEN_TITLE: &str = "Hugging Face token";
@@ -434,7 +437,7 @@ mod tests {
         assert_eq!(fmt_bytes(1_932_735_283), "1.80 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.2.1 (Rust)");
+        assert_eq!(version(), "ima_core 0.3.0 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }

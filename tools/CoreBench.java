@@ -4,6 +4,10 @@ import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.security.MessageDigest;
 
 // Host benchmark of the Rust core through JNI (the same host library the JVM unit tests load).
 // Run from the repository root after a build (see docs/RUST_MIGRATION.md, "Benchmarks"):
@@ -17,6 +21,11 @@ import java.io.OutputStream;
 // tools/HashBench.java (the Java MessageDigest baseline) and one verifyManifest of a generated
 // checkpoint folder (67,222,364 bytes in six files). Both print the SHA-256 they used, so the
 // three benchmarks can be compared and the hashes must be equal.
+//
+// v1.37.0 adds the step 3a workload: Hugging Face tree page parsing through JNI
+// (CoreNative.parseTree: nativeParseTree plus the row text decode). Give the saved tree
+// pages with -Dima.tree=<file>[;<file>...] (same files as tools/TreeBench.java); the printed
+// row checksum must equal the Java baseline and the Rust bench.
 public class CoreBench {
     interface Op { long run(); }
 
@@ -104,6 +113,17 @@ public class CoreBench {
         return sb.toString();
     }
 
+    /** Checksum of parsed tree rows: sha256 over "path|size|sha256|lfs\n" for every row. */
+    static String rowChecksum(java.util.List<CoreNative.TreeFile> rows) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        for (CoreNative.TreeFile r : rows) {
+            md.update((r.getPath() + "|" + r.getSize() + "|" + r.getSha256() + "|" + (r.getLfs() ? "1" : "0") + "\n").getBytes(StandardCharsets.UTF_8));
+        }
+        StringBuilder sb = new StringBuilder();
+        for (byte b : md.digest()) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+
     public static void main(String[] args) throws Exception {
         CoreNative c = CoreNative.INSTANCE;
         System.out.println("version: " + c.nativeVersion());
@@ -152,5 +172,34 @@ public class CoreBench {
         }
         System.out.printf("JNI verifyManifest best: %.1f ms%n", bestV);
         deleteTree(ck);
+
+        // Step 3a workload (v1.37.0): Hugging Face tree page parsing.
+        String trees = System.getProperty("ima.tree", "");
+        if (trees.trim().isEmpty()) {
+            System.out.println("tree parse: set -Dima.tree=<file>[;<file>...] to time saved tree pages");
+        } else {
+            for (String tp : trees.split(";")) {
+                if (tp.trim().isEmpty()) continue;
+                String body = new String(Files.readAllBytes(Paths.get(tp)), StandardCharsets.UTF_8);
+                int len = body.getBytes(StandardCharsets.UTF_8).length;
+                java.util.List<CoreNative.TreeFile> rows = c.parseTree(body);
+                for (int i = 0; i < 3; i++) rows = c.parseTree(body);
+                double bestT = Double.MAX_VALUE, sumT = 0;
+                int runs = 15;
+                for (int i = 0; i < runs; i++) {
+                    long t = System.nanoTime();
+                    rows = c.parseTree(body);
+                    double ms = (System.nanoTime() - t) / 1e6;
+                    bestT = Math.min(bestT, ms);
+                    sumT += ms;
+                }
+                long total = 0;
+                for (CoreNative.TreeFile r : rows) total += r.getSize();
+                String name = Paths.get(tp).getFileName().toString();
+                System.out.printf("JNI parseTree %s: %d bytes, %d rows, total %d bytes, mean %.2f ms, best %.2f ms, %.1f MB/s (best)%n",
+                        name, len, rows.size(), total, sumT / runs, bestT, len / 1e6 / (bestT / 1000.0));
+                System.out.println("  checksum " + rowChecksum(rows));
+            }
+        }
     }
 }
