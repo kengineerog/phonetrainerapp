@@ -76,6 +76,10 @@ files, why, checks, results, and what remains open.
   checkpoint `proto_1225_155923`, `unseen: NLL 12.348 (17.81 bits/token)`, top-1 1.6%, 7/7
   checks, history `#1 12-25 16:03 · Quick 32 chunks · from proto_1225_144823 (1,024 tokens
   before) … proto_1225_155923`; no app FATAL EXCEPTION.
+* Release record: published as GitHub release `v1.17.1` (id 497853289, tag and `main` at commit
+  `916f15c`); `/releases/latest` returned the asset `IMA-Trainer-1.17.1.apk` 11,700,452 bytes with
+  digest `sha256:10e63ebf…`; the in-app updater then reported `Up to date: v1.17.1 (latest release:
+  v1.17.1).` (`Last check: 2026-12-25 16:06:23`).
 * Not exercised: the short-stream and offset refusals on the emulator (host tests only), a
   continued run on a microSD/SAF token stream, a fresh-weights run on build 469, a manual check
   on build 469, the report of `error` / `interrupted` results, the report dialog button labels,

@@ -765,6 +765,15 @@ verified build): 11,625,772 bytes, SHA-256
   line in `AutoPrototype.run`), a continued run on a microSD/SAF token stream, a fresh-weights
   run on build 469, a manual check on build 469, the report of an `error` or `interrupted`
   result, the report dialog button labels, and anything on a physical phone.
+* Release record: published as GitHub release `v1.17.1` (id 497853289, tag and `main` at commit
+  `916f15c`). GitHub API `/releases/latest` returned tag `v1.17.1`, draft false, prerelease false,
+  asset `IMA-Trainer-1.17.1.apk` 11,700,452 bytes, digest
+  `sha256:10e63ebf8bd693d0c3811759569810f0b77632a641ba2ccd3aa1a32ad2380a58`, state `uploaded`; the
+  tag ref points to `916f15c`; the README on `main` (contents API) holds the v1.17.1 row and
+  `All twenty-eight`.
+* In-app updater after the v1.17.1 release was published: Settings → Check now reported
+  `Installed: v1.17.1 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.17.1
+  (latest release: v1.17.1).`, `Last check: 2026-12-25 16:06:23`.
 
 ### v1.17.0 continued runs train the next token segment (emulator API 37, x86_64)
 

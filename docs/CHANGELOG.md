@@ -46,11 +46,14 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
   ended `READY` with `training: 32 chunks · 499 tokens of max 512 (chunks stop at EOS) · 2.20
   tok/s · 7166 ms/chunk · starts at token 1,024`, checkpoint `proto_1225_155923`, `unseen: NLL
   12.348 (17.81 bits/token)`, 7/7 checks and history `#1 12-25 16:03 · Quick 32 chunks · from
-  proto_1225_144823 (1,024 tokens before) … proto_1225_155923`; no app FATAL EXCEPTION. Not
-  exercised: the short-stream and offset refusals on the emulator (host tests only), a continued
-  run on a microSD/SAF token stream, a fresh-weights run on build 469, a manual check on build
-  469, the report of an `error` or `interrupted` result, the report dialog button labels,
-  physical phone. See `docs/TESTING.md` §v1.17.1.
+  proto_1225_144823 (1,024 tokens before) … proto_1225_155923`; no app FATAL EXCEPTION. Release
+  record: GitHub release `v1.17.1` (id 497853289, tag and `main` at `916f15c`, asset 11,700,452
+  bytes, digest `sha256:10e63ebf…`); the in-app updater then reported `Up to date: v1.17.1
+  (latest release: v1.17.1).` (`Last check: 2026-12-25 16:06:23`). Not exercised: the short-stream
+  and offset refusals on the emulator (host tests only), a continued run on a microSD/SAF token
+  stream, a fresh-weights run on build 469, a manual check on build 469, the report of an `error`
+  or `interrupted` result, the report dialog button labels, physical phone. See
+  `docs/TESTING.md` §v1.17.1.
 
 ## v1.17.0 — 2026-12-25
 
