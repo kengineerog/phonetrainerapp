@@ -30,26 +30,38 @@ files, why, checks, results, and what remains open.
 
 * Header: one sentence now states the split — README and `docs/TESTING.md` hold behaviour, output
   text and measured values; ARCHITECTURE holds structure, interfaces, data flow and decisions.
-* The `AutoPrototype` pipeline narrative (82 lines) became a 7-step call structure (38 lines)
-  with method and key names only; error texts, result strings and workflow descriptions point to
-  the README. The `manualCheck` paragraph went from 10 to 9 lines and the
-  `specSummary`/`historyLines`/`report` paragraphs from 25 to 17 lines, with the same interface
-  facts.
+* Repository layout: the engine/tokenizer map now points to the README section "What's in this
+  repository"; only the app source roles stay (51 → 38 lines).
+* The `AutoPrototype` pipeline narrative (82 lines) became a 7-step call structure (38 lines in
+  the first pass, 49 after the follow-up restores) with method and key names; error texts,
+  result strings and workflow descriptions point to the README. Interface facts kept or restored
+  there: the `Engine.training` pre-check, the `showCkptChoices`/`loadingChoices` rebuild guard,
+  listeners writing a preference only on a changed value, `train_resume_tokens` and the other
+  `train_*` settings read back by `TrainingService`, and `evalError` when the evaluator fails or
+  scores no tokens. The `Os.lseek` seek to `resumeTokens × 4` bytes is named in the Engine
+  section (`startTrainingSource`, 2 → 4 lines). The `manualCheck` paragraph went from 10 to 9
+  lines and the `specSummary`/`historyLines`/`report` paragraphs from 25 to 17 lines, with the
+  same interface facts.
 * The checkpoint export/import paragraphs were condensed from 41 to 32 lines: limits and the
   manifest contract refer to the README, while `exportZip`/`importZip`, `verifyManifest`,
   `CheckpointJobs` and the worker/callback details stay.
 * Held-out evaluation: the trailing app-side repetition was removed (it is covered by pipeline
   step 5).
-* Design decisions: the hard-coded `PrototypeTextTest` count was removed.
+* Design decisions: the hard-coded `PrototypeTextTest` count (24) was removed (text only, same
+  line count).
 * `docs/PROJECT_STATUS.md`: priority 4 replaced by the two next open items (checkpoint/stream
   binding, SAF continued run), Done paragraph added for this maintenance, old "trim still open"
   notes updated. No `docs/CHANGELOG.md` entry and no version bump: no application change.
+* Follow-up after the review of this round: the facts listed above were restored, the `evalError`
+  wording corrected, the repository map pointed to the README, and the line breakdown below
+  corrected.
 
 ### 4. Which files and components were affected
 
-* Documentation only: `docs/ARCHITECTURE.md` (563 → 499 lines, −64: steps −44, `manualCheck`
-  −1, `specSummary`/`historyLines`/`report` −8, checkpoint job paragraphs −9, held-out repetition
-  −3, test bullet −1; header note +3, one joined wrap −1) and `docs/PROJECT_STATUS.md`.
+* Documentation only: `docs/ARCHITECTURE.md` (563 → 499 lines, −64: header +2, repository layout
+  −13, pipeline steps −33, `manualCheck` −1, `cardState` wrap −1,
+  `specSummary`/`historyLines`/`report` −8, checkpoint job paragraphs −9, held-out repetition −3,
+  test bullet 0, Engine section +2) and `docs/PROJECT_STATUS.md`.
 
 ### 5. Why the chosen implementation was appropriate
 
@@ -61,10 +73,13 @@ files, why, checks, results, and what remains open.
 
 ### 6. What tests or checks were performed
 
-* Line and heading counts before/after; a scripted check that every replacement matched exactly
-  once; markdown fence parity; scan that the removed text does not leave dangling sentences
+* Line and heading counts before/after (per region, against `git show HEAD~1:docs/ARCHITECTURE.md`
+  and `HEAD:docs/ARCHITECTURE.md`); a scripted check that every replacement matched exactly once;
+  markdown fence parity; scan that the removed text does not leave dangling sentences
   (paragraphs re-read after the edit); line-length scan of the new text (long lines that remain
-  are pre-existing).
+  are pre-existing); the restored facts re-read against the code (`Engine.kt` `startTrainingSource`
+  seek, `Auto.kt` `train` prefs, `TrainingService.kt` `train_resume_tokens`, `DashboardScreen.kt`
+  selector guards).
 * No code, resource or build file changed: no Gradle build and no emulator run were made for
   this entry (the released build 471 / v1.18.1 stays the current build).
 

@@ -188,7 +188,12 @@ method and key names; behaviour, text and measured values stay in the README), t
 export/import job paragraphs (limits referenced from the README; interface and job-state details
 kept) and the app-side held-out evaluation repetition; a header sentence states the split
 between README (behaviour, text, measurements) and ARCHITECTURE (structure, interfaces, data
-flow, decisions); the stale `PrototypeTextTest` count (24) was removed. The large Kotlin files
+flow, decisions); the repository layout points to the README for the engine and tokenizer map
+and keeps only the app source roles; interface facts that only ARCHITECTURE recorded stay (the
+`Os.lseek` stream seek to `resumeTokens × 4` bytes, `train_resume_tokens` and the other `train_*`
+settings read back by `TrainingService`, the `showCkptChoices`/`loadingChoices` rebuild guard,
+the `Engine.training` pre-check); the stale `PrototypeTextTest` count (24) was removed. The large
+Kotlin files
 were split in v1.13.0 (`Core.kt`, `ScreensA.kt`, `ScreensB.kt` removed); `Auto.kt` was split in
 v1.15.0 and v1.17.1 (`AutoPrototype` 666 lines, `PrototypeReport` 390 lines, `PrototypeStore`
 137 lines, `PrototypeFormat` 89 lines). No code, build or release change.

@@ -21,23 +21,10 @@ Android app (Kotlin, package com.iqmax.ima)
 
 ## Repository layout
 
+The top-level source map (`engine/` C++ files, `tokenizer/` Rust files, `app/`, `tools/`,
+`docs/`, `dist/`) is in the README section "What's in this repository". App source roles:
+
 ```
-engine/                     C++17 engine + JNI bridge
-  include/ima/              spec, bitpack, rng, optimizer, model, platform, gpu
-  src/
-    spec.cpp                exact tensor table: 190 tensors, 256,000,000 bits, 32,000,000 bytes
-    optimizer.cpp           IMA-Diode, IMA-PBF, IMA-SGDAT (1-bit weights + 1-bit momentum)
-    model.cpp               forward pass: recurrent blocks, causal attention, binary KV, Engram, ACL, MTP
-    model_train.cpp         objective, sign-gradient updates, chunk loop, evaluateChunk, metrics
-    model_infer.cpp         generation with vocabulary mask, ACL boundary stop, MTP draft check
-    checkpoint.cpp          atomic checkpoints, SHA-256 manifests, verified load
-    platform.cpp            CPU topology, scheduler profiles, affinity, telemetry
-    gpu.cpp                 OpenCL/Vulkan probes + OpenCL binary-matvec experiment
-    jni.cpp                 session object, streaming training loop, JNI entry points
-  host/host_main.cpp        desktop harness (spec, micro-training, checkpoint roundtrip)
-tokenizer/                  pure-Rust byte-level BPE
-  src/lib.rs                trainer, IMAVOCAB1 format + lock hash, streaming encode, JNI
-  src/bin/ima_tok.rs        host CLI (train / info / encode / roundtrip)
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
   Engine.kt                 Engine: native session controller, training, generation
@@ -128,8 +115,10 @@ swap is in progress it returns the last saved status instead of waiting.
   `tokens` array) and touch nothing. Otherwise they hold the read lock for the call, so a training
   start (write lock) waits until they finish and a checkpoint load/save or generation can never
   overlap a training run.
-* `startTraining(tokenFile, ...)` and `startTrainingUri(uri, ...)` open the token stream (plain file
-  or SAF `ParcelFileDescriptor`), then run `Native.trainSession(...)` on a background thread.
+* `startTraining(tokenFile, ...)` and `startTrainingUri(uri, ...)` (`startTrainingSource`) open the
+  token stream (plain file or SAF `ParcelFileDescriptor`), seek to `resumeTokens × 4` bytes
+  (`Os.lseek`) when `resumeTokens > 0`, then run `Native.trainSession(...)` on a background
+  thread.
   `training` is true while that thread runs; `statusJson` and `phase` hold the last native result;
   `onDone` and `onTrainingEnd` callbacks run on the main thread.
 * `generate(prompt, maxTokens, scope, domain, vocabMin, vocabMax)` calls `Native.generate`.
@@ -193,23 +182,37 @@ values are described in the README; this is the call structure):
    `filesDir/vocab/ima_256k.imavocab`, else train it from the raw source (32 MB sample budget);
    stream raw → `auto_<date>_<time>.tokens` on the active target.
 2. **Starting weights** (`start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint = null)`):
-   fresh weights reset the session (`Engine.resetSession()`); Continue loads the latest valid
-   checkpoint or the named valid one (`validCheckpoints`, `Engine.loadCheckpoint`) after comparing
-   its `vocab.lock` with the loaded vocabulary hash. The result stores `startWeights`,
-   `streamOffset` (0 fresh; for Continue the model's `modelProcessedTokens` after the load) and,
-   for a continued run, `resumedFrom` and `resumedTokens`. `PrototypeFormat.offsetError` and
-   `PrototypeFormat.shortStreamError` refuse a stream that ends at or before the offset, or has
-   fewer than `(budgetChunks - 1) × chunkTokens + 2` tokens left from it.
+   `AutoPrototype.run` refuses while `Engine.training` is true. Fresh weights reset the session
+   (`Engine.resetSession()`); Continue loads the latest valid checkpoint or the named valid one
+   (`validCheckpoints`, `Engine.loadCheckpoint`) after comparing its `vocab.lock` with the loaded
+   vocabulary hash. The result stores `startWeights`, `streamOffset` (0 fresh; for Continue the
+   model's `modelProcessedTokens` after the load) and, for a continued run, `resumedFrom` and
+   `resumedTokens`. `PrototypeFormat.offsetError` and `PrototypeFormat.shortStreamError` refuse a
+   stream that ends at or before the offset, or has fewer than
+   `(budgetChunks - 1) × chunkTokens + 2` tokens left from it. On the Dashboard the start-mode
+   spinner chooses fresh weights or Continue; while Continue is selected, a second spinner lists
+   `Latest valid: <name>` plus `<name> · <n> tokens` per valid checkpoint
+   (`AutoPrototype.checkpointChoiceLabel`). `showCkptChoices` rebuilds the list only when the
+   labels change and sets `loadingChoices` while repopulating, so spinner callbacks during the
+   rebuild (or while the name list is empty) are ignored; the listeners write a preference only
+   when the value differs. The budget, start mode and chosen checkpoint live in `Storage.prefs`
+   (`proto_budget`, `proto_start_mode`, `proto_continue_ckpt` via `PrototypePrefs`);
+   `DashboardScreen` restores them in `build()`, shows `PrototypeFormat.continueHint` under the
+   spinners, and clears a chosen checkpoint that is no longer in the valid list (falling back to
+   latest valid).
 3. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram, MTP,
    ACL, binary KV) and call `Engine.startTraining` with chunk 16, the selected budget (32 / 128 /
    512 chunks) and `streamOffset`; checkpoint only at the end as `proto_<date>_<time>`.
+   `AutoPrototype.train` stores the same start index in `Storage.prefs` as `train_resume_tokens`
+   (with `train_max_chunks`, `train_chunk_tokens`, `train_ckpt_every`, `train_ckpt_name`,
+   `train_token_file` / `train_token_uri`), which `TrainingService` reads back for its start call.
 4. **Sample**: three prompts through `maskedCompletion(promptIds, 24, 16, vocabSize)` (one
    `Engine.generate` with the `[16, vocabSize)` mask, text cleaning, readable count, `inMask`);
    candidates are sorted best first (readable characters, then text length).
 5. **Unseen evaluation**: `evaluateUnseen(tk, streamOffset + trainedTokens)` calls
    `Engine.evaluateFile` or `Engine.evaluateUri` with `EVAL_CHUNKS = 8` chunks of
    `CHUNK_TOKENS = 16`; the result stores `evalNll`, `evalTokens`, `evalChunks`, `evalStartToken`,
-   `evalMs` and `evalUniformNll`, or `evalError` when nothing was scored.
+   `evalMs` and `evalUniformNll`, or `evalError` when the evaluator fails or returns no tokens.
 6. **Checks**: `AutoPrototype.buildChecks` adds a check only from a measured value or file
    (`data`, `vocabulary`, `training`, `checkpoint`, `mask`, `samples`, plus `unseen` when `evalNll`
    exists); the `training` check accepts EOS-truncated chunks (`chunks == budget`,
@@ -217,10 +220,7 @@ values are described in the README; this is the call structure):
 7. **Save and history**: `PrototypeStore.persist` writes `prototype.json` (result, per-chunk loss
    curves, candidates, checks, `finishedAt`, `previous`); a `ready` run is appended to
    `prototype_history.json` first (`appendHistory`, at most `HISTORY_MAX = 12` entries, newest
-   first; `historyBeforeRun` seeds one entry from a saved ready result on first use). The budget,
-   start mode and chosen checkpoint live in `Storage.prefs` (`proto_budget`,
-   `proto_start_mode`, `proto_continue_ckpt` via `PrototypePrefs`); `DashboardScreen` restores
-   them in `build()` and shows `PrototypeFormat.continueHint` under the spinners.
+   first; `historyBeforeRun` seeds one entry from a saved ready result on first use).
 
 `start()` captures the key numbers of the last finished `ready` run in `prevSummary` (budget,
 loss EMA, next-token loss, tokens/s, top-1 accuracy, unseen NLL); the new result stores them as
