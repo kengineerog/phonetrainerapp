@@ -15,7 +15,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has twenty JVM unit-test classes since v1.37.0 (nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
+The Android app module has twenty-one JVM unit-test classes since v1.38.0 (twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
@@ -49,24 +49,28 @@ classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `Vocabul
 `android.content.Context` for `load`/`save` only, and since v1.30.1 these call `PrefsJson`
 (`Storage.prefs`); the parse, clamp and JSON code they test runs on the host JVM.
 Since v1.35.0 the Rust core crate `appcore/` has host unit tests (`cargo test --release` in
-`appcore/`): 19 since v1.37.1 (14 since v1.36.0) — numbers and mask, storage targets, dataset
-share, token row and result, GPU stages, CPU and RAM, JNI field order, 7 hash and manifest
-and 5 HF tree tests (`hash.rs`, `hf.rs`)
+`appcore/`): 22 since v1.38.0 (19 since v1.37.1, 14 since v1.36.0) — numbers and mask, storage
+targets, dataset share, token row and result, GPU stages, CPU and RAM, JNI field order, 7 hash
+and manifest, 5 HF tree and 3 HF metadata/search tests (`hash.rs`, `hf.rs`, `hfmeta.rs`)
 (known SHA-256 vectors, trickling and interrupted readers, error results, descriptor ownership,
 valid/CRLF manifest, bad lines, duplicates, missing file, hash mismatch, blob sizes, empty
 `state.json`, engram magic). The Gradle task `buildCoreHost` builds the host library before
 `testDebugUnitTest`; the host benchmarks are `cargo run --release --example bench` in `appcore/`
-(pure Rust, including the 64 MiB SHA-256 and `verify_manifest` workloads and the tree bench
-with `IMA_TREE_BENCH`), `tools/HashBench.java` (Java `MessageDigest` baseline),
-`tools/TreeBench.java` (org.json baseline of the tree parse replaced in v1.37.0) and
-`tools/CoreBench.java` (through JNI, `-Dima.tree=`; commands in its header; fixed in v1.36.0
-for the 7-argument `nativeWithResult`). Since v1.36.0 `CoreHashTest`
-(3 tests, in the twenty classes: known SHA-256 values, error results, a generated checkpoint
+(pure Rust, including the 64 MiB SHA-256 and `verify_manifest` workloads, the tree bench with
+`IMA_TREE_BENCH` and the metadata/search bench with `IMA_META_BENCH`), `tools/HashBench.java`
+(Java `MessageDigest` baseline), `tools/TreeBench.java` (org.json baseline of the tree parse
+replaced in v1.37.0), `tools/MetaBench.java` (org.json baseline of the search rows and
+metadata replaced in v1.38.0) and `tools/CoreBench.java` (through JNI, `-Dima.tree=`,
+`-Dima.meta=`; commands in its header; fixed in v1.36.0 for the 7-argument
+`nativeWithResult`). Since v1.36.0 `CoreHashTest`
+(3 tests, in the twenty-one classes: known SHA-256 values, error results, a generated checkpoint
 folder verified with fault messages) calls `sha256File` and `verifyManifest` through
 `CoreNative`; since v1.37.0 `CoreHfTest` (3 tests: parity with the replaced `fetchTree` loop,
 flat row layout, `firstFile` against the replaced Kotlin oracle incl. non-breaking spaces and
-the 512-unit cut) calls `parseTree` and `firstFile`, and `StreamIdentityTest.hashFile*` runs
-the Rust file hash.
+the 512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (3 tests:
+`searchRowsOf` and `metaFromBodies` against the replaced Kotlin oracles with org.json on 11
+metadata cases and invalid bodies, `configSplitIndex` on the Rust-built metadata) calls
+`searchRows` and `metaJson`, and `StreamIdentityTest.hashFile*` runs the Rust file hash.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
 other verification relies on the build, the host harness/CLI, and emulator runs.
 
@@ -849,6 +853,64 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.38.0 Rust migration step 3b (emulator API 37, x86_64, build 511)
+
+- Rust host tests: `cargo test --release --offline --locked` → 22 passed, 0 failed on Windows
+  (23 tests exist on Unix hosts). `hfmeta.rs` tests: search rows with mixed values and a
+  non-object stop; metadata built from an object card (configs, dataFiles, dataset_info,
+  served splits, license array, gated, sha fallback, downloads) and from an array
+  dataset_info; invalid metadata body → "", invalid splits body ignored, empty license text,
+  configFiles only with name and path, split names with empty paths, numeric string counts.
+- Host JVM tests: 141 in 21 classes, 0 failed. `CoreMetaTest` (3 tests):
+  `searchRowsOf` matches the replaced `Datasets.search` row loop (org.json) on the saved
+  `fineweb` response and on invalid/partial bodies; `metaFromBodies` matches the replaced
+  `fetchMeta` object code on 11 cases (real wikitext, code, lmsys, Trelis and dolma shapes,
+  array dataset_info, empty license, gated strings, numeric strings, missing fields) plus
+  parse errors; `configSplitIndex` reads the Rust-built object (4 configs in served order
+  `wikitext-103-v1, wikitext-2-v1, …`, 3 splits, 12 configFiles; `resolve` returns
+  `wikitext-2-v1/train` and `wikitext-2-v1/test`).
+- Benchmarks (host, one session: Windows x86_64, Rust 1.100.1 release, JDK 25, org.json
+  20240303), mean / best:
+
+  | Workload (saved real responses) | Java org.json (replaced Kotlin) | Rust pure | JNI `CoreNative` | Result |
+  |---|---:|---:|---:|---|
+  | search `fineweb` (50,198 B, 20 rows) | 8.38 / 5.51 ms | 0.49 / 0.44 ms | 1.14 / 0.72 ms | field digest `7d761687…` equal |
+  | meta `Salesforce/wikitext` (5,052 + 989 B) | 1.63 / 1.51 ms | 0.15 / 0.09 ms | 0.14 / 0.13 ms | field digest `0033eee8…` equal; JNI text `38c48ffc…` = pure |
+  | meta `codeparrot/github-code` (57,629 + 1,110 B) | 8.65 / 7.97 ms | 1.17 / 1.00 ms | 1.69 / 1.40 ms | field digest `f2c02b8e…` equal; JNI text `dbe8af21…` = pure |
+  | meta `lmsys/lmsys-chat-1m` (3,687 + 85 B) | 0.74 / 0.68 ms | 0.07 / 0.05 ms | 0.11 / 0.10 ms | field digest `38e7b55f…` equal; JNI text `3c67b950…` = pure |
+  | meta `Trelis/tiny-shakespeare` (1,335 + 85 B) | 0.30 / 0.24 ms | 0.02 / 0.02 ms | 0.06 / 0.05 ms | field digest `760776f8…` equal; JNI text `b66eaf1e…` = pure |
+  | meta `allenai/dolma` (2,061 + 85 B) | 0.35 / 0.30 ms | 0.02 / 0.02 ms | 0.03 / 0.03 ms | field digest `51df07c1…` equal; JNI text `37b239c9…` = pure |
+
+  The field digest is SHA-256 over canonical fields; the JNI metadata text digest over the
+  returned JSON text bytes (the text passes through unchanged). The JNI search time covers the
+  call, the flat array and the Kotlin field decode; the JNI metadata time excludes the
+  `JSONObject(text)` read in `Datasets.metaFromBodies`. Small inputs are noisy; pure Rust is
+  about 7–17× faster and JNI 5–12× in this session.
+- Android libraries rebuilt: arm64-v8a 534,408 B, x86_64 594,512 B; 23 JNI exports each.
+- Build 511: BUILD SUCCESSFUL in 58s, 0 warnings, 141 tests; APK 12,366,397 B, SHA-256
+  `04d48c070f15d460a5bf348e78cccf5b1e26dc203894fbdfb4b0ce18fb1180ec`, versionCode 65,
+  versionName 1.38.0, cert SHA-256 `ee3194a2…40853`.
+- Emulator (install `Success` over v1.37.1 data, crash buffer cleared):
+  - Hardware subtitle "...Computed by the Rust core: ima_core 0.4.0 (Rust)."; Storage
+    `PARTLY INTERNAL` 99%.
+  - Settings → Check now before the release: `Installed: v1.38.0 · Up to date: v1.38.0
+    (latest release: v1.37.1). / Last check: 2026-12-26 15:14:04`.
+  - Datasets search `fineweb` (EditText cleared, typed, keyboard hidden, Search tapped): real
+    rows from the Rust parser, e.g. `anisoleai/fineweb-tokenized ↓990558 ♥26`,
+    `HuggingFaceFW/fineweb-edu ↓815743 ♥1540`, `HuggingFaceFW/fineweb ↓523436 ♥4030`,
+    `epfml/FineWeb-HQ ↓515092 ♥18`, `HuggingFaceFW/fineweb-2 ↓491442 ♥1283`; 14 rows in the
+    visible window (the status line count was not captured as a node).
+  - Add by ID `Salesforce/wikitext`: metadata built by the Rust core: "Revision: b08601e0… /
+    License: ["cc-by-sa-3.0","gfdl"] / Gated: false / Last modified: 2024-01-04T16:49:18.000Z /
+    Configs (4): wikitext-103-raw-v1, wikitext-103-v1, wikitext-2-raw-v1, wikitext-2-v1 /
+    Splits (3): test, train, validation"; file rows loaded; Hardware after: `Dataset:
+    Salesforce/wikitext` "1 of 16 files on disk · 603.3 KB of 613.9 MB verified (0%) · not
+    gated".
+  - Settings → Check now after the release: `Up to date: v1.38.0 (latest release: v1.38.0). /
+    Last check: 2026-12-26 15:20:24`.
+  - 0 `iqmax`/FATAL lines in `logcat -b crash`.
+- Not checked: arm64 device, phone benchmark, gated-access metadata path (no token saved).
 
 ### v1.37.1 Audit fixes for Rust core step 3a (emulator API 37, x86_64, build 510)
 

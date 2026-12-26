@@ -481,11 +481,12 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.3.1, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.4.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
-tree JSON parsing):
+tree JSON parsing); step 3b (v1.38.0) added `src/hfmeta.rs` (Hugging Face search rows and
+dataset metadata JSON):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -512,7 +513,21 @@ tree JSON parsing):
   surrogate pair ends in U+FFFD), `tree_row_fields` (4 strings: path, size decimal text,
   sha256, `1`/`0`); 5 host unit tests. Kotlin callers: `Datasets.fetchTree` (per page) and
   `HfAuth.firstFile`.
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (21 functions since
+* `appcore/src/hfmeta.rs` (v1.38.0; `serde_json` 1.0.157): `search_rows(body)` (`SearchRow`
+  `id`, `downloads`, `likes` of each object row of a catalogue search response; a non-object
+  stops the page; an invalid body → no rows), `search_row_fields` (3 strings per row: id,
+  downloads decimal text, likes decimal text), `meta_json(id, body, splits_body)` (the metadata
+  object of `Datasets.fetchMeta`: `cardData.configs[].data_files[]` patterns as `configFiles`,
+  `cardData.dataset_info` object or array, served config/split names first then card names,
+  `license` as JSON text or `(not declared in cardData)`, `sha` with `lastModified` fallback,
+  `gated` text default `"false"`, `lastModified`, `downloads`; an invalid metadata body → "",
+  an invalid splits body adds no served names); 3 host unit tests. Kotlin callers:
+  `Datasets.search` (via `searchRowsOf`) and `Datasets.fetchMeta` (via `metaFromBodies`; the
+  GET order — metadata first, splits only after a body starting with `{` — stays in Kotlin).
+  Deliberate difference: serde_json is strict on malformed JSON.
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (23 functions since
+  v1.38.0: `nativeSearchRows` (a flat `String[]`, 3 strings per row from `search_row_fields`)
+  and `nativeMetaJson` (metadata JSON text); 21 since
   v1.37.0 (flat since v1.37.1): `nativeParseTree` (a flat `String[]`, 4 strings per row from
   `tree_row_fields`) and `nativeFirstFile`;
   since v1.36.0 `nativeSha256File`, `nativeSha256Fd`, `nativeVerifyManifest`; hash results cross
@@ -522,8 +537,9 @@ tree JSON parsing):
   base `level` as well, so a VALID result returns the row unchanged (v1.35.1).
 * `appcore/examples/bench.rs`: host benchmark of the pure functions (no JNI) and of the
   step 2 workloads (64 MiB SHA-256, one `verify_manifest`) and the step 3a tree bench
-  (`IMA_TREE_BENCH`); `tools/HashBench.java` and `tools/TreeBench.java` are the Java baselines,
-  `tools/CoreBench.java` the JNI harness.
+  (`IMA_TREE_BENCH`) and the step 3b workloads (`IMA_META_BENCH`: search rows and metadata);
+  `tools/HashBench.java`, `tools/TreeBench.java` and `tools/MetaBench.java` are the Java
+  baselines, `tools/CoreBench.java` the JNI harness (`-Dima.tree=`, `-Dima.meta=`).
 * Kotlin: `CoreNative.kt` (one object, `System.loadLibrary("ima_core")`, fallback to
   `ima.core.dir` + `System.mapLibraryName("ima_core")` for host JVM tests) and the
   `SystemChecks.kt` wrapper. `withResult` maps `HfAuth.Status` to the number explicitly and
@@ -531,7 +547,7 @@ tree JSON parsing):
   0 / INFO). Only the two GPU labels (`VULKAN_TITLE`, `OPENCL_TITLE`) stay in Kotlin for the
   pre-probe rows. Since v1.36.0 `CoreNative.kt` also carries `FileHash`, fail-safe `fileHash`,
   `sha256File`, `sha256Fd` and `verifyManifest`; since v1.37.0 `TreeFile`, fail-safe `parseTree`
-  and `firstFile`.
+  and `firstFile`; since v1.38.0 `SearchRow`, fail-safe `searchRows` and `metaJson`.
 * Host tests: Gradle task `buildCoreHost` (`cargo build --release --locked --lib` in
   `appcore/`; `--locked` since v1.35.1, no `--offline`, so a fresh clone can fetch the crates
   once and `Cargo.lock` stays exact) runs before `testDebugUnitTest` and sets `ima.core.dir` to
@@ -542,11 +558,13 @@ tree JSON parsing):
   manifest verified and fault messages; v1.36.1 adds cap and UTF-16 assertions) calls `sha256File` and `verifyManifest` through
   `CoreNative`; since v1.37.0 `CoreHfTest` (3 tests: parity with the replaced tree loop and the
   old-Kotlin `firstFile` oracle, flat 4-field row layout, non-breaking-space trim and the
-  512-unit cut) calls `parseTree` and `firstFile`; `StreamIdentityTest.hashFile*` runs
-  the Rust file hash. 138 JVM tests in 20 classes. The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java` and
-  `tools/TreeBench.java` are the Java baselines of steps 2 and 3a.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (512,352 B) and `x86_64`
-  (569,864 B), NDK 28.2.13676358, Android 29. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+  512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (3 tests:
+  search rows and metadata against the replaced Kotlin oracles, parse errors, the Rust-built
+  metadata read by `configSplitIndex`) calls `searchRows` and `metaJson`; `StreamIdentityTest.hashFile*` runs
+  the Rust file hash. 141 JVM tests in 21 classes. The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
+  `tools/TreeBench.java` and `tools/MetaBench.java` are the Java baselines of steps 2, 3a and 3b.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (534,408 B) and `x86_64`
+  (594,512 B), NDK 28.2.13676358, Android 29. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
   fallback, built with NDK clang/llvm-ar), x86_64 uses the built-in SHA-NI backend. The engine

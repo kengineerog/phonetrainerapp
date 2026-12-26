@@ -5,6 +5,109 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.38.0: Rust core step 3b (HF metadata and search JSON parsing)
+
+### 1. What problem or opportunity was identified
+
+Step 3a moved only the Hugging Face tree parsing. `Datasets.search` (catalogue search rows) and
+the pure part of `Datasets.fetchMeta` (dataset card metadata) still built their results with
+org.json in Kotlin. Step 3b moves both to `ima_core` behind the same narrow JNI boundary, with
+the replaced Kotlin code kept as a parity oracle and a recorded Java baseline.
+
+### 2. What was investigated
+
+Re-read `Datasets.search`, `Datasets.fetchMeta`, `Datasets.configSplitIndex`, `DatasetsResults`
+and their tests; fetched real API responses and saved them (`search_fineweb.json` 50,198 B, 20
+rows; metadata + `/splits` for `Salesforce/wikitext`, `codeparrot/github-code`,
+`lmsys/lmsys-chat-1m`, `Trelis/tiny-shakespeare`, `allenai/dolma`); noted org.json details that
+the port must match (license array `optString` → compact JSON text, `optString(key, fallback)`
+for JSON null, `optLong` on strings and doubles truncating, configFiles only for non-empty
+name and path, split names added even when the path is empty, served splits first then card
+names). Checked the metadata key order (keys are sorted in the Rust map; object key order does
+not matter to the Kotlin callers, field digests are taken over canonical fixed-order fields).
+
+### 3. What changes were implemented
+
+- New `appcore/src/hfmeta.rs`: `SearchRow`, `search_rows`, `search_row_fields`, `meta_json`,
+  `opt_string`; 3 host unit tests. `hf.rs` helpers `json_long`, `json_string`, `json_int`,
+  `opt_string` made `pub(crate)`.
+- `bridge.rs`: `nativeSearchRows(body) -> String[]` (flat, 3 strings per row),
+  `nativeMetaJson(id, body, splits_body) -> String`; 23 exports.
+- `CoreNative.kt`: `SearchRow`, fail-safe `searchRows`, `metaJson`.
+- `Datasets.kt`: `search` uses `searchRowsOf(body)`; `fetchMeta` checks the body starts with
+  `{` before the splits request and then uses `metaFromBodies(id, body, splits)`; the old
+  Kotlin code is kept in `CoreMetaTest` as the oracle.
+- `tools/MetaBench.java` (new; org.json baseline), `examples/bench.rs` `bench_meta`
+  (`IMA_META_BENCH`), `tools/CoreBench.java` `-Dima.meta=` section.
+- `CoreMetaTest.kt` (new; 3 tests); crate 0.4.0 (version test); app 1.38.0 / 65.
+
+### 4. Which files and components were affected
+
+`appcore/src/hfmeta.rs` (new), `appcore/src/hf.rs`, `appcore/src/bridge.rs`,
+`appcore/src/lib.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`,
+`appcore/examples/bench.rs`, `CoreNative.kt`, `Datasets.kt`, `CoreMetaTest.kt`,
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`, `tools/MetaBench.java` (new),
+`tools/CoreBench.java`, `app/build.gradle.kts`, `dist/`, docs.
+
+### 5. Why the chosen implementation was appropriate
+
+Both workloads are pure JSON-to-text logic with a stable interface, so one JNI call per HTTP
+response returns flat strings or the metadata JSON text with no format to keep in sync. The
+behaviour of the replaced Kotlin code is proven by an old-Kotlin oracle test on the host JVM
+through the same JNI functions the app uses. Documenting the single deliberate difference
+(serde_json strictness) keeps the contract honest. The measured gains (about 7–17× pure and
+5–12× through JNI on the host) justify the move on top of the architectural goal.
+
+### 6. What tests or checks were performed
+
+`cargo test --release --offline --locked` (22 passed); pure Rust bench, `MetaBench.java` and
+`CoreBench.java` in one session with digest comparison; libraries rebuilt with NDK
+28.2.13676358, stripped, 23 exports each; Gradle build 511 `:app:assembleRelease
+:app:testDebugUnitTest` (log `/tmp/imatest/g1380.log`); emulator (API 37, x86_64) install over
+v1.37.1 data, Hardware subtitle, Settings Check now before the release, Datasets search
+`fineweb`, Add by ID `Salesforce/wikitext` metadata and rows, Hardware after, crash buffer;
+GitHub release v1.38.0 with digest check; updater check after the release; release body PATCH.
+
+### 7. What the results were
+
+Rust 22 tests passed (7 System checks + 7 hash + 5 hf + 3 hfmeta). Build 511: BUILD SUCCESSFUL
+in 58s, 0 warnings, 141 JVM tests in 21 classes, 0 failed (`CoreMetaTest` 3 tests; the first
+two build attempts failed on the test's own expected config order and a `JSONArray.isEmpty`
+compile error, fixed to the served order `wikitext-103-v1, wikitext-2-v1, served-extra`).
+Libraries 534,408 B (arm64-v8a) and 594,512 B (x86_64); APK 12,366,397 B
+`04d48c070f15d460a5bf348e78cccf5b1e26dc203894fbdfb4b0ce18fb1180ec`, versionCode 65.
+Benchmarks (mean / best): search 8.38 / 5.51 ms org.json, 0.49 / 0.44 ms pure, 1.14 / 0.72 ms
+JNI (digest `7d761687…` equal); wikitext 1.63 / 1.51, 0.15 / 0.09, 0.14 / 0.13; github-code
+8.65 / 7.97, 1.17 / 1.00, 1.69 / 1.40; lmsys 0.74 / 0.68, 0.07 / 0.05, 0.11 / 0.10; trelis
+0.30 / 0.24, 0.02 / 0.02, 0.06 / 0.05; dolma 0.35 / 0.30, 0.02 / 0.02, 0.03 / 0.03; JNI text
+digests equal the pure Rust text digests. Emulator: install Success; `ima_core 0.4.0 (Rust)`,
+Storage `PARTLY INTERNAL` 99%; Settings before release `Installed: v1.38.0 · Up to date:
+v1.38.0 (latest release: v1.37.1). / Last check: 2026-12-26 15:14:04`; search `fineweb` → real
+rows (`HuggingFaceFW/fineweb` ↓523436 ♥4030, `HuggingFaceFW/fineweb-edu` ↓815743 ♥1540,
+`anisoleai/fineweb-tokenized` ↓990558 ♥26, `epfml/FineWeb-HQ` ↓515092 ♥18,
+`HuggingFaceFW/fineweb-2` ↓491442 ♥1283; 14 rows visible); Add by ID `Salesforce/wikitext` →
+"Revision: b08601e0… / License: ["cc-by-sa-3.0","gfdl"] / Gated: false / Last modified:
+2024-01-04T16:49:18.000Z / Configs (4): wikitext-103-raw-v1, wikitext-103-v1, wikitext-2-raw-v1,
+wikitext-2-v1 / Splits (3): test, train, validation", 16 rows; Hardware "Dataset:
+Salesforce/wikitext" "1 of 16 files on disk · 603.3 KB of 613.9 MB verified (0%) · not gated";
+updater after publish `Up to date: v1.38.0 (latest release: v1.38.0). / Last check: 2026-12-26
+15:20:24`; 0 crash lines. Release 498964602, asset digest `sha256:04d48c07…1180ec`, body
+patched with the updater line.
+
+### 8. What remains unresolved
+
+- The search status line "Search: 20 results for …" was not captured as a node by the
+  emulator script (the result rows rendered; the status node text was read as `Searching…` or
+  not matched within the wait loop), so the count 20 comes from the saved response and the
+  visible rows, not from the status text.
+- `DatasetsResults`, `DatasetSummary` JSON, the `JSONObject(text)` read of the metadata text
+  and prefs JSON stay in Kotlin (step 3c); the search results JSON built by `searchRowsOf` is
+  still org.json, only the row extraction moved.
+- Not checked on device: gated-access metadata path (no token saved), arm64 device, phone
+  benchmark; JNI benchmark is host-only.
+
+---
+
 ## 2026-12-26 — v1.37.1: audit fixes for Rust core step 3a (HF tree parsing)
 
 ### 1. What problem or opportunity was identified

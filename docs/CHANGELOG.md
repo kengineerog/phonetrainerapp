@@ -3,7 +3,65 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0 and v1.35.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1 and v1.38.0 work).
+
+## v1.38.0 — 2026-12-26
+
+**Rust migration step 3b: Hugging Face dataset metadata and catalogue search JSON parsing move
+to the Rust core (`appcore/src/hfmeta.rs`).** The Java org.json baseline was recorded first; the
+output is unchanged. No change to the model spec, weights, checkpoints, data formats, dataset
+manifest JSON or the engine/tokenizer JNI names. Version code 65, `ima_core` 0.4.0.
+
+What changed and why:
+- **`appcore/src/hfmeta.rs`** (new, `serde_json` 1.0.157): `search_rows(body)` replaces the
+  `Datasets.search` row loop (`id`, `downloads`, `likes` of every object element; a non-object
+  stops the page; an invalid body gives no rows; counts follow org.json `optLong` rules) and
+  `meta_json(id, body, splits_body)` replaces the pure part of `Datasets.fetchMeta` (cardData
+  `configs[].data_files[]` patterns as `configFiles`, `dataset_info` object or array, served
+  config and split names first with card names filling gaps, license as JSON text or
+  `(not declared in cardData)`, `sha` with `lastModified` fallback, `gated` default `"false"`,
+  `lastModified`, `downloads` default 0, configFiles only for non-empty name and path, split
+  names kept even with an empty path). An invalid metadata body gives "" and Kotlin answers
+  `{"ok":false,"error":"parse error"}`; an invalid splits body adds no served names, like the
+  old `runCatching`. One deliberate difference: serde_json is strict on malformed JSON (no
+  single quotes, trailing commas or text after the value); Hugging Face serves strict JSON.
+- **2 new JNI functions (23 in total):** `nativeSearchRows(body) -> String[]` (flat, 3 strings
+  per row: id, downloads, likes) and `nativeMetaJson(id, body, splitsBody) -> String`.
+  `CoreNative.kt` adds `SearchRow`, fail-safe `searchRows` (a malformed row is skipped) and
+  `metaJson`. `Datasets.search` and `Datasets.fetchMeta` call the core through the internal
+  pure helpers `searchRowsOf(body)` and `metaFromBodies(id, body, splitsBody)`. `fetchMeta`
+  keeps the old request order: the metadata body is checked to start with `{` before the
+  splits request is made. Tree row JSON and metadata object keys are unchanged.
+- **Baselines and harnesses:** new `tools/MetaBench.java` (org.json 20240303 reproduces the
+  replaced Kotlin code on real saved API responses); `appcore/examples/bench.rs` gains
+  `bench_meta` (`IMA_META_BENCH`); `tools/CoreBench.java` gains `-Dima.meta=` (JNI search field
+  digest and metadata text digest).
+- **Tests:** 3 new Rust tests in `hfmeta.rs` (22 host tests on Windows, 23 on Unix hosts); new
+  `CoreMetaTest` (3 tests: `searchRowsOf` and `metaFromBodies` against the replaced Kotlin
+  oracles with org.json on 11 metadata cases and invalid bodies, `configSplitIndex` on the
+  Rust-built metadata). 141 JVM tests in 21 classes.
+
+Baseline recorded first (host: Windows x86_64, Rust 1.100.1 release, JDK 25; one session,
+mean / best): search `fineweb` (50,198 B, 20 rows) org.json 8.38 / 5.51 ms → Rust pure 0.49 /
+0.44 ms → JNI 1.14 / 0.72 ms; `Salesforce/wikitext` metadata 1.63 / 1.51 → 0.15 / 0.09 →
+0.14 / 0.13 ms; `codeparrot/github-code` 8.65 / 7.97 → 1.17 / 1.00 → 1.69 / 1.40 ms;
+`lmsys/lmsys-chat-1m` 0.74 / 0.68 → 0.07 / 0.05 → 0.11 / 0.10 ms; `Trelis/tiny-shakespeare`
+0.30 / 0.24 → 0.02 / 0.02 → 0.06 / 0.05 ms; `allenai/dolma` 0.35 / 0.30 → 0.02 / 0.02 → 0.03 /
+0.03 ms. Field digests are equal in all three tools; the JNI metadata text digest equals the
+pure Rust text digest for all five cases. In this session pure Rust is about 7–17× faster and
+through JNI 5–12× (small inputs are noisy; the JNI time excludes the `JSONObject(text)` read
+in `Datasets.metaFromBodies`). Libraries: `libima_core.so` 534,408 B arm64-v8a (+22,056),
+594,512 B x86_64 (+24,648). Build 511: BUILD SUCCESSFUL in 58s, 0 warnings, 141 tests, 0
+failed; APK 12,366,397 B `04d48c07…1180ec`. Emulator (API 37, x86_64, installed over v1.37.1
+data): `ima_core 0.4.0 (Rust)`; search `fineweb` rows rendered; `Salesforce/wikitext` metadata
+(4 configs, 3 splits, 16 rows); updater before `latest release: v1.37.1`, after `v1.38.0`.
+
+Components: `appcore/src/hfmeta.rs` (new), `appcore/src/hf.rs` (shared JSON helpers),
+`appcore/src/lib.rs`, `appcore/src/bridge.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`,
+`appcore/examples/bench.rs`, `CoreNative.kt`, `Datasets.kt`, `CoreMetaTest.kt`,
+`libima_core.so` (both ABIs), `tools/MetaBench.java` (new), `tools/CoreBench.java`,
+`app/build.gradle.kts`, docs. Compatibility: data formats and engine/tokenizer interfaces
+unchanged; new JNI functions only added.
 
 ## v1.37.1 — 2026-12-26
 
