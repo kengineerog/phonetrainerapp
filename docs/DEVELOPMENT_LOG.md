@@ -37,7 +37,7 @@ files, why, checks, results, and what remains open.
 
 ### 4. Which files and components were affected
 
-* Documentation only (`README.md`, `docs/TESTING.md` §v1.19.1b, `docs/FEATURES.md`,
+* Documentation only (`README.md`, `docs/TESTING.md` "v1.19.1 post-release verification", `docs/FEATURES.md`,
   `docs/PROJECT_STATUS.md`, this entry); build 474 (`dist/IMA-Trainer-1.19.1.apk`) unchanged.
 
 ### 5. Why the chosen implementation was appropriate
@@ -48,31 +48,28 @@ files, why, checks, results, and what remains open.
 
 ### 6. What tests or checks were performed
 
-* Emulator API 37 x86_64, build 474 (versionCode 32), virtual SD card:
-  * Settings: `Storage target: microSD (SDCARD) · free 510.0 MB of 510.0 MB / SAF root:
-    …tree/0000-0000%3Aima_sd … ✓ Datasets and tokenized streams are written to microSD.`
-  * Tokenized `test.csv` to the card: `test.csv_9331.tokens` (52,347 tokens); full SHA-256 with
-    `adb shell sha256sum` identical to the primary-storage `test.csv_63105.tokens`
-    (`fb0efecebfaf9e74fd85433598d1f0af9b49a2c345fe60004f192b47326e739c`).
-  * Continued Quick run from bound `proto_1225_183855` on the SD stream (same bytes, other
-    name): accepted, READY 139 s, starts at token 2,020, 497 tokens, report `token stream:
-    test.csv_9331.tokens (52,347 tokens, microSD)`, unseen NLL 11.713, checks 7 / 7, checkpoint
-    `proto_1225_191506` (`stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347 tokens`).
-  * Manual save after Load `PROTO_1225_144823`: `MANUAL_1225_192056` (1,024 tokens)
-    `stream: not recorded`; its hint had no different-stream clause; deleted again.
-  * Fresh-weights Quick run: READY 156 s, 512 tokens, unseen NLL 11.833, checks 7 / 7, checkpoint
-    `proto_1225_192310` bound to the SD stream; history `#1 … fresh weights`.
-  * Cold reboot: card mounted, `test.csv_9331.tokens` present, Settings target still microSD,
-    Dashboard restored READY with `Latest valid: proto_1225_192310`. One `System UI isn't
-    responding` dialog on the fresh boot (dismissed with Wait); no app ANR or FATAL.
+* Emulator API 37 x86_64, build 474 (versionCode 32), virtual SD card: Settings target `microSD
+  (SDCARD)`; tokenized `test.csv` to the card (`test.csv_9331.tokens`, full SHA-256 identical to
+  the primary-storage `test.csv_63105.tokens`: `fb0efecebfaf…`); continued Quick run from bound
+  `proto_1225_183855` on the SD stream (same bytes, other name) accepted, READY 139 s, starts at
+  token 2,020, 497 tokens, report `token stream: test.csv_9331.tokens (52,347 tokens, microSD)`,
+  unseen NLL 11.713, checks 7 / 7, checkpoint `proto_1225_191506`; manual save after Load
+  `PROTO_1225_144823`: `MANUAL_1225_192056` (1,024 tokens), `stream: not recorded`, hint without
+  the different-stream clause, deleted again; fresh-weights Quick run READY 156 s, 512 tokens,
+  unseen NLL 11.833, checks 7 / 7, checkpoint `proto_1225_192310`; cold reboot: card, files,
+  target and restored READY state intact; the first boot after adding the card showed a
+  `System UI isn't responding` dialog (dismissed with Wait), later boots did not; no app ANR
+  dialog and no app FATAL. Full measured strings (losses, deltas, history rows, Settings and
+  updater text) are in `docs/TESTING.md` "v1.19.1 post-release verification".
 
 ### 7. What the results were
 
 * The removable-SAF `microSD` branch, same-bytes-under-another-name acceptance, manual save with
   an unknown session stream (no `stream.json`, hint without the clause) and the fresh-weights
-  run all work on build 474. PROJECT_STATUS priority 4 now lists only the corrupted/oversized
-  `stream.json` and unreadable-stream cases (host tests cover parse/read) and the physical phone.
-  The AVD keeps the virtual SD card for later rounds.
+  run all work on build 474. Priority 4 now names an instrumentation test or a debuggable test
+  build for the last two cases (corrupted/oversized `stream.json`, unreadable stream; host tests
+  cover parse/read), so the next pass can move to priority 2 (sample quality). The AVD keeps the
+  virtual SD card for later rounds.
 
 ### 8. What remains unresolved
 

@@ -714,7 +714,7 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
-### v1.19.1b Virtual SD card verification: same-bytes continue, manual save without a stream, fresh weights (build 474, emulator API 37, x86_64)
+### v1.19.1 post-release verification (2026-12-26): virtual SD card, same-bytes continue, manual save without a stream, fresh weights (build 474, emulator API 37, x86_64)
 
 * Why: the v1.19.1 audit and PROJECT_STATUS priority 4 named the remaining unverified edges:
   removable microSD storage (the `tokenStreamStorage = "saf"` → report `microSD` branch and the
@@ -722,13 +722,15 @@ verified build): 11,625,772 bytes, SHA-256
   name, a manual save made while the session stream is unknown, and a fresh-weights run on the
   current build. No app code changed in this pass (build 474, 55 host tests unchanged).
 * Virtual SD card: `mksdcard.exe 512M …/sdcard.img`; the first emulator start with
-  `-sdcard …/sdcard.img` wrote an overlay `sdcard.img.qcow2` next to the base image (all card
-  data lives in the overlay; the base file alone is empty), so both files were copied into
+  `-sdcard …/sdcard.img` wrote an overlay `sdcard.img.qcow2` next to the base image (the base
+  `sdcard.img` is the blank image written by `mksdcard`; guest writes go to the overlay — a card
+  built from the base file alone showed no `ima_sd`), so both files were copied into
   `~/.android/avd/ima_test.avd/`. Plain starts (`emulator -avd ima_test -no-window -no-audio
   -no-boot-anim -no-snapshot -gpu swiftshader_indirect`, no `-sdcard`) then mount the card as
   `public:253,80 mounted 0000-0000` at `/storage/0000-0000`.
-  * The cold boot showed a one-time `System UI isn't responding` dialog (dismissed with `Wait`);
-    the app itself had no ANR and no FATAL line in the crash buffer.
+  * The first boot after adding the card showed a `System UI isn't responding` dialog (dismissed
+    with `Wait`); the next boots did not show it. The app showed no ANR dialog and no FATAL line
+    in the crash buffer.
   * Storage folder: Settings → `Choose storage folder` → picker drawer → `SDCARD` root (blocked:
     `Can't use this folder`) → `CREATE NEW FOLDER` → `ima_sd` → `USE THIS FOLDER` → `ALLOW`.
     Settings showed `Storage target: microSD (SDCARD) · free 510.0 MB of 510.0 MB / SAF root:
@@ -778,8 +780,10 @@ verified build): 11,625,772 bytes, SHA-256
   `/storage/0000-0000/ima_sd/ima/tokenized/test.csv_9331.tokens` present, Settings still showed
   `Storage target: microSD (SDCARD) … ✓ Datasets and tokenized streams are written to
   microSD.`, Dashboard restored `READY`, `Start: continue from a checkpoint`, `Latest valid:
-  proto_1225_192310`, hint `… from token 512. A stream that cannot fill the budget from there, or
-  is not the stream the checkpoint trained on, is refused before training.`; updater `Installed:
+  proto_1225_192310`; the post-reboot hint probe was cut at 240 characters (`… from tok`), and
+  the next pre-reboot capture of the same state ended `… from token 512. A stream that cannot
+  fill the budget from there, or is not the stream the checkpoint trained on, is refused before
+  training.`; updater `Installed:
   v1.19.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.19.1 (latest release:
   v1.19.1). / Last check: 2026-12-25 19:38:49`.
 * Crash buffer: 0 FATAL lines for `com.iqmax.ima`.
@@ -888,7 +892,9 @@ verified build): 11,625,772 bytes, SHA-256
   `tokenStreamStorage = "saf"` → report `microSD` branch is covered only by the host test), a
   manual save with no known session stream, a fresh-weights run on build 474, a continued run of
   a checkpoint on the same stream bytes under another name, an unreadable stream, a corrupted or
-  oversized `stream.json` on the device, and anything on a physical phone.
+  oversized `stream.json` on the device, and anything on a physical phone. (Later covered in the
+  "v1.19.1 post-release verification" section above: virtual SD card / removable microSD, same
+  bytes under another name, manual save without a known stream, fresh weights.)
 * Audit follow-up (test and docs only, APK unchanged): the `saf_folder` report assertion in
   `PrototypeTextTest` was simplified to a direct `folder[3]` check, and the SAF stream wording
   now says only what was measured (the 12-hex fingerprint matches the v1.19.0 fingerprint of

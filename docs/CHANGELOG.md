@@ -43,6 +43,9 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
   session stream, a fresh-weights run on build 474, a continued run on the same stream bytes
   under another name, an unreadable stream, a corrupted or oversized `stream.json` on the
   device, and anything on a physical phone.
+  Later covered on build 474 with a virtual SD card (see `docs/TESTING.md` "v1.19.1 post-release
+  verification"): removable microSD storage, the same stream bytes under another name, a manual
+  save without a known stream and a fresh-weights run.
 
 ## v1.19.0 — 2026-12-26
 
