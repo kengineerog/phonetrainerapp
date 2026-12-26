@@ -5,6 +5,83 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.35.0: Rust-first migration step 1 (Rust core crate, System checks in Rust)
+
+**Request.** Move IMA Trainer gradually to a Rust-first architecture: core logic in Rust (data
+processing, tokenization, dataset management, training orchestration, binary model operations,
+numerical work, performance-critical paths), Kotlin only where Android needs it (UI, lifecycle,
+permissions, platform APIs), JNI to connect them; evaluate C++ engine components one by one with
+measurable benefits; keep functionality, Android 10, ARM64, data formats and JNI interfaces;
+benchmark instead of assuming Rust is faster; commit and document every step.
+
+**Evaluation.** New `docs/RUST_MIGRATION.md`: inventory with sizes (Kotlin app 43 files 8,617
+lines; Kotlin host tests 18 files 2,253 lines; Rust tokenizer 1,254 lines; C++ engine 9 sources
++ 7 headers 5,388 lines), criteria for moving code to Rust, per-component decisions (UI and
+Android glue stay Kotlin; tokenizer already Rust; pure parsing/forms = step 2; HF dataset
+parsing = step 3; manifest hashing = step 4; C++ engine: `spec.cpp` and `checkpoint.cpp` are
+candidates for step 5 only with cheap golden parity, numerical kernels stay C++ until
+bit-exact parity and phone benchmarks exist), compatibility and rollback.
+
+**Changes (step 1).** New crate `appcore/` (package `ima_core` 0.1.0, cdylib + rlib, `jni`
+0.21 only): `src/lib.rs` — the System checks functions in pure Rust (`fmt_fixed` with
+Java-compatible half-up rounding, `fmt_bytes`, `percent_of`, `bar`, `mask_token`, `gated`,
+`gated_note`, `storage`, `dataset`, `token`, `token_testing`, `with_result`, `gpu_no_data`,
+`vulkan`, `opencl`, `cpu`, `ram`, `Check::fields`, `version`), 7 host unit tests;
+`src/bridge.rs` — 16 JNI exports for `com.iqmax.ima.CoreNative` (`Check` as `String[5]`);
+`examples/bench.rs` — host benchmark. Kotlin: new `CoreNative.kt` (loads `ima_core` from the
+APK or, for host JVM tests, the host build via `-Dima.core.dir`); `SystemChecks.kt` is now a
+101-line wrapper with the same API (the former 157-line Kotlin implementation moved to Rust);
+`HardwareScreen` card subtitle shows "Computed by the Rust core: ima_core 0.1.0 (Rust).";
+`app/build.gradle.kts` adds `buildCoreHost` (`cargo build --release --offline --lib`) and sets
+`ima.core.dir` for `testDebugUnitTest`, plus `--enable-native-access=ALL-UNNAMED` on Java 24+
+to keep the test log clean; version 1.35.0, versionCode 59. Android `libima_core.so` built
+with NDK 28.2.13676358 clang wrappers for `aarch64-linux-android` and `x86_64-linux-android`
+(Android 29), stripped: 372,872 B / 408,112 B.
+
+**Why.** A first small, reversible step that establishes the Rust core crate, the JNI
+convention, the host test path (the existing JUnit tests now test Rust code through JNI), the
+Android library build and the measurement practice — before larger modules move.
+
+**Benchmarks (host only: Windows x86_64, Rust 1.100.1 release, JDK 25).** Pure Rust (1M
+iterations): card refresh 7,937 ns (storage 2,089, dataset 1,570, token 1,179, withResult
+1,256, Vulkan 250, OpenCL 207, CPU 745, RAM 1,167). Through JNI from Java (100k iterations):
+card refresh 47,505 ns; JNI boundary ~4–7 µs per call that passes strings or returns a
+`String[]` (storage row 9,189 ns, dataset 7,380 ns, token 9,588 ns, `maskToken` 3,009 ns);
+`percentOf` 65 ns and `bar` 90 ns show the primitive call cost (~60 ns). The old Kotlin code
+formatted the same strings with `String.format` in thousands of ns per row. Result: this step
+is not a speed win; both cards are far below the 1.5 s tick. Rule for later steps: batch real
+work per JNI call, pass large data as buffers, and benchmark both versions on the same
+workload before switching.
+
+**Files.** New `appcore/Cargo.toml`, `appcore/Cargo.lock`, `appcore/src/lib.rs`,
+`appcore/src/bridge.rs`, `appcore/examples/bench.rs`; new
+`app/src/main/java/com/iqmax/ima/CoreNative.kt`; new
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`; changed `SystemChecks.kt`,
+`HardwareScreen.kt`, `app/build.gradle.kts`, `.gitignore` (`appcore/target/`); new
+`docs/RUST_MIGRATION.md`; docs (`CHANGELOG`, `FEATURES`, `ARCHITECTURE`, `PROJECT_STATUS`,
+`TESTING`, `DEVELOPMENT_LOG`), `README.md`, `dist/IMA-Trainer-1.35.0.apk` (old
+`dist/IMA-Trainer-1.34.1.apk` removed).
+
+**Checks.** `cargo test --release` 7 passed; Android cross builds for both ABIs ok. Build 505:
+(a) 4m 2s, 132 tests, one Gradle deprecation warning; (b) 2m 10s; (c) 2m 57s subtitle
+wording; (d, final) 2m 30s, BUILD SUCCESSFUL, 0 warnings, 132 JVM tests in 18 classes 0
+failed (SystemChecksTest through the host Rust library), `cargo test` 7 passed; APK
+12,193,217 bytes, SHA-256
+`4847b62c7e40e8f36446b2917ee0c14b96bcd833f6aaee710be5f8076786ae98`, versionCode 59. Emulator
+API 37 x86_64, build 505 over v1.34.1 data, crash buffer cleared: System checks subtitle
+"Computed by the Rust core: ima_core 0.1.0 (Rust)."; Storage target `PARTLY INTERNAL` 99%;
+Dataset `Dataset: Trelis/tiny-shakespeare` `99%` not gated; token `NOT SET`; Vulkan `PROBE
+ONLY`; OpenCL `NO LOADER`; `App CPU`; RAM `46%`; dummy token `hf_invalidtoken123` → Save
+token → `SET` → `Test token` → chip `REJECTED` ("Token rejected (HTTP 401). …"); Clear token
+→ `NOT SET`; 0 `iqmax` lines in `logcat -b crash`; updater before `Up to date: v1.35.0 (latest release: v1.34.1). / Last check: 2026-12-26 11:44:52`, after
+publish 2026-12-26 11:46:51 still `latest release: v1.34.1` (endpoint lag), then `Up to date: v1.35.0 (latest release: v1.35.0). / Last check: 2026-12-26 11:48:35`.
+
+**Open.** Benchmarks are host-only; the arm64 library was built but not run on a device; no
+physical phone; steps 2–5 of `docs/RUST_MIGRATION.md` are planned, not done; the C++ engine is
+unchanged.
+
+---
+
 ## 2026-12-26 — v1.34.1: audit fixes for the System checks card
 
 **Problem (audit of v1.34.0).** The audit found: the gated-dataset claim was never tested on

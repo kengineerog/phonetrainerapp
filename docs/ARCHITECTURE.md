@@ -21,12 +21,13 @@ Android app (Kotlin, package com.iqmax.ima)
 
 ## Repository layout
 
-The top-level source map (`engine/` C++ files, `tokenizer/` Rust files, `app/`, `tools/`,
+The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust files, `app/`, `tools/`,
 `docs/`, `dist/`) is in the README section "What's in this repository". App source roles:
 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2)
@@ -34,7 +35,7 @@ app/src/main/java/com/iqmax/ima/
   DatasetsResults.kt        saved Datasets-tab search results: Results (query, savedAt, rows), Row (id, downloads, likes), clamped, fromSearch, toJson/fromJson, load/save in prefs key datasets_results_json (v1.32.0)
   DatasetsDownloads.kt      process-wide Datasets download batch state: running, status, attached screen Ui (downloadStatus, downloadDone), begin(text): Boolean (false while running; owns the busy check, v1.33.1), post, finish (v1.33.0)
   DownloadText.kt           pure status lines of a Datasets download batch: IDLE, BUSY, begin, progress, failed, finished (v1.33.0)
-  SystemChecks.kt           pure texts and numbers of the Hardware-tab System checks card: Check(title, chip, detail, percent, level), Level, title constants, storage (with the appFiles/appBytes split), dataset, gated, gatedNote, token (with gated dataset note), tokenTesting, withResult(c, HfAuth.Result), gpuNoData, vulkan, opencl, cpu, ram, percentOf, bar, maskToken (v1.34.0; v1.34.1: typed results, access note, storage split)
+  SystemChecks.kt           thin Kotlin wrapper (same API) over the Rust core: Check(title, chip, detail, percent, level), Level, title constants; every function calls CoreNative (v1.34.0; wrapper since v1.35.0)
   HfAuth.kt                 Hugging Face token checks: Status (VALID, REJECTED, NO_ACCESS, NOT_CHECKED), Result(status, text), fromResponse, fromError, check(token) against https://huggingface.co/api/whoami-v2, checkAccess(token, id, sha) (first tree file, one-byte ranged resolve request, no redirects), accessResponse, accessError, firstFile (v1.34.0; v1.34.1: typed status and gated access check)
   DatasetSummary.kt         saved Datasets-tab facts for the card: Summary (prefs key datasets_summary_json: id, files, bytes, gated, savedAt), Meta (prefs key datasets_meta_json: id, gated, sha), Stored (verified manifest files in total and the internal-storage part appFiles/appBytes), fromTree, toJson/fromJson, metaOf, verifiedIn, allVerified (v1.34.0; v1.34.1: storage split and meta)
   CpuSampler.kt             app process CPU percent of one core between two refreshes from Process.getElapsedCpuTime(); MAX_WINDOW_MS 4000 (longer gap gives -1, v1.34.1) (v1.34.0)
@@ -474,7 +475,37 @@ kernel result: 0/25/50/75/100), app CPU (`CpuSampler`: `Process.getElapsedCpuTim
 time since the last refresh, a window over 4 s gives -1 and the row reads `SAMPLING`; Android
 8+ blocks `/proc/stat` for apps, so whole-device load is not available) and RAM used percent
 (native telemetry). The card refreshes with the screen
-tick (about 1.5 s); the GPU rows update when `Native.hardwareJson()` returns.
+tick (about 1.5 s); the GPU rows update when `Native.hardwareJson()` returns. Since v1.35.0 the
+row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "Rust core
+(appcore/)" below.
+
+### Rust core (appcore/)
+
+`appcore/` is the Rust core crate (`ima_core`, cdylib `libima_core.so`; plan and evaluation in
+`docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic (`SystemChecks`)
+into it:
+
+* `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
+  detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3), `version`, `fmt_fixed`
+  (Java-compatible half-up rounding), `fmt_bytes`, `percent_of`, `bar`, `mask_token`,
+  `gated`, `gated_note`, `storage(label, saf, removable, ok, freeKnown, freeBytes,
+  totalBytes, dsFiles, dsBytes, appFiles, appBytes)`, `dataset`, `token(token, gatedId,
+  gated)`, `token_testing`, `with_result(c, status, text)` (status 0..3; unknown → NOT
+  CHECKED), `gpu_no_data`, `vulkan`, `opencl`, `cpu`, `ram`; 7 host unit tests.
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (16 functions); a
+  `Check` crosses as `String[5]` (title, chip, detail, percent decimal text, level ordinal
+  text), simple values as primitives, booleans as `jboolean`.
+* `appcore/examples/bench.rs`: host benchmark of the pure functions (no JNI).
+* Kotlin: `CoreNative.kt` (one object, `System.loadLibrary("ima_core")`, fallback to
+  `ima.core.dir` + `System.mapLibraryName("ima_core")` for host JVM tests) and the
+  `SystemChecks.kt` wrapper. `withResult` maps `HfAuth.Status` to the number explicitly.
+* Host tests: Gradle task `buildCoreHost` (`cargo build --release --offline --lib` in
+  `appcore/`) runs before `testDebugUnitTest` and sets `ima.core.dir` to
+  `appcore/target/release`; on JDK 24+ the test JVM gets `--enable-native-access=ALL-UNNAMED`.
+  `SystemChecksTest` (6 tests, unchanged) is the parity test of the Rust code.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (372,872 B) and `x86_64`
+  (408,112 B), NDK 28.2.13676358, Android 29. The engine and tokenizer libraries and their
+  JNI interfaces are unchanged.
 
 ### Tokenizer (Tokenizer.kt)
 

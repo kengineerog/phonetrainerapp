@@ -3,7 +3,71 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0 and v1.34.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1 and v1.35.0 work).
+
+## v1.35.0 — 2026-12-26
+
+**Rust-first migration, step 1: Rust core crate and System checks in Rust.** No change to the
+model spec, weights, checkpoints, data formats, or the engine and tokenizer JNI interfaces.
+
+- **New crate `appcore/`** (package `ima_core` 0.1.0, `cdylib` + `rlib`, dependency `jni`
+  0.21 only): `src/lib.rs` holds the pure functions of the Hardware-tab System checks card
+  (`fmt_bytes` with Java-compatible half-up fixed formatting, `percent_of`, `bar`,
+  `mask_token`, `gated`, `gated_note`, `storage`, `dataset`, `token`, `token_testing`,
+  `with_result`, `gpu_no_data`, `vulkan`, `opencl`, `cpu`, `ram`, `Check::fields`), no Android
+  or JNI types, 7 host unit tests; `src/bridge.rs` has 16 JNI exports for
+  `com.iqmax.ima.CoreNative` (a row crosses as `String[5]`: title, chip, detail, percent
+  decimal text, level ordinal); `examples/bench.rs` is the host benchmark.
+- **`SystemChecks.kt` is a thin wrapper** (101 lines, was 157) over the new `CoreNative.kt`
+  with the same API (including the default arguments of `token`), so `HardwareScreen` and all
+  callers are unchanged. `withResult` passes an explicit status number (0 VALID, 1 REJECTED,
+  2 NO_ACCESS, 3 NOT_CHECKED); an unknown status in Rust becomes `NOT CHECKED` (never green).
+  The System checks card subtitle now reads "Computed by the Rust core: ima_core 0.1.0 (Rust)."
+- **Host test path**: Gradle task `buildCoreHost` runs `cargo build --release --offline --lib`
+  in `appcore/` and sets the system property `ima.core.dir` for the unit-test JVM; `CoreNative`
+  loads the host library when `System.loadLibrary("ima_core")` fails. The six existing
+  `SystemChecksTest` tests (unchanged) now test the Rust code through JNI — the parity tests
+  for the port. On JDK 24+ the test task adds `--enable-native-access=ALL-UNNAMED` to keep the
+  test log free of the restricted-method warning.
+- **Android libraries**: `libima_core.so` built with NDK 28.2.13676358 for
+  `aarch64-linux-android` and `x86_64-linux-android` (Android 29 / Android 10), stripped:
+  arm64-v8a 372,872 B, x86_64 408,112 B. Packaged libs: engine 1,218,008 / 1,243,624 B
+  (unchanged), tokenizer 548,896 / 605,584 B (unchanged), core 372,872 / 408,112 B.
+- **Benchmarks (host only: Windows x86_64, Rust 1.100.1 release with `opt-level = 3` and thin
+  LTO, JDK 25)**: pure Rust (1,000,000 iterations after 100,000 warm-up): storage row
+  2,088.7 ns, dataset 1,569.6 ns, token 1,178.5 ns, `withResult` 1,255.8 ns, Vulkan 250.0 ns,
+  OpenCL 207.4 ns, CPU 745.4 ns, RAM 1,167.4 ns, whole card refresh (7 rows + 2 bar values)
+  7,937.2 ns. Through JNI from Java (100,000 iterations after 20,000 warm-up): `percentOf`
+  65.2 ns, `bar` 90.3 ns, `maskToken` 3,008.7 ns, storage row 9,189.2 ns, dataset 7,379.8 ns,
+  token 9,588.4 ns, `withResult` 7,579.5 ns, Vulkan 6,219.9 ns, OpenCL 4,875.3 ns, CPU
+  4,707.6 ns, RAM 5,734.8 ns, whole card 47,504.6 ns. Reading: the JNI boundary costs about
+  4–7 µs per call that passes strings or returns a `String[]`; the pure card (7.9 µs) and the
+  JNI card (47.5 µs) are both far below the 1.5 s tick, and the old Kotlin `String.format` code
+  was of the same order — this step is an architecture gain, not a speed gain.
+- **New `docs/RUST_MIGRATION.md`**: code inventory and sizes (Kotlin 43 files 8,617 lines;
+  Kotlin tests 18 files 2,253 lines; Rust core 926 lines; Rust tokenizer 1,254 lines; C++ engine
+  9 sources + 7 headers, 5,388 lines), criteria, per-component decisions (what stays Kotlin,
+  what moves in steps 2–4, which C++ engine modules are candidates for step 5 and which stay
+  C++ until bit-exact parity and phone benchmarks exist), step 1 record, benchmarks, roadmap,
+  compatibility and rollback, build commands.
+- **Builds**: 505. (a) 4m 2s BUILD SUCCESSFUL, 132 tests, 0 failed, one Gradle deprecation
+  warning (`tasks.registering(Exec::class)` → `tasks.register<Exec>("buildCoreHost")`);
+  (b) 2m 10s, 0 warnings, JDK 25 test JVM printed its restricted-method warning for
+  `System.loadLibrary`; (c) 2m 57s, subtitle wording; (d, final) 2m 30s, BUILD SUCCESSFUL,
+  0 warnings, 132 tests in 18 classes, 0 failed; `cargo test --release` 7 passed; APK
+  12,193,217 bytes, SHA-256
+  `4847b62c7e40e8f36446b2917ee0c14b96bcd833f6aaee710be5f8076786ae98`, versionCode 59.
+- **Emulator (API 37, x86_64, build 505 over v1.34.1 data; crash buffer cleared)**: System
+  checks subtitle ends "Computed by the Rust core: ima_core 0.1.0 (Rust)." (library loaded on
+  the device); rows: Storage target `PARTLY INTERNAL` 99%, Dataset `Dataset:
+  Trelis/tiny-shakespeare` `99%` ("4 of 9 files on disk · 2.3 MB of 2.4 MB verified (99%) · not
+  gated"), token `NOT SET`, Vulkan `PROBE ONLY`, OpenCL `NO LOADER`, `App CPU`, RAM `46%`
+  ("used 1.76 GB of 3.82 GB · available 2.06 GB"); Settings → dummy token
+  `hf_invalidtoken123` → Save token → `SET` → `Test token` → chip `REJECTED`, detail adds
+  "Token rejected (HTTP 401). Check the token, or make a new read token on
+  huggingface.co/settings/tokens."; Clear token → `NOT SET`; 0 `iqmax` lines in
+  `logcat -b crash`; updater before `Up to date: v1.35.0 (latest release: v1.34.1). / Last check: 2026-12-26 11:44:52`, after publish 2026-12-26 11:46:51 still
+  `latest release: v1.34.1` (endpoint lag), then `Up to date: v1.35.0 (latest release: v1.35.0). / Last check: 2026-12-26 11:48:35`.
 
 ## v1.34.1 — 2026-12-26
 
