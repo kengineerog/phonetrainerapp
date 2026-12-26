@@ -831,13 +831,42 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.33.1 Audit fixes for the Datasets download batch (emulator API 37, x86_64, build 502)
+
+* Host build 502 (`./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest`): BUILD
+  SUCCESSFUL in 3m 34s, 0 warnings, 117 tests (14 classes), 0 failed. APK 11,781,960 bytes,
+  SHA-256 `bbdf9a3e…`, versionCode 56; packaged libs unchanged (x86_64 1,243,624 B, arm64-v8a
+  1,218,008 B).
+* Emulator build 502, installed over v1.33.0 data; `adb logcat -b crash -c` first. State:
+  Trelis/tiny-shakespeare with `.gitignore` selected, manifest 4 verified files, online.
+* Fresh process → Datasets, scroll to the bottom: `Loaded 9 files for Trelis/tiny-shakespeare`,
+  no download line, manifest `4 verified files · 2.3 MB · 0 duplicates`, `Selected: 1 files ·
+  8 B`.
+* Tick `train.csv` (`Selected: 2 files · 1.2 MB`), tap `Download selected`: the line shows
+  `Downloading 1/2 → microSD (SDCARD): .gitignore` / `0 B / 8 B`; a second tap 0.4 s later
+  shows the toast `A download is already running`.
+* Dashboard → Datasets (the batch finished while Dashboard was open), scroll to the bottom:
+  `Download finished: 2/2 files verified → microSD (SDCARD).` above the manifest `4 verified
+  files · 2.3 MB · 0 duplicates`.
+* Untick `train.csv` (`Selected: 1 files · 8 B`); force-stop, relaunch → Datasets: no download
+  line (new process), `Loaded 9 files…`, manifest `4 verified files · 2.3 MB · 0 duplicates`,
+  `.gitignore` checked, `Selected: 1 files · 8 B`.
+* 0 `iqmax` lines in `logcat -b crash` during the run.
+* Updater: before the release, installed v1.33.1 read `Up to date: v1.33.1 (latest release: v1.33.0). / Last check: 2026-12-26 10:11:00`; after publish, 2026-12-26 10:13:59
+  still `latest release: v1.33.0` (endpoint lag); then `Up to date: v1.33.1 (latest release: v1.33.1). / Last check: 2026-12-26 10:14:20`.
+* Not verified: a physical phone; the arm64 library; a recreated activity during a batch (the
+  application-context worker is by inspection and compile only); process death during a batch
+  (resume from `.part` unchanged from earlier rounds); a storage-folder change during a batch;
+  a failed file inside a batch on a device; progress after a tab switch while the batch is
+  still running.
+
 ### v1.33.0 One Datasets download batch at a time with its own status line (emulator API 37, x86_64, build 501)
 
 * Host build 501 (`./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest`): the
   first run was BUILD SUCCESSFUL in 3m 13s, 0 warnings, 117 tests (14 classes), 0 failed, but
   its download text shared the `Transfer status` line (see below). After the `downloadText`
-  change the rerun was BUILD SUCCESSFUL in 3m 4s, 0 warnings, 117 tests (13 + `DownloadTextTest`
-  2), 0 failed. APK 11,781,904 bytes, SHA-256 `a4d7af17…`, versionCode 55; packaged libs
+  change the rerun was BUILD SUCCESSFUL in 3m 4s, 0 warnings, 117 tests (115 + `DownloadTextTest`
+  2; 14 classes), 0 failed. APK 11,781,904 bytes, SHA-256 `a4d7af17…`, versionCode 55; packaged libs
   unchanged (x86_64 1,243,624 B, arm64-v8a 1,218,008 B).
 * Emulator build 501, installed over v1.32.1 data; `adb logcat -b crash -c` first. State:
   saved results for `fineweb`, Trelis/tiny-shakespeare with `.gitignore` + `train.csv`

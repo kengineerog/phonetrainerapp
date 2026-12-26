@@ -3,7 +3,41 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1 and v1.33.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0 and v1.33.1 work).
+
+## v1.33.1 — 2026-12-26
+
+**Audit fixes for v1.33.0 (Datasets download batch).** No change to the model spec, weights,
+checkpoints, engine libraries or the saved forms.
+
+- The one-batch rule now lives in the owner: `DatasetsDownloads.begin(text)` returns false when
+  a batch is already running, and `beginDownload()` shows the toast `A download is already
+  running` on false (before, the check was copied in `startDownload()` and `beginDownload()`).
+  `startDownload()` keeps an early `running` check only to avoid opening the microSD folder
+  dialog.
+- The download worker now runs on the application context (`act.applicationContext`) for
+  `Datasets.download`, so a recreated activity is not held by a running batch; the status line
+  and the manifest refresh reach the current screen through `DatasetsDownloads.ui`.
+- Docs corrected: `TESTING` said `117 tests (13 + DownloadTextTest 2)` (now `117 tests (115 +
+  DownloadTextTest 2, 14 classes)`); `PROJECT_STATUS` and the release notes now state that if
+  the app process dies during a batch the worker dies with it and the next `Download selected`
+  resumes from the `.part` file, and that changing the storage folder during a batch lets
+  `Datasets.download` read the new folder for the remaining files while the batch line keeps
+  the target named at the start. A tap in the short gap between the worker's end and the
+  main-thread `finish()` can still show the busy toast once (harmless).
+- Build 502: BUILD SUCCESSFUL in 3m 34s, 0 warnings, 117 host tests in 14 classes, 0 failed.
+  APK 11,781,960 bytes, SHA-256
+  `bbdf9a3e97aef6e732a6582a89b7fea57a838f90929d57b2b32fd97bc09ca8ff`, versionCode 56.
+- Emulator (build 502 over v1.33.0 data; crash buffer cleared): fresh process → Datasets: no
+  download line, `Loaded 9 files…`, manifest 4 verified files, `Selected: 1 files · 8 B`;
+  tick `train.csv` (`Selected: 2 files · 1.2 MB`), `Download selected` → `Downloading 1/2 →
+  microSD (SDCARD): .gitignore` / `0 B / 8 B`, a second tap 0.4 s later → toast `A download is
+  already running`; Dashboard → Datasets → `Download finished: 2/2 files verified → microSD
+  (SDCARD).` above the manifest `4 verified files · 2.3 MB · 0 duplicates`; untick `train.csv`,
+  force-stop, relaunch → no download line (new process), manifest 4 verified files,
+  `.gitignore` checked, `Selected: 1 files · 8 B`; 0 `iqmax` lines in `logcat -b crash`;
+  updater before `Up to date: v1.33.1 (latest release: v1.33.0). / Last check: 2026-12-26 10:11:00`, after publish 2026-12-26 10:13:59 still `latest release: v1.33.0`
+  (endpoint lag), then `Up to date: v1.33.1 (latest release: v1.33.1). / Last check: 2026-12-26 10:14:20`.
 
 ## v1.33.0 — 2026-12-26
 

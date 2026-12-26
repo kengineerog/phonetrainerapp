@@ -5,6 +5,57 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.33.1: audit fixes for the Datasets download batch
+
+**Problem (found by the v1.33.0 audit).** (1) The one-batch rule lived in the screen (the same
+`DatasetsDownloads.running` check in `startDownload()` and `beginDownload()`), not in the
+object that owns the state, so any other caller of `begin()` could start a second worker on
+the same `.part` files. (2) The download worker captured `act`, so an activity recreation
+during a batch kept the destroyed activity alive for the rest of the batch. (3) `TESTING`
+said `117 tests (13 + DownloadTextTest 2)` — wrong arithmetic. (4) The docs did not state
+what happens if the process dies during a batch or the storage folder is changed mid-batch.
+
+**Changes.** `DatasetsDownloads.begin(text)` returns `Boolean` (false while `running`; the
+check lives in the owner). `beginDownload()` calls it after the validations and toasts
+`A download is already running` on false (the earlier duplicate check there is gone);
+`startDownload()` keeps an early `running` check only to avoid the folder dialog. The worker
+now calls `Datasets.download(app, …)` with `val app = act.applicationContext`. Docs: TESTING
+arithmetic fixed; `PROJECT_STATUS`, `FEATURES`, `ARCHITECTURE` and the release notes state
+the process-death behavior (worker dies; next `Download selected` resumes from the `.part`
+file), the storage-folder change mid-batch (remaining files read the new folder; the batch
+line keeps the target named at the start) and the short end-of-batch gap (one harmless busy
+toast possible).
+
+**Files.** `app/src/main/java/com/iqmax/ima/DatasetsDownloads.kt`, `DatasetsScreen.kt`,
+`app/build.gradle.kts` (1.33.1, versionCode 56), docs (`CHANGELOG`, `FEATURES`, `ARCHITECTURE`,
+`PROJECT_STATUS`, `TESTING`, `DEVELOPMENT_LOG`), `README.md`, `dist/IMA-Trainer-1.33.1.apk`.
+
+**Why.** A guard belongs to the owner of the flag it tests; the screen only reports the
+refusal. The application context is the right lifetime for a process-wide worker. The behavior
+notes make the documented limits match the code.
+
+**Checks.** Build 502: BUILD SUCCESSFUL in 3m 34s, 0 warnings, 117 host tests (14 classes), 0
+failed; APK 11,781,960 bytes, SHA-256
+`bbdf9a3e97aef6e732a6582a89b7fea57a838f90929d57b2b32fd97bc09ca8ff`, versionCode 56, packaged
+libs unchanged. Emulator API 37 x86_64, build 502 over v1.33.0 data, crash buffer cleared:
+fresh process → Datasets: `Loaded 9 files…`, no download line, manifest `4 verified files ·
+2.3 MB · 0 duplicates`, `Selected: 1 files · 8 B`; tick `train.csv` (`Selected: 2 files · 1.2
+MB`), `Download selected` → `Downloading 1/2 → microSD (SDCARD): .gitignore` / `0 B / 8 B`;
+second tap 0.4 s later → toast `A download is already running`; Dashboard → Datasets (the
+batch finished while Dashboard was open) → `Download finished: 2/2 files verified → microSD
+(SDCARD).` above manifest `4 verified files · 2.3 MB · 0 duplicates`; untick `train.csv`,
+force-stop, relaunch → no download line (new process), manifest 4 verified files, `.gitignore`
+checked, `Selected: 1 files · 8 B`; 0 `iqmax` lines in `logcat -b crash`; updater before
+`Up to date: v1.33.1 (latest release: v1.33.0). / Last check: 2026-12-26 10:11:00`, after publish 2026-12-26 10:13:59 still `latest release: v1.33.0` (endpoint lag),
+then `Up to date: v1.33.1 (latest release: v1.33.1). / Last check: 2026-12-26 10:14:20`.
+
+**Open.** A recreated activity during a batch (application-context worker: inspection and
+compile only), process death during a batch, a storage-folder change mid-batch, a failed file
+inside a batch on a device, and progress after a tab switch while the batch still runs stay
+untested; arm64 library not run; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.33.0: one Datasets download batch at a time, with its own status line
 
 **Problem.** In `DatasetsScreen`, `Download selected` started a `thread { … }` that wrote its

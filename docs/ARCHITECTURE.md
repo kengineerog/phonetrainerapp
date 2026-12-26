@@ -32,7 +32,7 @@ app/src/main/java/com/iqmax/ima/
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2)
   DatasetsForm.kt           saved Datasets-tab inputs: Form (query, datasetId, selected), clamped, toJson/fromJson, keepListed (v1.31.1), load/save in prefs key datasets_form_json (v1.31.0)
   DatasetsResults.kt        saved Datasets-tab search results: Results (query, savedAt, rows), Row (id, downloads, likes), clamped, fromSearch, toJson/fromJson, load/save in prefs key datasets_results_json (v1.32.0)
-  DatasetsDownloads.kt      process-wide Datasets download batch state: running, status, attached screen Ui (downloadStatus, downloadDone), begin/post/finish (v1.33.0)
+  DatasetsDownloads.kt      process-wide Datasets download batch state: running, status, attached screen Ui (downloadStatus, downloadDone), begin(text): Boolean (false while running; owns the busy check, v1.33.1), post, finish (v1.33.0)
   DownloadText.kt           pure status lines of a Datasets download batch: IDLE, BUSY, begin, progress, failed, finished (v1.33.0)
   NetError.kt               NetError.TEXT and text(e): one network error text for Datasets requests; pure Kotlin (v1.31.2)
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
@@ -447,7 +447,10 @@ Since v1.33.0 a `Download selected` batch runs one at a time and its status is p
 download is already running`), shows the batch's progress and result in its own `downloadText`
 label under the status line (`DownloadText` lines; hidden until a batch ran in this process),
 so inspect, search and restore notes do not overwrite it and a rebuilt tab shows the last line
-again; the manifest line refreshes when the batch ends.
+again; the manifest line refreshes when the batch ends. The worker calls `Datasets.download` with
+the application context (v1.33.1), so a recreated activity is not held by a running batch; the
+`.part` resume and the storage folder read per file are unchanged (a folder change mid-batch
+affects the remaining files while the batch line keeps the target named at the start).
 
 ### Tokenizer (Tokenizer.kt)
 
