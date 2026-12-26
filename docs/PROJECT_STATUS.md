@@ -176,11 +176,22 @@ Updated: 2026-12-25 (v1.18.1).
    still open.
 3. Train the remaining declared tensors or remove them from the learned count with a documented
    decision (spec change must be explicit).
-4. Trim `docs/ARCHITECTURE.md` where it repeats the README. The large Kotlin files were split
-   in v1.13.0 (`Core.kt`, `ScreensA.kt`, `ScreensB.kt` removed); `Auto.kt` was split in
-   v1.15.0 and v1.17.1 (`AutoPrototype` 666 lines, `PrototypeReport` 390 lines, `PrototypeStore`
-   137 lines, `PrototypeFormat` 89 lines).
+4. Bind the checkpoint's processed-token count to a token stream identity, or reject a continued
+   run whose stream differs from the one the checkpoint trained on (today the count is accepted
+   for any stream; see Known limitations).
+5. Exercise a continued prototype run on a microSD/SAF token stream (the SAF descriptor seek in
+   `Engine.startTrainingUri`) on a device or an emulator with a SAF tree.
 
+Done (documentation maintenance after v1.18.1): `docs/ARCHITECTURE.md` trimmed from 563 to 499
+lines where it repeated the README — the prototype pipeline steps (now the call structure with
+method and key names; behaviour, text and measured values stay in the README), the checkpoint
+export/import job paragraphs (limits referenced from the README; interface and job-state details
+kept) and the app-side held-out evaluation repetition; a header sentence states the split
+between README (behaviour, text, measurements) and ARCHITECTURE (structure, interfaces, data
+flow, decisions); the stale `PrototypeTextTest` count (24) was removed. The large Kotlin files
+were split in v1.13.0 (`Core.kt`, `ScreensA.kt`, `ScreensB.kt` removed); `Auto.kt` was split in
+v1.15.0 and v1.17.1 (`AutoPrototype` 666 lines, `PrototypeReport` 390 lines, `PrototypeStore`
+137 lines, `PrototypeFormat` 89 lines). No code, build or release change.
 Done in v1.18.1 (v1.18.0 audit pass): the `PrototypeFormat` header comment names the Dashboard
 and plain-field inputs; `continueHint` formats the token count once (same strings, hint read on
 the device); the `Latest valid` branch was observed on the emulator on build 471
@@ -280,8 +291,8 @@ the old section banners removed in build 458; verified on build 458 (all eight t
   the v1.1.0 compatibility ranking in `sampleRows`, the first-use `saveHistory` seeding,
   `historyLines` for entries without `eval`/start data, the report dialog button labels, the
   pipeline branches the move did not touch (download, vocabulary build, tokenization, SAF paths),
-  the inline manual-check box text, and a physical phone. `docs/ARCHITECTURE.md` trim (priority 4)
-  still open.
+  the inline manual-check box text, and a physical phone. The `docs/ARCHITECTURE.md` trim
+  (priority 4) was done later (see the docs-maintenance Done paragraph).
 * v1.14.0 held-out evaluation: verified on builds 459–462 with five Quick runs (continue, fresh,
   continue, continue, continue; checks 7 / 7 passed, unseen NLL 12.344 / 11.953 / 12.344 / 12.344
   / 12.344 on 128 tokens, vs-previous deltas +0.391, +0.000, +0.000). Not exercised: evaluation of an SAF/microSD stream (`evaluateUri`),
@@ -292,8 +303,7 @@ the old section banners removed in build 458; verified on build 458 (all eight t
 * v1.13.0 refactor: build 458 was checked by the compile (0 warnings), the 9 host tests and an
   emulator sweep of all eight tabs (build 457 with a Datasets inspect). Not exercised after the
   move: a training run, a dataset download, an experiment run and checkpoint import/export;
-  their code was not changed by the move. `Auto.kt` was later split in v1.15.0; the
-  `docs/ARCHITECTURE.md` trim (priority 4) is still open.
+  their code was not changed by the move. `Auto.kt` was later split in v1.15.0.
 
 * v1.12.0 paths not exercised on the emulator: a fresh install (no saved keys; the upgrade with
   missing keys showed the old defaults), a saved Continue mode with no valid checkpoint, and

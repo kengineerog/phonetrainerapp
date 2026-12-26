@@ -1,7 +1,9 @@
 # IMA Trainer — Architecture
 
-This document describes the architecture of the actual source tree. It is kept in sync with the
-code; when a module changes, update this file in the same commit.
+This document describes the architecture of the actual source tree: modules, interfaces, data
+flow and decisions. It is kept in sync with the code; when a module changes, update this file in
+the same commit. User-facing behaviour, output text and measured values are in the README and
+`docs/TESTING.md`.
 
 ## Layers
 
@@ -182,87 +184,43 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   `progressPm`), `Engine.refreshStatus()` during a run and runtime info (`Native.specJson()`,
   package and device data).
 
-The pipeline steps of `AutoPrototype`:
+The pipeline steps of `AutoPrototype.run` (user-facing behaviour, result text and measured
+values are described in the README; this is the call structure):
 
-1. **Data**: reuse the newest non-empty `.tokens` stream (microSD via SAF first when newer, then
-   internal), else an existing raw file (plain-text-like files first, then the largest, internal and
-   SAF), else download `Trelis/tiny-shakespeare/input.txt` through `Datasets`.
-2. **Vocabulary**: reuse the loaded vocabulary file `filesDir/vocab/ima_256k.imavocab`, else train
-   one from the raw source with `TokNative.nativeTrainer*` (sample budget 32 MB).
-3. **Tokenize**: stream raw → `auto_<date>_<time>.tokens` on the active storage target.
-4. **Starting weights**: `start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint = null)`
-   records the mode. Fresh (default): `Engine.resetSession()` replaces the session with fresh
-   deterministic weights. Continue: a valid checkpoint (`AutoPrototype.validCheckpoints(ctx)`,
-   newest first) is loaded with `Engine.loadCheckpoint`: the latest valid one when `fromCheckpoint`
-   is null, else the valid checkpoint with that name. If no valid checkpoint exists, the chosen
-   name is not valid or no longer exists, or its `vocab.lock` differs from the loaded vocabulary
-   hash, the run fails with a clear error. `Engine.training` is checked before choosing the
-   starting weights. The result stores `startWeights` (`fresh` / `checkpoint`), `streamOffset` (0
-   for fresh weights; for a continued run the model's `modelProcessedTokens` after the load, the
-   stream token index where training reads) and, for a continued run, `resumedFrom` and
-   `resumedTokens` (the same processed-token count). A continued run that cannot read at that
-   index because the token stream ends there or earlier fails before training with the
-   `PrototypeFormat.offsetError` text (`The checkpoint <name> has processed … tokens, but the
-   token stream <name> has only … tokens. Pick another checkpoint or token stream, or use fresh
-   weights.`).
-   On the Dashboard the start-mode spinner chooses fresh weights or Continue; while Continue is
-   selected, a second spinner lists `Latest valid: <name>` plus one line per valid checkpoint
-   (`<name> · <n> tokens`, `AutoPrototype.checkpointChoiceLabel`). The list is rebuilt only when the
-   run state, the checkpoint directory or the selection changes; `showCkptChoices` ignores spinner
-   selection callbacks while it rebuilds the list (`loadingChoices`) and while the list is empty.
-   The budget index, start mode and chosen checkpoint name are saved in `Storage.prefs`
-   (`proto_budget`, `proto_start_mode`, `proto_continue_ckpt`, through the `PrototypePrefs`
-   object in `PrototypePrefs.kt`) and restored in `DashboardScreen.build()`, so a tab switch, an
-   activity recreation and a new app process keep them; the listeners write only when a value
-   differs from the saved one. A chosen checkpoint that is not in the valid list is cleared
-   (with its saved name) and the selector falls back to `Latest valid`. The hint under the
-   spinners (`PrototypeFormat.continueHint`) names the checkpoint Continue will load, its
-   processed-token count as the start token of the next run, and that a stream too short from
-   there is refused before training.
-5. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram with
-   n-gram and associative memory, MTP, ACL, binary KV), run `Engine.startTraining` with chunk 16
-   and the selected budget (Quick 32 / Standard 128 / Long 512 chunks) from stream token
-   `streamOffset` (0 for fresh weights, the model's processed-token count for a continued run):
-   `Engine.startTraining` seeks the stream file to `streamOffset × 4` bytes and the preference
-   `train_resume_tokens` holds the same value. Checkpoint only at the end as `proto_<date>_<time>`.
-   Before training starts, `PrototypeFormat.shortStreamError` refuses a stream with fewer than
-   `(budget − 1) × chunkTokens + 2` tokens left from `streamOffset` (the smallest remaining count
-   that can always fill the budget: a chunk consumes at most `chunkTokens` tokens, less when it
-   stops at EOS); this applies to fresh and continued runs alike.
-6. **Sample**: three prompts (`"The "`, `"First Citizen:\n"`, `"All:\n"`), each generated through
-   `maskedCompletion(promptIds, 24, 16, vocabSize)` so every picked id is in the built vocabulary.
-   The helper calls `Engine.generate`, cleans the text (control bytes become `·`, newlines become
-   spaces), counts readable characters (letters and digits) and computes `inMask` (all returned ids
-   inside `[maskMin, maskMax)`). The three candidates are sorted best first (readable characters,
-   then text length). The manual check and the Training-tab probe call the same helper.
-7. **Unseen evaluation**: `evaluateUnseen(tk, evalStart)` calls `Engine.evaluateFile` (internal
-   stream) or `Engine.evaluateUri` (SAF stream) with `startToken = streamOffset + trainedTokens`
-   (the first stream token after the part this run trained), `EVAL_CHUNKS = 8` chunks of
-   `CHUNK_TOKENS = 16` tokens. The result
-   stores `evalNll`, `evalTokens`, `evalChunks`, `evalStartToken`, `evalMs` and `evalUniformNll`
-   (ln 256,000 = 12.453, the uniform-guess cross-entropy over the 256,000 output ids), or
-   `evalError` (with `evalTokens` 0) when the evaluator returns no tokens (the stream ends at the
-   trained part) or fails. No weight, optimizer state or checkpoint changes.
-8. **Checks**: `AutoPrototype.buildChecks` records measured checks: data, vocabulary, training,
-   checkpoint, mask and samples, plus `unseen` (NLL, bits/token, token count and the uniform
-   reference, from `PrototypeFormat.unseenSummary(r)`) when `evalNll` exists. Each check is a real
-   file or value test; the card and the report show them with ✓/✗ and a passed count. The
-   training check accepts EOS-truncated chunks (`chunks == budget` and
+1. **Data, vocabulary, tokenize**: reuse the newest non-empty `.tokens` stream (SAF first when
+   newer, then internal), else an existing raw file, else download
+   `Trelis/tiny-shakespeare/input.txt` through `Datasets`; reuse the loaded
+   `filesDir/vocab/ima_256k.imavocab`, else train it from the raw source (32 MB sample budget);
+   stream raw → `auto_<date>_<time>.tokens` on the active target.
+2. **Starting weights** (`start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint = null)`):
+   fresh weights reset the session (`Engine.resetSession()`); Continue loads the latest valid
+   checkpoint or the named valid one (`validCheckpoints`, `Engine.loadCheckpoint`) after comparing
+   its `vocab.lock` with the loaded vocabulary hash. The result stores `startWeights`,
+   `streamOffset` (0 fresh; for Continue the model's `modelProcessedTokens` after the load) and,
+   for a continued run, `resumedFrom` and `resumedTokens`. `PrototypeFormat.offsetError` and
+   `PrototypeFormat.shortStreamError` refuse a stream that ends at or before the offset, or has
+   fewer than `(budgetChunks - 1) × chunkTokens + 2` tokens left from it.
+3. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram, MTP,
+   ACL, binary KV) and call `Engine.startTraining` with chunk 16, the selected budget (32 / 128 /
+   512 chunks) and `streamOffset`; checkpoint only at the end as `proto_<date>_<time>`.
+4. **Sample**: three prompts through `maskedCompletion(promptIds, 24, 16, vocabSize)` (one
+   `Engine.generate` with the `[16, vocabSize)` mask, text cleaning, readable count, `inMask`);
+   candidates are sorted best first (readable characters, then text length).
+5. **Unseen evaluation**: `evaluateUnseen(tk, streamOffset + trainedTokens)` calls
+   `Engine.evaluateFile` or `Engine.evaluateUri` with `EVAL_CHUNKS = 8` chunks of
+   `CHUNK_TOKENS = 16`; the result stores `evalNll`, `evalTokens`, `evalChunks`, `evalStartToken`,
+   `evalMs` and `evalUniformNll`, or `evalError` when nothing was scored.
+6. **Checks**: `AutoPrototype.buildChecks` adds a check only from a measured value or file
+   (`data`, `vocabulary`, `training`, `checkpoint`, `mask`, `samples`, plus `unseen` when `evalNll`
+   exists); the `training` check accepts EOS-truncated chunks (`chunks == budget`,
    `0 < tokens <= chunks × chunkTokens`).
-9. **Save**: `PrototypeStore.persist(ctx, out)` caches the result and writes
-   `filesDir/experiments/prototype.json` (including per-chunk loss curves, candidates, checks,
-   `finishedAt` and the key numbers of the previous finished run).
-10. **History**: when a run ends `ready`, `PrototypeStore.appendHistory(ctx, before, out)` writes
-   the run summary to `filesDir/experiments/prototype_history.json` (newest first, at most
-   `HISTORY_MAX = 12`) before the result object changes, so a card built for the new result already
-   includes the run. `PrototypeStore.loadHistory(ctx)` returns the file, or on first use a single
-   entry seeded from the saved ready result (`finishedAt`, else `time`); nothing is invented.
-   `PrototypeReport.cardState` adds up to `HISTORY_SHOWN = 6` formatted entries (`historyLines`)
-   to `CardState.history`; the Dashboard shows them in the `RUN HISTORY — newest first` list.
-   Entry time is `finishedAt`; a seeded entry from a result saved before 1.3.1 uses `time`
-   (start). On first use `start()` calls `PrototypeStore.historyBeforeRun(ctx)`, which writes
-   the seeded entries before the running state replaces the result, so a stopped/error run cannot
-   drop the last ready run.
+7. **Save and history**: `PrototypeStore.persist` writes `prototype.json` (result, per-chunk loss
+   curves, candidates, checks, `finishedAt`, `previous`); a `ready` run is appended to
+   `prototype_history.json` first (`appendHistory`, at most `HISTORY_MAX = 12` entries, newest
+   first; `historyBeforeRun` seeds one entry from a saved ready result on first use). The budget,
+   start mode and chosen checkpoint live in `Storage.prefs` (`proto_budget`,
+   `proto_start_mode`, `proto_continue_ckpt` via `PrototypePrefs`); `DashboardScreen` restores
+   them in `build()` and shows `PrototypeFormat.continueHint` under the spinners.
 
 `start()` captures the key numbers of the last finished `ready` run in `prevSummary` (budget,
 loss EMA, next-token loss, tokens/s, top-1 accuracy, unseen NLL); the new result stores them as
@@ -274,48 +232,38 @@ stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines`
 `historyFile` live in `PrototypeStore`. A run interrupted by process death is reported as
 `interrupted` on the next load (`PrototypeStore.load`).
 
-`manualCheck(ctx, prompt, maxTokens=24)` runs one masked completion through `maskedCompletion` with
-the typed prompt, stores it in `filesDir/experiments/manual_check.json`
-(`PrototypeStore.saveManualCheck`), and returns the prompt, the session used, text, all returned
-ids, mask bounds, in-mask flag, readable count, boundary flag and time. A new app process starts
-with fresh weights: when `Engine.refreshStatus()` reports 0
-`modelProcessedTokens`, `manualCheck` loads the latest valid checkpoint (`CheckpointStore.list`,
-`Engine.loadCheckpoint`) first and records `session = "loaded checkpoint <name>"`; with no valid
-checkpoint it records `current session (untrained: ...)`. It refuses to run while
-`AutoPrototype.running` or `Engine.training` is true, and never changes `prototype.json`.
+`manualCheck(ctx, prompt, maxTokens=24)` runs one masked completion through `maskedCompletion`
+with the typed prompt, stores it in `filesDir/experiments/manual_check.json`
+(`PrototypeStore.saveManualCheck`) and returns the prompt, the session used, text, ids, mask
+bounds, in-mask flag, readable count, boundary flag and time. A new app process starts with fresh
+weights: when `Engine.refreshStatus()` reports 0 `modelProcessedTokens`, it loads the latest valid
+checkpoint (`CheckpointStore.list`, `Engine.loadCheckpoint`) first and records the session it
+used (`loaded checkpoint <name>`, else `current session (untrained: ...)`). It refuses to run
+while `AutoPrototype.running` or `Engine.training` is true, and never changes `prototype.json`.
 
 `PrototypeReport.cardState(ctx, live)` converts the saved result (or live status while running)
 into a `CardState`: state, badge, progress, loss series, detail text, sample rows, sample summary
-and check rows. The
-built state is cached against the saved result object, so the 1.5 s Dashboard ticker does not
+and check rows. The built state is cached against the saved result object, so the 1.5 s Dashboard ticker does not
 rebuild strings every tick. Saved results from v1.1.0 (no `inMask`/`readable` candidate fields, no
 `checks`) are shown with the v1.1.0 ranking rule (longest text first) and a note that the mask was
 not re-checked.
 
 `PrototypeReport.specSummary(spec)` formats the `Native.specJson()` component lines and the
-`vocab · hidden · heads` line for both the Dashboard spec card and the report. `otherDetail(r)` is
-the detail text for a saved non-ready result (`error`, `stopped`, `interrupted`, fallback `none`),
-shared by
-`cardState` and `report` so the text never depends on the live `running` flag. `historyLines(ctx,
-max = HISTORY_SHOWN, loaded = null)` loads the history (or uses an already-loaded array) and calls
-the pure `formatHistory(entries, max)`, which returns three lines per entry; the card uses the
-default 6, the report passes its loaded array and its length so every saved run (the store keeps
-up to 12) is printed.
+`vocab · hidden · heads` line for the Dashboard spec card and the report. `otherDetail(r)` is the
+detail text for a saved non-ready result (`error`, `stopped`, `interrupted`, fallback `none`),
+shared by `cardState` and `report`. `historyLines(ctx, max = HISTORY_SHOWN, loaded = null)` uses
+the given array or loads the history and calls the pure `formatHistory(entries, max)` (three
+lines per entry); the card shows the newest 6, the report every saved run (up to 12).
 
-`PrototypeReport.report(ctx)` builds the plain-text report: a header (app version and versionCode
-from
-`PackageManager`, package name, `Build` manufacturer/model, Android release and API level,
-`SUPPORTED_ABIS`, time), `Native.specJson()` totals with `specSummary(spec)`, the saved result
-(`readyDetail`, checks from `checkRows`, samples from `sampleRows`/`sampleSummary`; for `running`
-the live `step`/`progress`; for `stopped`, `error` or `interrupted` `otherDetail(r)`; a fixed
-sentence when `PrototypeStore.load(ctx)` is null), the saved manual check
-(`PrototypeStore.loadManualCheck`) and `RUN HISTORY` from `PrototypeStore.loadHistory` +
-`historyLines(ctx, n, history)`. The Dashboard's `showReport()`
-shows the
-report in an `AlertDialog` with a selectable monospace `TextView` in a `ScrollView` and buttons
-Copy (`ClipboardManager.setPrimaryClip`), Share (`ACTION_SEND` `text/plain` chooser) and Close.
-The report is built when the dialog opens; it reads saved files and native spec data only and
-changes no state.
+`PrototypeReport.report(ctx)` builds the plain-text report from saved files and native spec data
+only: app and device header (`PackageManager`, `Build`, `SUPPORTED_ABIS`, time),
+`Native.specJson()` with `specSummary`, the saved result (for `running` the live `step` /
+`progress`; for non-ready results `otherDetail`; a fixed sentence when no result is saved), the
+automatic checks, samples, the saved manual check and `RUN HISTORY` from
+`PrototypeStore.loadHistory` + `historyLines(ctx, n, history)`. `DashboardScreen.showReport()`
+shows it in an `AlertDialog` with a selectable monospace `TextView` in a `ScrollView` and Copy
+(`ClipboardManager.setPrimaryClip`), Share (`ACTION_SEND` `text/plain` chooser) and Close; the
+report is built when the dialog opens and changes no state.
 
 ### Storage (Storage.kt)
 
@@ -379,44 +327,35 @@ Lists checkpoint directories with validity (`manifest.sha256` present and `weigh
 32,000,000 bytes), total bytes, `state.json` summary and `vocab.lock`.
 `exportZip(info, openOut, onProgress)` writes a valid checkpoint directory as a zip archive: a
 folder entry `<name>/` plus one `STORED` entry `<name>/<file>` per regular file (sorted; size and
-CRC32 computed before each entry), with the archive size counted through a private `CountingOut`
-stream. It snapshots the directory listing (name, size, timestamp) before writing and checks it
-again before returning `ok`, so a checkpoint rewritten during the export is reported as an error.
-`CheckpointJobs` (CheckpointsScreen.kt) holds the process-wide import/export job state: the `@Volatile`
-flags `importing` / `exporting`, progress and result strings, and `ui`, the `Ui` callback
-(`jobStatus(reload)`, `jobToast(msg)`) of the Checkpoints screen that currently shows it. A new
-`CheckpointsScreen` registers its callback in `build()` and clears it in `onDestroy()`;
-`postStatus()` / `postDone(msg)` run the callback on the main thread.
-`CheckpointsScreen.exportCheckpoint` checks `CheckpointJobs.exporting`, re-reads the list on tap
-and opens `createDoc("ima_ckpt_<name>.zip", this, PickAction.EXPORT_CHECKPOINT, name, mime =
-"application/zip")`; `onPick` clears the flag on cancel or calls `runExport(uri, name)`, which
-sets the flag and re-reads the checkpoint directory (and reports `checkpoint <name> is no longer
-complete` if it vanished while the picker was open), runs `exportZip` on a worker thread, posts
-progress / the result through `CheckpointJobs` and, when the result is not ok, calls
-`failExport(uri, msg)`: `deletePartialDocument` asks `DocumentsContract.deleteDocument` to remove
-the partial or empty document and the status line appends `(partial file removed)` or
-`(partial file could not be removed)`. The workers use `applicationContext.contentResolver`, so
-they do not depend on the activity instance. Export ticks call `updateStatus(refreshEngine =
-false)`, which reuses the cached engine session line instead of calling `Engine.refreshStatus()`.
+CRC32 computed before each entry), counting the archive size through a private `CountingOut`
+stream. It snapshots the listing (name, size, timestamp) before writing and checks it again
+before returning `ok`, so a checkpoint rewritten during the export is reported as an error.
+`CheckpointJobs` (CheckpointsScreen.kt) holds the process-wide job state: the `@Volatile`
+`importing` / `exporting` flags, progress and result strings, and `ui`, the `Ui` callback
+(`jobStatus(reload)`, `jobToast(msg)`) of the current screen (registered in `build()`, cleared in
+`onDestroy()`; `postStatus` / `postDone` call it on the main thread). `exportCheckpoint` opens
+`createDoc("ima_ckpt_<name>.zip", this, PickAction.EXPORT_CHECKPOINT, name, mime =
+"application/zip")`; `runExport(uri, name)` sets the flag, re-reads the directory
+(`checkpoint <name> is no longer complete` when it vanished while the picker was open), runs
+`exportZip` on a worker thread and, on failure, calls `failExport(uri, msg)`
+(`DocumentsContract.deleteDocument`; the status line appends `(partial file removed)` or
+`(partial file could not be removed)`). Workers use `applicationContext.contentResolver`; export
+ticks call `updateStatus(refreshEngine = false)` to reuse the cached engine line.
 
-`importZip(openIn, onProgress)` reads a checkpoint archive (as written by `exportZip`) from an
-`InputStream`: it streams entries into the hidden folder `<checkpoints>/.import_<millis>`, accepts
-only `<name>/<file>` entries with plain names (no leading `/`, `..`, backslash, nested paths or
-duplicates; at most 32 files and 256 MB; `manifest.sha256` at most 64 KB), refuses an existing
-checkpoint name as soon as the top folder is read, and requires the six files the engine loads.
-`verifyManifest` mirrors `Model::loadCheckpoint` (engine/src/checkpoint.cpp): exact
-`<64 lowercase hex>  <name>` lines (the engine reads `line[0..63]` and `line[66..]`), no duplicate
-entries, SHA-256 of every listed file, the blobs `weights.bin` 32,000,000, `optimizer.bin`
-32,000,000, `kv.bin` 3,096,576, `engram_index.bin` 125,008 (magic `IMAEIDX1`) and
-`optimizer_meta.bin` 768 with those exact sizes, and a listed non-empty `state.json`. On success
-the temp folder is renamed to `<name>`; on any error it is deleted. `CheckpointStore.list` skips
-directories that start with `.`. `CheckpointsScreen.importCheckpoint` checks
-`CheckpointJobs.importing` and opens the picker (`pickOpenFile(this, PickAction.IMPORT_CHECKPOINT,
-mime = "application/zip")`); `onPick` clears the flag on cancel or calls `runImport(uri)`, which
-runs `importZip` on a worker thread, posts `import: reading archive…` / `import: reading archive:
-<size>` and the result through `CheckpointJobs`, and refreshes the card list on success. Because
-the flags and results live in `CheckpointJobs`, a screen recreated while a job runs shows its
-progress and result and refuses a second import or export until the job ends.
+`importZip(openIn, onProgress)` streams a checkpoint archive into `<checkpoints>/.import_<millis>`,
+accepts only plain `<name>/<file>` entries (no leading `/`, `..`, backslash, nested paths or
+duplicates) within the limits listed in the README (at most 32 files and 256 MB, `manifest.sha256`
+at most 64 KB), refuses an existing name as soon as the top folder is read, and requires the six
+files the engine loads. `verifyManifest` mirrors `Model::loadCheckpoint`
+(engine/src/checkpoint.cpp): exact `<64 lowercase hex>  <name>` lines, no duplicates, SHA-256 of
+every listed file, the fixed blob sizes (`weights.bin` 32,000,000, `optimizer.bin` 32,000,000,
+`kv.bin` 3,096,576, `engram_index.bin` 125,008 with magic `IMAEIDX1`, `optimizer_meta.bin` 768)
+and a listed non-empty `state.json`. Success renames the temp folder to `<name>`, any error
+deletes it; `CheckpointStore.list` skips directories that start with `.`. `importCheckpoint` opens
+`pickOpenFile(this, PickAction.IMPORT_CHECKPOINT, mime = "application/zip")`; `runImport(uri)` runs
+`importZip` on a worker thread, posts progress and result through `CheckpointJobs` and refreshes
+the card list on success. Because the flags and results live in `CheckpointJobs`, a recreated
+screen shows a running job and refuses a second import or export until it ends.
 
 ### TrainingService and Update
 
@@ -487,10 +426,7 @@ and scores up to `maxChunks` chunks of up to `chunkTokens + 1` tokens (clamped t
 and `-ln p(next token)` is averaged over the chunk's `tokens.size() − 1` targets. It does not train
 and changes no weight, optimizer state or checkpoint; the sequence is reset at the end of each
 chunk. The result is `{"ok":true,"nll":…,"tokens":…,"chunks":…}` with `nll` weighted by the token
-count of each chunk. The evaluator does not cut chunks at EOS and closes the descriptor. The app
-seeks the stream to `(streamOffset + trainedTokens) × 4` bytes (the first token after the part the
-run trained; `streamOffset` is 0 for fresh weights) and evaluates the next `EVAL_CHUNKS = 8`
-chunks of 16 tokens as a held-out sample; the uniform reference is ln(256,000) = 12.453.
+count of each chunk. The evaluator does not cut chunks at EOS and closes the descriptor.
 
 ### Checkpoints
 
@@ -553,10 +489,10 @@ Dashboard ──► PrototypeReport.cardState() ──► auto card, checks, sam
   results render with a compatibility path instead of invented fields.
 * **One-way prototype result layer**: `PrototypeStore` (saved files), `PrototypeFormat` (pure
   helpers), `PrototypeReport` (card and report text) and `AutoPrototype` (pipeline) depend in one
-  direction only; no layer calls back into the pipeline. `PrototypeTextTest` (24 host JVM tests,
-  `app/src/test/.../PrototypeTextTest.kt`, real `org.json` test dependency) covers the
-  JSON-to-text strings and `PrototypeStoreTest` (10 host JVM tests, temporary directories through
-  the internal `File` overloads) covers the store's file rules, without an emulator.
+  direction only; no layer calls back into the pipeline. `PrototypeTextTest`
+  (`app/src/test/.../PrototypeTextTest.kt`, real `org.json` test dependency) covers the
+  JSON-to-text strings and `PrototypeStoreTest` (temporary directories through the internal `File`
+  overloads) covers the store's file rules, without an emulator.
 * **SAF storage**: Android 10+ has no direct microSD path for apps, so raw datasets and tokenized
   streams use a user-picked SAF tree; checkpoints stay in internal storage.
 * **No floating-point masters**: all persistent model, optimizer and KV bits are binary; the only

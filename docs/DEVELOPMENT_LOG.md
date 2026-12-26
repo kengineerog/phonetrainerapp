@@ -5,6 +5,87 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — Documentation maintenance: trim docs/ARCHITECTURE.md where it repeats the README
+
+### 1. What problem or opportunity was identified
+
+* `docs/ARCHITECTURE.md` was 563 lines and repeated README material: the ten prototype pipeline
+  steps with their output strings, the checkpoint export/import limits and validation contract,
+  and the app-side held-out evaluation detail. Priority 4 in `docs/PROJECT_STATUS.md` ("trim
+  `docs/ARCHITECTURE.md` where it repeats the README") had been open since v1.15.0 and was named
+  by several review passes. A stale test count (`PrototypeTextTest` 24 tests; 28 since v1.18.0)
+  also remained in the Design decisions section.
+
+### 2. What was investigated
+
+* Compared `docs/ARCHITECTURE.md` (sections App layer, Native engine, Rust tokenizer, Data flow,
+  Design decisions) with the README sections "Android app", "Binary engine", "Tokenizer" and
+  "Model specification".
+* Unique architectural content kept: file map, object responsibilities and constants, Engine
+  lock and session rules, `Engine.startTraining` seek/`train_resume_tokens`, result keys,
+  `CheckpointJobs` and worker threading, native function names and clamp values, JNI lists,
+  data-flow diagram and design decisions.
+
+### 3. What changes were implemented
+
+* Header: one sentence now states the split — README and `docs/TESTING.md` hold behaviour, output
+  text and measured values; ARCHITECTURE holds structure, interfaces, data flow and decisions.
+* The `AutoPrototype` pipeline narrative (82 lines) became a 7-step call structure (38 lines)
+  with method and key names only; error texts, result strings and workflow descriptions point to
+  the README. The `manualCheck` paragraph went from 10 to 9 lines and the
+  `specSummary`/`historyLines`/`report` paragraphs from 25 to 17 lines, with the same interface
+  facts.
+* The checkpoint export/import paragraphs were condensed from 41 to 32 lines: limits and the
+  manifest contract refer to the README, while `exportZip`/`importZip`, `verifyManifest`,
+  `CheckpointJobs` and the worker/callback details stay.
+* Held-out evaluation: the trailing app-side repetition was removed (it is covered by pipeline
+  step 5).
+* Design decisions: the hard-coded `PrototypeTextTest` count was removed.
+* `docs/PROJECT_STATUS.md`: priority 4 replaced by the two next open items (checkpoint/stream
+  binding, SAF continued run), Done paragraph added for this maintenance, old "trim still open"
+  notes updated. No `docs/CHANGELOG.md` entry and no version bump: no application change.
+
+### 4. Which files and components were affected
+
+* Documentation only: `docs/ARCHITECTURE.md` (563 → 499 lines, −64: steps −44, `manualCheck`
+  −1, `specSummary`/`historyLines`/`report` −8, checkpoint job paragraphs −9, held-out repetition
+  −3, test bullet −1; header note +3, one joined wrap −1) and `docs/PROJECT_STATUS.md`.
+
+### 5. Why the chosen implementation was appropriate
+
+* The document keeps every interface fact an engineer needs (files, objects, JNI lists, keys,
+  thread rules) and drops workflow text that already lives in the README, so the two documents
+  no longer drift against each other.
+* A targeted section rewrite was safer than a full rewrite: unchanged sections stay as reviewed
+  before.
+
+### 6. What tests or checks were performed
+
+* Line and heading counts before/after; a scripted check that every replacement matched exactly
+  once; markdown fence parity; scan that the removed text does not leave dangling sentences
+  (paragraphs re-read after the edit); line-length scan of the new text (long lines that remain
+  are pre-existing).
+* No code, resource or build file changed: no Gradle build and no emulator run were made for
+  this entry (the released build 471 / v1.18.1 stays the current build).
+
+### 7. What results were obtained
+
+* `docs/ARCHITECTURE.md`: 563 → 499 lines. Sections: Layers, Repository layout, App layer (7
+  modules), Native engine (7 subsections), Rust tokenizer, Data flow, Design decisions.
+* `docs/PROJECT_STATUS.md`: priorities 1–3 unchanged; 4–5 are the new open items; the trim is
+  recorded as done.
+
+### 8. What remains unresolved
+
+* Priorities 1–3 of `docs/PROJECT_STATUS.md` (physical-device verification, prototype sample
+  quality, the remaining fixed tensors) and the two new items (checkpoint/stream binding, SAF
+  continued run).
+* ARCHITECTURE is still 499 lines; the App layer's `MainActivity and Screen` paragraph (about 38
+  lines) and the Datasets config/split rules are longer than the rest but hold facts that are not
+  in the README, so they stay.
+
+---
+
 ## 2026-12-25 — v1.18.1: v1.18.0 audit pass (helper tidy, `Latest valid` branch, doc consistency)
 
 ### 1. What problem or opportunity was identified
