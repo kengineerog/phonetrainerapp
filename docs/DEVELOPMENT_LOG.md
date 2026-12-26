@@ -5,6 +5,62 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.31.2: one network error text for all Datasets requests (v1.31.1 audit hardening)
+
+**Problem.** The v1.31.1 audit found four leftovers of the same class: (1) `download()` and
+`downloadToFile()` still returned the raw exception message on failure, so an offline `Download
+selected` would show `Unable to resolve host …` while Inspect, Search and the restore showed
+`network unavailable (no connection or timeout)`; (2) `Datasets.get()` used `runCatching`
+(catches every `Throwable`, hiding programming errors as a network error) and did not disconnect
+the connection when an exception happened after `openConnection`; (3) `fetchMeta` wrapped the
+splits `get()` in a second `runCatching` that had become dead code; (4) the README v1.31.0
+emulator row still said `0 app crashes` without the online-only correction that the other docs
+got in v1.31.1. The auditor also noted that `DatasetsForm.keepListed` re-clamps its input
+without saying so.
+
+**Changes.** `Datasets.get()` is now a `try { … } catch (e: IOException) { return Triple(0, "",
+null) } finally { c?.disconnect() }` block. New `NetError.kt` (pure Kotlin, no Android imports):
+`NetError.TEXT = "network unavailable (no connection or timeout)"` and `NetError.text(e)` =
+`TEXT` for `UnknownHostException`, `SocketException` (connection refused, no route) and
+`SocketTimeoutException`, else `e.message ?: e.toString()`. `Datasets.NET_ERROR = NetError.TEXT`;
+the two download `getOrElse` blocks use `NetError.text(it)`; the splits `get()` call is direct.
+`NetErrorTest` adds 2 host tests (network exceptions give `TEXT`; other exceptions keep their
+message). `DatasetsForm.keepListed`'s comment now says it clamps (sanitises) its input. README:
+the v1.31.0 row says `0 app crashes online (offline restore crashed; fixed in v1.31.1)`.
+
+**Files.** `app/src/main/java/com/iqmax/ima/Datasets.kt`, `DatasetsForm.kt`, `NetError.kt` (new),
+`app/src/test/java/com/iqmax/ima/NetErrorTest.kt` (new), `app/build.gradle.kts` (1.31.2,
+versionCode 52), docs (`CHANGELOG`, `FEATURES`, `ARCHITECTURE`, `PROJECT_STATUS`, `TESTING`,
+`DEVELOPMENT_LOG`), `README.md`, `dist/IMA-Trainer-1.31.2.apk`.
+
+**Checks.** Build 498: BUILD SUCCESSFUL in 3m 20s, 0 warnings, 112 host tests (12 classes), 0
+failed; APK 11,772,180 bytes, SHA-256
+`f54d89760e0b3e89e758d596d9e2568b49056374e9292f3b46b38e36ab3322c5`, versionCode 52, packaged libs
+unchanged. Emulator API 37 x86_64, build 498 over v1.31.1 data, crash buffer cleared first;
+airplane mode on for the offline parts (ping `unknown host`): online relaunch → Datasets:
+`Loaded 9 files for Trelis/tiny-shakespeare`, `.gitignore` checked, `Selected: 1 files · 8 B`;
+offline `Download selected` for `.gitignore`: `Download finished: 0/1 files verified → microSD
+(SDCARD).`, no crash (the interim `Failed .gitignore: …` line is replaced by the summary at
+once; the error text is covered by `NetErrorTest`); offline relaunch → Datasets:
+`Trelis/tiny-shakespeare: network unavailable (no connection or timeout)`, no crash; online
+again, relaunch → restored `.gitignore` checked, `Selected: 1 files · 8 B`, `Loaded 9 files`;
+0 `iqmax` lines in `logcat -b crash`; updater before `Up to date: v1.31.2 (latest release: v1.31.1). / Last check: 2026-12-26 08:35:14` (08:35:14),
+after `Up to date: v1.31.2 (latest release: v1.31.2). / Last check: 2026-12-26 08:39:48` (08:37:37 still `latest release: v1.31.1`, endpoint lag).
+
+**Why.** One pure helper owns the network error text, so Search, Inspect, the restore and
+`Download selected` give the same readable message, and the mapping is host-tested without
+Android classes. Catching only `IOException` in `get()` keeps real programming errors visible
+instead of turning them into "network unavailable", and the `finally` closes the connection on
+every path. The dead `runCatching` and the README row were corrected in place.
+
+**Open.** An offline `Download selected` error line was not captured on screen (the summary
+line replaces it at once); a slow connect timeout, a tree fetch failing between metadata and
+tree (same `get()` path), activity recreation, a microSD key missing at launch and malformed
+stored JSON on a device were not exercised; a saved path dropped by `keepListed` is host-tested
+only; arm64 library not run; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.31.1: offline Datasets requests return an error, not a crash
 
 **Problem.** The v1.31.0 audit reproduced a real crash: with the network off, opening the

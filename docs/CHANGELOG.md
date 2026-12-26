@@ -3,7 +3,40 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0 and v1.31.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1 and v1.31.2 work).
+
+## v1.31.2 — 2026-12-26
+
+**Hardening from the v1.31.1 audit: one network error text for all Datasets requests.** No change
+to the model spec, weights, checkpoints, engine libraries or the saved forms.
+
+- `Datasets.get()` catches `IOException` only and disconnects the connection in a `finally`
+  block (v1.31.1 used `runCatching`, which also hid non-network errors and did not disconnect
+  after an exception). The redundant `runCatching` around the datasets-server splits request in
+  `fetchMeta` is removed.
+- New `NetError.kt` (pure Kotlin; `NetErrorTest`): `NetError.TEXT` = `network unavailable (no
+  connection or timeout)`; `NetError.text(e)` returns `TEXT` for `UnknownHostException`,
+  `SocketException` (connection refused, no route) and `SocketTimeoutException`, and the
+  exception's own message otherwise, so a local file error is not reported as a network error.
+  `Datasets.NET_ERROR` = `NetError.TEXT`.
+- `download()` and `downloadToFile()` (`Download selected`) return `NetError.text(e)` on failure
+  instead of the raw exception message, so an offline download reads `network unavailable (no
+  connection or timeout)` like Inspect, Search and the restore. The `DatasetsForm.keepListed`
+  comment now says that it clamps (sanitises) its input.
+- Doc correction: the README v1.31.0 emulator row now says `0 app crashes online (offline
+  restore crashed; fixed in v1.31.1)`.
+- Tests: new `NetErrorTest` (2 tests: network exceptions → `TEXT`; other exceptions keep their
+  message). 112 host tests in 12 classes, 0 failed.
+- Build 498: BUILD SUCCESSFUL in 3m 20s, 0 warnings. APK 11,772,180 bytes, SHA-256
+  `f54d89760e0b3e89e758d596d9e2568b49056374e9292f3b46b38e36ab3322c5`, versionCode 52.
+- Emulator (build 498, installed over v1.31.1 data; crash buffer cleared; airplane mode with
+  ping `unknown host`): online relaunch → Datasets: `Loaded 9 files for
+  Trelis/tiny-shakespeare`, `.gitignore` checked, `Selected: 1 files · 8 B`; offline `Download
+  selected`: `Download finished: 0/1 files verified → microSD (SDCARD).`, no crash; offline
+  relaunch → Datasets: `Trelis/tiny-shakespeare: network unavailable (no connection or
+  timeout)`, no crash; online again, relaunch → restored `.gitignore` checked, `Selected: 1
+  files · 8 B`, `Loaded 9 files`; 0 `iqmax` lines in the crash log; updater before `Up to date: v1.31.2 (latest release: v1.31.1). / Last check: 2026-12-26 08:35:14`,
+  after `Up to date: v1.31.2 (latest release: v1.31.2). / Last check: 2026-12-26 08:39:48` (08:37:37 still `latest release: v1.31.1`, endpoint lag).
 
 ## v1.31.1 — 2026-12-26
 
