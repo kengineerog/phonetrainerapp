@@ -3,16 +3,24 @@ package com.iqmax.ima
 import java.util.Locale
 
 /**
- * Pure text and numbers of the Hardware-tab "System checks" card (v1.34.0): one [Check] per row
- * (title, short chip, detail line, percent 0..100) for the storage target (microSD or internal),
- * the last inspected dataset and its downloaded share of all files, the Hugging Face token for
- * gated datasets, the Vulkan and OpenCL GPU probes, CPU load and RAM use. HardwareScreen only
- * reads the values and draws the bars; this file has no Android code and is host-tested in
- * SystemChecksTest.
+ * Pure text and numbers of the Hardware-tab "System checks" card (v1.34.0; provenance, typed
+ * token results and title constants v1.34.1): one [Check] per row (title, short chip, detail
+ * line, percent 0..100) for the storage target (microSD or internal, with the internal part of
+ * the stored files), the last inspected dataset and its downloaded share of all files, the
+ * Hugging Face token for gated datasets, the Vulkan and OpenCL GPU probes, app CPU and RAM use.
+ * HardwareScreen only reads the values and draws the bars; this file has no Android code and is
+ * host-tested in SystemChecksTest.
  */
 object SystemChecks {
     enum class Level { OK, WARN, BAD, INFO }
     data class Check(val title: String, val chip: String, val detail: String, val percent: Int, val level: Level)
+
+    const val STORAGE_TITLE = "Storage target"
+    const val TOKEN_TITLE = "Hugging Face token"
+    const val VULKAN_TITLE = "Vulkan GPU"
+    const val OPENCL_TITLE = "OpenCL GPU"
+    const val CPU_TITLE = "App CPU"
+    const val RAM_TITLE = "RAM"
 
     /** Percent of [done] in [total], clamped to 0..100 (0 when the total is unknown). */
     fun percentOf(done: Long, total: Long): Int =
@@ -25,27 +33,38 @@ object SystemChecks {
     fun maskToken(token: String): String =
         if (token.length <= 10) "…" else token.take(7) + "…" + token.takeLast(4)
 
-    /** Storage target: is the microSD card the storage target, and how much space is free. */
+    /** True for a gated Hugging Face flag other than "false" (auto and manual both need a token). */
+    fun gated(gated: String): Boolean = !(gated.isEmpty() || gated == "false" || gated == "False")
+
+    /** Gated flag of Hugging Face metadata as a short note. */
+    fun gatedNote(gated: String): String = when {
+        !gated(gated) -> "not gated"
+        gated == "auto" -> "gated: auto (a token may be needed)"
+        else -> "GATED ($gated): needs a Hugging Face token with access"
+    }
+
+    /**
+     * Storage target: is the microSD card the storage target, how much space is free, and are
+     * the verified manifest files really there. [appFiles] / [appBytes] are the verified files
+     * stored in internal app storage (manifest `storage` = "app"); when the target is the
+     * microSD card they turn the row to WARN, because those files are not on the card.
+     */
     fun storage(label: String, saf: Boolean, removable: Boolean, ok: Boolean, freeKnown: Boolean,
-                freeBytes: Long, totalBytes: Long, dsFiles: Int, dsBytes: Long): Check {
-        val stored = "stored datasets: $dsFiles file(s) · ${fmtBytes(dsBytes)}"
+                freeBytes: Long, totalBytes: Long, dsFiles: Int, dsBytes: Long, appFiles: Int, appBytes: Long): Check {
+        val appNote = if (saf && appFiles > 0) " · $appFiles file(s) · ${fmtBytes(appBytes)} are in internal app storage (download them again to move them to the microSD card)" else ""
+        val stored = "stored datasets: $dsFiles file(s) · ${fmtBytes(dsBytes)}$appNote"
         val freePct = percentOf(freeBytes, totalBytes)
         val free = if (freeKnown) "free ${fmtBytes(freeBytes)} of ${fmtBytes(totalBytes)} ($freePct% free) · $stored"
                    else "free space unknown · $stored"
         return when {
-            saf && !ok -> Check("Storage target", "PERMISSION",
+            saf && !ok -> Check(STORAGE_TITLE, "PERMISSION",
                 "$label · Storage folder permission is missing: Settings → Choose storage folder. · $stored", 0, Level.BAD)
-            saf && removable -> Check("Storage target", "MICROSD", "microSD card: $label · $free", freePct, Level.OK)
-            saf -> Check("Storage target", "NOT MICROSD", "SAF folder on non-removable storage: $label · $free", freePct, Level.WARN)
-            else -> Check("Storage target", "INTERNAL", "internal app storage (no microSD folder chosen) · $free", freePct, Level.WARN)
+            saf && removable && appFiles > 0 -> Check(STORAGE_TITLE, if (appFiles >= dsFiles) "IN INTERNAL" else "PARTLY INTERNAL",
+                "microSD card: $label · $free", freePct, Level.WARN)
+            saf && removable -> Check(STORAGE_TITLE, "MICROSD", "microSD card: $label · $free", freePct, Level.OK)
+            saf -> Check(STORAGE_TITLE, "NOT MICROSD", "SAF folder on non-removable storage: $label · $free", freePct, Level.WARN)
+            else -> Check(STORAGE_TITLE, "INTERNAL", "internal app storage (no microSD folder chosen) · $free", freePct, Level.WARN)
         }
-    }
-
-    /** Gated flag of Hugging Face metadata as a short note. */
-    fun gatedNote(gated: String): String = when {
-        gated.isEmpty() || gated == "false" || gated == "False" -> "not gated"
-        gated == "auto" -> "gated: auto (a token may be needed)"
-        else -> "GATED ($gated): needs a Hugging Face token with access"
     }
 
     /** Last inspected dataset: verified bytes of all files (the "percentage of all dataset"). */
@@ -60,26 +79,35 @@ object SystemChecks {
             pct, if (verifiedBytes > 0L) Level.OK else Level.INFO)
     }
 
-    /** Hugging Face token row; the detail tells where to put the token. */
-    fun token(token: String): Check =
-        if (token.isEmpty()) Check("Hugging Face token", "NOT SET",
-            "No token saved. Put a read token in Settings → Hugging Face access (field hf_…), tap Save token, then tap Test token here. Gated datasets (for example lmsys) need it.", 0, Level.WARN)
-        else Check("Hugging Face token", "SET",
-            "Saved token ${maskToken(token)} (app-private preferences, sent only to huggingface.co). Tap Test token to check it.", 100, Level.OK)
+    /**
+     * Hugging Face token row; the detail tells where to put the token. When the last inspected
+     * dataset ([gatedId], [gated]) is gated, the detail adds that `Test token` checks whether
+     * the token can open that dataset.
+     */
+    fun token(token: String, gatedId: String = "", gated: String = ""): Check {
+        val gnote = if (gatedId.isNotEmpty() && gated(gated))
+            "\nInspected dataset $gatedId: ${gatedNote(gated)}. Test token checks whether the token can open it." else ""
+        return if (token.isEmpty()) Check(TOKEN_TITLE, "NOT SET",
+            "No token saved. Put a read token in Settings → Hugging Face access (field hf_…), tap Save token, then tap Test token here. Gated datasets (for example lmsys) need it.$gnote", 0, Level.WARN)
+        else Check(TOKEN_TITLE, "SET",
+            "Saved token ${maskToken(token)} (app-private preferences, sent only to huggingface.co). Tap Test token to check it.$gnote", 100, Level.OK)
+    }
+
+    /** [c] with a "Testing token…" line while the background check runs. */
+    fun tokenTesting(c: Check): Check = c.copy(detail = c.detail + "\nTesting token…")
 
     /**
-     * [c] with a [HfAuth] test result appended on its own detail line. A failed check turns the
-     * row to WARN with a matching chip and an empty bar (a green SET chip with a rejected token
-     * would be misleading); a valid token keeps the SET row.
+     * [c] with a [HfAuth] result appended on its own detail line. A failed check turns the row
+     * to WARN with a matching chip and an empty bar (a green SET chip with a rejected token or
+     * no dataset access would be misleading); a valid result keeps the row.
      */
-    fun withResult(c: Check, result: String): Check {
-        val d = c.detail + "\n" + result
-        return when {
-            result.startsWith("Token valid") -> c.copy(detail = d)
-            result.startsWith("Token rejected") -> c.copy(detail = d, chip = "REJECTED", percent = 0, level = Level.WARN)
-            result.startsWith("Token has no access") -> c.copy(detail = d, chip = "NO ACCESS", percent = 0, level = Level.WARN)
-            result.startsWith("Token not checked") -> c.copy(detail = d, chip = "NOT CHECKED", percent = 0, level = Level.WARN)
-            else -> c.copy(detail = d)
+    fun withResult(c: Check, r: HfAuth.Result): Check {
+        val d = c.detail + "\n" + r.text
+        return when (r.status) {
+            HfAuth.Status.VALID -> c.copy(detail = d)
+            HfAuth.Status.REJECTED -> c.copy(detail = d, chip = "REJECTED", percent = 0, level = Level.WARN)
+            HfAuth.Status.NO_ACCESS -> c.copy(detail = d, chip = "NO ACCESS", percent = 0, level = Level.WARN)
+            HfAuth.Status.NOT_CHECKED -> c.copy(detail = d, chip = "NOT CHECKED", percent = 0, level = Level.WARN)
         }
     }
 
@@ -88,44 +116,42 @@ object SystemChecks {
 
     /** Vulkan state from the hardware probe: loader, devices, compute backend (probe only in v1). */
     fun vulkan(loader: Boolean, devices: Int, deviceName: String, computeBackend: Boolean): Check {
-        val name = deviceName
         return when {
-            !loader -> Check("Vulkan GPU", "NO LOADER", "Vulkan loader: no — this device has no Vulkan loader library.", 0, Level.WARN)
-            devices <= 0 -> Check("Vulkan GPU", "NO DEVICE", "Vulkan loader: yes · no Vulkan device found.", 33, Level.WARN)
-            computeBackend -> Check("Vulkan GPU", "READY", "Vulkan loader: yes · devices: $devices · $name · compute backend: yes.", 100, Level.OK)
-            else -> Check("Vulkan GPU", "PROBE ONLY",
-                "Vulkan loader: yes · devices: $devices · $name · compute backend: no (probe only in v1; training and inference run on the CPU backend).", 66, Level.INFO)
+            !loader -> Check(VULKAN_TITLE, "NO LOADER", "Vulkan loader: no — this device has no Vulkan loader library.", 0, Level.WARN)
+            devices <= 0 -> Check(VULKAN_TITLE, "NO DEVICE", "Vulkan loader: yes · no Vulkan device found.", 33, Level.WARN)
+            computeBackend -> Check(VULKAN_TITLE, "READY", "Vulkan loader: yes · devices: $devices · $deviceName · compute backend: yes.", 100, Level.OK)
+            else -> Check(VULKAN_TITLE, "PROBE ONLY",
+                "Vulkan loader: yes · devices: $devices · $deviceName · compute backend: no (probe only in v1; training and inference run on the CPU backend).", 66, Level.INFO)
         }
     }
 
     /** OpenCL state from the hardware probe: loader, device, kernel build and kernel result. */
     fun opencl(loader: Boolean, device: Boolean, deviceName: String, kernelBuild: Boolean, kernelCorrect: Boolean, matvecMs: Double): Check {
-        val name = deviceName
         return when {
-            !loader -> Check("OpenCL GPU", "NO LOADER", "OpenCL loader: no — this device has no OpenCL loader library.", 0, Level.WARN)
-            !device -> Check("OpenCL GPU", "NO DEVICE", "OpenCL loader: yes · no OpenCL device found.", 25, Level.WARN)
-            !kernelBuild -> Check("OpenCL GPU", "NOT BUILT", "OpenCL device: $name · kernel build failed.", 50, Level.WARN)
-            !kernelCorrect -> Check("OpenCL GPU", "WRONG RESULT", "OpenCL device: $name · kernel built: yes · result mismatch.", 75, Level.WARN)
-            else -> Check("OpenCL GPU", "KERNEL OK",
-                "OpenCL device: $name · kernel built: yes · correct: yes" + (if (matvecMs > 0) " · matvec " + String.format(Locale.US, "%.2f", matvecMs) + " ms" else "") + ".",
+            !loader -> Check(OPENCL_TITLE, "NO LOADER", "OpenCL loader: no — this device has no OpenCL loader library.", 0, Level.WARN)
+            !device -> Check(OPENCL_TITLE, "NO DEVICE", "OpenCL loader: yes · no OpenCL device found.", 25, Level.WARN)
+            !kernelBuild -> Check(OPENCL_TITLE, "NOT BUILT", "OpenCL device: $deviceName · kernel build failed.", 50, Level.WARN)
+            !kernelCorrect -> Check(OPENCL_TITLE, "WRONG RESULT", "OpenCL device: $deviceName · kernel built: yes · result mismatch.", 75, Level.WARN)
+            else -> Check(OPENCL_TITLE, "KERNEL OK",
+                "OpenCL device: $deviceName · kernel built: yes · correct: yes" + (if (matvecMs > 0) " · matvec " + String.format(Locale.US, "%.2f", matvecMs) + " ms" else "") + ".",
                 100, Level.OK)
         }
     }
 
-    /** CPU use of the app process in percent of one core (from [CpuSampler]; a negative value means no sample yet). */
+    /** App process CPU in percent of one core (from [CpuSampler]; a negative value means no sample yet). */
     fun cpu(pct: Int, maxTempC: Double): Check {
-        if (pct < 0) return Check("CPU load", "SAMPLING", "No CPU sample yet; the value shows after the next refresh (about 1.5 s).", 0, Level.INFO)
+        if (pct < 0) return Check(CPU_TITLE, "SAMPLING", "No CPU sample yet; the value shows after the next refresh (about 1.5 s).", 0, Level.INFO)
         val p = pct.coerceIn(0, 100)
         val temp = if (maxTempC > 0.0) " · max SoC temperature " + String.format(Locale.US, "%.1f", maxTempC) + " °C" else ""
-        return Check("CPU load", "$p%", "App CPU: $p% of one core since the last refresh (Android 8+ blocks whole-device CPU load for apps)$temp.", p, if (p >= 90) Level.WARN else Level.INFO)
+        return Check(CPU_TITLE, "$p%", "$p% of one core since the last refresh (Android 8+ blocks whole-device CPU load for apps)$temp.", p, if (p >= 90) Level.WARN else Level.INFO)
     }
 
     /** RAM use from telemetry: used = total - available. */
     fun ram(totalKB: Long, availKB: Long): Check {
-        if (totalKB <= 0L) return Check("RAM", "N/A", "RAM use is not reported by this device's telemetry.", 0, Level.INFO)
+        if (totalKB <= 0L) return Check(RAM_TITLE, "N/A", "RAM use is not reported by this device's telemetry.", 0, Level.INFO)
         val avail = availKB.coerceIn(0L, totalKB)
         val usedKB = totalKB - avail
         val pct = percentOf(usedKB, totalKB)
-        return Check("RAM", "$pct%", "used ${fmtBytes(usedKB * 1024)} of ${fmtBytes(totalKB * 1024)} · available ${fmtBytes(avail * 1024)}", pct, if (pct >= 85) Level.WARN else Level.INFO)
+        return Check(RAM_TITLE, "$pct%", "used ${fmtBytes(usedKB * 1024)} of ${fmtBytes(totalKB * 1024)} · available ${fmtBytes(avail * 1024)}", pct, if (pct >= 85) Level.WARN else Level.INFO)
     }
 }

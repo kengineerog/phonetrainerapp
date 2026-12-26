@@ -13,13 +13,21 @@ import kotlin.math.roundToInt
  */
 object CpuSampler {
     /**
+     * Longest sample window that still counts as "since the last refresh" (v1.34.1): the screen
+     * tick is about 1.5 s, so a longer gap (tab or app was away) gives -1 and the row shows
+     * SAMPLING until the next refresh instead of dividing by the whole away time.
+     */
+    const val MAX_WINDOW_MS = 4000L
+
+    /**
      * CPU percent of one core used between two samples; -1 when the samples are not usable
-     * (no previous wall time, wall clock did not move, or the CPU time went backwards).
+     * (no previous wall time, wall clock did not move, the CPU time went backwards, or the
+     * window is longer than [MAX_WINDOW_MS]).
      */
     fun percent(prevCpuMs: Long, prevWallMs: Long, cpuMs: Long, wallMs: Long): Int {
         val dw = wallMs - prevWallMs
         val dc = cpuMs - prevCpuMs
-        if (prevWallMs <= 0L || dw <= 0L || dc < 0L) return -1
+        if (prevWallMs <= 0L || dw <= 0L || dc < 0L || dw > MAX_WINDOW_MS) return -1
         return (dc * 100.0 / dw).roundToInt().coerceIn(0, 100)
     }
 }

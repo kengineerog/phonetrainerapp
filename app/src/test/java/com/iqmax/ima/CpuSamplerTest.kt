@@ -10,6 +10,11 @@ class CpuSamplerTest {
         assertEquals(100, CpuSampler.percent(1000, 5000, 2500, 6500))
         assertEquals(100, CpuSampler.percent(1000, 5000, 9000, 6500))
         assertEquals(67, CpuSampler.percent(0, 1000, 1000, 2500))
+        // The longest window that still counts as "since the last refresh".
+        assertEquals(4000L, CpuSampler.MAX_WINDOW_MS)
+        assertEquals(3, CpuSampler.percent(1000, 5000, 1120, 9000))
+        assertEquals(-1, CpuSampler.percent(1000, 5000, 1500, 9001))
+        assertEquals(-1, CpuSampler.percent(1000, 5000, 60000, 5000 + 600000))
     }
 
     @Test fun unusableSamples() {

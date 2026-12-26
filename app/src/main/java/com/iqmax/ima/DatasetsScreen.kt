@@ -250,6 +250,9 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
 
     private fun renderMeta(meta: JSONObject) {
         detailBox.removeAllViews()
+        // v1.34.1: id, gated flag and revision for the System checks token test (saved before the
+        // listing, so a gated dataset whose listing fails without a token is still known).
+        DatasetSummary.metaSave(act, DatasetSummary.metaOf(currentId, meta))
         val card = act.card("Dataset: $currentId", "Inspection only; choose files below.")
         val lic = meta.optString("license")
         val gated = meta.optString("gated", "false")

@@ -44,7 +44,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
     @Volatile private var lastTele: JSONObject? = null
     @Volatile private var tokenBusy = false
     private var tokenResultFor: String? = null
-    private var tokenResult = ""
+    private var tokenResult: HfAuth.Result? = null
     private var hwDone = false
     private var cpuPrevMs = -1L
     private var cpuPrevWall = -1L
@@ -138,31 +138,40 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
     private fun updateChecks(u: JSONObject) {
         if (!::storageCheck.isInitialized) return
         val manifest = Datasets.loadManifest(act).optJSONArray("files") ?: JSONArray()
-        val (allFiles, allBytes) = DatasetSummary.allVerified(manifest)
+        val all = DatasetSummary.allVerified(manifest)
         show(storageCheck, SystemChecks.storage(u.optString("targetLabel"), u.optString("targetSaf").isNotEmpty(),
             u.optBoolean("targetRemovable"), u.optBoolean("targetOk", true), u.optBoolean("freeKnown", true),
-            u.optLong("freeBytes"), u.optLong("totalBytes"), allFiles, allBytes))
+            u.optLong("freeBytes"), u.optLong("totalBytes"), all.files, all.bytes, all.appFiles, all.appBytes))
         val s = DatasetSummary.load(act)
         if (s.id.isEmpty()) show(datasetCheck, SystemChecks.dataset("", 0, 0, 0, 0, ""))
         else {
-            val (vf, vb) = DatasetSummary.verifiedIn(manifest, s.id)
-            show(datasetCheck, SystemChecks.dataset(s.id, vf, vb, s.files, s.bytes, s.gated))
+            val st = DatasetSummary.verifiedIn(manifest, s.id)
+            show(datasetCheck, SystemChecks.dataset(s.id, st.files, st.bytes, s.files, s.bytes, s.gated))
         }
-        val tok = Storage.hfToken(act)
-        val base = SystemChecks.token(tok)
-        val res = when {
-            tokenBusy -> "Testing token…"
-            tok.isNotEmpty() && tok == tokenResultFor -> tokenResult
-            else -> ""
-        }
-        show(tokenCheckRow, if (res.isEmpty()) base else SystemChecks.withResult(base, res))
+        showTokenRow()
         val j = hw
         if (j != null) updateGpuChecks(j)
-        else if (hwDone) {
-            show(vulkanCheck, SystemChecks.gpuNoData("Vulkan GPU"))
-            show(openclCheck, SystemChecks.gpuNoData("OpenCL GPU"))
-        }
+        else if (hwDone) showGpuNoData()
         updateTeleChecks()
+    }
+
+    /** Token row from the saved token, the inspected dataset meta and the last typed result. */
+    private fun showTokenRow() {
+        if (!::tokenCheckRow.isInitialized) return
+        val tok = Storage.hfToken(act)
+        val m = DatasetSummary.metaLoad(act)
+        val base = SystemChecks.token(tok, m.id, m.gated)
+        val r = tokenResult
+        show(tokenCheckRow, when {
+            tokenBusy -> SystemChecks.tokenTesting(base)
+            r != null && tok.isNotEmpty() && tok == tokenResultFor -> SystemChecks.withResult(base, r)
+            else -> base
+        })
+    }
+
+    private fun showGpuNoData() {
+        show(vulkanCheck, SystemChecks.gpuNoData(SystemChecks.VULKAN_TITLE))
+        show(openclCheck, SystemChecks.gpuNoData(SystemChecks.OPENCL_TITLE))
     }
 
     private fun updateTeleChecks() {
@@ -190,20 +199,26 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
         show(openclCheck, SystemChecks.opencl(oc.optBoolean("loader"), oc.optBoolean("device"), oc.optString("deviceName"), oc.optBoolean("kernelBuild"), oc.optBoolean("kernelCorrect"), oc.optDouble("matvecMs", -1.0)))
     }
 
-    /** Checks the saved token in the background with the Hugging Face whoami endpoint. */
+    /**
+     * Checks the saved token in the background: access to the inspected gated dataset when there
+     * is one (HfAuth.checkAccess), else the token itself (HfAuth.check, whoami-v2). A result is
+     * kept only for the token it was made with, so a token cleared or changed during the check
+     * never paints a stale row.
+     */
     private fun testToken() {
         val tok = Storage.hfToken(act)
         if (tok.isEmpty()) { act.toast("No token saved: Settings → Hugging Face access"); return }
         if (tokenBusy) return
         tokenBusy = true
-        val ctx = act.applicationContext
+        val m = DatasetSummary.metaLoad(act)
+        val gated = m.id.isNotEmpty() && SystemChecks.gated(m.gated)
+        showTokenRow()
         thread {
-            val r = HfAuth.check(ctx, tok)
+            val r = if (gated) HfAuth.checkAccess(tok, m.id, m.sha) else HfAuth.check(tok)
             main.post {
                 tokenBusy = false
-                tokenResultFor = tok
-                tokenResult = r.text
-                if (::tokenCheckRow.isInitialized) show(tokenCheckRow, SystemChecks.withResult(SystemChecks.token(tok), r.text))
+                if (Storage.hfToken(act) == tok) { tokenResultFor = tok; tokenResult = r }
+                showTokenRow()
             }
         }
     }
@@ -259,10 +274,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
             main.post {
                 hw = j; hwDone = true; renderHw()
                 if (j != null) updateGpuChecks(j)
-                else if (::vulkanCheck.isInitialized) {
-                    show(vulkanCheck, SystemChecks.gpuNoData("Vulkan GPU"))
-                    show(openclCheck, SystemChecks.gpuNoData("OpenCL GPU"))
-                }
+                else if (::vulkanCheck.isInitialized) showGpuNoData()
             }
         }
     }
@@ -335,7 +347,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
                     if (t != null && ::teleText.isInitialized) {
                         val freqs = t.optJSONArray("coreFreqKHz")
                         teleText.text = "RAM total ${fmtBytes(t.optLong("memTotalKB") * 1024)} · available ${fmtBytes(t.optLong("memAvailKB") * 1024)}\n" +
-                            "CPU load ${if (t.optDouble("cpuLoad", -1.0) >= 0) String.format("%.1f%%", t.optDouble("cpuLoad") * 100) else "unavailable (Android 8+ blocks /proc/stat for apps)"}\n" +
+                            "device CPU load ${if (t.optDouble("cpuLoad", -1.0) >= 0) String.format("%.1f%%", t.optDouble("cpuLoad") * 100) else "unavailable (Android 8+ blocks /proc/stat for apps)"}\n" +
                             "max SoC/CPU temp: ${if (t.optDouble("maxTempC", -1.0) > 0) String.format("%.1f °C", t.optDouble("maxTempC")) else "not exposed"} · battery: ${if (t.optDouble("batteryTempC", -1000.0) > -100) String.format("%.1f °C", t.optDouble("batteryTempC")) else "not exposed"}\n" +
                             "core freq kHz: ${freqs ?: "[]"}"
                     }
