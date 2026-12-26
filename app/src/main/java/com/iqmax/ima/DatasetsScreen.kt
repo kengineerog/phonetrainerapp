@@ -57,6 +57,9 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         searchResults = act.vbox()
         search.addV(searchResults)
         c.addView(search)
+        // v1.32.0: the last search results are shown again (caption says they are saved; Search refreshes them).
+        val savedResults = DatasetsResults.load(act)
+        if (savedResults.rows.isNotEmpty()) renderResults(savedResults, saved = true)
 
         val cat = act.card("IMA dataset catalogue", "Curated sources from the IMA specification. Inspect before downloading; never downloads automatically.")
         catalogBox = act.vbox()
@@ -160,6 +163,25 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
             "\nmanifest: $verified verified files · ${fmtBytes(bytes)} · $dup duplicates\n$lines"
     }
 
+    /** Renders search rows: a fresh result, or the saved rows of the last search with a caption (v1.32.0). */
+    private fun renderResults(res: DatasetsResults.Results, saved: Boolean) {
+        searchResults.removeAllViews()
+        if (res.rows.isEmpty()) {
+            searchResults.addView(act.label("No results or network unavailable.", 12f, Palette.dim))
+            return
+        }
+        if (saved) {
+            val whenText = if (res.savedAt > 0) " · " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(res.savedAt)) else ""
+            searchResults.addView(act.label("Saved results for \"${res.query}\"$whenText — tap Search to refresh", 11f, Palette.dim))
+        }
+        for (row in res.rows) {
+            val line = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            line.addView(act.label("${row.id}\n↓${row.downloads} · ♥${row.likes}", 12f, Palette.text, mono = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            line.addView(act.button("Inspect") { inspect(row.id) })
+            searchResults.addView(line)
+        }
+    }
+
     private fun doSearch() {
         val q = searchEdit.text.toString().trim()
         if (q.isEmpty()) return
@@ -167,18 +189,10 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         thread {
             val arr = Datasets.search(act, q)
             main.post {
-                searchResults.removeAllViews()
-                if (arr.length() == 0) {
-                    searchResults.addView(act.label("No results or network unavailable.", 12f, Palette.dim))
-                } else {
-                    for (i in 0 until arr.length()) {
-                        val o = arr.getJSONObject(i)
-                        val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                        row.addView(act.label("${o.optString("id")}\n↓${o.optInt("downloads")} · ♥${o.optInt("likes")}", 12f, Palette.text, mono = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                        row.addView(act.button("Inspect") { inspect(o.optString("id")) })
-                        searchResults.addView(row)
-                    }
-                }
+                val res = DatasetsResults.fromSearch(q, arr, System.currentTimeMillis())
+                renderResults(res, saved = false)
+                // A search with rows replaces the saved results (v1.32.0); no rows (no hits or offline) keeps them.
+                if (res.rows.isNotEmpty()) DatasetsResults.save(act, res)
                 statusText.text = "Search: ${arr.length()} results for \"$q\""
             }
         }
