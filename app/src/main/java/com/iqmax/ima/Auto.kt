@@ -162,7 +162,10 @@ object AutoPrototype {
             res.put("tokenReused", false)
         }
         val tk = tok
-        res.put("tokenStream", tk.name).put("tokenStreamStorage", if (tk.uri != null) "saf" else "app")
+        // "saf": a SAF document on removable storage (the microSD card); "saf_folder": a SAF folder on
+        // non-removable storage (the report names it "SAF folder", not "microSD"); "app": internal storage.
+        val streamStorage = if (tk.uri == null) "app" else if (Storage.target(ctx).removable) "saf" else "saf_folder"
+        res.put("tokenStream", tk.name).put("tokenStreamStorage", streamStorage)
         // Identity of the stream content (name, bytes, SHA-256 of the whole stream file): written
         // into the new checkpoint's stream.json sidecar and compared with the checkpoint's recorded
         // stream on a continued run. Null when the stream cannot be read (never blocks a fresh run).

@@ -336,15 +336,15 @@ cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniL
 # 3. APK
 ./gradlew assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew assembleRelease   # signed with keystore/ima-release.jks (passwords in keystore.properties)
-./gradlew testDebugUnitTest # host JVM unit tests (ConfigSplitIndexTest, PrototypeTextTest, PrototypeStoreTest)
+./gradlew testDebugUnitTest # host JVM unit tests (ConfigSplitIndexTest, PrototypeTextTest, PrototypeStoreTest, StreamIdentityTest)
 ```
 
-Installable build for the phone: `dist/IMA-Trainer-1.19.0.apk`
+Installable build for the phone: `dist/IMA-Trainer-1.19.1.apk`
 ([download the latest release](https://github.com/kengineerog/phonetrainerapp/releases/latest))
 (release build, signed with APK
-Signature Scheme v2, package `com.iqmax.ima`, version 1.19.0, versionCode 31, minSdk 29, native code for
+Signature Scheme v2, package `com.iqmax.ima`, version 1.19.1, versionCode 32, minSdk 29, native code for
 `arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
-or run `adb install -r dist/IMA-Trainer-1.19.0.apk`. Version 1.0.1 and later check GitHub Releases
+or run `adb install -r dist/IMA-Trainer-1.19.1.apk`. Version 1.0.1 and later check GitHub Releases
 for updates inside the app (see Releases below). A phone that still runs 1.0.0 must install 1.0.1
 (or a newer release) once by hand, because 1.0.0 has no updater. Uninstall any earlier debug IMA build first: a debug
 APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
@@ -497,7 +497,9 @@ loader availability; the app repeats the same discovery at runtime.
   no identity and are accepted for any stream, so their processed-token count can still point into
   a different stream. Manual saves after a prototype run or after loading a checkpoint with
   `stream.json` carry that identity. The Dashboard Continue hint names the different-stream
-  refusal; it applies only when the checkpoint records a stream.
+  refusal only when the checkpoint records a stream (since v1.19.1). The report names a token
+  stream on a SAF folder of non-removable storage `SAF folder`; removable SAF storage stays
+  `microSD` (since v1.19.1).
 * In-app experiments use small token budgets (a few chunks); treat differences as preliminary
   measurements, not validated architectural conclusions.
 * The 256K vocabulary requires a large diverse corpus. On a small sample the trainer stops when no

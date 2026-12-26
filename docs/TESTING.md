@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (29 tests, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (30 tests, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -713,6 +713,99 @@ Final v1.7.0 APK (build 37): 11,627,428 bytes, SHA-256
 badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build 36 (first
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
+
+### v1.19.1 Precise Continue hint, `SAF folder` report label, SAF continued runs and export/import (emulator API 37, x86_64)
+
+* Why: the v1.19.0 audit named a hint overclaim (the Dashboard hint named the different-stream
+  refusal even for checkpoints without `stream.json`, which are accepted on any stream), and the
+  SAF-folder continued run showed the report calling a non-removable SAF folder `microSD`
+  (PROJECT_STATUS priority 4: continued prototype run on a SAF token stream).
+* Code: `PrototypeFormat.kt` (`continueHint(loadName, processedTokens, chosen, streamRecorded)`:
+  the clause `, or is not the stream the checkpoint trained on,` appears only when
+  `streamRecorded` is true; KDoc updated); `DashboardScreen.kt` (passes `load.stream != null`);
+  `Auto.kt` (`tokenStreamStorage` = `saf` when the SAF document is on removable storage,
+  `saf_folder` on non-removable storage, `app` for internal storage); `PrototypeReport.kt`
+  (prints `microSD`, `SAF folder` or `internal`; unknown/absent value → `internal` as before);
+  `PrototypeTextTest.kt` (new test `continueHintNamesTheDifferentStreamRefusalOnlyWhenAStreamIsRecorded`,
+  the existing hint calls pass `true`, one report assertion for `saf_folder`; 30 tests);
+  `app/build.gradle.kts` (version 1.19.1, versionCode 32). No engine, tokenizer, JNI or
+  checkpoint-layout change.
+* Host JVM tests: build 473 `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD
+  SUCCESSFUL in 4m 1s (first compile of the round), 0 `w:` lines, 55 tests (`ConfigSplitIndexTest`
+  9, `PrototypeStoreTest` 10, `PrototypeTextTest` 30, `StreamIdentityTest` 6), 0 skipped, 0
+  failed, 0 errors. Build 474 (after the `saf_folder` label change) → BUILD SUCCESSFUL in 2m 36s,
+  0 `w:` lines, same 55 tests, 0 failed.
+* Release build 474 (final): APK 11,709,272 bytes, SHA-256
+  `24025597e3dc378df6dd81f222e012606e0ad21af5673cf64aba6647b7d5c1bf`, versionCode 32, versionName
+  1.19.1, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same key (cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`). First build 473 (before
+  the label fix): 11,709,212 bytes, SHA-256
+  `e96bf63d93b7667b32f704c352462e1370303db7259f1a7ca02f8e88aa50d73a`. `dist/` holds only the
+  build 474 APK (`dist/IMA-Trainer-1.19.1.apk`).
+* Emulator: API 37, `x86_64`, 4 cores; the AVD has no SD card (`/storage` holds `emulated` and
+  `self` only; `sm list-volumes all` lists no public volume), so the storage folder is
+  `Documents/ima_saf` on primary storage (folder created with `adb shell mkdir -p`, chosen in
+  Settings with the SAF tree picker: Documents → ima_saf → USE THIS FOLDER → ALLOW). Settings then
+  showed `Storage target: SAF folder · free 6.74 GB of 9.70 GB / SAF root:
+  content://com.android.externalstorage.documents/tree/primary%3ADocuments%2Fima_saf`.
+  * SAF token stream: Training tab → `Tokenize raw file…` → `[internal] test.csv (116.4 KB)`
+    wrote `/sdcard/Documents/ima_saf/ima/tokenized/test.csv_63105.tokens` (209,388 bytes =
+    52,347 tokens, SHA-256
+    `fb0efecebfaf9e74fd85433598d1f0af9b49a2c345fe60004f192b47326e739c` — the same SHA-256 as the
+    internal `test.csv_95402.tokens`; same bytes, other name).
+  * Build 473, Dashboard with `Latest valid: proto_1225_174926` (bound to
+    `input.txt_82186.tokens`): hint ended `… from token 2,020. A stream that cannot fill the
+    budget from there, or is not the stream the checkpoint trained on, is refused before
+    training.` Start: ERROR after 6 s: `The checkpoint proto_1225_174926 was trained on the token
+    stream input.txt_82186.tokens (fingerprint 9a079d600eb3…); the selected token stream
+    test.csv_63105.tokens is a different stream (fingerprint fb0efecebfaf…). Its processed-token
+    count belongs to the stream it trained on. Pick another checkpoint or use fresh weights.` No
+    job started and no checkpoint was added: the mismatch was computed over the SAF document.
+  * Build 473, spinner → `proto_1225_144823 · 1,024 tokens` (unbound): hint ended `… from token
+    1,024. A stream that cannot fill the budget from there is refused before training.` (no
+    different-stream clause). Start: READY in 147 s, `continued from proto_1225_144823 (1,024
+    tokens trained before this run)`, `data: test.csv_63105.tokens`, `starts at token 1,024`,
+    `32 chunks · 499 tokens of max 512 (chunks stop at EOS) · 3.80 tok/s`, `EMA 19.233 ·
+    next-token 12.116`, `top-1 0.4%`, `unseen: NLL 11.939 (17.22 bits/token) on 128 tokens after
+    the trained part · uniform reference 12.453 (ln 256,000)`, checks 7 / 7, checkpoint
+    `proto_1225_182647`; the report still printed `token stream: test.csv_63105.tokens (52,347
+    tokens, microSD)` (the wrong label this round fixes); the new card showed `stream:
+    test.csv_63105.tokens · fb0efecebfaf… · 52,347 tokens`, and the older cards showed `stream:
+    input.txt_82186.tokens · 9a079d600eb3… · 480,812 tokens` or `stream: not recorded`.
+  * Build 474 (`versionName=1.19.1`), restored chosen `proto_1225_144823` (unbound): hint `…
+    from token 1,024. A stream that cannot fill the budget from there is refused before
+    training.` (no clause). Spinner → `Latest valid: proto_1225_182647` (bound, SAF stream):
+    hint `… load proto_1225_182647 (1,523 tokens trained) first, … from token 1,523. A stream
+    that cannot fill the budget from there, or is not the stream the checkpoint trained on, is
+    refused before training.` Start: READY in 152 s, `continued from proto_1225_182647 (1,523
+    tokens trained before this run)`, `token stream: test.csv_63105.tokens (52,347 tokens, SAF
+    folder)`, `starts at token 1,523`, `497 tokens … 3.80 tok/s · 4123 ms/chunk`, `EMA 18.947 ·
+    next-token 12.064`, `top-1 1.2%`, `unseen: NLL 12.151 (17.53 bits/token) on 128 tokens after
+    the trained part`, `vs previous Quick run (32 chunks): next-token loss −0.052 · loss EMA
+    −0.286 · top-1 accuracy +0.8% · unseen NLL +0.213 · speed −0.00 tok/s`, checkpoint
+    `proto_1225_183855`; history `#1  12-25 18:41 · Quick 32 chunks · from proto_1225_182647
+    (1,523 tokens before) / 497 tokens · EMA 18.947 · next 12.064 · top-1 1.2% · eval 12.151 /
+    3.80 tok/s · proto_1225_183855`; cards: `proto_1225_183855` and `proto_1225_182647` show
+    `stream: test.csv_63105.tokens · fb0efecebfaf… · 52,347 tokens`, `proto_1225_174926` and
+    `proto_1225_174356` show `stream: input.txt_82186.tokens · 9a079d600eb3… · 480,812 tokens`,
+    `proto_1225_161931` shows `stream: not recorded`.
+  * Export: Checkpoints → `Export .zip…` on `PROTO_1225_183855` → the picker opened in `ima_saf`
+    with `ima_ckpt_proto_1225_183855.zip` → SAVE wrote 67,224,749 bytes (`export: … 64.1 MB · 9
+    files · 5190 ms`). `adb pull` + zip listing: 9 files under `proto_1225_183855/`, including
+    `stream.json` 151 bytes: `{"version":1,"name":"test.csv_63105.tokens","bytes":209388,
+    "tokens":52347,"sha256":"fb0efecebfaf9e74fd85433598d1f0af9b49a2c345fe60004f192b47326e739c"}`.
+  * Import: a copy of the zip with the folder renamed `proto_imp_test` was pushed to the SAF
+    folder and imported with Checkpoints → `Import .zip…` (`import: proto_imp_test · 64.1 MB · 9
+    files · 3535 ms`); the card `PROTO_IMP_TEST · VALID LAYOUT` showed `stream:
+    test.csv_63105.tokens · fb0efecebfaf… · 52,347 tokens`; `Verify` reported `verify:
+    proto_imp_test: manifest + blobs verified, loaded`; then `Delete` → `Delete proto_imp_test?`
+    → DELETE removed the card.
+  * Crash buffer: 0 FATAL lines for `com.iqmax.ima`.
+* Not exercised in v1.19.1: removable microSD storage (the AVD has no SD card; the SAF folder is
+  on primary storage and Settings marks it "not on removable storage" as designed), a manual save
+  with no known session stream, a fresh-weights run on build 474, a continued run of a checkpoint
+  on the same stream bytes under another name, an unreadable stream, a corrupted or oversized
+  `stream.json` on the device, and anything on a physical phone.
 
 ### v1.19.0 Token-stream identity in checkpoints (emulator API 37, x86_64)
 

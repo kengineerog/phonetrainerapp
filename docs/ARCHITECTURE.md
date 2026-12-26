@@ -179,14 +179,17 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   from the start position), `streamMismatchError` (error text when the checkpoint's recorded
   stream SHA-256 and the selected stream's SHA-256 differ; null when they match or either side is
   unknown) and `continueHint` (the Dashboard hint under the start-mode spinners: the checkpoint
-  Continue will load, its processed-token count as the start token, the short-stream refusal and
-  the different-stream refusal). Shared by the pipeline (`unseen` check text, train progress
+  Continue will load, its processed-token count as the start token, the short-stream refusal and,
+  since v1.19.1 only when the checkpoint records a stream (`streamRecorded`), the different-stream
+  refusal). Shared by the pipeline (`unseen` check text, train progress
   numbers, `evalUniformNll`, the stream checks), the Dashboard and the report text.
 * `PrototypeReport` (`PrototypeReport.kt`): the Dashboard card state (`cardState` with its cache,
   `CardState`, `SampleRow`, `CheckRow`), the plain-text report (`report`), `specSummary`, the
   detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `previousLine`,
   `sampleRows`, `sampleMeta`, `sampleSummary`, `checkRows`, `budgetName`, `budgetLabel`) and the
-  history lines (`historyLines`, `formatHistory`, private `HISTORY_SHOWN = 6`). Inputs: saved data
+  history lines (`historyLines`, `formatHistory`, private `HISTORY_SHOWN = 6`). The report's
+  `token stream:` line prints the storage as `microSD` (`saf`), `SAF folder` (`saf_folder`) or
+  `internal` (any other value). Inputs: saved data
   from `PrototypeStore`, the live run state (`AutoPrototype.running`, `step`, `progress`,
   `progressPm`), `Engine.refreshStatus()` during a run and runtime info (`Native.specJson()`,
   package and device data).
@@ -200,7 +203,9 @@ values are described in the README; this is the call structure):
    `filesDir/vocab/ima_256k.imavocab`, else train it from the raw source (32 MB sample budget);
    stream raw → `auto_<date>_<time>.tokens` on the active target. The stream identity is computed
    once (`StreamIdentity.hash`, `streamSha256` in the result; its byte length is used for
-   `streamTokens` when known).
+   `streamTokens` when known). Result key `tokenStreamStorage`: `saf` (removable SAF storage,
+   the microSD card), `saf_folder` (a SAF folder on non-removable storage, since v1.19.1) or
+   `app` (internal storage).
 2. **Starting weights** (`start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint = null)`):
    `AutoPrototype.run` refuses while `Engine.training` is true. Fresh weights reset the session
    (`Engine.resetSession()`); Continue loads the latest valid checkpoint or the named valid one

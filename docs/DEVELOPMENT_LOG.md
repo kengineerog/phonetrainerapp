@@ -5,6 +5,112 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.19.1: precise Continue hint, `SAF folder` label, SAF continued runs and export/import
+
+### 1. What problem or opportunity was identified
+
+* The v1.19.0 audit named two gaps: the Dashboard Continue hint always ended `… or is not the
+  stream the checkpoint trained on, is refused before training`, which is not true for a
+  checkpoint without `stream.json` (older builds, Training tab, imports, manual saves with an
+  unknown stream) because such a checkpoint is accepted on any stream; and the only part of the
+  v1.19.0 feature with no device evidence was the SAF path — a continued prototype run on a SAF
+  token stream (`StreamIdentity.hash(ctx, uri)`, the SAF descriptor seek in
+  `Engine.startTrainingUri`, the `stream.json` of a SAF-trained checkpoint) plus export/import of
+  a checkpoint with `stream.json` (PROJECT_STATUS priority 4).
+
+### 2. What was investigated
+
+* `continueHint` has two call sites: `DashboardScreen` (where `load` is a `CheckpointStore.Info`
+  with `stream`) and `PrototypeTextTest`. `tokenStreamStorage` is written in `AutoPrototype.run`
+  step 3 from `tk.uri != null`, and `PrototypeReport` printed `microSD` for every `saf` value;
+  `Storage.target(ctx).removable` already tells a microSD card from a SAF folder on internal
+  storage, and Settings already warns for the latter.
+* The AVD `ima_test` has no SD card: `config.ini` has `hw.sdCard=yes` and `sdcard.size=512 MB`,
+  but no `sdcard.img` exists and `/storage` lists only `emulated` and `self` (`sm list-volumes
+  all`: `private` and `emulated;0`). A SAF folder on primary storage can be created with
+  `adb shell mkdir -p /sdcard/Documents/ima_saf` and picked in the DocumentsUI tree picker
+  (Documents → ima_saf → USE THIS FOLDER → ALLOW); the tokenize dialog and
+  `Storage.safTokenDocs` then work on `ima/tokenized/` under that folder.
+* Training tab `Tokenize raw file…` writes to the SAF target's `ima/tokenized/` with the native
+  streaming tokenizer; `AutoPrototype.findTokenStream` prefers the newest SAF document when it is
+  not older than the newest internal stream.
+
+### 3. What changes were implemented
+
+* `PrototypeFormat.continueHint(loadName, processedTokens, chosen, streamRecorded)`: the phrase
+  `, or is not the stream the checkpoint trained on,` is included only when `streamRecorded` is
+  true; otherwise the sentence is the v1.17.0 one (`A stream that cannot fill the budget from
+  there is refused before training.`). `DashboardScreen` passes `load.stream != null`.
+* `AutoPrototype.run` step 3 sets `tokenStreamStorage` to `saf` for a SAF document on removable
+  storage, `saf_folder` for a SAF document on non-removable storage, `app` for internal storage.
+  `PrototypeReport` prints `microSD`, `SAF folder` or `internal` (any other value → `internal`,
+  as before).
+* `PrototypeTextTest`: new test `continueHintNamesTheDifferentStreamRefusalOnlyWhenAStreamIsRecorded`
+  (unbound chosen checkpoint exact text, no `trained on`, unknown count with and without the
+  clause), the existing hint calls pass `true`, and one new `saf_folder` report assertion.
+* Version 1.19.1, versionCode 32.
+
+### 4. Which files and components were affected
+
+* `app/src/main/java/com/iqmax/ima/PrototypeFormat.kt` (hint parameter, KDoc),
+  `DashboardScreen.kt` (hint call), `Auto.kt` (result key value), `PrototypeReport.kt` (report
+  label), `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt` (30 tests),
+  `app/build.gradle.kts`, `dist/IMA-Trainer-1.19.1.apk`. No engine, tokenizer, JNI, storage or
+  checkpoint-layout change.
+
+### 5. Why the chosen implementation was appropriate
+
+* A pure fourth parameter keeps the hint text testable without Android classes and keeps the
+  decision (`Info.stream != null`) where the checkpoint is known. The new `saf_folder` value
+  only adds a case to a display-only result key: old results keep `saf`/`app` and print as before,
+  and unknown values still fall back to `internal`.
+
+### 6. What tests or checks were performed
+
+* Host JVM tests: build 473 `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD
+  SUCCESSFUL in 4m 1s, 0 `w:` lines, 55 tests (9 + 10 + 30 + 6), 0 failed. Build 474 (after the
+  label change) → BUILD SUCCESSFUL in 2m 36s, 0 `w:` lines, same 55 tests, 0 failed. First
+  attempts at each build passed without test or compile errors.
+* Release build 474 (final): APK 11,709,272 bytes, SHA-256
+  `24025597e3dc378df6dd81f222e012606e0ad21af5673cf64aba6647b7d5c1bf`, versionCode 32, versionName
+  1.19.1, arm64-v8a + x86_64, same key. Build 473 (before the label fix): 11,709,212 bytes,
+  SHA-256 `e96bf63d93b7667b32f704c352462e1370303db7259f1a7ca02f8e88aa50d73a`.
+* Emulator API 37 x86_64 with the SAF folder `Documents/ima_saf` on primary storage:
+  * Tokenized `[internal] test.csv` to the SAF folder: `test.csv_63105.tokens` (52,347 tokens,
+    SHA-256 `fb0efecebfaf…`, the same bytes as internal `test.csv_95402.tokens`).
+  * Build 473: bound `proto_1225_174926` refused on the SAF stream after 6 s (both streams and
+    fingerprints named, no training, no new checkpoint); continued Quick run from unbound
+    `proto_1225_144823` on the SAF stream READY in 147 s (499 tokens, unseen NLL 11.939, checks
+    7 / 7, checkpoint `proto_1225_182647` with `stream: test.csv_63105.tokens · fb0efecebfaf… ·
+    52,347 tokens`); the report still said `microSD` for the SAF folder (the label bug).
+  * Build 474: hint for the chosen unbound `proto_1225_144823` has no different-stream clause;
+    hint for `Latest valid: proto_1225_182647` (bound) has it; continued Quick run from
+    `proto_1225_182647` on the same SAF stream READY in 152 s (497 tokens, `starts at token
+    1,523`, `token stream: test.csv_63105.tokens (52,347 tokens, SAF folder)`, unseen NLL 12.151,
+    checks 7 / 7, checkpoint `proto_1225_183855`); history row and cards as expected.
+  * Export of `PROTO_1225_183855`: 67,224,749 bytes, 9 files including `stream.json` (151 bytes,
+    name `test.csv_63105.tokens`, bytes 209,388, tokens 52,347, SHA-256 `fb0efecebfaf…`). Re-import
+    of a copy renamed `proto_imp_test`: card showed the same stream line; Verify: `manifest +
+    blobs verified, loaded`; deleted again.
+  * Crash buffer: 0 FATAL lines for the app.
+
+### 7. What the results were
+
+* The hint now matches the behaviour in both states on the device; the report names the SAF
+  folder correctly; the SAF half of the v1.19.0 feature (identity over a SAF document, SAF
+  descriptor seek, `stream.json` for a SAF-trained checkpoint) and export/import with
+  `stream.json` work on the emulator. PROJECT_STATUS priority 4 was rewritten to the remaining
+  edges (removable microSD storage, manual save without a known stream, same bytes under another
+  name, corrupted/oversized `stream.json`, unreadable stream, fresh weights on the current
+  build).
+
+### 8. What remains unresolved
+
+* Not exercised: removable microSD storage (no SD card in the AVD; the SAF folder is on primary
+  storage), a manual save with no known session stream, a fresh-weights run on build 474, a
+  continued run on the same stream bytes under another name, an unreadable stream, a corrupted
+  or oversized `stream.json` on the device, and anything on a physical phone.
+
 ## 2026-12-25 — v1.19.0: continued runs check the token stream the checkpoint trained on
 
 ### 1. What problem or opportunity was identified

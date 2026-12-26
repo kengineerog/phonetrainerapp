@@ -90,18 +90,20 @@ object PrototypeFormat {
      * Hint under the Dashboard start-mode spinners. [loadName] is the checkpoint Continue will
      * load and [processedTokens] its processed-token count (null when its summary has none).
      * Since v1.17.0 a continued run trains the next part of the token stream from that count, so
-     * the hint names the start token and says that a stream too short from there, or a stream
-     * that differs from the one the checkpoint trained on, is refused before training. Shared by
-     * the Dashboard and the host tests.
+     * the hint names the start token and says that a stream too short from there is refused
+     * before training. Since v1.19.1 it says that a different stream is also refused, but only
+     * when [streamRecorded] is true (the checkpoint has a stream.json identity); a checkpoint
+     * without one is accepted on any stream. Shared by the Dashboard and the host tests.
      */
-    fun continueHint(loadName: String, processedTokens: Long?, chosen: Boolean): String {
+    fun continueHint(loadName: String, processedTokens: Long?, chosen: Boolean, streamRecorded: Boolean): String {
         val which = if (chosen) "chosen checkpoint" else "latest valid checkpoint"
         val n = processedTokens?.let { String.format(Locale.US, "%,d", it) }
         val count = if (n == null) "trained token count unknown" else "$n tokens trained"
         val start = if (n == null) "from the checkpoint's processed-token count" else "from token $n"
         return "Fresh: reset the session to the same deterministic weights before training. " +
             "Continue ($which): load $loadName ($count) first, then train the selected budget on the next part " +
-            "of the token stream, $start. A stream that cannot fill the budget from there, or is not the " +
-            "stream the checkpoint trained on, is refused before training."
+            "of the token stream, $start. A stream that cannot fill the budget from there" +
+            (if (streamRecorded) ", or is not the stream the checkpoint trained on," else "") +
+            " is refused before training."
     }
 }

@@ -3,7 +3,46 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1 and v1.19.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0 and v1.19.1 work).
+
+## v1.19.1 — 2026-12-26
+
+**Continue hint names the different-stream refusal only for bound checkpoints; accurate `SAF folder` stream label**
+
+* What changed: `PrototypeFormat.continueHint` takes a fourth parameter `streamRecorded`;
+  `DashboardScreen` passes `load.stream != null`. A checkpoint with `stream.json` gets the
+  v1.19.0 sentence (`… A stream that cannot fill the budget from there, or is not the stream the
+  checkpoint trained on, is refused before training.`); a checkpoint without one (older builds,
+  Training tab, imported archives, manual saves with an unknown session stream) gets the v1.17.0
+  sentence (`… A stream that cannot fill the budget from there is refused before training.`),
+  because such a checkpoint is accepted on any stream. The prototype result key
+  `tokenStreamStorage` is now `saf` only for a SAF document on removable storage (the microSD
+  card), `saf_folder` for a SAF folder on non-removable storage, and `app` for internal storage;
+  `PrototypeReport` prints `microSD`, `SAF folder` or `internal` respectively (before, every SAF
+  stream printed as `microSD`).
+* Why: the v1.19.0 audit named the hint overclaim for unbound checkpoints; the SAF-folder
+  continued run on the emulator (priority 4) showed the report calling a non-removable SAF
+  folder `microSD`.
+* Affected: `PrototypeFormat.kt`, `DashboardScreen.kt`, `Auto.kt`, `PrototypeReport.kt`,
+  `PrototypeTextTest.kt` (new test `continueHintNamesTheDifferentStreamRefusalOnlyWhenAStreamIsRecorded`
+  plus a `SAF folder` report assertion; 30 tests), `app/build.gradle.kts` (version 1.19.1,
+  versionCode 32). No engine, tokenizer, JNI or checkpoint-layout change; results saved by older
+  builds keep their `saf`/`app` value and print as before.
+* Verified (builds 473 and 474): `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD
+  SUCCESSFUL, 0 compiler warnings, 55 tests (9 + 10 + 30 + 6), 0 failed. Emulator API 37 x86_64
+  with the storage folder `Documents/ima_saf` on primary storage (SAF folder; the AVD has no SD
+  card): continued Quick runs on the SAF token stream `test.csv_63105.tokens` (52,347 tokens)
+  READY from the unbound `proto_1225_144823` (147 s, checkpoint `proto_1225_182647`) and from the
+  bound `proto_1225_182647` (152 s, report `token stream: test.csv_63105.tokens (52,347 tokens,
+  SAF folder)`, checks 7 / 7, checkpoint `proto_1225_183855`); the bound `proto_1225_174926` was
+  refused on the SAF stream after 6 s; hints correct for a bound checkpoint (clause) and for the
+  chosen unbound `proto_1225_144823` (no clause); export of `PROTO_1225_183855` (9 files
+  including `stream.json`), re-import as `proto_imp_test` with the same stream line, Verify
+  `manifest + blobs verified, loaded`, deleted again. See `docs/TESTING.md` §v1.19.1.
+* Not exercised: removable microSD storage (no SD card in the AVD), a manual save with no known
+  session stream, a fresh-weights run on build 474, a continued run on the same stream bytes
+  under another name, an unreadable stream, a corrupted or oversized `stream.json` on the
+  device, and anything on a physical phone.
 
 ## v1.19.0 — 2026-12-26
 

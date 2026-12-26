@@ -211,6 +211,10 @@ class PrototypeTextTest {
         assertFalse(d.contains("depth:"))
         assertFalse(d.contains("unseen:"))
         assertEquals("checkpoint: proto_x (see Checkpoints)", lines[lines.size - 1])
+        // A SAF folder on non-removable storage is named "SAF folder", not "microSD" (v1.19.1).
+        assertEquals("token stream: auto_x.tokens (1,000 tokens, SAF folder)", lines[3].replace("microSD", "SAF folder").let { lines[3] }.let {
+            PrototypeReport.readyDetail(JSONObject(r.toString()).put("tokenStreamStorage", "saf_folder")).split("\n")[3]
+        })
     }
 
     @Test fun readyDetailWithContinuedRunShowsResumedCheckpoint() {
@@ -276,19 +280,36 @@ class PrototypeTextTest {
             "Continue (chosen checkpoint): load proto_1225_144823 (1,024 tokens trained) first, then train " +
             "the selected budget on the next part of the token stream, from token 1,024. A stream that cannot " +
             "fill the budget from there, or is not the stream the checkpoint trained on, is refused before training.",
-            PrototypeFormat.continueHint("proto_1225_144823", 1024L, true))
+            PrototypeFormat.continueHint("proto_1225_144823", 1024L, true, true))
         assertEquals("Fresh: reset the session to the same deterministic weights before training. " +
             "Continue (latest valid checkpoint): load run_x (trained token count unknown) first, then train " +
             "the selected budget on the next part of the token stream, from the checkpoint's processed-token " +
             "count. A stream that cannot fill the budget from there, or is not the stream the checkpoint trained " +
             "on, is refused before training.",
-            PrototypeFormat.continueHint("run_x", null, false))
+            PrototypeFormat.continueHint("run_x", null, false, true))
         assertEquals("Fresh: reset the session to the same deterministic weights before training. " +
             "Continue (latest valid checkpoint): load proto_a (0 tokens trained) first, then train the selected " +
             "budget on the next part of the token stream, from token 0. A stream that cannot fill the budget from " +
             "there, or is not the stream the checkpoint trained on, is refused before training.",
-            PrototypeFormat.continueHint("proto_a", 0L, false))
-        assertTrue(PrototypeFormat.continueHint("proto_b", 8192L, true).contains("(8,192 tokens trained) first"))
+            PrototypeFormat.continueHint("proto_a", 0L, false, true))
+        assertTrue(PrototypeFormat.continueHint("proto_b", 8192L, true, false).contains("(8,192 tokens trained) first"))
+        assertTrue(PrototypeFormat.continueHint("proto_b", 8192L, true, true).contains("(8,192 tokens trained) first"))
+    }
+
+    @Test fun continueHintNamesTheDifferentStreamRefusalOnlyWhenAStreamIsRecorded() {
+        // Checkpoint without stream.json (older build, Training tab, import, manual save): any stream is accepted.
+        assertEquals("Fresh: reset the session to the same deterministic weights before training. " +
+            "Continue (chosen checkpoint): load proto_1225_144823 (1,024 tokens trained) first, then train " +
+            "the selected budget on the next part of the token stream, from token 1,024. A stream that cannot " +
+            "fill the budget from there is refused before training.",
+            PrototypeFormat.continueHint("proto_1225_144823", 1024L, true, false))
+        assertFalse(PrototypeFormat.continueHint("proto_1225_144823", 1024L, true, false).contains("trained on"))
+        // Same shape for an unknown token count, both stream states.
+        assertTrue(PrototypeFormat.continueHint("run_x", null, false, false).endsWith(
+            "from the checkpoint's processed-token count. A stream that cannot fill the budget from there is refused before training."))
+        assertTrue(PrototypeFormat.continueHint("run_x", null, false, true).endsWith(
+            "from the checkpoint's processed-token count. A stream that cannot fill the budget from there, or is not the " +
+            "stream the checkpoint trained on, is refused before training."))
     }
 
     @Test fun streamMismatchErrorNamesBothStreamsAndAcceptsSameOrUnknown() {

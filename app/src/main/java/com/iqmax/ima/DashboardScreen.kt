@@ -353,7 +353,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 "Fresh: reset the session to the same deterministic weights before training. Continue: no valid checkpoint yet, so run once with fresh weights first."
             else {
                 val processed = if (load.summary.has("processedTokens")) load.summary.optLong("processedTokens") else null
-                PrototypeFormat.continueHint(load.name, processed, chosen != null)
+                PrototypeFormat.continueHint(load.name, processed, chosen != null, load.stream != null)
             }
         }
         val sSig = cs.samples.joinToString("|") { "${it.best}:${it.prompt}:${it.text}:${it.meta}" }
