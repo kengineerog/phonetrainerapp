@@ -35,9 +35,10 @@ app/src/main/java/com/iqmax/ima/
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
-  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, continueHint)
+  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard prototype choices (budget, start mode, Continue checkpoint)
+  StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
@@ -120,7 +121,12 @@ swap is in progress it returns the last saved status instead of waiting.
   (`Os.lseek`) when `resumeTokens > 0`, then run `Native.trainSession(...)` on a background
   thread.
   `training` is true while that thread runs; `statusJson` and `phase` hold the last native result;
-  `onDone` and `onTrainingEnd` callbacks run on the main thread.
+  `onDone` and `onTrainingEnd` callbacks run on the main thread. Both take an optional
+  `stream: StreamIdentity? = null`: the automatic prototype passes the stream it trained on, the
+  Training tab passes nothing. When the run ends `done` or `stopped`, the thread writes
+  `vocab.lock` and (for a non-null identity) `stream.json` into the checkpoint directory, and
+  sets `sessionStream` to that identity (null for the Training tab) before `training` becomes
+  false; an error run clears it.
 * `generate(prompt, maxTokens, scope, domain, vocabMin, vocabMax)` calls `Native.generate`.
 * `evaluateFile(file, startToken, maxChunks, chunkTokens)` and `evaluateUri(uri, ...)` call
   `Native.evaluateFile` through `withModelIfIdle` (read lock; refused while training): the stream
@@ -130,11 +136,14 @@ swap is in progress it returns the last saved status instead of waiting.
   `{"ok":true,"nll":…,"tokens":…,"chunks":…}` or `{"ok":false,"error":…}`. The native evaluator
   closes the descriptor it receives.
 * `saveCheckpoint(name)` writes a checkpoint directory under `filesDir/checkpoints/<name>` and a
-  `vocab.lock` sidecar with the tokenizer lock hash. `loadCheckpoint(dir)` loads one.
+  `vocab.lock` sidecar with the tokenizer lock hash, plus `stream.json` with the session's token
+  stream identity when it is known (`sessionStream`; an old sidecar of that directory is deleted
+  otherwise). `loadCheckpoint(dir)` loads one and sets `sessionStream` from its `stream.json`
+  (null when absent or invalid). `resetSession()` clears `sessionStream`.
 
 `Engine.init(ctx)` applies the saved scheduler profile and excluded core.
 
-### AutoPrototype (Auto.kt), PrototypeStore, PrototypeFormat and PrototypeReport
+### AutoPrototype (Auto.kt), PrototypeStore, PrototypeFormat, StreamIdentity and PrototypeReport
 
 The automatic prototype is split into four objects with one-way dependencies: `AutoPrototype`
 (pipeline) and `PrototypeReport` (card and report text) both use `PrototypeStore` (saved files)
@@ -156,14 +165,23 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   first use; `historyBeforeRun` also writes those seeded entries on first use; nothing is
   invented. The internal `File` overloads take the directory directly, so the file rules run in
   host JVM tests (`PrototypeStoreTest`, 10 tests in a temporary directory).
+* `StreamIdentity` (`StreamIdentity.kt`): identity of a token stream: `name`, `bytes`, `tokens`
+  (`bytes / 4`) and `sha256` of the whole stream file. `hash(file)` / `hash(ctx, uri, name)` /
+  `hash(InputStream, name)` compute it; `toJson` / `parse` / `read(dir)` / `write(dir, id)` handle
+  the checkpoint sidecar `stream.json` (version 1, at most 4,096 bytes; `tokens` must equal
+  `bytes / 4`, `sha256` 64 lowercase hex digits; an absent, too large or invalid file is an
+  unknown stream). `short()` is the one-line Checkpoints label. Plain file and stream code, host
+  tests in `StreamIdentityTest` (6 tests).
 * `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
   `UNIFORM_NLL` (ln 256,000), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
   (error text when the processed-token count reaches or passes the stream end),
   `shortStreamError` (error text when fewer than `(budget − 1) × chunkTokens + 2` tokens are left
-  from the start position) and `continueHint` (the Dashboard hint under the start-mode spinners:
-  the checkpoint Continue will load, its processed-token count as the start token and the
-  short-stream refusal). Shared by the pipeline (`unseen` check text, train progress numbers,
-  `evalUniformNll`, the stream checks), the Dashboard and the report text.
+  from the start position), `streamMismatchError` (error text when the checkpoint's recorded
+  stream SHA-256 and the selected stream's SHA-256 differ; null when they match or either side is
+  unknown) and `continueHint` (the Dashboard hint under the start-mode spinners: the checkpoint
+  Continue will load, its processed-token count as the start token, the short-stream refusal and
+  the different-stream refusal). Shared by the pipeline (`unseen` check text, train progress
+  numbers, `evalUniformNll`, the stream checks), the Dashboard and the report text.
 * `PrototypeReport` (`PrototypeReport.kt`): the Dashboard card state (`cardState` with its cache,
   `CardState`, `SampleRow`, `CheckRow`), the plain-text report (`report`), `specSummary`, the
   detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `previousLine`,
@@ -180,12 +198,17 @@ values are described in the README; this is the call structure):
    newer, then internal), else an existing raw file, else download
    `Trelis/tiny-shakespeare/input.txt` through `Datasets`; reuse the loaded
    `filesDir/vocab/ima_256k.imavocab`, else train it from the raw source (32 MB sample budget);
-   stream raw → `auto_<date>_<time>.tokens` on the active target.
+   stream raw → `auto_<date>_<time>.tokens` on the active target. The stream identity is computed
+   once (`StreamIdentity.hash`, `streamSha256` in the result; its byte length is used for
+   `streamTokens` when known).
 2. **Starting weights** (`start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint = null)`):
    `AutoPrototype.run` refuses while `Engine.training` is true. Fresh weights reset the session
    (`Engine.resetSession()`); Continue loads the latest valid checkpoint or the named valid one
    (`validCheckpoints`, `Engine.loadCheckpoint`) after comparing its `vocab.lock` with the loaded
-   vocabulary hash. The result stores `startWeights`, `streamOffset` (0 fresh; for Continue the
+   vocabulary hash and, when both are known, its recorded stream identity (`Info.stream` from
+   `stream.json`) with the selected stream: `PrototypeFormat.streamMismatchError` refuses a
+   different stream before the checkpoint is loaded. The result stores `startWeights`,
+   `streamOffset` (0 fresh; for Continue the
    model's `modelProcessedTokens` after the load) and, for a continued run, `resumedFrom` and
    `resumedTokens`. `PrototypeFormat.offsetError` and `PrototypeFormat.shortStreamError` refuse a
    stream that ends at or before the offset, or has fewer than
@@ -202,7 +225,8 @@ values are described in the README; this is the call structure):
    latest valid).
 3. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram, MTP,
    ACL, binary KV) and call `Engine.startTraining` with chunk 16, the selected budget (32 / 128 /
-   512 chunks) and `streamOffset`; checkpoint only at the end as `proto_<date>_<time>`.
+   512 chunks), `streamOffset` and the stream identity; checkpoint only at the end as
+   `proto_<date>_<time>`, with `stream.json` written next to it.
    `AutoPrototype.train` stores the same start index in `Storage.prefs` as `train_resume_tokens`
    (with `train_max_chunks`, `train_chunk_tokens`, `train_ckpt_every`, `train_ckpt_name`,
    `train_token_file` / `train_token_uri`), which `TrainingService` reads back for its start call.
@@ -289,6 +313,7 @@ catalogue of 23 curated datasets. Each manifest entry records `id`, `revision`, 
 (ConfigSplit.kt, a pure Kotlin class with JVM unit tests in `app/src/test/.../ConfigSplitIndexTest.kt`);
 the prototype text layer has its own host tests in `app/src/test/.../PrototypeTextTest.kt` and the
 prototype store in `app/src/test/.../PrototypeStoreTest.kt`;
+the stream identity sidecar in `app/src/test/.../StreamIdentityTest.kt`;
 `resolve(path)` gives the config/split of a repository file: the most specific `configFiles` glob
 wins; else, for a data-file name (known data extension, optional `.gz`/`.zst`/`.zip`/`.tar`/
 `.xz`/`.bz2` suffix), the split is the longest served split name that the file name starts with
@@ -324,7 +349,9 @@ external floating-point reference.
 ### CheckpointStore (CheckpointStore.kt)
 
 Lists checkpoint directories with validity (`manifest.sha256` present and `weights.bin` =
-32,000,000 bytes), total bytes, `state.json` summary and `vocab.lock`.
+32,000,000 bytes), total bytes, `state.json` summary, `vocab.lock` and `stream` (`Info.stream`,
+from `StreamIdentity.read(dir)`; null when not recorded). The Checkpoints card shows the stream
+as `<name> · <first 12 hex>… · <n> tokens` or `not recorded`.
 `exportZip(info, openOut, onProgress)` writes a valid checkpoint directory as a zip archive: a
 folder entry `<name>/` plus one `STORED` entry `<name>/<file>` per regular file (sorted; size and
 CRC32 computed before each entry), counting the archive size through a private `CountingOut`

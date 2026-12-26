@@ -71,11 +71,28 @@ object PrototypeFormat {
     }
 
     /**
+     * Error text when a continued run would train on a token stream that is not the stream the
+     * checkpoint trained on: the checkpoint's processed-token count is a position in its own
+     * stream only, so a different stream is refused before the checkpoint is loaded. Null when
+     * the SHA-256 values match (the same stream bytes, also under another name) or when either
+     * side is unknown (empty SHA-256: an older, imported or manually saved checkpoint). Called by
+     * [AutoPrototype] before training starts.
+     */
+    fun streamMismatchError(checkpoint: String, savedStream: String, savedSha: String, streamName: String, streamSha: String): String? {
+        if (savedSha.isEmpty() || streamSha.isEmpty() || savedSha == streamSha) return null
+        return "The checkpoint $checkpoint was trained on the token stream $savedStream (fingerprint " +
+            "${savedSha.take(12)}…); the selected token stream $streamName is a different stream " +
+            "(fingerprint ${streamSha.take(12)}…). Its processed-token count belongs to the stream it " +
+            "trained on. Pick another checkpoint or use fresh weights."
+    }
+
+    /**
      * Hint under the Dashboard start-mode spinners. [loadName] is the checkpoint Continue will
      * load and [processedTokens] its processed-token count (null when its summary has none).
      * Since v1.17.0 a continued run trains the next part of the token stream from that count, so
-     * the hint names the start token and says that a stream too short from there is refused
-     * before training. Shared by the Dashboard and the host tests.
+     * the hint names the start token and says that a stream too short from there, or a stream
+     * that differs from the one the checkpoint trained on, is refused before training. Shared by
+     * the Dashboard and the host tests.
      */
     fun continueHint(loadName: String, processedTokens: Long?, chosen: Boolean): String {
         val which = if (chosen) "chosen checkpoint" else "latest valid checkpoint"
@@ -84,6 +101,7 @@ object PrototypeFormat {
         val start = if (n == null) "from the checkpoint's processed-token count" else "from token $n"
         return "Fresh: reset the session to the same deterministic weights before training. " +
             "Continue ($which): load $loadName ($count) first, then train the selected budget on the next part " +
-            "of the token stream, $start. A stream that cannot fill the budget from there is refused before training."
+            "of the token stream, $start. A stream that cannot fill the budget from there, or is not the " +
+            "stream the checkpoint trained on, is refused before training."
     }
 }

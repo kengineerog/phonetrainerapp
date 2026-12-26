@@ -18,6 +18,12 @@ object Engine {
     @Volatile var training = false
     @Volatile var statusJson: String = "{}"
     @Volatile var phase: String = "idle"
+    /**
+     * Token-stream identity of the current session's trained tokens when known: set by a prototype
+     * run (its stream) or a loaded checkpoint's `stream.json`; cleared by fresh weights and by
+     * Training-tab runs (which record no identity). Written into `stream.json` on a manual save.
+     */
+    @Volatile private var sessionStream: StreamIdentity? = null
     private val main = Handler(Looper.getMainLooper())
     var onTrainingEnd: ((String) -> Unit)? = null
     /** Guards the native session pointer: short calls take the read lock; resetSession takes the write lock for the swap. */
@@ -80,7 +86,7 @@ object Engine {
         var busy = false
         val wl = sessionLock.writeLock(); wl.lock()
         try {
-            if (training) busy = true else { old = ptr; ptr = fresh }
+            if (training) busy = true else { old = ptr; ptr = fresh; sessionStream = null }
         } finally { wl.unlock() }
         if (busy) { runCatching { Native.destroy(fresh) }; return "a training run is active" }
         if (old != 0L) runCatching { Native.destroy(old) }
@@ -118,14 +124,24 @@ object Engine {
         val dir = checkpointRunDir(name)
         val r = withModelIfIdle { JSONObject(Native.saveCheckpoint(it, dir.absolutePath, name)) }
             ?: return JSONObject().put("ok", false).put("error", TRAINING_BUSY)
-        if (r.optBoolean("ok")) writeVocabLock(dir)
+        if (r.optBoolean("ok")) {
+            writeVocabLock(dir)
+            // A manually saved checkpoint carries the stream identity of the current session when
+            // known; a directory without identity must not keep a stale sidecar from before.
+            val sid = sessionStream
+            if (sid != null) StreamIdentity.write(dir, sid)
+            else runCatching { File(dir, StreamIdentity.FILE).delete() }
+        }
         return r
     }
 
     /** Loads and verifies a checkpoint. Refused with a JSON error while training is active. */
-    fun loadCheckpoint(dir: String): JSONObject =
-        withModelIfIdle { JSONObject(Native.loadCheckpoint(it, dir)) }
-            ?: JSONObject().put("ok", false).put("error", TRAINING_BUSY)
+    fun loadCheckpoint(dir: String): JSONObject {
+        val r = withModelIfIdle { JSONObject(Native.loadCheckpoint(it, dir)) }
+            ?: return JSONObject().put("ok", false).put("error", TRAINING_BUSY)
+        if (r.optBoolean("ok")) sessionStream = StreamIdentity.read(File(dir))
+        return r
+    }
 
     /** Greedy generation. [vocabMin]..[vocabMax] masks picks to ids that decode with the built vocabulary (0/0 = all 256K ids). Refused with an error while training is active. */
     fun generate(prompt: IntArray, maxTokens: Int, scope: Int, domain: Int, vocabMin: Int = 0, vocabMax: Int = 0): JSONObject =
@@ -179,22 +195,30 @@ object Engine {
     /** CPU binary-matvec micro-benchmark (for the Hardware screen). Holds the read lock while it runs. */
     fun benchCpu(rows: Int, cols: Int, iters: Int): JSONObject = withSession { JSONObject(Native.benchCpu(it, rows, cols, iters)) }
 
-    /** Starts training on [tokenFile]; [resumeTokens] is the token index in the stream where reading starts (0 = start of the stream). */
+    /**
+     * Starts training on [tokenFile]; [resumeTokens] is the token index in the stream where reading
+     * starts (0 = start of the stream). [stream] is the identity of the stream content when the
+     * caller knows it (automatic prototype runs): it is written into the checkpoint sidecar
+     * `stream.json` when the run saves its checkpoint, so a later continued run can check that it
+     * trains on the same stream. Null (the Training tab) records no identity.
+     */
     fun startTraining(tokenFile: File, maxChunks: Int, chunkTokens: Int, ckptEvery: Int,
-                      resumeTokens: Long, name: String, onDone: (JSONObject) -> Unit) =
-        startTrainingSource(maxChunks, chunkTokens, ckptEvery, resumeTokens, name, onDone) {
+                      resumeTokens: Long, name: String, stream: StreamIdentity? = null,
+                      onDone: (JSONObject) -> Unit) =
+        startTrainingSource(maxChunks, chunkTokens, ckptEvery, resumeTokens, name, stream, onDone) {
             ParcelFileDescriptor.open(tokenFile, ParcelFileDescriptor.MODE_READ_ONLY)
         }
 
     /** [startTraining] for a tokenized stream opened through the Storage Access Framework (microSD or any SAF tree). */
     fun startTrainingUri(uri: Uri, maxChunks: Int, chunkTokens: Int, ckptEvery: Int,
-                         resumeTokens: Long, name: String, onDone: (JSONObject) -> Unit) =
-        startTrainingSource(maxChunks, chunkTokens, ckptEvery, resumeTokens, name, onDone) {
+                         resumeTokens: Long, name: String, stream: StreamIdentity? = null,
+                         onDone: (JSONObject) -> Unit) =
+        startTrainingSource(maxChunks, chunkTokens, ckptEvery, resumeTokens, name, stream, onDone) {
             app.contentResolver.openFileDescriptor(uri, "r") ?: throw RuntimeException("cannot open tokenized file")
         }
 
     private fun startTrainingSource(maxChunks: Int, chunkTokens: Int, ckptEvery: Int, resumeTokens: Long,
-                                    name: String, onDone: (JSONObject) -> Unit,
+                                    name: String, stream: StreamIdentity?, onDone: (JSONObject) -> Unit,
                                     open: () -> ParcelFileDescriptor) {
         if (training) return
         var p = 0L
@@ -218,8 +242,17 @@ object Engine {
             }
             statusJson = result
             phase = try { JSONObject(result).optString("state", "done") } catch (e: Exception) { "done" }
+            val trained = phase == "done" || phase == "stopped"
+            // The session now holds the weights of this run: its stream is the one trained on
+            // (null for the Training tab, which records no identity). Set before training=false.
+            sessionStream = if (trained) stream else null
             training = false
-            if (phase == "done" || phase == "stopped") writeVocabLock(File(ckptDir))
+            if (trained) {
+                val ck = File(ckptDir)
+                writeVocabLock(ck)
+                if (stream != null) StreamIdentity.write(ck, stream)
+                else runCatching { File(ck, StreamIdentity.FILE).delete() }
+            }
             main.post {
                 val jo = try { JSONObject(result) } catch (e: Exception) { JSONObject() }
                 onDone(jo)

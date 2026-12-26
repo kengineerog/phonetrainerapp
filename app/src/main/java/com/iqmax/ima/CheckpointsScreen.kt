@@ -70,7 +70,7 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
     override fun build(): View {
         CheckpointJobs.ui = jobsUi
         val c = act.vbox()
-        c.addView(act.card("Checkpoints & crash recovery", "Each checkpoint directory holds weights.bin (32 MB binary weights), optimizer.bin (32 MB binary momentum), kv.bin (binary KV cache), engram_index.bin, optimizer_meta.bin, state.json and a manifest.sha256 written last. Loading verifies the manifest before accepting any file. Export .zip writes the whole directory as a zip archive (entries stored byte for byte, top folder = checkpoint name) through Android's document picker; Import .zip reads such an archive back into app storage after checking its manifest, and refuses a name that already exists."))
+        c.addView(act.card("Checkpoints & crash recovery", "Each checkpoint directory holds weights.bin (32 MB binary weights), optimizer.bin (32 MB binary momentum), kv.bin (binary KV cache), engram_index.bin, optimizer_meta.bin, state.json and a manifest.sha256 written last, plus the sidecars vocab.lock (vocabulary lock hash) and stream.json (fingerprint of the token stream the run trained on; automatic prototype runs only). Loading verifies the manifest before accepting any file. Export .zip writes the whole directory as a zip archive (entries stored byte for byte, top folder = checkpoint name) through Android's document picker; Import .zip reads such an archive back into app storage after checking its manifest, and refuses a name that already exists."))
         val top = act.card("Actions")
         top.addRow(
             act.button("Refresh") { refresh() },
@@ -112,10 +112,11 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
                 val s = info.summary
                 val nll = s.optDouble("lastNll", 0.0)
                 val lock = if (info.vocabLock.isEmpty()) "not recorded" else info.vocabLock.take(16) + "…"
+                val stream = info.stream?.let { "${it.short()} · ${String.format("%,d", it.tokens)} tokens" } ?: "not recorded"
                 card.addV(act.label(
                     "optimizer: ${s.optString("optimizer", "?")} · tokens: ${s.optString("processedTokens", "?")} · steps: ${s.optString("steps", "?")}\n" +
                         "last NLL: ${if (nll > 0.0) String.format("%.4f", nll) else "n/a"} · cycles(last): ${s.optString("lastCycles", "n/a")} · flips: ${s.optString("flipsTotal", "?")}\n" +
-                        "vocab lock: $lock",
+                        "vocab lock: $lock\nstream: $stream",
                     11f, Palette.text, mono = true))
                 card.addRow(
                     act.button("Load", primary = true) {

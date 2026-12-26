@@ -3,9 +3,59 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0 and v1.18.1 work).
+2026-12-26 for the v1.18.0, v1.18.1 and v1.19.0 work).
 
-## v1.18.1 — 2026-12-26
+## v1.19.0 — 2026-12-26
+
+**Continued runs check the token stream the checkpoint trained on**
+
+* What changed: a token stream now has an identity, the SHA-256 of the whole stream file with its
+  name, byte length and token count (`StreamIdentity`). The automatic prototype computes it once
+  per run (stored as `streamSha256` in the saved result) and writes it into the new checkpoint's
+  sidecar `stream.json` next to `vocab.lock` when the run saves its checkpoint. A continued run
+  compares the recorded identity of the checkpoint it will load with the selected stream before
+  the checkpoint is loaded: a different stream is refused with an error that names both streams
+  and both fingerprints, because the checkpoint's processed-token count is a position in its own
+  stream only. A checkpoint without the sidecar (older versions, the Training tab, imported
+  archives, manual saves without a known session stream) has an unknown stream and is accepted as
+  before. Manual saves carry the current session's identity when it is known (after a prototype
+  run or after loading a checkpoint with `stream.json`); fresh weights and Training-tab runs
+  clear it. The Checkpoints screen shows `stream: <name> · <first 12 hex>… · <n> tokens` or
+  `stream: not recorded` on each card; the Dashboard Continue hint now also says that a stream
+  that is not the one the checkpoint trained on is refused before training.
+* Why: since v1.17.0 a continued run starts at token N = the checkpoint's processed-token count.
+  That count is a position in the stream the checkpoint trained on. If the newest token stream
+  changed (a new tokenization, a deleted stream, a stream from another dataset, an imported
+  checkpoint), the run silently started at token N of the wrong stream.
+* Files: new `StreamIdentity.kt` and host test `StreamIdentityTest.kt` (6 tests); `Engine.kt`
+  (optional `stream` parameter on `startTraining`/`startTrainingUri`, sidecar on save and at the
+  end of training, `sessionStream`), `Auto.kt` (stream identity, mismatch refusal,
+  `streamSha256`), `CheckpointStore.kt` (`Info.stream`), `PrototypeFormat.kt`
+  (`streamMismatchError`, hint text), `CheckpointsScreen.kt` (stream line, card description),
+  `PrototypeTextTest.kt` (29 tests), `app/build.gradle.kts` (version 1.19.0, versionCode 31).
+* Compatibility: checkpoint layout and native manifest unchanged; `stream.json` is an extra
+  sidecar (like `vocab.lock`) that export includes and import accepts as an unlisted file. Existing
+  checkpoints work as checkpoints with an unknown stream. One behaviour change: a prototype
+  Continue run whose checkpoint records a different stream is refused before the load. No engine,
+  tokenizer or JNI change.
+* Verified (build 472): `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD
+  SUCCESSFUL; 0 compiler warnings; 54 host tests (9 + 10 + 29 + 6), 0 failed; APK 11,709,120
+  bytes, SHA-256 `8cb07571fa1e047d7177e548b14e511de48323bcc8b5d31b12687ca5698b4eb5`, versionCode
+  31, versionName 1.19.0, same key. Emulator API 37 x86_64, build 472 installed over the v1.18.1
+  data: existing checkpoints showed `stream: not recorded`; a continued run from the chosen
+  unbound checkpoint `proto_1225_144823` (1,024 tokens) finished READY in 148 s
+  (`starts at token 1,024`, 499 tokens, unseen NLL 12.348 on 128 tokens, checks 7 / 7, checkpoint
+  `proto_1225_174356`), which then showed `stream: input.txt_82186.tokens · 9a079d600eb3… ·
+  480,812 tokens`; a second continued run from `Latest valid: proto_1225_174356` (1,523 tokens,
+  bound) was accepted on the same stream and finished READY in 144 s (`starts at token 1,523`,
+  497 tokens, unseen NLL 11.982, checks 7 / 7, checkpoint `proto_1225_174926`, same stream line);
+  a manual save carried the same stream line and was deleted again; after tokenizing `test.csv`
+  (`test.csv_95402.tokens`), Continue from `proto_1225_174926` was refused after 5 s with the
+  error naming both streams and fingerprints, and no checkpoint was added; no app FATAL
+  EXCEPTION. See `docs/TESTING.md` §v1.19.0. Not exercised: fresh weights on build 472, a
+  manual save without a known session stream, export/import of a `stream.json` checkpoint on the
+  device, SAF/microSD continues, an unreadable stream, same bytes under another name, physical
+  phone.
 
 **v1.18.0 audit pass: helper comment and body tidy, `Latest valid` branch verified, doc consistency**
 

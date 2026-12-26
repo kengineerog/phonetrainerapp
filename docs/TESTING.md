@@ -11,14 +11,16 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Host engine harness | Spec validation, micro-training, checkpoint roundtrip | `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`, then `./ima_host` (or the CMake host build) |
 | Tokenizer host CLI | BPE training, vocabulary info, encode, roundtrip | `cargo run --release --bin ima_tok -- <train/info/encode/roundtrip> ...` in `tokenizer/` |
 | Tokenizer host tests | Formatted parallel encoder stream layout, `.tmp` cleanup | `cargo test --release` in `tokenizer/` (added in v1.10.0) |
-| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer and the prototype store (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1) |
+| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer, the prototype store and the stream identity sidecar (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`, `StreamIdentityTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1; stream identity tests in v1.19.0) |
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has three JVM unit-test classes since v1.16.1: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (24 tests, added in v1.16.0) and
+The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (29 tests, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
-`File` overloads of `PrototypeStore`). The last two use the real `org.json` classes through
+`File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
+temporary directories and stream files for the `stream.json` sidecar and the SHA-256
+calculation). The last three use the real `org.json` classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest` and use no Android classes.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
@@ -711,6 +713,97 @@ Final v1.7.0 APK (build 37): 11,627,428 bytes, SHA-256
 badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build 36 (first
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
+
+### v1.19.0 Token-stream identity in checkpoints (emulator API 37, x86_64)
+
+* Why: a continued prototype run starts at token N = the checkpoint's processed-token count. That
+  count is a position in the stream the checkpoint trained on, but the checkpoint did not record
+  its stream, so a new tokenization or another stream silently started at token N of the wrong
+  stream (PROJECT_STATUS priority 4).
+* Code: new `StreamIdentity.kt` (SHA-256 of the whole stream file with name, bytes and tokens;
+  sidecar `stream.json` version 1, at most 4,096 bytes; `hash`, `parse`, `toJson`, `read`,
+  `write`, `short`); `Engine.kt` (`sessionStream`; `stream: StreamIdentity? = null` on
+  `startTraining`/`startTrainingUri`; `stream.json` written on `done`/`stopped` runs and manual
+  saves, read on `loadCheckpoint`, cleared by `resetSession`, Training-tab and error runs);
+  `Auto.kt` (`streamId` in step 3, `streamSha256` in the result, mismatch refusal before
+  `Engine.loadCheckpoint`, `stream` passed to training); `CheckpointStore.kt` (`Info.stream`);
+  `PrototypeFormat.kt` (`streamMismatchError`, hint text); `CheckpointsScreen.kt` (stream line,
+  card description); `app/build.gradle.kts` (version 1.19.0, versionCode 31). No engine,
+  tokenizer or JNI change.
+* Host JVM tests: final `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD
+  SUCCESSFUL in 48 s (assembleRelease up-to-date from the same sources; the first full compile
+  of build 472 took 3m 12s and stopped at a test assertion). 0 `w:` lines; `ConfigSplitIndexTest`
+  9, `PrototypeStoreTest` 10, `PrototypeTextTest` 29, `StreamIdentityTest` 6 → 54 tests, 0
+  skipped, 0 failed, 0 errors. During the build two test-only fixes were made: `JSONObject` key
+  order is alphabetical (field checks instead of a fixed prefix), and `bytes = 17` with
+  `tokens = 4` is valid integer division (the mismatch case became `bytes = 20`).
+* Release build 472: APK 11,709,120 bytes, SHA-256
+  `8cb07571fa1e047d7177e548b14e511de48323bcc8b5d31b12687ca5698b4eb5`, versionCode 31, versionName
+  1.19.0, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same key (cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`).
+* Emulator: API 37, `x86_64`, 4 cores; build 472 installed over the v1.18.1 data
+  (`versionName=1.19.0`).
+  * Existing checkpoints (`proto_1225_174356` etc. before the run, older ones after it) showed
+    `stream: not recorded`.
+  * Dashboard hint for the restored chosen checkpoint: `Fresh: reset the session to the same
+    deterministic weights before training. Continue (chosen checkpoint): load proto_1225_144823
+    (1,024 tokens trained) first, then train the selected budget on the next part of the token
+    stream, from token 1,024. A stream that cannot fill the budget from there, or is not the
+    stream the checkpoint trained on, is refused before training.`
+  * Continued run 1 (unbound checkpoint, identity unknown): `proto_1225_144823` (1,024 tokens) on
+    the internal stream `input.txt_82186.tokens` (480,812 tokens) → READY after 148 s: `budget:
+    Quick (32 chunks) / start: continued from proto_1225_144823 (1,024 tokens trained before this
+    run) / … / token stream: input.txt_82186.tokens (480,812 tokens, internal) / training: 32
+    chunks · 499 tokens of max 512 (chunks stop at EOS) · 3.82 tok/s · 4124 ms/chunk · starts at
+    token 1,024 / … / unseen: NLL 12.348 (17.81 bits/token) on 128 tokens after the trained part`
+    `· uniform reference 12.453 (ln 256,000) / vs previous Quick run (32 chunks): next-token loss
+    +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL +0.000 · speed +1.65 tok/s`,
+    checks `7 / 7 passed`, `✓ checkpoint: proto_1225_174356 · 64.1 MB · weights 32,000,000 B +
+    manifest ok`, run history `6 runs` (`#1 12-25 17:46 · Quick 32 chunks · from proto_1225_144823
+    (1,024 tokens before) / 499 tokens · EMA 18.678 · next 11.911 · top-1 1.6% · eval 12.348 /
+    3.82 tok/s · proto_1225_174356`). Checkpoints tab: `PROTO_1225_174356` (tokens 1523, steps
+    1523) showed `vocab lock: 69afe6f26e40759a… / stream: input.txt_82186.tokens ·
+    9a079d600eb3… · 480,812 tokens`; older checkpoints showed `stream: not recorded`.
+  * Continued run 2 (bound checkpoint, same stream): the spinner popup opened on `proto_1225_161931
+    · 1,523 tokens` …; one swipe down inside the popup showed `Latest valid: proto_1225_174356`;
+    choosing it showed the hint `… Continue (latest valid checkpoint): load proto_1225_174356
+    (1,523 tokens trained) first, then train the selected budget on the next part of the token
+    stream, from token 1,523. A stream that cannot fill the budget from there, or is not the
+    stream the checkpoint trained on, is refused before training.` Start → READY after 144 s:
+    `start: continued from proto_1225_174356 (1,523 tokens trained before this run)`, `starts at
+    token 1,523`, 32 chunks · 497 tokens, 3.86 tok/s, 4054 ms/chunk, unseen NLL 11.982 on 128
+    tokens, checks `7 / 7 passed`, `✓ checkpoint: proto_1225_174926 · 64.1 MB`. Checkpoints tab:
+    `PROTO_1225_174926` (tokens 2020) and `PROTO_1225_174356` (tokens 1523) both showed
+    `stream: input.txt_82186.tokens · 9a079d600eb3… · 480,812 tokens`.
+  * Manual save in the Checkpoints tab (Actions → Save checkpoint) after run 2:
+    `MANUAL_1225_180227 · VALID LAYOUT`, `tokens: 2020 · steps: 2020 … / stream:
+    input.txt_82186.tokens · 9a079d600eb3… · 480,812 tokens` (the session stream carried over);
+    deleted again with the card's Delete button (`Delete manual_1225_180227?` → DELETE); the
+    newest checkpoint returned to `PROTO_1225_174926`.
+  * Tokenize another raw file (Training tab → Tokenize raw file… → `[internal] test.csv (116.4
+    KB)`): new stream `[internal] test.csv_95402.tokens (204.5 KB · ~52,347 tokens)`.
+  * Continued run 3 (bound checkpoint, different stream): Dashboard hint `… Continue (latest valid
+    checkpoint): load proto_1225_174926 (2,020 tokens trained) first, … from token 2,020. …`; Start
+    → after 5 s the card showed `ERROR` and `Last automatic run failed: The checkpoint
+    proto_1225_174926 was trained on the token stream input.txt_82186.tokens (fingerprint
+    9a079d600eb3…); the selected token stream test.csv_95402.tokens is a different stream
+    (fingerprint fb0efecebfaf…). Its processed-token count belongs to the stream it trained on.
+    Pick another checkpoint or use fresh weights. / Press Start to try again.` Checkpoints tab
+    after the refusal: the newest checkpoint was still `PROTO_1225_174926`; no checkpoint was
+    added, no training started.
+  * Updater before this release: `Installed: v1.19.0 · source:
+    github.com/kengineerog/phonetrainerapp / Up to date: v1.19.0 (latest release: v1.18.1). /
+    Last check: 2026-12-25 18:00:14`.
+  * `adb logcat -d -b crash`: two FATAL EXCEPTION entries from the `uiautomator` dump process
+    (`UiAutomationService … already registered!`, `com.android.uiautomator.core.UiAutomationShellWrapper`),
+    none from `com.iqmax.ima` (crash-buffer lines with `com.iqmax.ima`: 0).
+* Not exercised in v1.19.0: a fresh-weights run on build 472, a manual save without a known
+  session stream, export then import of a checkpoint with `stream.json` on the device, a
+  continued run on a microSD/SAF token stream (the identity over a SAF document and the SAF
+  descriptor seek), an unreadable stream (`StreamIdentity.hash` returns null → accepted), the
+  same stream bytes under another name on the device, a corrupted or oversized `stream.json` on
+  the device (host tests cover parse/read), the report dialog on build 472, and anything on a
+  physical phone.
 
 ### v1.18.1 audit pass: helper tidy, `Latest valid` branch and doc consistency fixes (emulator API 37, x86_64)
 

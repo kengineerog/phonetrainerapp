@@ -275,19 +275,35 @@ class PrototypeTextTest {
         assertEquals("Fresh: reset the session to the same deterministic weights before training. " +
             "Continue (chosen checkpoint): load proto_1225_144823 (1,024 tokens trained) first, then train " +
             "the selected budget on the next part of the token stream, from token 1,024. A stream that cannot " +
-            "fill the budget from there is refused before training.",
+            "fill the budget from there, or is not the stream the checkpoint trained on, is refused before training.",
             PrototypeFormat.continueHint("proto_1225_144823", 1024L, true))
         assertEquals("Fresh: reset the session to the same deterministic weights before training. " +
             "Continue (latest valid checkpoint): load run_x (trained token count unknown) first, then train " +
             "the selected budget on the next part of the token stream, from the checkpoint's processed-token " +
-            "count. A stream that cannot fill the budget from there is refused before training.",
+            "count. A stream that cannot fill the budget from there, or is not the stream the checkpoint trained " +
+            "on, is refused before training.",
             PrototypeFormat.continueHint("run_x", null, false))
         assertEquals("Fresh: reset the session to the same deterministic weights before training. " +
             "Continue (latest valid checkpoint): load proto_a (0 tokens trained) first, then train the selected " +
             "budget on the next part of the token stream, from token 0. A stream that cannot fill the budget from " +
-            "there is refused before training.",
+            "there, or is not the stream the checkpoint trained on, is refused before training.",
             PrototypeFormat.continueHint("proto_a", 0L, false))
         assertTrue(PrototypeFormat.continueHint("proto_b", 8192L, true).contains("(8,192 tokens trained) first"))
+    }
+
+    @Test fun streamMismatchErrorNamesBothStreamsAndAcceptsSameOrUnknown() {
+        val shaA = "a".repeat(64)
+        val shaB = "b".repeat(64)
+        // Same stream bytes (same SHA-256, also under another name) or an unknown side: no refusal.
+        assertNull(PrototypeFormat.streamMismatchError("proto_a", "small.tokens", shaA, "small.tokens", shaA))
+        assertNull(PrototypeFormat.streamMismatchError("proto_a", "small.tokens", shaA, "copy.tokens", shaA))
+        assertNull(PrototypeFormat.streamMismatchError("proto_a", "", "", "small.tokens", shaA))
+        assertNull(PrototypeFormat.streamMismatchError("proto_a", "small.tokens", shaA, "big.tokens", ""))
+        assertEquals("The checkpoint proto_a was trained on the token stream small.tokens (fingerprint aaaaaaaaaaaa…); " +
+            "the selected token stream big.tokens is a different stream (fingerprint bbbbbbbbbbbb…). " +
+            "Its processed-token count belongs to the stream it trained on. Pick another checkpoint or use fresh weights.",
+            PrototypeFormat.streamMismatchError("proto_a", "small.tokens", shaA, "big.tokens", shaB))
+        assertTrue(PrototypeFormat.streamMismatchError("proto_b", "one.tokens", shaA, "two.tokens", shaB)!!.contains("is a different stream"))
     }
 
     // ---- PrototypeReport: checks and samples ----

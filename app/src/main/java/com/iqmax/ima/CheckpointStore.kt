@@ -19,7 +19,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 object CheckpointStore {
-    data class Info(val dir: File, val name: String, val valid: Boolean, val summary: JSONObject, val bytes: Long, val modified: Long, val vocabLock: String)
+    data class Info(val dir: File, val name: String, val valid: Boolean, val summary: JSONObject, val bytes: Long, val modified: Long, val vocabLock: String, val stream: StreamIdentity?)
 
     fun list(ctx: Context): List<Info> {
         val root = Engine.checkpointsDir()
@@ -32,7 +32,7 @@ object CheckpointStore {
             val valid = File(d, "manifest.sha256").exists() && File(d, "weights.bin").length() == 32_000_000L
             val bytes = d.walkTopDown().filter { it.isFile }.sumOf { it.length() }
             val lock = File(d, "vocab.lock").let { if (it.exists()) it.readText().trim() else "" }
-            out.add(Info(d, d.name, valid, summary, bytes, d.lastModified(), lock))
+            out.add(Info(d, d.name, valid, summary, bytes, d.lastModified(), lock, StreamIdentity.read(d)))
         }
         return out.sortedByDescending { it.modified }
     }

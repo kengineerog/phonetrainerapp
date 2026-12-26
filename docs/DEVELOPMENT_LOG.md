@@ -5,6 +5,130 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.19.0: continued runs check the token stream the checkpoint trained on
+
+### 1. What problem or opportunity was identified
+
+* Since v1.17.0 a continued prototype run starts at token N = the checkpoint's processed-token
+  count, and the unseen evaluation starts at N + trained tokens. That count is a position in the
+  token stream the checkpoint trained on, but the checkpoint did not record its stream:
+  `docs/PROJECT_STATUS.md` priority 4 (checkpoint/stream binding). A new tokenization, a deleted
+  stream, a stream from another dataset, an imported checkpoint or a Training-tab checkpoint
+  (always trained from token 0) silently started at token N of the wrong stream.
+
+### 2. What was investigated
+
+* Checkpoint sidecars: `Engine.writeVocabLock` writes `vocab.lock` into the checkpoint directory
+  from Kotlin (not part of the native manifest). `CheckpointStore.exportZip` stores every regular
+  file, `importZip` accepts up to 32 `<name>/<file>` entries and `verifyManifest` only checks the
+  files listed in `manifest.sha256`, so an extra sidecar travels with export and import like
+  `vocab.lock`.
+* Who knows the token stream: `AutoPrototype.run` step 3 has `tk` (internal `File` or SAF `Uri`)
+  and `streamBytes`; `Engine.startTrainingSource` opens the stream and writes `vocab.lock` when
+  the native run ends `done`/`stopped`; `TrainingService` passes no identity; manual saves go
+  through `Engine.saveCheckpoint` (`withModelIfIdle`).
+* The prebuilt native engine already records `processedTokens` in `state.json`: no C++/Rust/JNI
+  change was needed.
+
+### 3. What changes were implemented
+
+* New `StreamIdentity.kt`: `StreamIdentity(name, bytes, sha256)` with `tokens = bytes / 4`,
+  `hash(file)` / `hash(ctx, uri, name)` / `hash(InputStream, name)`, `toJson`, `parse` (version 1,
+  name 1–200 characters, `bytes >= 0`, `tokens == bytes / 4`, 64 lowercase hex `sha256`), `read`,
+  `write` and `short()`. Sidecar file `stream.json`, at most 4,096 bytes; absent, too large or
+  invalid is an unknown stream. Plain file and stream code, host-tested.
+* `Engine.kt`: `sessionStream` (volatile) cleared by `resetSession`, set from `stream.json` by a
+  successful `loadCheckpoint`, written into `saveCheckpoint` (an old sidecar is deleted when the
+  stream is unknown), set at the end of a run that ends `done`/`stopped` before `training`
+  becomes false (null for the Training tab and for `error`). `startTraining` / `startTrainingUri`
+  take `stream: StreamIdentity? = null` before `onDone`, so trailing-lambda callers are unchanged.
+* `Auto.kt`: step 3 computes `streamId`, uses its byte length for `streamTokens` when known and
+  stores `streamSha256` in the result; step 4 refuses a continued run whose checkpoint records a
+  different SHA-256 before `Engine.loadCheckpoint`; step 5 passes `streamId` to `train()` and so
+  to `Engine.startTraining`/`startTrainingUri`.
+* `CheckpointStore.kt`: `Info` gains `stream: StreamIdentity?`, parsed once in `list()`.
+* `PrototypeFormat.kt`: `streamMismatchError(checkpoint, savedStream, savedSha, streamName,
+  streamSha)` returns null when the SHA-256 values match or either side is empty; the
+  `continueHint` last sentence now reads "A stream that cannot fill the budget from there, or is
+  not the stream the checkpoint trained on, is refused before training."
+* `CheckpointsScreen.kt`: the card description names the sidecars `vocab.lock` and `stream.json`;
+  each card shows `stream: <name> · <first 12 hex>… · <tokens> tokens` or `stream: not recorded`.
+* `app/build.gradle.kts`: version 1.19.0, versionCode 31. New host test `StreamIdentityTest.kt`
+  (6 tests); `PrototypeTextTest.kt` (29 tests: updated exact hint strings and a new
+  `streamMismatchError` test).
+
+### 4. Which files and components were affected
+
+* Kotlin app: `StreamIdentity.kt` (new), `Engine.kt`, `Auto.kt`, `CheckpointStore.kt`,
+  `PrototypeFormat.kt`, `CheckpointsScreen.kt`. Build: `app/build.gradle.kts`. Tests:
+  `StreamIdentityTest.kt` (new), `PrototypeTextTest.kt`. Docs: README, CHANGELOG, ARCHITECTURE,
+  FEATURES, PROJECT_STATUS, TESTING, this log. No engine, tokenizer or JNI file changed.
+
+### 5. Why the chosen implementation was appropriate
+
+* SHA-256 of the whole stream file is a content identity: the same bytes under another name
+  count as the same stream, and any changed byte gives a different fingerprint. It is computed
+  once per prototype run on the pipeline thread (1.8 MB for the 480,812-token emulator stream).
+* A Kotlin sidecar keeps the checkpoint format, the native manifest and the prebuilt library
+  unchanged and follows the existing `vocab.lock` convention; export already stores it and
+  import already accepts it. An unknown identity is accepted, so old, imported and Training-tab
+  checkpoints keep working; only a recorded mismatch is refused, before the load and before
+  training.
+* `sessionStream` makes manual saves after a prototype run or after loading a bound checkpoint
+  carry the identity, so the protection does not end at the automatic save.
+
+### 6. What tests or checks were performed
+
+* Host JVM tests: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL;
+  54 tests (9 + 10 + 29 + 6), 0 failed, 0 compiler warnings. The first full compile stopped at
+  two test assertions; both were test-only fixes (`JSONObject` key order is alphabetical, so
+  field checks replaced a fixed prefix check; `bytes = 17` with `tokens = 4` is valid integer
+  division, so the mismatch case became `bytes = 20`).
+* Release build 472: APK 11,709,120 bytes, SHA-256
+  `8cb07571fa1e047d7177e548b14e511de48323bcc8b5d31b12687ca5698b4eb5`, versionCode 31,
+  versionName 1.19.0, native `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same key (cert
+  SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`).
+* Emulator API 37 x86_64, build 472 installed over the v1.18.1 data:
+  * old checkpoints showed `stream: not recorded`; the hint showed the new last sentence.
+  * continued run from the chosen unbound `proto_1225_144823` (1,024 tokens) on
+    `input.txt_82186.tokens` (480,812 tokens): READY in 148 s, `starts at token 1,024`, 499
+    tokens, unseen NLL 12.348, checks 7 / 7, checkpoint `proto_1225_174356`, history 6 runs;
+    `proto_1225_174356` then showed `stream: input.txt_82186.tokens · 9a079d600eb3… · 480,812
+    tokens`.
+  * continued run from the bound `Latest valid: proto_1225_174356` (1,523 tokens): accepted,
+    READY in 144 s, `starts at token 1,523`, 497 tokens, unseen NLL 11.982, checks 7 / 7,
+    checkpoint `proto_1225_174926`; both checkpoints showed the same stream line.
+  * manual save `manual_1225_180227` carried the same stream line; deleted again through the
+    card's Delete dialog.
+  * tokenized `test.csv` → `test.csv_95402.tokens` (204.5 KB, ~52,347 tokens); Continue from
+    `proto_1225_174926` was refused after 5 s (`ERROR`, message naming both streams and
+    fingerprints `9a079d600eb3…` and `fb0efecebfaf…`), no training and no new checkpoint.
+  * `adb logcat -d -b crash`: two FATAL entries from the `uiautomator` dump process
+    (`UiAutomationService … already registered!`), none from `com.iqmax.ima`.
+  * updater before the release: `Installed: v1.19.0 · source: github.com/kengineerog/phonetrainerapp
+    / Up to date: v1.19.0 (latest release: v1.18.1). / Last check: 2026-12-25 18:00:14`.
+
+### 7. What results were obtained
+
+* Unbound checkpoint: accepted (backward compatible). Bound checkpoint on its own stream:
+  accepted, and the second bound checkpoint records the same identity. Bound checkpoint on a
+  different stream: refused before loading and training, with a message that names both streams
+  and fingerprints, and no checkpoint is created. Manual save inherits the session's identity.
+* `docs/PROJECT_STATUS.md` priority 4 is closed; the SAF continued run (and the identity over a
+  SAF document) is the new priority 4; priorities 1–3 are unchanged.
+
+### 8. What remains unresolved
+
+* Not exercised: a fresh-weights run on build 472, a manual save without a known session stream,
+  export then import of a checkpoint with `stream.json` on the device, a continued run on a
+  microSD/SAF token stream, an unreadable stream (identity null → accepted), the same stream
+  bytes under another name on the device, a corrupted or oversized `stream.json` on the device,
+  the report dialog on build 472, and anything on a physical phone.
+* Priorities 1–3 of `docs/PROJECT_STATUS.md` (physical-device verification, prototype sample
+  quality, the remaining fixed tensors).
+
+---
+
 ## 2026-12-25 — Documentation maintenance: trim docs/ARCHITECTURE.md where it repeats the README
 
 ### 1. What problem or opportunity was identified

@@ -31,7 +31,7 @@ tokenizer/                  pure-Rust byte-level BPE (Android-portable Gigatoken
 app/                        Android application (Kotlin, AGP 9.5, built-in Kotlin, compileSdk 36, minSdk 29)
   src/main/java/com/iqmax/ima/
     Native.kt Engine.kt Storage.kt Datasets.kt Tokenizer.kt Experiments.kt CheckpointStore.kt Auto.kt
-    PrototypeStore.kt PrototypeFormat.kt PrototypeReport.kt PrototypePrefs.kt ConfigSplit.kt Ui.kt
+    PrototypeStore.kt PrototypeFormat.kt PrototypeReport.kt PrototypePrefs.kt StreamIdentity.kt ConfigSplit.kt Ui.kt
     MainActivity.kt DashboardScreen.kt DatasetsScreen.kt
     VocabularyScreen.kt TrainingScreen.kt HardwareScreen.kt ExperimentsScreen.kt
     CheckpointsScreen.kt SettingsScreen.kt TrainingService.kt Update.kt
@@ -134,8 +134,9 @@ histogram), foreground training service with notification actions (pause/resume/
   **continue from a checkpoint** loads the valid checkpoint picked in the second spinner (off while
   fresh weights are selected): `Latest valid: <name>` (the default) or a chosen checkpoint
   `<name> · <n> tokens`. The hint under the spinners names the checkpoint Continue will load, its
-  processed-token count as the start token of the next run, and that a stream too short from there
-  is refused before training; the chosen checkpoint stays selected while it exists. The budget,
+  processed-token count as the start token of the next run, and that a stream too short from there,
+  or a stream that is not the one the checkpoint trained on, is refused before training; the chosen
+  checkpoint stays selected while it exists. The budget,
   start mode and checkpoint choice are saved in the app settings, so they survive a tab switch,
   an activity recreation and a new app process (a chosen checkpoint that no longer exists falls
   back to `Latest valid`). Then the
@@ -143,8 +144,16 @@ histogram), foreground training service with notification actions (pause/resume/
   token index the checkpoint has already processed (recorded as `streamOffset` and shown as
   ` · starts at token N` in the result), and the unseen evaluation starts after that part;
   continuing is refused when no valid checkpoint exists, the chosen checkpoint is not valid or
-  gone, its vocabulary lock differs, or the stream ends at or before the checkpoint's
-  processed-token count. A stream with fewer tokens left from the start position than the budget
+  gone, its vocabulary lock differs, the stream ends at or before the checkpoint's processed-token
+  count, or the selected token stream is not the stream the checkpoint trained on. Each prototype
+  run records the identity of its token stream (SHA-256 of the whole stream file, name, bytes and
+  token count) in the checkpoint's `stream.json` sidecar (result key `streamSha256`); a continued
+  run compares it with the selected stream before the checkpoint is loaded, and a mismatch is
+  refused with an error that names both streams and fingerprints. Checkpoints without the sidecar
+  (older versions, the Training tab, imported archives, manual saves without a known stream) have
+  an unknown stream and are accepted as before; the Checkpoints screen shows
+  `stream: <name> · <first 12 hex>… · <n> tokens` or `stream: not recorded`. A stream with fewer
+  tokens left from the start position than the budget
   needs (at least `(budget − 1) × chunk + 2`) is refused before training, for fresh and continued
   runs alike. Each result
   shows its start (`start: fresh weights (same deterministic start every run)` or `start: continued
@@ -330,12 +339,12 @@ cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniL
 ./gradlew testDebugUnitTest # host JVM unit tests (ConfigSplitIndexTest, PrototypeTextTest, PrototypeStoreTest)
 ```
 
-Installable build for the phone: `dist/IMA-Trainer-1.18.1.apk`
+Installable build for the phone: `dist/IMA-Trainer-1.19.0.apk`
 ([download the latest release](https://github.com/kengineerog/phonetrainerapp/releases/latest))
 (release build, signed with APK
-Signature Scheme v2, package `com.iqmax.ima`, version 1.18.1, versionCode 30, minSdk 29, native code for
+Signature Scheme v2, package `com.iqmax.ima`, version 1.19.0, versionCode 31, minSdk 29, native code for
 `arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
-or run `adb install -r dist/IMA-Trainer-1.18.1.apk`. Version 1.0.1 and later check GitHub Releases
+or run `adb install -r dist/IMA-Trainer-1.19.0.apk`. Version 1.0.1 and later check GitHub Releases
 for updates inside the app (see Releases below). A phone that still runs 1.0.0 must install 1.0.1
 (or a newer release) once by hand, because 1.0.0 has no updater. Uninstall any earlier debug IMA build first: a debug
 APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
@@ -479,6 +488,13 @@ loader availability; the app repeats the same discovery at runtime.
   in the card makes one masked completion with a typed
   prompt (it is refused while a training run is active). If the app is closed during a run, the
   next start shows the state `interrupted`.
+* The checkpoint's `stream.json` sidecar (since v1.19.0) binds a prototype checkpoint to the token
+  stream it trained on by the SHA-256 of the whole stream file; the same bytes under another name
+  count as the same stream. Checkpoints from older versions, from the Training tab (which always
+  trains from token 0), from imports, or from manual saves when the session stream is unknown have
+  no identity and are accepted for any stream, so their processed-token count can still point into
+  a different stream. Manual saves after a prototype run or after loading a checkpoint with
+  `stream.json` carry that identity.
 * In-app experiments use small token budgets (a few chunks); treat differences as preliminary
   measurements, not validated architectural conclusions.
 * The 256K vocabulary requires a large diverse corpus. On a small sample the trainer stops when no
