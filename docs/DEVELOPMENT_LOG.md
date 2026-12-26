@@ -112,6 +112,12 @@ absent = off) had not been run on a device with the new library.
   the Training tab); the arm64-v8a library is still untested on a physical phone; priority 3
   (declared fixed tensors) and priority 4 (corrupted `stream.json` / unreadable stream edge cases)
   are unchanged; the longer sample still uses the best prompt only.
+* v1.22.1 audit follow-ups (latent, left for the next release so the published APK stays valid):
+  `PrototypeFormat.vocabMask(256000, 16)` returns 256,000, so a vocabulary of exactly 256,000 ids
+  would print `loss masked to 256,000 of 256,000 ids` and skip the comparison with an older run
+  (return 0 for `vocabSize >= VOCAB_SIZE`, plus a test); `PrototypeReport.lossRange` should reuse
+  `PrototypeFormat.normalizeMask`; `evalUniformLabel` duplicates state next to `evalUniformNll`;
+  a nonzero masked `MTP top-1` was not yet seen on a device.
 
 ## 2026-12-26 — v1.22.0: vocabulary-masked loss and evaluation (automatic prototype)
 

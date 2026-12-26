@@ -237,6 +237,15 @@ Updated: 2026-12-26 (v1.22.1).
    (identity null → accepted), checked through the Checkpoints card and Continue. Then move to
    priority 3 (declared tensors) or back to priority 2 (lower loss at small budgets).
 
+Follow-ups named by the v1.22.1 audit (next release; latent, no released result can carry
+them): `PrototypeFormat.vocabMask(256000, 16)` returns 256,000, so a vocabulary of exactly
+256,000 ids would print `loss masked to 256,000 of 256,000 ids` and skip the comparison with an
+older run — return 0 for `vocabSize >= VOCAB_SIZE` (plus a test); `PrototypeReport.lossRange`
+should reuse `PrototypeFormat.normalizeMask`; `evalUniformLabel` duplicates state next to
+`evalUniformNll` (derive or validate it in `unseenSummary`); run the Experiments tab on a device
+with the new library; a nonzero masked `MTP top-1` was not yet seen on a device (the host
+selftest covers the range rule).
+
 Done in v1.22.1: the v1.22.0 audit follow-ups. `Model::mtpForward` records a metric top-1 over
 `vocabLimit()` (`lastMtpMetricTop1_`, reported by `trainStep` as `mtpTop1`; `lastMtpTop1_` stays
 the full-head draft value), so `MTP top-1` is on the masked scale. `PrototypeFormat` owns the

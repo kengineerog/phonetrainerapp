@@ -917,11 +917,13 @@ verified build): 11,625,772 bytes, SHA-256
   / Last check: 2026-12-25 21:42:04`. GitHub release v1.22.0: id 498085740, created
   2026-12-26T05:41:09Z, published 05:41:38Z, asset `IMA-Trainer-1.22.0.apk` 11,719,796 bytes,
   digest `sha256:39d53adca80e46fa8e1590ea1ab52e2d6d81c744de96e5ff19dd9228c44dcab6`, state uploaded.
-* Note: `MTP top-1 0.0%` in the accuracy line is still an argmax over all 256,000 ids (the MTP
-  draft check needs picks inside `[lo, hi)`); only `top-1` and the MTP sampled loss are masked.
+* Note: in v1.22.0 `MTP top-1 0.0%` in the accuracy line was still an argmax over all 256,000 ids
+  (the MTP draft check needs picks inside `[lo, hi)`); only `top-1` and the MTP sampled loss were
+  masked. Fixed in v1.22.1: the metric is now over `vocabLimit()` (see §v1.22.1).
 * Not exercised in this round: a Training-tab or experiment Start on the emulator with the new
   library (the mask key is absent there = 0, the old path; the host selftest covers mask 0 and an
-  invalid mask, and the JNI code reads the key with default 0), the rebuilt
+  invalid mask, and the JNI code reads the key with default 0; the Training-tab Start ran on
+  build 480 in v1.22.1, the experiments tab was not), the rebuilt
   `arm64-v8a` library on a phone, a masked run whose evaluator returns `vocabMaskHi` 0 or fails
   (handled by the old label branch, unit-tested only), a masked run against a previous masked run
   with a different vocabulary (same-id comparison required for loss values; only the 11,262 →
