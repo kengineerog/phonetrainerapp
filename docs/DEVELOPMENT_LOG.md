@@ -5,6 +5,59 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.32.1: audit fixes for the saved Datasets search results
+
+**Problem (found by the v1.32.0 audit).** (1) After a relaunch the restored dataset inspection
+called `scrollToDetail()`, so the Datasets tab landed on the dataset card and the saved search
+results with their caption sat above the visible area (the v1.32.0 screenshots needed eight
+manual swipes to reach them). (2) `Datasets.search` converted downloads and likes with
+`optInt`, so a count above 2,147,483,647 wrapped negative before `DatasetsResults.intOf` could
+clamp it — the host test only fed `JSONArray` directly. (3) `fromSearch` accepted a numeric id
+as a string while `fromJson` rejected it; `intOf` had a redundant `Int` branch; `Row` had
+unused defaults. (4) Doc errors: a false "README test list gained NetErrorTest" sentence, a
+stale "search results list" example in `PROJECT_STATUS`, a duplicate timestamp, and "20 live
+rows" (the screenshots show 14 rows above the fold of the 20-row list).
+
+**Changes.** `DatasetsScreen`: `inspect(id, restoreSelection, scroll)` sets `pendingScroll`;
+`renderMeta` and `loadTree` scroll to the dataset card only when it is true; `build()` passes
+`scroll = savedResults.rows.isEmpty()`, so a restored inspection under saved results keeps the
+tab at the top on the saved results, while a fresh Inspect still scrolls. `Datasets.search`
+uses `optLong` for downloads and likes. `DatasetsResults.fromSearch` requires a string id
+(`o.opt("id") as? String ?: continue`); `intOf` is `o.opt(key) as? Number` → `Double` →
+`coerceIn(0.0, MAX_COUNT)`; `Row` defaults removed. `DatasetsResultsTest` adds a numeric-id
+row to `fromSearchMapsRowsAndClamps`. Docs corrected and extended.
+
+**Files.** `app/src/main/java/com/iqmax/ima/DatasetsScreen.kt`, `Datasets.kt`,
+`DatasetsResults.kt`, `app/src/test/java/com/iqmax/ima/DatasetsResultsTest.kt`,
+`app/build.gradle.kts` (1.32.1, versionCode 54), docs (`CHANGELOG`, `FEATURES`, `ARCHITECTURE`,
+`PROJECT_STATUS`, `TESTING`, `DEVELOPMENT_LOG`), `README.md`, `dist/IMA-Trainer-1.32.1.apk`.
+
+**Checks.** Build 500: BUILD SUCCESSFUL in 3m 57s, 0 warnings, 115 host tests (13 classes), 0
+failed; APK 11,779,156 bytes, SHA-256
+`3445f51bdf3c57f382b484adf154fa7b4ed4773fae6dc057bd33dc9096c9b2b4`, versionCode 54, packaged
+libs unchanged. Emulator API 37 x86_64, build 500 over v1.32.0 data, crash buffer cleared:
+relaunch → Datasets opens directly on `Saved results for "fineweb" · 2026-12-26 08:55 — tap
+Search to refresh` (no swipes, 14 rows above the fold); scroll to the bottom → `Files (9)`,
+`.gitignore` checked, `Selected: 1 files · 8 B`, `Loaded 9 files for
+Trelis/tiny-shakespeare`; scroll to the top, Search online → live rows, no caption, counts
+unchanged (`anisolai/fineweb-tokenized ↓990558 · ♥25`, `HuggingFaceFW/fineweb-edu ↓815743 ·
+♥1540`), saved results replaced (new time 09:21); 0 `iqmax` lines in `logcat -b crash`;
+updater before `Up to date: v1.32.1 (latest release: v1.32.0). / Last check: 2026-12-26 09:19:29`, after publish 09:23:23 still `latest release: v1.32.0`
+(endpoint lag), then `Up to date: v1.32.1 (latest release: v1.32.1). / Last check: 2026-12-26 09:24:19`.
+
+**Why.** The saved results are only useful if they are the first thing on the tab after a
+relaunch; skipping the restore scroll when they exist keeps both (results at the top, dataset
+card and file selection restored below). Passing the raw counts on as `Long` lets the one
+clamp in `intOf` cover live rows too, and requiring a string id makes the search array and the
+stored JSON follow the same rule.
+
+**Open.** The scroll of a fresh Inspect after this change (same path as before, `scroll`
+defaults to true) and a live search count above 2^31 were not exercised on a device; the
+offline flows were not repeated (code unchanged, verified in v1.32.0); arm64 library not run;
+no physical phone.
+
+---
+
 ## 2026-12-26 — v1.32.0: remembered Datasets search results
 
 **Problem.** Since v1.31.0 the Datasets tab remembers its query, inspected dataset and selected
@@ -29,8 +82,7 @@ none (no hits or offline), so an offline `Search` does not erase the saved list.
 **Files.** `app/src/main/java/com/iqmax/ima/DatasetsResults.kt` (new), `DatasetsScreen.kt`,
 `app/src/test/java/com/iqmax/ima/DatasetsResultsTest.kt` (new), `app/build.gradle.kts` (1.32.0,
 versionCode 53), docs (`CHANGELOG`, `FEATURES`, `ARCHITECTURE`, `PROJECT_STATUS`, `TESTING`,
-`DEVELOPMENT_LOG`), `README.md`, `dist/IMA-Trainer-1.32.0.apk`. README test list also gained
-`NetErrorTest` (missed in v1.31.2).
+`DEVELOPMENT_LOG`), `README.md`, `dist/IMA-Trainer-1.32.0.apk`.
 
 **Checks.** Build 499 first run: BUILD FAILED — 2 of the 3 new `DatasetsResultsTest` tests
 failed (`optInt` returned 0 for a `Long` 2,500,000,000 likes value and for a `BigDecimal` 1.9
@@ -39,13 +91,13 @@ and clamps; the test also checks a stored 3,000,000,000 count clamps to `MAX_COU
 BUILD SUCCESSFUL in 2m 22s, 0 warnings, 115 host tests (13 classes), 0 failed; APK 11,779,452
 bytes, SHA-256 `e36e8f724f645ba254fe92afbbc0a41a8abffccec2431fe328ef02ebb772db37`, versionCode
 53, packaged libs unchanged. Emulator API 37 x86_64, build 499 over v1.31.2 data, crash buffer
-cleared: Search `fineweb` online → 20 live rows no caption; relaunch → saved rows with the
+cleared: Search `fineweb` online → the result list (limit 20; 14 rows visible above the fold), no caption; relaunch → saved rows with the
 caption and the dataset restored (`.gitignore` checked, `Selected: 1 files · 8 B`); airplane
 mode on (ping `unknown host`), relaunch → saved rows visible offline, no crash; offline Search
 → `No results or network unavailable.`; relaunch offline → saved rows shown again; online
 again, relaunch → saved rows at the top, `Loaded 9 files for Trelis/tiny-shakespeare`,
 `.gitignore` checked, `Selected: 1 files · 8 B`; 0 `iqmax` lines in `logcat -b crash`; updater
-before `Up to date: v1.32.0 (latest release: v1.31.2). / Last check: 2026-12-26 09:01:45` (09:01:45), after `Up to date: v1.32.0 (latest release: v1.32.0). / Last check: 2026-12-26 09:05:42`.
+before `Up to date: v1.32.0 (latest release: v1.31.2). / Last check: 2026-12-26 09:01:45`, after `Up to date: v1.32.0 (latest release: v1.32.0). / Last check: 2026-12-26 09:05:42`.
 
 **Why.** The saved list is the same kind of state as the other remembered forms: one JSON
 object, clamps and fallback, host-tested mapping from the search API array. Keeping the old

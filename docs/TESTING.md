@@ -40,7 +40,7 @@ added in v1.31.1: a saved list keeps only listed paths in saved order, trimmed a
 de-duplicated), `NetErrorTest` (2 tests, added in v1.31.2: `UnknownHostException`,
 `ConnectException`, `NoRouteToHostException` and `SocketTimeoutException` give `NetError.TEXT` =
 `network unavailable (no connection or timeout)`; an `IOException` with another message, a
-`RuntimeException` and an exception without a message keep their own text), `DatasetsResultsTest` (3 tests, added in v1.32.0: a search API array becomes the saved rows with trim, dropped empty/repeated ids and bounds; 20-row cap, 200-character id cut and JSON round trip; bad stored values fall back and a 3,000,000,000 count clamps to `MAX_COUNT` instead of wrapping). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
+`RuntimeException` and an exception without a message keep their own text), `DatasetsResultsTest` (3 tests, added in v1.32.0: a search API array becomes the saved rows with trim, dropped empty/repeated ids and bounds; 20-row cap, 200-character id cut and JSON round trip; bad stored values fall back and a 3,000,000,000 count clamps to `MAX_COUNT` instead of wrapping; a row with a missing or numeric id is dropped in `fromSearch` (v1.32.1)). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
 Kotlin; the other classes use the real `org.json` classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest`. The test classes use no Android classes; the form
@@ -831,6 +831,31 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.32.1 Audit fixes for the saved Datasets search results (emulator API 37, x86_64, build 500)
+
+* Host build 500 (`./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest`): BUILD
+  SUCCESSFUL in 3m 57s, 0 warnings, 115 tests (13 classes), 0 failed (`DatasetsResultsTest`
+  has the numeric-id drop row added to `fromSearchMapsRowsAndClamps`). APK 11,779,156 bytes,
+  SHA-256 `3445f51b…`, versionCode 54; packaged libs unchanged (x86_64 1,243,624 B, arm64-v8a
+  1,218,008 B).
+* Emulator build 500, installed over v1.32.0 data; `adb logcat -b crash -c` first. State: saved
+  results for `fineweb` at 08:55, Trelis/tiny-shakespeare with `.gitignore` selected, online.
+* Relaunch → Datasets, no swipes: the tab opens at the top on `Saved results for "fineweb" ·
+  2026-12-26 08:55 — tap Search to refresh` with 14 rows above the fold.
+* Scroll to the bottom: `Files (9)`, `.gitignore` checked, `Selected: 1 files · 8 B`, `Loaded
+  9 files for Trelis/tiny-shakespeare`.
+* Scroll to the top, tap Search online: live result rows, no caption, counts unchanged
+  (`anisolai/fineweb-tokenized ↓990558 · ♥25`, `HuggingFaceFW/fineweb-edu ↓815743 · ♥1540`, …);
+  the saved results are replaced (new time 09:21).
+* 0 `iqmax` lines in `logcat -b crash` during the run.
+* Updater: before the release, installed v1.32.1 read `Up to date: v1.32.1 (latest release: v1.32.0). / Last check: 2026-12-26 09:19:29`; after publish 09:23:23 still
+  `latest release: v1.32.0` (endpoint lag); then `Up to date: v1.32.1 (latest release: v1.32.1). / Last check: 2026-12-26 09:24:19`.
+* Not verified: a physical phone; the arm64 library; the scroll of a fresh Inspect on a device
+  after this change (`scroll` defaults to true; the restore scroll without saved results was
+  verified in v1.31.0–v1.32.0); a live search count above 2^31 on a device (host test only;
+  real API counts are far below the limit); offline flows again (code unchanged, verified in
+  v1.32.0).
+
 ### v1.32.0 Remembered Datasets search results (emulator API 37, x86_64, build 499)
 
 * Host build 499: the first run failed 2 of the new `DatasetsResultsTest` expectations
@@ -844,7 +869,8 @@ verified build): 11,625,772 bytes, SHA-256
   failed. APK 11,779,452 bytes, SHA-256 `e36e8f72…`, versionCode 53, packaged libs unchanged
   (x86_64 1,243,624 B, arm64-v8a 1,218,008 B).
 * Emulator build 499, installed over v1.31.2 data; `adb logcat -b crash -c` first. Datasets
-  tab, Search `fineweb` online: 20 live rows (`anisolai/fineweb-tokenized ↓990558 · ♥25`,
+  tab, Search `fineweb` online: the result list (limit 20; 14 rows visible above the fold) starts
+  with `anisolai/fineweb-tokenized ↓990558 · ♥25`,
   `HuggingFaceFW/fineweb-edu ↓815743 · ♥1540`, …), no caption.
 * Relaunch → Datasets: the saved rows are shown again with `Saved results for "fineweb" ·
   2026-12-26 08:55 — tap Search to refresh`; the saved dataset was restored (`.gitignore`

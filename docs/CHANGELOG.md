@@ -3,7 +3,75 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2 and v1.32.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0 and v1.32.1 work).
+
+## v1.32.1 — 2026-12-26
+
+**Audit fixes for v1.32.0 (saved Datasets search results).** No change to the model spec,
+weights, checkpoints, engine libraries or the saved form keys.
+
+- The Datasets tab now opens on the saved results after a relaunch. Before, a restored dataset
+  inspection scrolled the tab down to the dataset card, so the saved results and their caption
+  sat off-screen above it. v1.32.1: `inspect(..., scroll = ...)` and a `pendingScroll` flag
+  make a restored inspection scroll to the dataset card only when no saved search results are
+  shown; the dataset is still inspected and its file selection restored below the saved
+  results. A fresh Inspect from the catalogue or a saved row scrolls to the dataset card as
+  before.
+- `Datasets.search` passes downloads and likes on as `Long` (`optLong`), not `Int`, so a count
+  above 2,147,483,647 reaches `DatasetsResults.intOf` and clamps to 1,000,000,000 instead of
+  wrapping to a negative `Int` and showing 0.
+- `DatasetsResults.fromSearch` now needs a string id (like `fromJson`); a row with a missing or
+  numeric id is dropped. `intOf` is a short `Number` check; `Row` has no unused default
+  arguments. `DatasetsResultsTest`: one numeric-id row added to the drop check.
+- Docs corrected: removed the false "README test list gained `NetErrorTest`" sentence in
+  `DEVELOPMENT_LOG` (README already listed it), the stale "search results list" example in
+  `PROJECT_STATUS` (now "catalogue scroll position"), a duplicate timestamp in the updater
+  lines, and the "20 live rows" wording (now "the 20-row result list, 14 rows visible above the
+  fold", which is what the screenshots show).
+- Build 500: BUILD SUCCESSFUL in 3m 57s, 0 warnings, 115 host tests in 13 classes, 0 failed.
+  APK 11,779,156 bytes, SHA-256
+  `3445f51bdf3c57f382b484adf154fa7b4ed4773fae6dc057bd33dc9096c9b2b4`, versionCode 54.
+- Emulator (build 500 over v1.32.0 data; crash buffer cleared): relaunch → Datasets opens at
+  the top on `Saved results for "fineweb" · 2026-12-26 08:55 — tap Search to refresh` (no
+  swipes), 14 rows above the fold; scroll to the bottom → `Files (9)`, `.gitignore` checked,
+  `Selected: 1 files · 8 B`, `Loaded 9 files for Trelis/tiny-shakespeare`; scroll to the top,
+  Search online → live rows, no caption, counts unchanged, saved results replaced (new time
+  09:21); 0 `iqmax` lines in `logcat -b crash`; updater before `Up to date: v1.32.1 (latest release: v1.32.0). / Last check: 2026-12-26 09:19:29`, after publish
+  09:23:23 still `latest release: v1.32.0` (endpoint lag), then `Up to date: v1.32.1 (latest release: v1.32.1). / Last check: 2026-12-26 09:24:19`.
+
+## v1.32.1 — 2026-12-26
+
+**Audit fixes for v1.32.0 (saved Datasets search results).** No change to the model spec,
+weights, checkpoints, engine libraries or the saved form keys.
+
+- The Datasets tab now opens on the saved results after a relaunch. Before, a restored dataset
+  inspection scrolled the tab down to the dataset card, so the saved results and their caption
+  sat off-screen above it. v1.32.1: `inspect(..., scroll = ...)` and a `pendingScroll` flag
+  make a restored inspection scroll to the dataset card only when no saved search results are
+  shown; the dataset is still inspected and its file selection restored below the saved
+  results. A fresh Inspect from the catalogue or a saved row scrolls to the dataset card as
+  before.
+- `Datasets.search` passes downloads and likes on as `Long` (`optLong`), not `Int`, so a count
+  above 2,147,483,647 reaches `DatasetsResults.intOf` and clamps to 1,000,000,000 instead of
+  wrapping to a negative `Int` and showing 0.
+- `DatasetsResults.fromSearch` now needs a string id (like `fromJson`); a row with a missing or
+  numeric id is dropped. `intOf` is a short `Number` check; `Row` has no unused default
+  arguments. `DatasetsResultsTest`: one numeric-id row added to the drop check.
+- Docs corrected: removed the false "README test list gained `NetErrorTest`" sentence in
+  `DEVELOPMENT_LOG` (README already listed it), the stale "search results list" example in
+  `PROJECT_STATUS` (now "catalogue scroll position"), a duplicate timestamp in the updater
+  lines, and the "20 live rows" wording (now "the 20-row result list, 14 rows visible above the
+  fold", which is what the screenshots show).
+- Build 500: BUILD SUCCESSFUL in 3m 57s, 0 warnings, 115 host tests in 13 classes, 0 failed.
+  APK 11,779,156 bytes, SHA-256
+  `3445f51bdf3c57f382b484adf154fa7b4ed4773fae6dc057bd33dc9096c9b2b4`, versionCode 54.
+- Emulator (build 500 over v1.32.0 data; crash buffer cleared): relaunch → Datasets opens at
+  the top on `Saved results for "fineweb" · 2026-12-26 08:55 — tap Search to refresh` (no
+  swipes), 14 rows above the fold; scroll to the bottom → `Files (9)`, `.gitignore` checked,
+  `Selected: 1 files · 8 B`, `Loaded 9 files for Trelis/tiny-shakespeare`; scroll to the top,
+  Search online → live rows, no caption, counts unchanged, saved results replaced (new time
+  09:21); 0 `iqmax` lines in `logcat -b crash`; updater before `Up to date: v1.32.1 (latest release: v1.32.0). / Last check: 2026-12-26 09:19:29`, after publish
+  09:23:23 still `latest release: v1.32.0` (endpoint lag), then `Up to date: v1.32.1 (latest release: v1.32.1). / Last check: 2026-12-26 09:24:19`.
 
 ## v1.32.0 — 2026-12-26
 
@@ -30,7 +98,7 @@ checkpoints, engine libraries or the existing saved forms.
   as `Double` and clamping. Rerun BUILD SUCCESSFUL in 2m 22s, 0 warnings. APK 11,779,452 bytes,
   SHA-256 `e36e8f724f645ba254fe92afbbc0a41a8abffccec2431fe328ef02ebb772db37`, versionCode 53.
 - Emulator (build 499, installed over v1.31.2 data; crash buffer cleared): Search `fineweb`
-  online → 20 live rows, no caption; relaunch → Datasets: saved rows with the caption, dataset
+  online → the result list (limit 20; 14 rows visible above the fold), no caption; relaunch → Datasets: saved rows with the caption, dataset
   restored (`.gitignore` checked, `Selected: 1 files · 8 B`); airplane mode on (ping `unknown
   host`), relaunch → saved rows visible offline, no crash; offline Search → `No results or
   network unavailable.`, relaunch offline → saved rows shown again; online again, relaunch →

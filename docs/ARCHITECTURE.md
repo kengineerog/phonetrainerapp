@@ -434,7 +434,11 @@ last search that returned rows. `DatasetsScreen.build()` renders them with the c
 results for "<query>" · <time> — tap Search to refresh`; a search with rows replaces them and
 shows live rows without a caption; a search with no rows (`No results or network unavailable.`)
 leaves the saved rows in place. The rows come from `DatasetsResults.fromSearch` (trim, drop
-empty and repeated ids, clamp counts to `0..1,000,000,000`, at most 20).
+empty and repeated ids, clamp counts to `0..1,000,000,000`, at most 20; a row needs a string
+id). `Datasets.search` passes the raw counts on as `Long` so the clamp also covers real rows
+(v1.32.1). `inspect(..., scroll = ...)` sets `pendingScroll`: a restored inspection does not
+scroll to the dataset card when saved results are shown, so the tab opens on the saved results
+with the restored dataset card below them (v1.32.1); a fresh Inspect still scrolls to it.
 
 ### Tokenizer (Tokenizer.kt)
 
