@@ -19,7 +19,11 @@
 //! (`ok` = true, the keys above, `configs`, `splits`, `configFiles`); Kotlin reads it with
 //! `JSONObject(text)`. Deliberate difference, like step 3a: serde_json is strict (no single
 //! quotes, no trailing commas, no text after the JSON value); Hugging Face serves strict
-//! JSON. There are no Android or JNI types here.
+//! JSON. Count rules: `search_rows` counts use the 64-bit reader (`json_long`), `meta_json`
+//! `downloads` the 32-bit reader (`json_int`); see `hf.rs` for the exact rule and the known
+//! differences from org.json 20240303 for padded, signed or out-of-range numeric strings and
+//! for numbers serde_json cannot represent (`1e400`: invalid body here, 0 in org.json).
+//! Hugging Face sends plain integers. There are no Android or JNI types here.
 
 use crate::hf::{json_int, json_long, json_string, opt_string};
 use serde_json::{Map, Value};
@@ -224,6 +228,25 @@ mod tests {
         let body = r#"[{"id":"one"},{"id":"two"},5,{"id":"three"}]"#;
         assert_eq!(search_rows(body), vec![r("one", 0, 0), r("two", 0, 0)]);
         assert_eq!(search_row_fields(&r("x", -3, 9)), ["x", "-3", "9"]);
+    }
+
+    #[test]
+    fn counts_pin_the_documented_numeric_rule() {
+        // 64-bit search counts: strings are trimmed and parsed, "+5" is accepted, out-of-range
+        // strings saturate, JSON integers keep 64 bits.
+        let body = r#"[{"id":"a","downloads":" 12 ","likes":"+5"},{"id":"b","downloads":5000000000,"likes":"99999999999999999999"},{"id":"c","downloads":"-1.9","likes":true}]"#;
+        assert_eq!(search_rows(body), vec![
+            r("a", 12, 5),
+            r("b", 5000000000, i64::MAX),
+            r("c", -1, 0),
+        ]);
+        assert!(search_rows(r#"[{"id":"x","downloads":1e400}]"#).is_empty());
+        // Metadata downloads: 32-bit reader (JSON integer low 32 bits, strings saturated).
+        let m = meta_json("org/ds", r#"{"downloads":"99999999999999999999"}"#, "");
+        assert_eq!(serde_json::from_str::<Value>(&m).unwrap()["downloads"], json!(2147483647));
+        let m = meta_json("org/ds", r#"{"downloads":5000000000}"#, "");
+        assert_eq!(serde_json::from_str::<Value>(&m).unwrap()["downloads"], json!(705032704));
+        assert_eq!(meta_json("org/ds", r#"{"downloads":1e400}"#, ""), "");
     }
 
     #[test]

@@ -40,8 +40,14 @@ fn tree_array(body: &str) -> Option<Vec<Value>> {
     }
 }
 
-/// JSON number or numeric string to a long, like org.json `optLong` + `JSON.toLong`
-/// (`1.9` → 1, `"12"` → 12, `"1.9"` → 1, `null`/missing/other → `None`).
+/// JSON number or numeric string to a long (`i64`): a JSON integer as is (an unsigned value
+/// above `i64::MAX` saturates), a decimal number truncated toward zero and saturated, a string
+/// trimmed, parsed as `i64` (a leading `+` is accepted) or as a finite `f64` truncated and
+/// saturated; `null`, missing, booleans, objects, arrays and malformed strings → `None`.
+/// Known differences from org.json 20240303 (`optLong`): padded or signed strings (`" 12 "`,
+/// `"+5"`) give 0 there, numeric strings beyond 64-bit range wrap to the low bits there, and a
+/// number serde_json cannot represent (`1e400`) is read as 0 there (an invalid body here).
+/// Hugging Face sends plain integers.
 pub(crate) fn json_long(v: Option<&Value>) -> Option<i64> {
     match v? {
         Value::Number(n) => {
@@ -83,8 +89,11 @@ pub(crate) fn opt_string(v: Option<&Value>, fallback: &str) -> String {
     }
 }
 
-/// JSON number or numeric string to an int, like Android org.json `optInt` (`JSON.toInteger`):
-/// a number's 32-bit `intValue`, a string parsed as a double and truncated, else `None`.
+/// JSON number or numeric string to an int (`i32`): a JSON integer's low 32 bits (`as i32`,
+/// like Java `longValue()` then `intValue()`), a decimal number truncated toward zero and
+/// saturated, a string trimmed, parsed as a finite `f64`, truncated and saturated; everything
+/// else → `None`. For strings the differences from org.json 20240303 are the same as listed
+/// on `json_long`.
 pub(crate) fn json_int(v: Option<&Value>) -> Option<i32> {
     match v? {
         Value::Number(n) => {

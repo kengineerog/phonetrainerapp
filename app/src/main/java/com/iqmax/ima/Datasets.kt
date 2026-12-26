@@ -135,13 +135,17 @@ object Datasets {
                 else -> "HTTP $code"
             })
         }
-        // The old Kotlin code parsed the metadata body first: a body that is not a JSON object
-        // gives "parse error" without a splits request (v1.38.0 keeps that order).
-        if (!body.trimStart().startsWith("{")) return JSONObject().put("ok", false).put("error", "parse error")
+        // The old Kotlin code parsed the metadata body first: an invalid body gives "parse
+        // error" without a splits request. Since v1.38.1 the core parses the body here (empty
+        // splits) before the splits request, so that order holds for every invalid body
+        // (v1.38.0 checked only the first character and still sent the request for "{...").
+        val pre = CoreNative.metaJson(id, body, "")
+        if (pre.isEmpty()) return JSONObject().put("ok", false).put("error", "parse error")
         // Short timeouts: inspect and the Automatic prototype must not wait long on this service.
         val splitsUrl = "https://datasets-server.huggingface.co/splits?dataset=" + URLEncoder.encode(id, "UTF-8").replace("+", "%20")
         val (scode, sbody, _) = get(ctx, splitsUrl, connectMs = 4000, readMs = 8000)
-        return metaFromBodies(id, body, if (scode == 200) sbody else "")
+        if (scode != 200) return metaFromText(pre)
+        return metaFromBodies(id, body, sbody)
     }
 
     /**
@@ -151,8 +155,11 @@ object Datasets {
      * names first, card names fill gaps). An invalid metadata body gives
      * {"ok":false,"error":"parse error"}; an invalid splits body adds no served names.
      */
-    internal fun metaFromBodies(id: String, body: String, splitsBody: String): JSONObject {
-        val text = CoreNative.metaJson(id, body, splitsBody)
+    internal fun metaFromBodies(id: String, body: String, splitsBody: String): JSONObject =
+        metaFromText(CoreNative.metaJson(id, body, splitsBody))
+
+    /** Reads the metadata text returned by the core; empty or unreadable text → parse error. */
+    private fun metaFromText(text: String): JSONObject {
         if (text.isEmpty()) return JSONObject().put("ok", false).put("error", "parse error")
         return runCatching { JSONObject(text) }.getOrElse { JSONObject().put("ok", false).put("error", "parse error") }
     }
