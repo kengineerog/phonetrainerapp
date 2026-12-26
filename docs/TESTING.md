@@ -797,6 +797,13 @@ verified build): 11,625,772 bytes, SHA-256
   * `adb logcat -d -b crash`: two FATAL EXCEPTION entries from the `uiautomator` dump process
     (`UiAutomationService … already registered!`, `com.android.uiautomator.core.UiAutomationShellWrapper`),
     none from `com.iqmax.ima` (crash-buffer lines with `com.iqmax.ima`: 0).
+* Release record: published as GitHub release `v1.19.0` (id 497943820, tag and `main` at commit
+  `916fc4b`, created 2026-12-26T02:07:37Z); `/releases/latest` returned the asset
+  `IMA-Trainer-1.19.0.apk` 11,709,120 bytes with digest
+  `sha256:8cb07571fa1e047d7177e548b14e511de48323bcc8b5d31b12687ca5698b4eb5` (state `uploaded`),
+  tag ref `v1.19.0` = commit `916fc4b18d01`; the in-app updater on build 472 then reported `Up to
+  date: v1.19.0 (latest release: v1.19.0).` (`Last check: 2026-12-25 18:08:20`); the README on
+  `main` (contents API) holds the v1.19.0 row with the same size and SHA-256.
 * Not exercised in v1.19.0: a fresh-weights run on build 472, a manual save without a known
   session stream, export then import of a checkpoint with `stream.json` on the device, a
   continued run on a microSD/SAF token stream (the identity over a SAF document and the SAF

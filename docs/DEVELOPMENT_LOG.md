@@ -116,6 +116,12 @@ files, why, checks, results, and what remains open.
   and fingerprints, and no checkpoint is created. Manual save inherits the session's identity.
 * `docs/PROJECT_STATUS.md` priority 4 is closed; the SAF continued run (and the identity over a
   SAF document) is the new priority 4; priorities 1–3 are unchanged.
+* Release record: published as GitHub release `v1.19.0` (id 497943820, tag and `main` at commit
+  `916fc4b`, created 2026-12-26T02:07:37Z); `/releases/latest` returned the asset
+  `IMA-Trainer-1.19.0.apk` 11,709,120 bytes with digest
+  `sha256:8cb07571fa1e047d7177e548b14e511de48323bcc8b5d31b12687ca5698b4eb5`; the in-app updater
+  on build 472 then reported `Up to date: v1.19.0 (latest release: v1.19.0).` (`Last check:
+  2026-12-25 18:08:20`).
 
 ### 8. What remains unresolved
 

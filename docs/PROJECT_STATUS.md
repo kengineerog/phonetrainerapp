@@ -199,8 +199,9 @@ stream is known), and a continued run refuses a checkpoint whose recorded stream
 selected stream before loading it (`PrototypeFormat.streamMismatchError`, host-tested;
 `StreamIdentityTest` 6 tests, `PrototypeTextTest` 29 tests). Checkpoints cards show
 `stream: <name> · <sha12>… · <tokens> tokens` or `stream: not recorded`; the result stores
-`streamSha256`; the Dashboard hint names the different-stream refusal. Verified on build 472:
-see the build status table and `docs/TESTING.md` §v1.19.0.
+`streamSha256`; the Dashboard hint names the different-stream refusal. Verified on build 472;
+released as v1.19.0 (GitHub release id 497943820). See the build status table and
+`docs/TESTING.md` §v1.19.0.
 Done (documentation maintenance after v1.18.1): `docs/ARCHITECTURE.md` trimmed from 563 to 499
 lines where it repeated the README — the prototype pipeline steps (now the call structure with
 method and key names; behaviour, text and measured values stay in the README), the checkpoint
