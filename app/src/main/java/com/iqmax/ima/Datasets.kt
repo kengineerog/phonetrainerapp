@@ -7,6 +7,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -72,29 +73,36 @@ object Datasets {
     }
 
     /** Text of an error code returned by [get] when the request did not reach the server (v1.31.1). */
-    const val NET_ERROR = "network unavailable (no connection or timeout)"
+    const val NET_ERROR = NetError.TEXT
 
     /**
      * GET returning (HTTP code, body, Link header). A network error (no connection, DNS failure,
-     * timeout) gives code 0 and an empty body instead of throwing, so `search`, `fetchMeta`,
-     * `fetchTree`, Search, Inspect and the automatic Datasets restore show their normal error
-     * result (v1.31.1: before, an offline request on a background thread closed the app).
+     * timeout) is an `IOException`: it gives code 0 and an empty body instead of throwing, so
+     * `search`, `fetchMeta`, `fetchTree`, Search, Inspect and the automatic Datasets restore show
+     * their normal error result (v1.31.1: before, an offline request on a background thread closed
+     * the app). v1.31.2: the catch is `IOException` only and the connection is closed in `finally`.
      */
-    private fun get(ctx: Context, url: String, token: String? = null, connectMs: Int = 20000, readMs: Int = 40000): Triple<Int, String, String?> = runCatching {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = connectMs
-        c.readTimeout = readMs
-        c.instanceFollowRedirects = true
-        c.setRequestProperty("User-Agent", "IMA-Trainer/1.0 (Android)")
-        c.setRequestProperty("Accept", "application/json")
-        val t = token ?: Storage.hfToken(ctx)
-        if (t.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $t")
-        val code = c.responseCode
-        val s = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-        val link = c.getHeaderField("Link")
-        c.disconnect()
-        Triple(code, s, link)
-    }.getOrElse { Triple(0, "", null) }
+    private fun get(ctx: Context, url: String, token: String? = null, connectMs: Int = 20000, readMs: Int = 40000): Triple<Int, String, String?> {
+        var c: HttpURLConnection? = null
+        try {
+            c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = connectMs
+            c.readTimeout = readMs
+            c.instanceFollowRedirects = true
+            c.setRequestProperty("User-Agent", "IMA-Trainer/1.0 (Android)")
+            c.setRequestProperty("Accept", "application/json")
+            val t = token ?: Storage.hfToken(ctx)
+            if (t.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $t")
+            val code = c.responseCode
+            val s = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            val link = c.getHeaderField("Link")
+            return Triple(code, s, link)
+        } catch (e: IOException) {
+            return Triple(0, "", null)
+        } finally {
+            c?.disconnect()
+        }
+    }
 
     fun search(ctx: Context, query: String): JSONArray {
         val (code, body, _) = get(ctx, "https://huggingface.co/api/datasets?search=" + URLEncoder.encode(query, "UTF-8") + "&limit=20&sort=downloads&direction=-1")
@@ -165,7 +173,7 @@ object Datasets {
             val srvSpl = LinkedHashSet<String>()
             // Short timeouts: inspect and the Automatic prototype must not wait long on this service.
             val splitsUrl = "https://datasets-server.huggingface.co/splits?dataset=" + URLEncoder.encode(id, "UTF-8").replace("+", "%20")
-            val (scode, sbody, _) = runCatching { get(ctx, splitsUrl, connectMs = 4000, readMs = 8000) }.getOrElse { Triple(0, "", null) }
+            val (scode, sbody, _) = get(ctx, splitsUrl, connectMs = 4000, readMs = 8000)
             if (scode == 200) runCatching {
                 val arr = JSONObject(sbody).optJSONArray("splits") ?: JSONArray()
                 for (i in 0 until arr.length()) {
@@ -373,7 +381,7 @@ object Datasets {
             val entry = manifestEntry(id, rev, path, have, expectedSha, sha, category, license, config, split, "saf",
                 finalDoc?.uri?.toString() ?: part.uri.toString(), "saf:ima/raw_${id.replace('/', '_')}/$safeName")
             return recordEntry(ctx, manifest, entry)
-        }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: it.toString()) }
+        }.getOrElse { JSONObject().put("ok", false).put("error", NetError.text(it)) }
     }
 
     private fun downloadToFile(ctx: Context, url: String, token: String, id: String, rev: String, path: String,
@@ -416,6 +424,6 @@ object Datasets {
             val manifest = loadManifest(ctx)
             val entry = manifestEntry(id, rev, path, have, expectedSha, sha, category, license, config, split, "app", "", finalF.absolutePath)
             return recordEntry(ctx, manifest, entry)
-        }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: it.toString()) }
+        }.getOrElse { JSONObject().put("ok", false).put("error", NetError.text(it)) }
     }
 }

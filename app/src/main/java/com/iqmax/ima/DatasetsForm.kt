@@ -62,8 +62,10 @@ object DatasetsForm {
     }
 
     /**
-     * The saved paths that are still listed (v1.31.1), in their saved order. `DatasetsScreen`
-     * calls it with the 60 file rows it shows, so a restore drops paths that are no longer listed.
+     * The saved paths that are still listed (v1.31.1), in their saved order. [saved] goes through
+     * the same clamp rules as a stored form (trim, drop empty, de-duplicate, bounds), then only
+     * paths in [listed] stay. `DatasetsScreen` calls it with the 60 file rows it shows, so a
+     * restore drops paths that are no longer listed.
      */
     fun keepListed(saved: List<String>, listed: Collection<String>): List<String> {
         val shown = listed.toHashSet()
