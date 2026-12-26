@@ -3,7 +3,7 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0 v1.19.1 and v1.20.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1 and v1.20.0 work).
 
 ## v1.20.0 — 2026-12-26
 
@@ -32,13 +32,16 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
 * Affected: `engine/include/ima/model.hpp`, `engine/src/model_infer.cpp`, `engine/src/jni.cpp`,
   `app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_engine.so`, `Native.kt`, `Engine.kt`, `Auto.kt`,
   `PrototypeReport.kt`, `DashboardScreen.kt`, `PrototypeTextTest.kt` (4 new tests: 34; 59 host
-  tests in total), `app/build.gradle.kts` (version 1.20.0, versionCode 33).
+  tests in total), `app/build.gradle.kts` (version 1.20.0, versionCode 33). After the audit the
+  host harness `engine/host/host_main.cpp` (not part of the APK) prints `firstBoundaryStep` and
+  checks the stop-off run (32 tokens, same prefix, mask holds).
 * Verification: emulator API 37 x86_64, build 477 (first build 476 still packaged the old
   prebuilt engine library, so the boundary-stop-off path still stopped at the boundary). See
   `docs/TESTING.md` §v1.20.0.
 * Not exercised: the rebuilt `arm64-v8a` library on a phone, a 256-token manual check (UI offers
   24/64/128), and the `LONG SAMPLE` when the boundary never fires within 64 tokens (host-tested
-  text only).
+  text only). The manual-check length and `Stop at ACL boundary` choice are not saved in the app
+  settings: they reset to 24 tokens / on when the Dashboard is rebuilt.
 
 ## v1.19.1 — 2026-12-26
 

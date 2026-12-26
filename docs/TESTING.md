@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (30 tests, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (34 tests since v1.20.0, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -729,13 +729,22 @@ verified build): 11,625,772 bytes, SHA-256
 * Kotlin: `Engine.generate` / `AutoPrototype.maskedCompletion` pass `stopAtBoundary`;
   `AutoPrototype.sample` adds the longer sample (`longSample`, `longSampleMax = 64`);
   `AutoPrototype.manualCheck(ctx, prompt, maxTokens = 24, stopAtBoundary = true)` (clamped to
-  1..128; before 1..64) records `stopAtBoundary`, `maxTokens`, `firstBoundaryStep`;
+  1..128; before 1..64) records `stopAtBoundary`, `maxTokens` (not printed by the UI or report),
+  `firstBoundaryStep`; `longSample.ids` holds the first 24 token ids;
   `PrototypeReport` gains `longSampleRow`, `longSampleMeta`, `longSampleBlock`, `manualLine`,
   `boundaryHit`; the Dashboard has `Length: 24 / 64 / 128 tokens`, `Stop at ACL boundary` and the
   `LONGER` sample row.
 * Host build: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → build 476, BUILD
   SUCCESSFUL in 3m 40s, 0 `w:` lines, 0 failed, 59 host tests (ConfigSplitIndexTest 9 +
   PrototypeStoreTest 10 + PrototypeTextTest 34 + StreamIdentityTest 6).
+* Host engine harness (audit fix; `engine/host/host_main.cpp`, not part of the APK): the harness
+  prints `firstBoundaryStep` and adds a boundary-stop check. Built with `g++ -O2 -std=c++17
+  -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint,platform}.cpp
+  engine/host/host_main.cpp` and run as `ima_host.exe selftest 16` (exit 0): `spec ok:
+  params=256000000 payload=32000000 engram=64000000`, `saveCheckpoint=1`, `loadCheckpoint=1`,
+  `checkpoint blobs identical=yes`, `generated=2 scope=0 boundary=0 cycles=4 draftAccept=0 ms=1066.41
+  stoppedByBoundary=yes firstBoundaryStep=2`, `boundaryStopOff tokens=32 stoppedByBoundary=no
+  firstBoundaryStep=2 maskTokens=32 inMask=yes samePrefix=yes check=ok`.
 * First install of build 476 (over the v1.19.1 data): the manual check showed `boundary stop: off`
   but still `stopped by boundary: true · ACL boundary hit: none` — Gradle packages the prebuilt
   `app/src/main/jniLibs/*/libima_engine.so` and does not build `engine/`, so the APK still had the
@@ -793,7 +802,9 @@ verified build): 11,625,772 bytes, SHA-256
 * Crash buffer: 0 FATAL lines for `com.iqmax.ima`.
 * Not exercised: the rebuilt `arm64-v8a` library on a phone; a 256-token manual check (the UI
   offers 24/64/128 and the native clamp is 128); the `LONG SAMPLE` when no boundary fires within
-  64 tokens (the `ACL boundary hit: none` text is covered by a host test only).
+  64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
+  length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
+  Dashboard is rebuilt.
 
 ### v1.19.1 post-release verification (2026-12-26): virtual SD card, same-bytes continue, manual save without a stream, fresh weights (build 474, emulator API 37, x86_64)
 

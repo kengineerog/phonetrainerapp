@@ -242,7 +242,8 @@ values are described in the README; this is the call structure):
    `Engine.generate` with the `[16, vocabSize)` mask and the boundary stop on, text cleaning,
    readable count, `inMask`); candidates are sorted best first (readable characters, then text
    length). Since v1.20.0 the best prompt is generated again for `LONG_SAMPLE_TOKENS = 64` tokens
-   with `stopAtBoundary = false` into result keys `longSample` / `longSampleMax`.
+   with `stopAtBoundary = false` into result keys `longSample` / `longSampleMax` (`ids` holds the
+   first 24 ids; the Dashboard card shows the `LONGER` row and the report a `LONG SAMPLE` block).
 5. **Unseen evaluation**: `evaluateUnseen(tk, streamOffset + trainedTokens)` calls
    `Engine.evaluateFile` or `Engine.evaluateUri` with `EVAL_CHUNKS = 8` chunks of
    `CHUNK_TOKENS = 16`; the result stores `evalNll`, `evalTokens`, `evalChunks`, `evalStartToken`,
@@ -270,7 +271,9 @@ stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines`
 `maskedCompletion` with the typed prompt (`maxTokens` clamped to 1..128 since v1.20.0), stores it
 in `filesDir/experiments/manual_check.json` (`PrototypeStore.saveManualCheck`) and returns the
 prompt, the session used, text, ids, mask bounds, in-mask flag, readable count, boundary flag,
-`maxTokens`, `stopAtBoundary`, `firstBoundaryStep` and time. A new app process starts with fresh
+`maxTokens` (saved, not printed), `stopAtBoundary`, `firstBoundaryStep` and time. The Dashboard
+`Length: 24 / 64 / 128 tokens` spinner and `Stop at ACL boundary` switch are not saved in
+`Storage.prefs`: they reset to 24 tokens / on when `build()` runs again. A new app process starts with fresh
 weights: when `Engine.refreshStatus()` reports 0 `modelProcessedTokens`, it loads the latest valid
 checkpoint (`CheckpointStore.list`, `Engine.loadCheckpoint`) first and records the session it
 used (`loaded checkpoint <name>`, else `current session (untrained: ...)`). It refuses to run
@@ -505,7 +508,8 @@ code-domain values, the per-piece progress calls and the `.tmp` cleanup.
 raw file / HF download ──► tokenizer trainer ──► vocab file (filesDir/vocab/ima_256k.imavocab)
 raw file ──► streaming (SAF) or parallel (internal) encoder ──► .tokens stream (internal or SAF ima/tokenized/)
 .tokens ──► jni trainSession ──► binary model session ──► checkpoint (filesDir/checkpoints/proto_*)
-model session ──► generate with mask [16, vocabSize) ──► 3 samples (best first)
+model session ──► generate with mask [16, vocabSize) ──► 3 samples (best first, boundary stop on)
+model session ──► generate, boundary stop off (up to 64 tokens) ──► 1 longer sample (best prompt)
 result + checks + per-chunk loss curves ──► filesDir/experiments/prototype.json
 Dashboard ──► PrototypeReport.cardState() ──► auto card, checks, samples, manual check
 ```

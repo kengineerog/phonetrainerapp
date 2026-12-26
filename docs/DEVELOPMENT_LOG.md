@@ -52,7 +52,8 @@ files, why, checks, results, and what remains open.
 * `engine/include/ima/model.hpp`, `engine/src/model_infer.cpp`, `engine/src/jni.cpp`,
   `app/src/main/jniLibs/x86_64/libima_engine.so`, `app/src/main/jniLibs/arm64-v8a/libima_engine.so`,
   `Native.kt`, `Engine.kt`, `Auto.kt`, `PrototypeReport.kt`, `DashboardScreen.kt`,
-  `PrototypeTextTest.kt`, `app/build.gradle.kts`; README and docs; `dist/IMA-Trainer-1.20.0.apk`.
+  `PrototypeTextTest.kt`, `app/build.gradle.kts`, `engine/host/host_main.cpp` (host harness check
+  added after the audit; not part of the APK); README and docs; `dist/IMA-Trainer-1.20.0.apk`.
 
 ### 5. Why the chosen implementation was appropriate
 
@@ -71,6 +72,12 @@ files, why, checks, results, and what remains open.
 * Native library: CMake 3.31.6 + Ninja + NDK 28.2.13676358 toolchain (android-29, Release) for
   `x86_64` and `arm64-v8a`; `llvm-nm -D` shows 769 defined dynamic symbols and 21 exported
   `Java_com_iqmax_ima_Native_*` functions in both.
+* Host engine harness (audit fix): `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,
+  optimizer,model,model_train,model_infer,checkpoint,platform}.cpp engine/host/host_main.cpp` →
+  `ima_host.exe selftest 16` exit 0: `saveCheckpoint=1`, `loadCheckpoint=1`, `checkpoint blobs
+  identical=yes`, `generated=2 … stoppedByBoundary=yes firstBoundaryStep=2`, `boundaryStopOff
+  tokens=32 stoppedByBoundary=no firstBoundaryStep=2 maskTokens=32 inMask=yes samePrefix=yes
+  check=ok`.
 * Build 476 (first install): manual check showed `boundary stop: off` but `stopped by boundary:
   true · ACL boundary hit: none` — the APK still packaged the old prebuilt `libima_engine.so`
   (Gradle does not build `engine/`). Engine rebuilt, copied, and the APK rebuilt in 43 s (build 477,
@@ -96,8 +103,11 @@ files, why, checks, results, and what remains open.
 
 * Sample text is still short gibberish at the small budgets (loss near the uniform-guess value);
   the longer sample makes the real output visible, it does not make it fluent. Priority 2 stays
-  open for lower loss at the same token count. Not exercised: the arm64-v8a library on a phone,
-  a 256-token manual check, and the last two checkpoint/stream edge cases (priority 4).
+  open for lower loss at the same token count. The audit found stale live doc lines (fixed) and
+  that the manual-check length / boundary choice are not persisted (recorded as a known limitation
+  and priority 2 follow-up; no APK change, so the release asset stays valid). Not exercised: the
+  arm64-v8a library on a phone, a 256-token manual check, and the last two checkpoint/stream edge
+  cases (priority 4).
 
 ---
 

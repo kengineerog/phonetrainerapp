@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
         if (!same) return 4;
     }
 
-    // 4. Generation with ACL + MTP.
+    // 4. Generation with ACL + MTP, and the boundary-stop flag (v1.20.0).
     {
         auto prompt = makeTokens(8, 4096, 31);
         CursorHints h;
@@ -180,7 +180,33 @@ int main(int argc, char** argv) {
         std::cout << "generated=" << g.tokens.size() << " scope=" << g.scope
                   << " boundary=" << g.boundary << " cycles=" << g.cycles
                   << " draftAccept=" << g.acceptanceRate << " ms=" << g.ms
-                  << " stoppedByBoundary=" << (g.stoppedByBoundary ? "yes" : "no") << "\n";
+                  << " stoppedByBoundary=" << (g.stoppedByBoundary ? "yes" : "no")
+                  << " firstBoundaryStep=" << g.firstBoundaryStep << "\n";
+        // stopAtBoundary=false must never stop early: the run fills maxNewTokens, keeps the same
+        // greedy prefix as the stop-on run, and applies the vocabulary mask. When the boundary
+        // fires with the stop on, it ends right at firstBoundaryStep; the stop-off run reports
+        // the same firstBoundaryStep.
+        const int want = 32;
+        auto off = model.generate(prompt, h, want, 0, 0, false);
+        auto offMask = model.generate(prompt, h, want, 16, 4096, false);
+        bool ok = !off.stoppedByBoundary && static_cast<int>(off.tokens.size()) == want &&
+                  !offMask.stoppedByBoundary && static_cast<int>(offMask.tokens.size()) == want;
+        bool inMask = true;
+        for (int t : offMask.tokens) inMask = inMask && t >= 16 && t < 4096;
+        size_t prefix = std::min(g.tokens.size(), off.tokens.size());
+        bool samePrefix = true;
+        for (size_t i = 0; i < prefix; ++i) samePrefix = samePrefix && g.tokens[i] == off.tokens[i];
+        bool onOk = g.stoppedByBoundary ? (g.firstBoundaryStep == static_cast<int>(g.tokens.size()))
+                                        : (g.firstBoundaryStep == -1);
+        bool stepOk = (g.firstBoundaryStep < 0 || off.firstBoundaryStep == g.firstBoundaryStep) &&
+                      (off.firstBoundaryStep < 0 || off.firstBoundaryStep <= want);
+        bool pass = ok && inMask && samePrefix && onOk && stepOk;
+        std::cout << "boundaryStopOff tokens=" << off.tokens.size() << " stoppedByBoundary="
+                  << (off.stoppedByBoundary ? "yes" : "no") << " firstBoundaryStep="
+                  << off.firstBoundaryStep << " maskTokens=" << offMask.tokens.size()
+                  << " inMask=" << (inMask ? "yes" : "no") << " samePrefix="
+                  << (samePrefix ? "yes" : "no") << " check=" << (pass ? "ok" : "FAIL") << "\n";
+        if (!pass) return 5;
     }
     std::cout << "metrics: " << model.metricsJson() << "\n";
     return 0;
