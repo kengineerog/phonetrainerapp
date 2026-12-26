@@ -61,6 +61,15 @@ object DatasetsForm {
         ))
     }
 
+    /**
+     * The saved paths that are still listed (v1.31.1), in their saved order. `DatasetsScreen`
+     * calls it with the 60 file rows it shows, so a restore drops paths that are no longer listed.
+     */
+    fun keepListed(saved: List<String>, listed: Collection<String>): List<String> {
+        val shown = listed.toHashSet()
+        return clamped(Form(selected = saved)).selected.filter { it in shown }
+    }
+
     fun load(ctx: Context): Form = fromJson(PrefsJson.load(ctx, KEY))
     fun save(ctx: Context, f: Form) { PrefsJson.save(ctx, KEY, toJson(f)) }
 }

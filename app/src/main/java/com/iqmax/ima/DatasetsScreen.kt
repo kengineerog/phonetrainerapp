@@ -87,20 +87,23 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         c.addView(st)
         rootScroll = act.screenScroll(c)
         loadingForm = false
-        // v1.31.0: inspect the saved dataset again; the saved file selection is checked when its
-        // file list arrives (loadTree keeps only the paths that are listed there).
-        if (savedForm.datasetId.isNotEmpty()) inspect(savedForm.datasetId, savedForm.selected)
+        // v1.31.0: inspect the saved dataset again; the saved file selection (put into `selected`
+        // above) is checked when its file list arrives (loadTree keeps only the listed paths).
+        if (savedForm.datasetId.isNotEmpty()) inspect(savedForm.datasetId, restoreSelection = true)
         return rootScroll
     }
+
+    /** Datasets-tab inputs as a form (v1.31.0); the saved prefs hold this directly. */
+    private fun currentForm(): DatasetsForm.Form = DatasetsForm.Form(
+        query = if (::searchEdit.isInitialized) searchEdit.text.toString() else "",
+        datasetId = currentId,
+        selected = selected.toList()
+    )
 
     /** Saves the Datasets-tab inputs (v1.31.0): search query, inspected dataset id and file selection. */
     private fun saveForm() {
         if (loadingForm || !::searchEdit.isInitialized) return
-        DatasetsForm.save(act, DatasetsForm.Form(
-            query = searchEdit.text.toString(),
-            datasetId = currentId,
-            selected = selected.toList()
-        ))
+        DatasetsForm.save(act, currentForm())
     }
 
     /** Results of the storage-folder pickers (also delivered after an activity recreation). */
@@ -181,13 +184,13 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    private fun inspect(id: String, restoreSelected: List<String> = emptyList()) {
+    private fun inspect(id: String, restoreSelection: Boolean = false) {
         if (id.isEmpty()) return
         currentId = id
-        currentMeta = null; currentFiles = null; selected = restoreSelected.toMutableSet()
-        // A fresh inspection clears the selection and saves the form; a restored inspection
-        // (build(), v1.31.0) starts with the saved selection instead.
-        if (restoreSelected.isEmpty()) saveForm()
+        currentMeta = null; currentFiles = null
+        // A restored inspection (build(), v1.31.0) keeps the selection that build() put into
+        // `selected`; a fresh inspection clears it and saves the new dataset id at once.
+        if (!restoreSelection) { selected = mutableSetOf(); saveForm() }
         detailBox.removeAllViews()
         statusText.text = "Fetching metadata for $id …"
         thread {
@@ -242,12 +245,12 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                 for (i in 0 until arr.length()) sorted.add(arr.getJSONObject(i))
                 sorted.sortBy { it.optLong("size") }
                 val limit = minOf(sorted.size, 60)
-                // v1.31.0: a restored selection keeps only the paths that are listed below.
-                val before = selected.size
+                // v1.31.0: a restored selection keeps only the paths that are listed below
+                // (the rule lives in DatasetsForm.keepListed and is host-tested since v1.31.1).
                 val shown = HashSet<String>()
                 for (i in 0 until limit) shown.add(sorted[i].optString("path"))
-                selected.retainAll(shown)
-                if (selected.size != before) saveForm()
+                val kept = DatasetsForm.keepListed(selected.toList(), shown)
+                if (kept.size != selected.size) { selected = kept.toMutableSet(); saveForm() }
                 val total = act.label("Selected: 0 files · 0 B", 12f, Palette.accent, mono = true)
                 val checks = ArrayList<Pair<String, android.widget.CheckBox>>()
                 for (i in 0 until limit) {

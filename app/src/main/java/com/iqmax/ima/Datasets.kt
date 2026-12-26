@@ -71,7 +71,16 @@ object Datasets {
         return ConfigSplitIndex(configs, splits, patterns)
     }
 
-    private fun get(ctx: Context, url: String, token: String? = null, connectMs: Int = 20000, readMs: Int = 40000): Triple<Int, String, String?> {
+    /** Text of an error code returned by [get] when the request did not reach the server (v1.31.1). */
+    const val NET_ERROR = "network unavailable (no connection or timeout)"
+
+    /**
+     * GET returning (HTTP code, body, Link header). A network error (no connection, DNS failure,
+     * timeout) gives code 0 and an empty body instead of throwing, so `search`, `fetchMeta`,
+     * `fetchTree`, Search, Inspect and the automatic Datasets restore show their normal error
+     * result (v1.31.1: before, an offline request on a background thread closed the app).
+     */
+    private fun get(ctx: Context, url: String, token: String? = null, connectMs: Int = 20000, readMs: Int = 40000): Triple<Int, String, String?> = runCatching {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = connectMs
         c.readTimeout = readMs
@@ -84,8 +93,8 @@ object Datasets {
         val s = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
         val link = c.getHeaderField("Link")
         c.disconnect()
-        return Triple(code, s, link)
-    }
+        Triple(code, s, link)
+    }.getOrElse { Triple(0, "", null) }
 
     fun search(ctx: Context, query: String): JSONArray {
         val (code, body, _) = get(ctx, "https://huggingface.co/api/datasets?search=" + URLEncoder.encode(query, "UTF-8") + "&limit=20&sort=downloads&direction=-1")
@@ -111,7 +120,11 @@ object Datasets {
     fun fetchMeta(ctx: Context, id: String): JSONObject {
         val (code, body, _) = get(ctx, "https://huggingface.co/api/datasets/$id")
         if (code != 200) {
-            return JSONObject().put("ok", false).put("error", if (code == 401 || code == 403) "gated or unauthorized (HTTP $code): add a read token in Settings" else "HTTP $code")
+            return JSONObject().put("ok", false).put("error", when {
+                code == 0 -> NET_ERROR
+                code == 401 || code == 403 -> "gated or unauthorized (HTTP $code): add a read token in Settings"
+                else -> "HTTP $code"
+            })
         }
         return runCatching {
             val o = JSONObject(body)
@@ -184,7 +197,7 @@ object Datasets {
         while (next != null && guard < 20) {
             guard++
             val (code, body, link) = get(ctx, next)
-            if (code != 200) return Pair(out, "HTTP $code" + if (code == 401 || code == 403) " (gated: add token)" else "")
+            if (code != 200) return Pair(out, if (code == 0) NET_ERROR else "HTTP $code" + if (code == 401 || code == 403) " (gated: add token)" else "")
             runCatching {
                 val arr = JSONArray(body)
                 for (i in 0 until arr.length()) {

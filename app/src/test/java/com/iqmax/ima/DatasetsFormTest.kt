@@ -79,4 +79,12 @@ class DatasetsFormTest {
         assertEquals(DatasetsForm.MAX_QUERY_LEN, g.query.length)
         assertEquals(DatasetsForm.MAX_SELECTED, g.selected.size)
     }
+
+    @Test fun keepListedKeepsOnlyListedPathsInOrder() {
+        // v1.31.1: loadTree() drops saved paths that are not among the listed rows.
+        val saved = listOf("  data/b.parquet  ", "data/gone.parquet", "data/a.parquet", "data/b.parquet", "")
+        assertEquals(listOf("data/b.parquet", "data/a.parquet"), DatasetsForm.keepListed(saved, listOf("data/a.parquet", "data/b.parquet", "data/c.parquet")))
+        assertEquals(emptyList<String>(), DatasetsForm.keepListed(saved, emptyList()))
+        assertEquals(emptyList<String>(), DatasetsForm.keepListed(emptyList(), listOf("data/a.parquet")))
+    }
 }
