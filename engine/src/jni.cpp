@@ -201,8 +201,9 @@ void applyConfig(Model& m, const std::string& json) {
     cfg.mtpEnabled = jsonBool(json, "mtpEnabled", cfg.mtpEnabled);
     cfg.aclEnabled = jsonBool(json, "aclEnabled", cfg.aclEnabled);
     cfg.binaryKvCache = jsonBool(json, "binaryKvCache", cfg.binaryKvCache);
-    // Loss vocabulary mask: absent in the JSON means off (full 256,000 ids), so callers that do
-    // not pass it (Training tab, experiments) keep the old full-vocab loss.
+    // Loss vocabulary mask: absent in the JSON means off (full 256,000 ids). The automatic
+    // prototype sends its vocabulary size and experiment 13 sends the stream's observed id
+    // range + 1 at run time (v1.24.0); the Training tab and experiments 1-12 do not send it.
     cfg.vocabMaskHi = jsonInt(json, "vocabMaskHi", 0);
     // Learning-rate multiplier (v1.23.0): absent means 1.0 (the original per-tensor flip bases).
     cfg.flipScale = jsonFloat(json, "flipScale", 1.0f);

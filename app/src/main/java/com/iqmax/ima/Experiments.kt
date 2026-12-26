@@ -80,11 +80,9 @@ object Experiments {
             Arm("IMA-PBF", cfg("optimizer" to "pbf")),
             Arm("IMA-SGDAT", cfg("optimizer" to "sgdat"))
         )),
-        ExperimentDef(13, "Learning rate ×1.0 vs ×0.5 vs ×0.25", "Does a lower binary learning-rate scale lower the loss on real text?", listOf(
-            Arm("×1.0 (default)", cfg("flipScale" to 1.0), maskToStream = true),
-            Arm("×0.5", cfg("flipScale" to 0.5), maskToStream = true),
-            Arm("×0.25", cfg("flipScale" to 0.25), maskToStream = true)
-        ), note = "flipScale multiplies each tensor's base flip probability (0.0625..16; 1.0 = original bases). Each arm starts from the same fresh deterministic model on token file A. The loss is masked at run time to the stream's observed id range + 1 (vocabMaskHi), so the numbers are on the ln(mask) scale, like the Dashboard prototype (a 512-token fresh run at ×0.5 gave total EMA 14.842 against 15.495 at ×1.0, but no next-token gain).")
+        ExperimentDef(13, "Learning rate ×1.0 vs ×0.5 vs ×0.25", "Does a lower binary learning-rate scale lower the loss on real text?", PrototypeFormat.RATE_EXPERIMENT.map { s ->
+            Arm(PrototypeFormat.rateArmLabel(s), cfg("flipScale" to s), maskToStream = true)
+        }, note = "flipScale multiplies each tensor's base flip probability (0.0625..16; 1.0 = original bases). Each arm starts from the same fresh deterministic model on token file A. The loss is masked at run time to the stream's observed id range + 1 (vocabMaskHi), so the numbers are on the ln(mask) scale, like the Dashboard prototype. The Dashboard prototype's own 512-token fresh Quick run at ×0.5 (mask 11,262, 32×16) gave total EMA 14.842 against 15.495 at ×1.0, but no next-token gain; that run used a different config and mask. If the stream's id range cannot be read, the arm is marked NOT masked and scores all 256,000 ids.")
     )
 
     @Volatile var cancelRequested = false
@@ -181,7 +179,12 @@ object Experiments {
                 st.put("config", cfgJson)
                 st.put("chunkTokens", ct)
                 st.put("tokenFile", tf.name)
-                if (arm.maskToStream) st.put("vocabMaskHi", maskHi)
+                if (arm.maskToStream) {
+                    st.put("vocabMaskHi", maskHi)
+                    // An unreadable stream or an id range outside 2..255,999 leaves the arm on the
+                    // full head; the row says so instead of promising an ln(mask) scale.
+                    if (maskHi == 0) st.put("maskError", "stream unreadable or id range not maskable; loss scored over all 256,000 ids")
+                }
             } catch (t: Throwable) {
                 st = JSONObject().put("state", "error").put("error", t.message ?: t.toString())
             } finally {

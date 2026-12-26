@@ -679,5 +679,28 @@ class PrototypeTextTest {
         assertEquals(0.25, JSONObject(d.arms[2].configJson).optDouble("flipScale"), 0.0)
         assertTrue(!JSONObject(d.arms[0].configJson).has("vocabMaskHi"))
         assertTrue(d.note.contains("vocabMaskHi"))
+        assertEquals(listOf("×1.0 (default)", "×0.5", "×0.25"), d.arms.map { it.label })
+        assertTrue(d.note.contains("Dashboard prototype's own 512-token"))
+    }
+
+    @Test fun rateChoicesHaveOneOwnerAndRestoreFromTheEngineConfig() {
+        assertEquals(listOf(1.0, 0.5, 0.25, 0.125, 2.0, 4.0), PrototypeFormat.RATE_CHOICES)
+        assertEquals(listOf(1.0, 0.5, 0.25), PrototypeFormat.RATE_EXPERIMENT)
+        assertTrue(PrototypeFormat.RATE_CHOICES.containsAll(PrototypeFormat.RATE_EXPERIMENT))
+        assertEquals(listOf("1.0× (default)", "0.5×", "0.25×", "0.125×", "2×", "4×"), PrototypeFormat.RATE_CHOICE_LABELS)
+        assertEquals(listOf("×1.0 (default)", "×0.5", "×0.25"), PrototypeFormat.RATE_EXPERIMENT.map { PrototypeFormat.rateArmLabel(it) })
+        // Engine config round trip: the spinner restores the rate the session holds.
+        assertEquals(0, PrototypeFormat.rateChoiceIndex(1.0))
+        assertEquals(1, PrototypeFormat.rateChoiceIndex(0.5))
+        assertEquals(2, PrototypeFormat.rateChoiceIndex(0.25))
+        assertEquals(3, PrototypeFormat.rateChoiceIndex(0.125))
+        assertEquals(4, PrototypeFormat.rateChoiceIndex(2.0))
+        assertEquals(5, PrototypeFormat.rateChoiceIndex(4.0))
+        assertEquals(0, PrototypeFormat.rateChoiceIndex(0.0))
+        assertEquals(0, PrototypeFormat.rateChoiceIndex(Double.NaN))
+        // A rate outside the list maps to the nearest offer (after the engine clamp for 0.0625).
+        assertEquals(3, PrototypeFormat.rateChoiceIndex(0.0625))
+        assertEquals(5, PrototypeFormat.rateChoiceIndex(16.0))
+        assertEquals(4, PrototypeFormat.rateChoiceIndex(3.0))
     }
 }

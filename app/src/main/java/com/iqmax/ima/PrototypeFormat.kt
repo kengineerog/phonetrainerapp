@@ -97,16 +97,14 @@ object PrototypeFormat {
         val label = r.optString("evalUniformLabel", "")
         val ids = idsFromLabel(label)
         val stored = if (r.has("evalUniformNll")) r.optDouble("evalUniformNll", -1.0) else -1.0
-        val ref: String
-        if (ids > 0) {
-            ref = String.format(Locale.US, "uniform reference %.3f (ln %s)", Math.log(ids.toDouble()), label)
-        } else if (stored > 0.0 && Math.abs(stored - UNIFORM_NLL) < 5e-4) {
-            ref = String.format(Locale.US, "uniform reference %.3f (ln %s)", UNIFORM_NLL, VOCAB_LABEL)
-        } else if (stored > 0.0) {
-            ref = String.format(Locale.US, "uniform reference %.3f", stored)
-        } else {
-            ref = String.format(Locale.US, "uniform reference %.3f (ln %s)", UNIFORM_NLL, VOCAB_LABEL)
+        // Value and label from one source (see above); an unknown id count prints no "(ln …)".
+        val (uniform, ln) = when {
+            ids > 0 -> Math.log(ids.toDouble()) to label
+            stored > 0.0 && Math.abs(stored - UNIFORM_NLL) < 5e-4 -> UNIFORM_NLL to VOCAB_LABEL
+            stored > 0.0 -> stored to ""
+            else -> UNIFORM_NLL to VOCAB_LABEL
         }
+        val ref = String.format(Locale.US, "uniform reference %.3f", uniform) + (if (ln.isEmpty()) "" else " (ln $ln)")
         return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · %s",
             nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), ref)
     }
@@ -118,6 +116,39 @@ object PrototypeFormat {
      */
     fun rateLabel(scale: Double): String =
         java.math.BigDecimal.valueOf(normalizeScale(scale)).stripTrailingZeros().toPlainString()
+
+    /**
+     * Learning-rate choices offered by the Training tab and experiment 13 (v1.25.0): one list for
+     * both surfaces. Engine range 0.0625..16; the engine clamps. Experiment 13 compares
+     * [RATE_EXPERIMENT], a subset of this list.
+     */
+    val RATE_CHOICES: List<Double> = listOf(1.0, 0.5, 0.25, 0.125, 2.0, 4.0)
+
+    /** Rates compared by experiment 13: a subset of [RATE_CHOICES]. */
+    val RATE_EXPERIMENT: List<Double> = RATE_CHOICES.filter { it == 1.0 || it == 0.5 || it == 0.25 }
+
+    /** Training-tab spinner label of one offered rate: "1.0× (default)", "0.5×", "0.125×", "2×". */
+    fun rateChoiceLabel(scale: Double): String = if (scale == 1.0) "1.0× (default)" else rateLabel(scale) + "×"
+
+    /** Experiment-arm label of one offered rate: "×1.0 (default)", "×0.5", "×0.25". */
+    fun rateArmLabel(scale: Double): String = if (scale == 1.0) "×1.0 (default)" else "×" + rateLabel(scale)
+
+    /** Spinner labels of [RATE_CHOICES]. */
+    val RATE_CHOICE_LABELS: List<String> = RATE_CHOICES.map { rateChoiceLabel(it) }
+
+    /**
+     * Spinner index in [RATE_CHOICES] for an engine-reported flipScale, so the Training tab shows
+     * the rate the native session holds after a tab switch. Returns the choice closest to
+     * [normalizeScale] of the value (a custom rate such as 0.3 or 3 maps to the nearest offer).
+     */
+    fun rateChoiceIndex(scale: Double): Int {
+        val s = normalizeScale(scale)
+        var best = 0
+        for (i in 1 until RATE_CHOICES.size) {
+            if (Math.abs(RATE_CHOICES[i] - s) < Math.abs(RATE_CHOICES[best] - s)) best = i
+        }
+        return best
+    }
 
     /** Three-decimal number, or "–" for a missing negative value. */
     fun f3(v: Double): String = if (v < 0) "–" else String.format(Locale.US, "%.3f", v)
