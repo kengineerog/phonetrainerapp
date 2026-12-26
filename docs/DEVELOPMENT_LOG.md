@@ -5,6 +5,69 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.33.0: one Datasets download batch at a time, with its own status line
+
+**Problem.** In `DatasetsScreen`, `Download selected` started a `thread { … }` that wrote its
+progress and result into the screen's `Transfer status` line (`statusText`), the same line
+that search, inspect and restore notes use. Two problems followed: (1) if the batch finished
+while another tab was open (any tab switch rebuilds the screen), the final
+`Download finished: …` was written to the detached view and the rebuilt tab showed only
+`Idle.` / `Loaded 9 files…`, so the user lost the result; (2) tapping `Download selected`
+twice during a batch started a second worker on the same `.part` file (both read the same
+initial length and seek/write it), a real race with a possible size or SHA-256 mismatch.
+
+**Changes.** New `DatasetsDownloads` object (process-wide state, like `CheckpointJobs` in
+`CheckpointsScreen`): `running`, the last `status` text, the attached screen (`Ui` with
+`downloadStatus(text)` and `downloadDone()`), `begin(text)` on the main thread before the
+worker starts, `post(text)` from the worker (main-thread delivery) and `finish(text)`.
+`DatasetsScreen.startDownload()` and `beginDownload()` return with the toast
+`A download is already running` while `running` is true. `beginDownload()` posts
+`DownloadText.begin(files, target)`, per-file progress (the existing 120 ms throttle) and
+`failed` lines through `DatasetsDownloads`, and ends with `finish(DownloadText.finished(ok,
+files, target))`; `downloadDone()` runs `updateManifestText()`. The screen shows the batch
+text in a new `downloadText` label under `statusText` (visible once a batch ran in this
+process), sets `DatasetsDownloads.ui` in `build()` and clears it in the new `onDestroy()`.
+New pure `DownloadText` object holds the exact strings (`IDLE`, `BUSY`, `begin`, `progress`,
+`failed`, `finished`); `DownloadTextTest` adds 2 host tests (117 tests in 14 classes).
+
+**Files.** `app/src/main/java/com/iqmax/ima/DatasetsDownloads.kt` (new),
+`DownloadText.kt` (new), `DatasetsScreen.kt`, `app/src/test/java/com/iqmax/ima/DownloadTextTest.kt`
+(new), `app/build.gradle.kts` (1.33.0, versionCode 55), docs (`CHANGELOG`, `FEATURES`,
+`ARCHITECTURE`, `PROJECT_STATUS`, `TESTING`, `DEVELOPMENT_LOG`), `README.md`,
+`dist/IMA-Trainer-1.33.0.apk`. Also removed a duplicated v1.32.1 `CHANGELOG` section and a
+duplicated v1.32.1 sentence in `PROJECT_STATUS` left by the v1.32.1 doc script rerun.
+
+**Why.** The batch is a process-wide job, not screen state: its flag and status belong in one
+object (the `CheckpointJobs` pattern already used for import/export), so the guard and the
+visible line agree before and after a rebuild. A separate label keeps the download line
+stable while inspect/search/restore still use the status line. The pure `DownloadText` keeps
+the exact strings testable on the host, as with `NetError` and `PrototypeFormat`.
+
+**Checks.** Build 501 first run: BUILD SUCCESSFUL in 3m 13s, 0 warnings, 117 tests, 0 failed;
+APK 11,781,684 bytes. On the emulator the finished download line was replaced at once by the
+restore note `Loaded 9 files for Trelis/tiny-shakespeare` (the shared status line), so the
+batch got its own `downloadText` label. Build 501 rerun: BUILD SUCCESSFUL in 3m 4s, 0
+warnings, 117 tests in 14 classes, 0 failed; APK 11,781,904 bytes, SHA-256
+`a4d7af1791f846c6fc10cd422922013503fb64374fa7b37279752a3610a761ef`, versionCode 55, packaged
+libs unchanged. Emulator API 37 x86_64, build 501 over v1.32.1 data, crash buffer cleared:
+fresh process → Datasets: no download line, `Loaded 9 files…`, manifest 4 verified files;
+`Download selected` (`.gitignore` 8 B, `train.csv` 1.2 MB) → `Downloading 1/2 → microSD
+(SDCARD): .gitignore` / `0 B / 8 B`; second tap 0.4 s later → toast `A download is already
+running`, no restart; Dashboard → Datasets (the batch finished while Dashboard was open) →
+`Download finished: 2/2 files verified → microSD (SDCARD).` above manifest `4 verified files
+· 2.3 MB · 0 duplicates`; untick `train.csv` → `Selected: 1 files · 8 B`, download line
+stays; force-stop, relaunch → no download line (new process), manifest 4 verified files,
+selection restored; 0 `iqmax` lines in `logcat -b crash`; updater before `Up to date: v1.33.0 (latest release: v1.32.1). / Last check: 2026-12-26 09:52:48`, after
+publish 2026-12-26 09:56:30 still `latest release: v1.32.1` (endpoint lag), then `Up to date: v1.33.0 (latest release: v1.33.0). / Last check: 2026-12-26 09:58:29`.
+
+**Open.** The progress line after a tab switch while a batch is still running was not
+captured on a device (the batch finished while Dashboard was open; the rebuilt tab showed its
+final line). A failed file inside a batch on a device, activity recreation during a batch, a
+batch with the microSD folder lost mid-run and the internal-storage target stay untested;
+arm64 library not run; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.32.1: audit fixes for the saved Datasets search results
 
 **Problem (found by the v1.32.0 audit).** (1) After a relaunch the restored dataset inspection

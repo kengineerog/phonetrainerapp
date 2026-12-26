@@ -3,41 +3,49 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0 and v1.32.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1 and v1.33.0 work).
 
-## v1.32.1 — 2026-12-26
+## v1.33.0 — 2026-12-26
 
-**Audit fixes for v1.32.0 (saved Datasets search results).** No change to the model spec,
-weights, checkpoints, engine libraries or the saved form keys.
+**Datasets-tab downloads: one batch at a time, and the batch has its own status line that
+survives a tab switch.** No change to the model spec, weights, checkpoints, engine libraries or
+the saved forms.
 
-- The Datasets tab now opens on the saved results after a relaunch. Before, a restored dataset
-  inspection scrolled the tab down to the dataset card, so the saved results and their caption
-  sat off-screen above it. v1.32.1: `inspect(..., scroll = ...)` and a `pendingScroll` flag
-  make a restored inspection scroll to the dataset card only when no saved search results are
-  shown; the dataset is still inspected and its file selection restored below the saved
-  results. A fresh Inspect from the catalogue or a saved row scrolls to the dataset card as
-  before.
-- `Datasets.search` passes downloads and likes on as `Long` (`optLong`), not `Int`, so a count
-  above 2,147,483,647 reaches `DatasetsResults.intOf` and clamps to 1,000,000,000 instead of
-  wrapping to a negative `Int` and showing 0.
-- `DatasetsResults.fromSearch` now needs a string id (like `fromJson`); a row with a missing or
-  numeric id is dropped. `intOf` is a short `Number` check; `Row` has no unused default
-  arguments. `DatasetsResultsTest`: one numeric-id row added to the drop check.
-- Docs corrected: removed the false "README test list gained `NetErrorTest`" sentence in
-  `DEVELOPMENT_LOG` (README already listed it), the stale "search results list" example in
-  `PROJECT_STATUS` (now "catalogue scroll position"), a duplicate timestamp in the updater
-  lines, and the "20 live rows" wording (now "the 20-row result list, 14 rows visible above the
-  fold", which is what the screenshots show).
-- Build 500: BUILD SUCCESSFUL in 3m 57s, 0 warnings, 115 host tests in 13 classes, 0 failed.
-  APK 11,779,156 bytes, SHA-256
-  `3445f51bdf3c57f382b484adf154fa7b4ed4773fae6dc057bd33dc9096c9b2b4`, versionCode 54.
-- Emulator (build 500 over v1.32.0 data; crash buffer cleared): relaunch → Datasets opens at
-  the top on `Saved results for "fineweb" · 2026-12-26 08:55 — tap Search to refresh` (no
-  swipes), 14 rows above the fold; scroll to the bottom → `Files (9)`, `.gitignore` checked,
-  `Selected: 1 files · 8 B`, `Loaded 9 files for Trelis/tiny-shakespeare`; scroll to the top,
-  Search online → live rows, no caption, counts unchanged, saved results replaced (new time
-  09:21); 0 `iqmax` lines in `logcat -b crash`; updater before `Up to date: v1.32.1 (latest release: v1.32.0). / Last check: 2026-12-26 09:19:29`, after publish
-  09:23:23 still `latest release: v1.32.0` (endpoint lag), then `Up to date: v1.32.1 (latest release: v1.32.1). / Last check: 2026-12-26 09:24:19`.
+- Before: the download messages were written into the Datasets screen's `Transfer status`
+  line, which inspect, search and restore messages also use. If the batch finished while
+  another tab was open, the rebuilt Datasets tab showed only `Idle.` / `Loaded 9 files…` and
+  the result was lost. A second tap on `Download selected` during a batch started a second
+  worker thread on the same `.part` files.
+- New `DatasetsDownloads` (process-wide object, like `CheckpointJobs`): `running` flag, last
+  `status` text, the attached screen (`Ui.downloadStatus` / `Ui.downloadDone`). `Download
+  selected` refuses a second start while a batch runs (toast `A download is already running`).
+  The batch posts its progress and final line through it; the Datasets screen shows that line
+  in its own label under the status line (`downloadText`, hidden until a batch runs in this
+  process), so inspect, search and restore notes do not overwrite it and the last result is
+  shown again after a tab switch. The manifest line refreshes when the batch ends.
+- New `DownloadText` (pure Kotlin, host-tested): `IDLE`, `BUSY`, `begin(files, target)` =
+  `Downloading 2 file(s) → microSD (SDCARD)…`, `progress(index, files, target, path, have,
+  total)` = `Downloading 2/2 → microSD (SDCARD): train.csv` and `1.2 MB / 1.2 MB` on the next
+  line, `failed(path, error)`, `finished(ok, files, target)` = `Download finished: 2/2 files
+  verified → microSD (SDCARD).`. New `DownloadTextTest` (2 tests: the batch lines and the
+  idle/busy texts).
+- Docs: removed a duplicated v1.32.1 section in `CHANGELOG` and a duplicated v1.32.1 sentence
+  in `PROJECT_STATUS` (left by the v1.32.1 doc script rerun).
+- Build 501: the first run (3m 13s) had the download text on the shared status line; the
+  emulator run showed the restore note `Loaded 9 files for Trelis/tiny-shakespeare` overwrote
+  it, so the download batch got its own line and the build was rerun: BUILD SUCCESSFUL in 3m
+  4s, 0 warnings, 117 host tests in 14 classes, 0 failed. APK 11,781,904 bytes, SHA-256
+  `a4d7af1791f846c6fc10cd422922013503fb64374fa7b37279752a3610a761ef`, versionCode 55.
+- Emulator (build 501 over v1.32.1 data; crash buffer cleared): fresh process → Datasets: no
+  download line, `Loaded 9 files…`, manifest 4 verified files; `Download selected` → the line
+  shows `Downloading 1/2 → microSD (SDCARD): .gitignore` / `0 B / 8 B`; a second tap 0.4 s
+  later → toast `A download is already running`, batch not restarted; Dashboard → Datasets →
+  `Download finished: 2/2 files verified → microSD (SDCARD).` above the manifest `4 verified
+  files · 2.3 MB · 0 duplicates` (the batch finished while Dashboard was open); untick
+  `train.csv` → `Selected: 1 files · 8 B`, the download line stays; force-stop, relaunch →
+  no download line (new process), manifest 4 verified files, selection restored; 0 `iqmax`
+  lines in `logcat -b crash`; updater before `Up to date: v1.33.0 (latest release: v1.32.1). / Last check: 2026-12-26 09:52:48`; after publish, 2026-12-26 09:56:30 still
+  `latest release: v1.32.1` (endpoint lag); then `Up to date: v1.33.0 (latest release: v1.33.0). / Last check: 2026-12-26 09:58:29`.
 
 ## v1.32.1 — 2026-12-26
 
