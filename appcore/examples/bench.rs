@@ -2,11 +2,17 @@
 //! full card refresh (all seven rows), plus the step 2 workloads (v1.36.0): streaming SHA-256 of
 //! a 64 MiB file (the same file as tools/HashBench.java and tools/CoreBench.java,
 //! `<temp>/ima-bench-64m.bin`) and one checkpoint manifest verification (67,222,352 bytes in
-//! six files), plus the step 3a workload (v1.37.0): parsing real Hugging Face tree API pages.
+//! six files), the step 3a workload (v1.37.0): parsing real Hugging Face tree API pages, and
+//! the step 3b workload (v1.38.0): the catalogue search response and the dataset metadata with
+//! the datasets-server splits response.
 //! Run: `cargo run --release --example bench` in `appcore/`. The tree pages are given with
 //! `IMA_TREE_BENCH=<file>[;<file>...]` (for example the saved fineweb page 1 and page 2, see
 //! tools/TreeBench.java); the printed checksum must equal the one from tools/TreeBench.java
-//! (Java org.json baseline) and tools/CoreBench.java (through JNI).
+//! (Java org.json baseline) and tools/CoreBench.java (through JNI). The step 3b inputs are
+//! given with `IMA_META_BENCH="search|<file>;meta|<id>|<meta.json>|<splits.json>;..."`
+//! (saved API responses, see tools/MetaBench.java); the field digests must equal the ones
+//! from tools/MetaBench.java (Java org.json baseline), and the text digest must equal the JNI
+//! one from tools/CoreBench.java (`-Dima.meta=` with the same entries).
 
 use std::hint::black_box;
 use std::io::Write;
@@ -189,6 +195,87 @@ fn bench_tree() {
     }
 }
 
+
+/// Step 3b bench: catalogue search rows and metadata objects from saved API responses.
+/// Entries in `IMA_META_BENCH`, separated by `;`: `search|<search.json>` or
+/// `meta|<id>|<meta.json>|<splits.json>`. Prints the same canonical field digests as
+/// tools/MetaBench.java and, for meta, the SHA-256 of the output text (compared with JNI).
+fn bench_meta() {
+    use sha2::{Digest, Sha256};
+    let list = std::env::var("IMA_META_BENCH").unwrap_or_default();
+    if list.trim().is_empty() {
+        println!("meta parse: set IMA_META_BENCH=\"search|<file>;meta|<id>|<meta.json>|<splits.json>\" to time real responses");
+        return;
+    }
+    let runs = 15;
+    let hex = |h: Sha256| -> String { h.finalize().iter().map(|b| format!("{:02x}", b)).collect() };
+    for entry in list.split(';').filter(|e| !e.trim().is_empty()) {
+        let f: Vec<&str> = entry.split('|').collect();
+        match f.first().copied() {
+            Some("search") if f.len() == 2 => {
+                let body = std::fs::read_to_string(f[1]).unwrap();
+                let mut rows = Vec::new();
+                for _ in 0..3 {
+                    rows = ima_core::hfmeta::search_rows(&body);
+                }
+                let mut best = f64::MAX;
+                let mut sum = 0.0;
+                for _ in 0..runs {
+                    let t = Instant::now();
+                    rows = ima_core::hfmeta::search_rows(&body);
+                    let ms = t.elapsed().as_secs_f64() * 1000.0;
+                    best = best.min(ms);
+                    sum += ms;
+                }
+                let mut h = Sha256::new();
+                for (i, r) in rows.iter().enumerate() {
+                    if i > 0 { h.update(b"\n"); }
+                    h.update(format!("{}|{}|{}", r.id, r.downloads, r.likes).as_bytes());
+                }
+                let name = Path::new(f[1]).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| f[1].to_string());
+                println!("Rust search {}: {} bytes, {} rows, mean {:.2} ms, best {:.2} ms", name, body.len(), rows.len(), sum / runs as f64, best);
+                println!("  digest {}", hex(h));
+            }
+            Some("meta") if f.len() == 4 => {
+                let id = f[1];
+                let body = std::fs::read_to_string(f[2]).unwrap();
+                let splits = std::fs::read_to_string(f[3]).unwrap();
+                let mut out = String::new();
+                for _ in 0..3 {
+                    out = ima_core::hfmeta::meta_json(id, &body, &splits);
+                }
+                let mut best = f64::MAX;
+                let mut sum = 0.0;
+                for _ in 0..runs {
+                    let t = Instant::now();
+                    out = ima_core::hfmeta::meta_json(id, &body, &splits);
+                    let ms = t.elapsed().as_secs_f64() * 1000.0;
+                    best = best.min(ms);
+                    sum += ms;
+                }
+                let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+                let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+                let cfg: Vec<String> = v["configs"].as_array().unwrap().iter().map(|x| x.as_str().unwrap_or("").to_string()).collect();
+                let spl: Vec<String> = v["splits"].as_array().unwrap().iter().map(|x| x.as_str().unwrap_or("").to_string()).collect();
+                let cf: Vec<String> = v["configFiles"].as_array().unwrap().iter()
+                    .map(|x| format!("{}|{}|{}", x["config"].as_str().unwrap_or(""), x["split"].as_str().unwrap_or(""), x["path"].as_str().unwrap_or("")))
+                    .collect();
+                let canon = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n--\n{}\n--\n{}",
+                    s("id"), s("sha"), s("license"), s("gated"), s("lastModified"), v["downloads"], cfg.join("\n"), spl.join("\n"), cf.join("\n"));
+                let mut h = Sha256::new();
+                h.update(canon.as_bytes());
+                let mut ht = Sha256::new();
+                ht.update(out.as_bytes());
+                println!("Rust meta {}: {} + {} bytes, {} configs, {} splits, {} configFiles, {} out bytes, mean {:.2} ms, best {:.2} ms",
+                    id, body.len(), splits.len(), cfg.len(), spl.len(), cf.len(), out.len(), sum / runs as f64, best);
+                println!("  digest {}", hex(h));
+                println!("  text digest {}", hex(ht));
+            }
+            _ => println!("meta parse: bad IMA_META_BENCH entry: {}", entry),
+        }
+    }
+}
+
 fn main() {
     println!("{}", ima_core::version());
     let n = 1_000_000u32;
@@ -222,4 +309,5 @@ fn main() {
     println!("(sink {} bytes)", black_box(sink).min(1));
     bench_hash();
     bench_tree();
+    bench_meta();
 }

@@ -10,9 +10,10 @@ package com.iqmax.ima
  * `sha256Fd`: result `String[3]` = hex, bytes, error) and the checkpoint manifest check
  * (`verifyManifest`: empty text = valid, else the message for the user).
  *
- * Since v1.37.0 (migration step 3a; flat row layout v1.37.1) the core parses Hugging Face tree
+ * Since v1.37.0 (migration step 3a; flat row layout v1.37.1) the core also parses Hugging Face tree
  * API pages: `parseTree` (flat `String[]`, 4 fields per row: path, size, sha256, lfs) and
- * `firstFile`.
+ * `firstFile`. Since v1.38.0 (step 3b) it parses the catalogue search response (`searchRows`,
+ * flat `String[]`, 3 fields per row) and builds the dataset metadata object (`metaJson`).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -51,8 +52,10 @@ object CoreNative {
     external fun nativeVerifyManifest(dir: String, manifest: String): String
     external fun nativeParseTree(body: String): Array<String>
     external fun nativeFirstFile(body: String): String
+    external fun nativeSearchRows(body: String): Array<String>
+    external fun nativeMetaJson(id: String, body: String, splitsBody: String): String
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.3.1 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.4.0 (Rust)`. */
     fun version(): String = nativeVersion()
 
     /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */
@@ -105,4 +108,35 @@ object CoreNative {
 
     /** First file path of a tree API page (`HfAuth.firstFile`), computed by the Rust core. */
     fun firstFile(body: String): String = runCatching { nativeFirstFile(body) ?: "" }.getOrElse { "" }
+
+    /** One row of the dataset catalogue search (`Datasets.search`): id and the two raw counts. */
+    data class SearchRow(val id: String, val downloads: Long, val likes: Long)
+
+    /**
+     * Search rows of one catalogue response, parsed by the Rust core (`appcore/src/hfmeta.rs`,
+     * v1.38.0). Rows cross as a flat array, 3 strings per row: id, downloads, likes (decimal
+     * text). Fail-safe: a broken result or a malformed row is skipped; an invalid body gives
+     * an empty list, like the replaced Kotlin loop.
+     */
+    fun searchRows(body: String): List<SearchRow> = runCatching {
+        val rows = nativeSearchRows(body) ?: return emptyList()
+        val out = ArrayList<SearchRow>(rows.size / 3)
+        var i = 0
+        while (i + 2 < rows.size) {
+            val id = rows[i] ?: run { i += 3; continue }
+            val d = rows[i + 1]?.toLongOrNull() ?: run { i += 3; continue }
+            val l = rows[i + 2]?.toLongOrNull() ?: run { i += 3; continue }
+            out.add(SearchRow(id, d, l))
+            i += 3
+        }
+        out
+    }.getOrElse { emptyList() }
+
+    /**
+     * Dataset metadata object of `Datasets.fetchMeta` as JSON text, built by the Rust core
+     * (`appcore/src/hfmeta.rs`, v1.38.0) from the API body and the datasets-server splits body
+     * ("" when that request failed). Empty text = the metadata body is not a JSON object.
+     */
+    fun metaJson(id: String, body: String, splitsBody: String): String =
+        runCatching { nativeMetaJson(id, body, splitsBody) ?: "" }.getOrElse { "" }
 }

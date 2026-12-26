@@ -113,6 +113,12 @@ public class CoreBench {
         return sb.toString();
     }
 
+    static String hexDigest(byte[] d) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : d) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+
     /** Checksum of parsed tree rows: sha256 over "path|size|sha256|lfs\n" for every row. */
     static String rowChecksum(java.util.List<CoreNative.TreeFile> rows) throws Exception {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -199,6 +205,64 @@ public class CoreBench {
                 System.out.printf("JNI parseTree %s: %d bytes, %d rows, total %d bytes, mean %.2f ms, best %.2f ms, %.1f MB/s (best)%n",
                         name, len, rows.size(), total, sumT / runs, bestT, len / 1e6 / (bestT / 1000.0));
                 System.out.println("  checksum " + rowChecksum(rows));
+            }
+        }
+
+        // Step 3b workload (v1.38.0): catalogue search rows and dataset metadata objects.
+        // Entries in -Dima.meta separated by ";": search|<search.json> or
+        // meta|<id>|<meta.json>|<splits.json> (same entries as IMA_META_BENCH in bench.rs).
+        String metas = System.getProperty("ima.meta", "");
+        if (metas.trim().isEmpty()) {
+            System.out.println("meta parse: set -Dima.meta=search|<file>;meta|<id>|<meta.json>|<splits.json> to time real responses");
+        } else {
+            for (String entry : metas.split(";")) {
+                if (entry.trim().isEmpty()) continue;
+                String[] mf = entry.split("\\|");
+                if (mf.length == 2 && mf[0].equals("search")) {
+                    String body = new String(Files.readAllBytes(Paths.get(mf[1])), StandardCharsets.UTF_8);
+                    java.util.List<CoreNative.SearchRow> rows = c.searchRows(body);
+                    for (int i = 0; i < 3; i++) rows = c.searchRows(body);
+                    double bestS = Double.MAX_VALUE, sumS = 0;
+                    int runs = 15;
+                    for (int i = 0; i < runs; i++) {
+                        long t = System.nanoTime();
+                        rows = c.searchRows(body);
+                        double ms = (System.nanoTime() - t) / 1e6;
+                        bestS = Math.min(bestS, ms);
+                        sumS += ms;
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < rows.size(); i++) {
+                        if (i > 0) sb.append('\n');
+                        CoreNative.SearchRow r = rows.get(i);
+                        sb.append(r.getId()).append('|').append(r.getDownloads()).append('|').append(r.getLikes());
+                    }
+                    String name = Paths.get(mf[1]).getFileName().toString();
+                    System.out.printf("JNI searchRows %s: %d bytes, %d rows, mean %.2f ms, best %.2f ms%n",
+                            name, body.getBytes(StandardCharsets.UTF_8).length, rows.size(), sumS / runs, bestS);
+                    System.out.println("  digest " + hexDigest(MessageDigest.getInstance("SHA-256").digest(sb.toString().getBytes(StandardCharsets.UTF_8))));
+                } else if (mf.length == 4 && mf[0].equals("meta")) {
+                    String id = mf[1];
+                    String body = new String(Files.readAllBytes(Paths.get(mf[2])), StandardCharsets.UTF_8);
+                    String splits = new String(Files.readAllBytes(Paths.get(mf[3])), StandardCharsets.UTF_8);
+                    String out = c.metaJson(id, body, splits);
+                    for (int i = 0; i < 3; i++) out = c.metaJson(id, body, splits);
+                    double bestM = Double.MAX_VALUE, sumM = 0;
+                    int runs = 15;
+                    for (int i = 0; i < runs; i++) {
+                        long t = System.nanoTime();
+                        out = c.metaJson(id, body, splits);
+                        double ms = (System.nanoTime() - t) / 1e6;
+                        bestM = Math.min(bestM, ms);
+                        sumM += ms;
+                    }
+                    System.out.printf("JNI metaJson %s: %d + %d bytes, %d out bytes, mean %.2f ms, best %.2f ms%n",
+                            id, body.getBytes(StandardCharsets.UTF_8).length, splits.getBytes(StandardCharsets.UTF_8).length,
+                            out.getBytes(StandardCharsets.UTF_8).length, sumM / runs, bestM);
+                    System.out.println("  text digest " + hexDigest(MessageDigest.getInstance("SHA-256").digest(out.getBytes(StandardCharsets.UTF_8))));
+                } else {
+                    System.out.println("meta parse: bad -Dima.meta entry: " + entry);
+                }
             }
         }
     }

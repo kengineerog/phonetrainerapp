@@ -42,7 +42,7 @@ fn tree_array(body: &str) -> Option<Vec<Value>> {
 
 /// JSON number or numeric string to a long, like org.json `optLong` + `JSON.toLong`
 /// (`1.9` → 1, `"12"` → 12, `"1.9"` → 1, `null`/missing/other → `None`).
-fn json_long(v: Option<&Value>) -> Option<i64> {
+pub(crate) fn json_long(v: Option<&Value>) -> Option<i64> {
     match v? {
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
@@ -69,11 +69,42 @@ fn json_long(v: Option<&Value>) -> Option<i64> {
 
 /// org.json `optString(key, "")` for a value: strings as is, `null`/missing → "", other JSON
 /// values as their text (a number `5` → `"5"`, like `JSONObject.optString` on the JVM).
-fn json_string(v: Option<&Value>) -> String {
+pub(crate) fn json_string(v: Option<&Value>) -> String {
+    opt_string(v, "")
+}
+
+/// org.json `optString(key, fallback)`: strings as is, `null`/missing → fallback, other JSON
+/// values as their text (a number `5` → `"5"`, an array → its compact JSON text).
+pub(crate) fn opt_string(v: Option<&Value>, fallback: &str) -> String {
     match v {
-        None | Some(Value::Null) => String::new(),
+        None | Some(Value::Null) => fallback.to_string(),
         Some(Value::String(s)) => s.clone(),
         Some(other) => other.to_string(),
+    }
+}
+
+/// JSON number or numeric string to an int, like Android org.json `optInt` (`JSON.toInteger`):
+/// a number's 32-bit `intValue`, a string parsed as a double and truncated, else `None`.
+pub(crate) fn json_int(v: Option<&Value>) -> Option<i32> {
+    match v? {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(i as i32)
+            } else if let Some(u) = n.as_u64() {
+                Some(u as i32)
+            } else {
+                n.as_f64().map(|f| f.trunc() as i32)
+            }
+        }
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() {
+                None
+            } else {
+                t.parse::<f64>().ok().filter(|f| f.is_finite()).map(|f| f.trunc() as i32)
+            }
+        }
+        _ => None,
     }
 }
 

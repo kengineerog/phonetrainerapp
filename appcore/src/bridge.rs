@@ -4,7 +4,10 @@
 //! (title, chip, detail, percent decimal text, level ordinal), see `Check::fields`; hash
 //! results cross as `String[3]` (sha256 hex, bytes hashed, error text; empty error = ok);
 //! tree rows cross as a flat `String[]`, four strings per file (`hf::tree_row_fields`:
-//! path, size decimal text, sha256, `1`/`0`; v1.37.0, flat since v1.37.1).
+//! path, size decimal text, sha256, `1`/`0`; v1.37.0, flat since v1.37.1); search rows cross
+//! as a flat `String[]`, three strings per row (`hfmeta::search_row_fields`: id, downloads,
+//! likes), and the metadata object as its JSON text (`hfmeta::meta_json`, empty = parse
+//! error; v1.38.0, step 3b).
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -260,4 +263,22 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeParseTree(mut env: JN
 pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeFirstFile(mut env: JNIEnv, _this: JObject, body: JString) -> jstring {
     let b = jstr(&mut env, &body);
     new_jstr(&mut env, &hf::first_file(&b))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeSearchRows(mut env: JNIEnv, _this: JObject, body: JString) -> jobjectArray {
+    let b = jstr(&mut env, &body);
+    let mut rows: Vec<String> = Vec::new();
+    for r in &hfmeta::search_rows(&b) {
+        rows.extend(hfmeta::search_row_fields(r));
+    }
+    str_array(&mut env, &rows)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeMetaJson(mut env: JNIEnv, _this: JObject, id: JString, body: JString, splits_body: JString) -> jstring {
+    let id = jstr(&mut env, &id);
+    let b = jstr(&mut env, &body);
+    let s = jstr(&mut env, &splits_body);
+    new_jstr(&mut env, &hfmeta::meta_json(&id, &b, &s))
 }

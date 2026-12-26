@@ -104,16 +104,18 @@ object Datasets {
 
     fun search(ctx: Context, query: String): JSONArray {
         val (code, body, _) = get(ctx, "https://huggingface.co/api/datasets?search=" + URLEncoder.encode(query, "UTF-8") + "&limit=20&sort=downloads&direction=-1")
+        return if (code == 200) searchRowsOf(body) else JSONArray()
+    }
+
+    /**
+     * Rows of one catalogue search response body: id, downloads, likes. Since v1.38.0 the Rust
+     * core parses the response (`appcore/src/hfmeta.rs`); an invalid body gives no rows.
+     */
+    internal fun searchRowsOf(body: String): JSONArray {
         val out = JSONArray()
-        if (code == 200) {
-            runCatching {
-                val arr = JSONArray(body)
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    // v1.32.1: raw counts as Long so DatasetsResults.intOf clamps big values instead of wrapping.
-                    out.put(JSONObject().put("id", o.optString("id")).put("downloads", o.optLong("downloads")).put("likes", o.optLong("likes")))
-                }
-            }
+        for (r in CoreNative.searchRows(body)) {
+            // v1.32.1: raw counts as Long so DatasetsResults.intOf clamps big values instead of wrapping.
+            out.put(JSONObject().put("id", r.id).put("downloads", r.downloads).put("likes", r.likes))
         }
         return out
     }
@@ -133,67 +135,26 @@ object Datasets {
                 else -> "HTTP $code"
             })
         }
-        return runCatching {
-            val o = JSONObject(body)
-            val card = o.optJSONObject("cardData") ?: JSONObject()
-            val license = card.optString("license", "") + (if (card.optJSONArray("license_name") != null) "" else "")
-            val cardCfg = LinkedHashSet<String>()
-            val cardSpl = LinkedHashSet<String>()
-            val cfgFiles = JSONArray()
-            // Card file patterns (config -> glob -> split) and the card's config/split names.
-            val cfgs = card.optJSONArray("configs")
-            if (cfgs != null) for (i in 0 until cfgs.length()) {
-                val c = cfgs.optJSONObject(i) ?: continue
-                val name = c.optString("config_name", c.optString("name", ""))
-                if (name.isNotEmpty()) cardCfg.add(name)
-                val dfs = c.optJSONArray("data_files")
-                if (dfs != null) for (j in 0 until dfs.length()) {
-                    val d = dfs.optJSONObject(j) ?: continue
-                    val p = d.optString("path", "")
-                    val s = d.optString("split", "")
-                    if (name.isNotEmpty() && p.isNotEmpty()) cfgFiles.put(JSONObject().put("config", name).put("split", s).put("path", p))
-                    if (s.isNotEmpty()) cardSpl.add(s)
-                }
-            }
-            val addInfo: (JSONObject) -> Unit = { di ->
-                val name = di.optString("config_name", "")
-                if (name.isNotEmpty()) cardCfg.add(name)
-                val sp = di.optJSONArray("splits")
-                if (sp != null) for (j in 0 until sp.length()) {
-                    val s = sp.optJSONObject(j)?.optString("name", "") ?: ""
-                    if (s.isNotEmpty()) cardSpl.add(s)
-                }
-            }
-            val diArr = card.optJSONArray("dataset_info")
-            if (diArr != null) for (i in 0 until diArr.length()) diArr.optJSONObject(i)?.let(addInfo)
-            card.optJSONObject("dataset_info")?.let(addInfo)
-            // Served (config, split) pairs from the datasets-server; card names fill gaps.
-            val srvCfg = LinkedHashSet<String>()
-            val srvSpl = LinkedHashSet<String>()
-            // Short timeouts: inspect and the Automatic prototype must not wait long on this service.
-            val splitsUrl = "https://datasets-server.huggingface.co/splits?dataset=" + URLEncoder.encode(id, "UTF-8").replace("+", "%20")
-            val (scode, sbody, _) = get(ctx, splitsUrl, connectMs = 4000, readMs = 8000)
-            if (scode == 200) runCatching {
-                val arr = JSONObject(sbody).optJSONArray("splits") ?: JSONArray()
-                for (i in 0 until arr.length()) {
-                    val s = arr.optJSONObject(i) ?: continue
-                    val c = s.optString("config", ""); val sp = s.optString("split", "")
-                    if (c.isNotEmpty()) srvCfg.add(c)
-                    if (sp.isNotEmpty()) srvSpl.add(sp)
-                }
-            }
-            val cfgNames = LinkedHashSet<String>().apply { addAll(srvCfg); addAll(cardCfg) }
-            val splNames = LinkedHashSet<String>().apply { addAll(srvSpl); addAll(cardSpl) }
-            JSONObject()
-                .put("ok", true).put("id", id).put("sha", o.optString("sha", o.optString("lastModified", "")))
-                .put("license", if (license.isEmpty()) "(not declared in cardData)" else license)
-                .put("gated", o.optString("gated", "false"))
-                .put("lastModified", o.optString("lastModified", ""))
-                .put("downloads", o.optInt("downloads", 0))
-                .put("configs", JSONArray(cfgNames))
-                .put("splits", JSONArray(splNames))
-                .put("configFiles", cfgFiles)
-        }.getOrElse { JSONObject().put("ok", false).put("error", "parse error") }
+        // The old Kotlin code parsed the metadata body first: a body that is not a JSON object
+        // gives "parse error" without a splits request (v1.38.0 keeps that order).
+        if (!body.trimStart().startsWith("{")) return JSONObject().put("ok", false).put("error", "parse error")
+        // Short timeouts: inspect and the Automatic prototype must not wait long on this service.
+        val splitsUrl = "https://datasets-server.huggingface.co/splits?dataset=" + URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+        val (scode, sbody, _) = get(ctx, splitsUrl, connectMs = 4000, readMs = 8000)
+        return metaFromBodies(id, body, if (scode == 200) sbody else "")
+    }
+
+    /**
+     * Metadata object of a dataset from the API body and the datasets-server splits body ("" when
+     * that request failed). Since v1.38.0 the Rust core builds it (`appcore/src/hfmeta.rs`):
+     * id, sha, license, gated, lastModified, downloads, configs, splits, configFiles (served
+     * names first, card names fill gaps). An invalid metadata body gives
+     * {"ok":false,"error":"parse error"}; an invalid splits body adds no served names.
+     */
+    internal fun metaFromBodies(id: String, body: String, splitsBody: String): JSONObject {
+        val text = CoreNative.metaJson(id, body, splitsBody)
+        if (text.isEmpty()) return JSONObject().put("ok", false).put("error", "parse error")
+        return runCatching { JSONObject(text) }.getOrElse { JSONObject().put("ok", false).put("error", "parse error") }
     }
 
     /** Lists files with real sizes from the Hugging Face tree API (never invented). */
