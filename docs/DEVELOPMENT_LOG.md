@@ -5,6 +5,78 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.31.1: offline Datasets requests return an error, not a crash
+
+**Problem.** The v1.31.0 audit reproduced a real crash: with the network off, opening the
+Datasets tab closed the app (`FATAL EXCEPTION: Thread-3`, `UnknownHostException` from
+`Datasets.get()` during the automatic restore of the saved dataset). `Datasets.get()` let
+network exceptions escape from `c.responseCode` / the stream read, and the callers (`search`,
+`fetchMeta`, `fetchTree`, and the background threads of `DatasetsScreen.inspect` and
+`doSearch`) had no handler. The same crash path existed in v1.31.0 for offline Search and
+Inspect; the automatic restore only made it easy to reach. The audit also noted that the
+listed-path filter of a restored selection (`selected.retainAll(shown)`) was not host-tested,
+and that v1.31.0 docs had a grammar error (TESTING) and a false statement (DEVELOPMENT_LOG
+said an offline restore shows a fetch error).
+
+**Changes.** `Datasets.get()` wraps its body in `runCatching` and returns `Triple(0, "", null)`
+on any exception. New `Datasets.NET_ERROR` = `network unavailable (no connection or timeout)`;
+`fetchMeta` returns it for code 0 and `fetchTree` returns it as the error text. `search`
+already returns an empty list for a non-200 code, so the offline status messages are
+`<id>: network unavailable (no connection or timeout)` for Inspect and the restore, `Tree error
+for <id>: network unavailable (no connection or timeout)` for a tree failure, and `No results
+or network unavailable.` in the search results card. Other codes keep their text. New
+`DatasetsForm.keepListed(saved, listed)` (clamped, saved order, only listed paths);
+`loadTree()` calls it with the 60 listed rows and saves when the set shrank. `inspect(id,
+restoreSelection)` keeps the selection restored by `build()` (no second in-memory assignment)
+and `currentForm()` builds the form for `saveForm()`. `DatasetsFormTest` adds
+`keepListedKeepsOnlyListedPathsInOrder` (5 tests in the class, 110 in total). Docs corrected:
+the missing "and" before `VocabularyFormTest` in TESTING, the false offline sentence in the
+v1.31.0 DEVELOPMENT_LOG entry and in its "Open" list, and the "0 app crashes" lines of
+v1.31.0 now say online only.
+
+**Files.** `app/src/main/java/com/iqmax/ima/Datasets.kt`, `DatasetsForm.kt`, `DatasetsScreen.kt`,
+`app/src/test/java/com/iqmax/ima/DatasetsFormTest.kt`, `app/build.gradle.kts` (1.31.1,
+versionCode 51), docs (`CHANGELOG`, `FEATURES`, `ARCHITECTURE`, `PROJECT_STATUS`, `TESTING`,
+`DEVELOPMENT_LOG`), `README.md`, `dist/IMA-Trainer-1.31.1.apk`; the v1.31.0 GitHub Release body
+gets a correction line.
+
+**Checks.** Build 497: BUILD SUCCESSFUL in 3m 18s, 0 warnings, 110 host tests (11 classes), 0
+failed; APK 11,771,752 bytes, SHA-256
+`0ba0b7da17bf93ccbcf3877c4c6cbd3cbe9c02af9bd8d8ad87d11892101aab73`, versionCode 51, packaged libs
+unchanged. Emulator API 37 x86_64, build 497 over v1.31.0 data, crash buffer cleared first;
+airplane mode on for the offline part (ping `unknown host`): offline relaunch → Datasets tab:
+no crash, `Trelis/tiny-shakespeare: network unavailable (no connection or timeout)`, query
+`fineweb`; second offline relaunch: same; offline Search: `No results or network unavailable.`;
+offline fresh Inspect on `HuggingFaceFW/fineweb`: `HuggingFaceFW/fineweb: network unavailable
+(no connection or timeout)`; online relaunch: `Loaded 9 files for Trelis/tiny-shakespeare`,
+`.gitignore` checked, `Selected: 1 files · 8 B`; online fresh Inspect cleared the selection,
+checked `.gitignore` → `Selected: 1 files · 8 B`, kept after a relaunch; 0 `iqmax` lines in
+`logcat -b crash`; updater before `Up to date: v1.31.1 (latest release: v1.31.0). / Last check: 2026-12-26 08:10:49` (08:10:49),
+after `Up to date: v1.31.1 (latest release: v1.31.1). / Last check: 2026-12-26 08:13:20`
+(08:12:28 still `latest release: v1.31.0`, endpoint lag).
+
+**Why.** Keeping the error return in `Datasets.get()` fixes all four callers at once and keeps
+their normal error results (status line, empty search list) instead of adding a handler to
+every background thread. Code 0 cannot be an HTTP status, so the callers can tell "did not
+reach the server" from a real HTTP error. Moving the listed-path filter into `DatasetsForm`
+puts the rule under host tests like the other form rules and keeps `loadTree()` shorter.
+
+**Notes on the test run.** The emulator host was low on free memory during this round and the
+emulator became very slow; Android showed "isn't responding" dialogs for the launcher and
+System UI (not the app). The emulator was rebooted before the test run, animations were set to
+0 and `settings put global hide_error_dialogs 1` was set on the emulator so dialogs did not
+block the taps; the test was driven by screenshots and fixed coordinates. The audit's crash
+repro also left old `uiautomator` helper entries in the log; the crash buffer was cleared
+before the v1.31.1 run.
+
+**Open.** A slow network failure (connect timeout rather than "no route") was not exercised on
+a device; `get()` does not disconnect the connection when an exception happens after connect
+(the socket is closed by the runtime); a saved path dropped by `keepListed` is host-tested
+only; activity recreation, a microSD key missing at launch and malformed stored JSON on a
+device remain untested as in v1.31.0; arm64 library not run; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.31.0: remembered Datasets search query, inspected dataset and selected files
 
 **Problem.** After v1.28–v1.30 saved the Training, Vocabulary and Experiments inputs, the
@@ -43,7 +115,7 @@ unchanged. Emulator API 37 x86_64, build 496 over v1.30.2 data: `Inspect` on
 inspected again with `download.py` checked, `Selected: 1 files · 401 B`, query `fineweb`;
 `Clear` → `Selected: 0 files · 0 B`, no box checked after a relaunch; checked `.gitignore` (8 B)
 → `Selected: 1 files · 8 B`, and after a relaunch `.gitignore` checked, `Selected: 1 files ·
-8 B`, query `fineweb`; 0 app crashes; updater before `Up to date: v1.31.0 (latest release:
+8 B`, query `fineweb`; 0 app crashes online (the audit then found that the Datasets restore offline closes the app; fixed in v1.31.1); updater before `Up to date: v1.31.0 (latest release:
 v1.30.2)` (07:17:23), after `Up to date: v1.31.0 (latest release: v1.31.0). / Last check: 2026-12-26 07:20:45`.
 
 **Why.** Every other screen now restores its inputs the same way: one form object, prefs key,
@@ -52,8 +124,10 @@ stored instead of indices, so the selection survives list changes; the tree fetc
 gives the real sizes and config/split tags again instead of caching stale metadata.
 
 **Open.** The search results list itself is not saved (only the query); restoring a dataset
-needs the network (offline the status line shows the fetch error and `Inspect` can be tapped
-again); a restored path outside the 60 listed rows is dropped; the Training tab still keeps
+needs the network (this was wrong: offline the restore closed the app instead of showing a
+fetch error — a real crash found in the v1.31.0 audit and fixed in v1.31.1; see the v1.31.1
+entry); a restored path outside the 60 listed rows is dropped (rule moved to host-tested
+`DatasetsForm.keepListed` in v1.31.1); the Training tab still keeps
 `train_form_json` and `train_extras_json` separately; the spinner rebuild sequence still repeats
 in the Training, Vocabulary and Experiments screens; activity recreation was not exercised for
 this tab; arm64 library not run; no physical phone.

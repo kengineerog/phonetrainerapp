@@ -3,7 +3,44 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2 and v1.31.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0 and v1.31.1 work).
+
+## v1.31.1 — 2026-12-26
+
+**Audit fix: the Datasets tab no longer closes the app when the network is unavailable.** No
+change to the model spec, weights, checkpoints, engine libraries or the saved forms.
+
+- `Datasets.get()` wraps the HTTP request in `runCatching` (v1.31.1): a network error (no
+  connection, DNS failure, timeout) returns code 0 with an empty body instead of throwing.
+  Before, an offline request on a background thread closed the app (`FATAL EXCEPTION:
+  Thread-3`, `UnknownHostException`) when the Datasets tab restored its saved dataset; the same
+  crash path existed for offline Search and Inspect (found in the v1.31.0 audit).
+- New constant `Datasets.NET_ERROR` = `network unavailable (no connection or timeout)`;
+  `fetchMeta` and `fetchTree` return it for code 0, so Inspect shows e.g.
+  `HuggingFaceFW/fineweb: network unavailable (no connection or timeout)` and the restore shows
+  `Trelis/tiny-shakespeare: network unavailable (no connection or timeout)`. Search shows
+  `No results or network unavailable.` Other HTTP codes keep their text (gated/unauthorized
+  hint, `HTTP <code>`).
+- The rule that a restored selection keeps only the listed paths moved from
+  `DatasetsScreen.loadTree()` into `DatasetsForm.keepListed(saved, listed)` (clamped, saved
+  order, only listed paths) and is host-tested (`keepListedKeepsOnlyListedPathsInOrder`).
+  `inspect(id, restoreSelection)` keeps the selection restored by `build()` without a second
+  assignment; `currentForm()` builds the form used by `saveForm()`.
+- Doc corrections for v1.31.0: the missing "and" before `VocabularyFormTest` in `TESTING.md`;
+  the false `DEVELOPMENT_LOG` sentence that an offline restore shows a fetch error (it closed
+  the app); the v1.31.0 "0 app crashes" lines now say online only.
+- Tests: 110 host tests (DatasetsFormTest 5, 11 classes), 0 failed.
+- Build 497: BUILD SUCCESSFUL in 3m 18s, 0 warnings. APK 11,771,752 bytes, SHA-256
+  `0ba0b7da17bf93ccbcf3877c4c6cbd3cbe9c02af9bd8d8ad87d11892101aab73`, versionCode 51.
+- Emulator (build 497, installed over v1.31.0 data; crash buffer cleared; airplane mode with
+  ping `unknown host`): offline relaunch + Datasets tab → no crash, `Trelis/tiny-shakespeare:
+  network unavailable (no connection or timeout)`, query `fineweb`; offline Search → `No
+  results or network unavailable.`; offline fresh Inspect on `HuggingFaceFW/fineweb` → same
+  network message; online again, relaunch → `Loaded 9 files for Trelis/tiny-shakespeare`,
+  `.gitignore` checked, `Selected: 1 files · 8 B`; online fresh Inspect → selection cleared;
+  checked `.gitignore` → `Selected: 1 files · 8 B`, kept after a relaunch; 0 `iqmax` lines in
+  the crash buffer; updater before `Up to date: v1.31.1 (latest release: v1.31.0). / Last check: 2026-12-26 08:10:49`, after `Up to date: v1.31.1 (latest release: v1.31.1). / Last check: 2026-12-26 08:13:20`
+  (08:12:28 still `latest release: v1.31.0`, endpoint lag).
 
 ## v1.31.0 — 2026-12-26
 
@@ -36,8 +73,8 @@ to the model spec, weights, checkpoints, engine libraries or the existing saved 
   `Loaded 9 files`; checked `download.py` → `Selected: 1 files · 401 B`; query `fineweb`; after
   Dashboard → Datasets and after a relaunch the dataset was inspected again with `download.py`
   checked and query `fineweb`; `Clear` → 0 files and no box checked after a relaunch; checked
-  `.gitignore` (8 B) → `Selected: 1 files · 8 B`, kept after a relaunch; 0 app crashes; updater
-  before `Up to date: v1.31.0 (latest release: v1.30.2)` (07:17:23), after `Up to date: v1.31.0 (latest release: v1.31.0). / Last check: 2026-12-26 07:20:45`.
+  `.gitignore` (8 B) → `Selected: 1 files · 8 B`, kept after a relaunch; 0 app crashes online (the audit then found that the offline restore closes
+  the app; fixed in v1.31.1); updater before `Up to date: v1.31.0 (latest release: v1.30.2)` (07:17:23), after `Up to date: v1.31.0 (latest release: v1.31.0). / Last check: 2026-12-26 07:20:45`.
 
 ## v1.30.2 — 2026-12-26
 

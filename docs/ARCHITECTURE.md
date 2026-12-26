@@ -29,8 +29,8 @@ app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
-  Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest
-  DatasetsForm.kt           saved Datasets-tab inputs: Form (query, datasetId, selected), clamped, toJson/fromJson, load/save in prefs key datasets_form_json (v1.31.0)
+  Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() returns code 0 on a network error (v1.31.1)
+  DatasetsForm.kt           saved Datasets-tab inputs: Form (query, datasetId, selected), clamped, toJson/fromJson, keepListed (v1.31.1), load/save in prefs key datasets_form_json (v1.31.0)
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
   Experiments.kt            TokenSrc, Experiments: runner and file I/O of the controlled experiments (run, streamMask, streamVocabMask, results.json)
   ExperimentDefs.kt         catalog (no Android classes): Arm, ExperimentDef, ExperimentDefs (13 definitions, cfg, CHUNK_TOKENS, describe, needsTwoFiles, label, chunkTokensIndex) (v1.29.0)
@@ -407,13 +407,21 @@ The Datasets tab remembers its inputs since v1.31.0 in `DatasetsForm` (prefs key
 200 characters) and the selected file paths (up to 200 paths of up to 512 characters; trimmed,
 de-duplicated in order). `DatasetsScreen.build()` restores them: the query goes back into the
 search field and a saved dataset id is inspected again (metadata and tree from the Hugging Face
-API); when the file list arrives, `loadTree()` keeps only saved paths that are among the 60
-listed rows, checks those boxes before attaching their listeners and saves the trimmed set if
-it changed. The form is saved on query edits, on a fresh `Inspect` (which clears the selection),
-on checkbox changes, on `Clear` (one save; the boxes are unchecked with `silentChecks`) and when
-the listed rows drop a saved path. `inspect(id, restoreSelected)` ignores a late metadata or
-tree response whose id is no longer the current id (v1.31.0). The search results list itself is
-not saved.
+API); when the file list arrives, `loadTree()` calls `DatasetsForm.keepListed` with the 60
+listed rows, keeps only saved paths that are listed, checks those boxes before attaching their
+listeners and saves the trimmed set if it changed. The form is saved on query edits, on a fresh
+`Inspect` (which clears the selection), on checkbox changes, on `Clear` (one save; the boxes are
+unchecked with `silentChecks`) and when the listed rows drop a saved path. `inspect(id,
+restoreSelection)` ignores a late metadata or tree response whose id is no longer the current
+id (v1.31.0); the selection of a restored inspection stays in `selected` (v1.31.1).
+
+Network errors do not throw since v1.31.1: `Datasets.get()` wraps the request in `runCatching`
+and returns code 0 with an empty body (no connection, DNS failure, timeout). `fetchMeta` and
+`fetchTree` return `Datasets.NET_ERROR` (`network unavailable (no connection or timeout)`) for
+code 0, `search` returns an empty list, and the screens show these results in their status
+line, so offline Search, Inspect and the automatic restore of a saved dataset show an error
+instead of closing the app. Other codes keep their text (gated/unauthorized hint, `HTTP
+<code>`). The search results list itself is not saved.
 
 ### Tokenizer (Tokenizer.kt)
 
