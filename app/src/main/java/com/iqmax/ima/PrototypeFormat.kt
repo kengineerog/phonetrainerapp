@@ -39,11 +39,12 @@ object PrototypeFormat {
 
     /**
      * Mask an automatic run uses for a vocabulary of [vocabSize] ids: the vocabulary size when it is
-     * larger than [minVocab] (the smallest vocabulary that supports masked sampling) and inside the
-     * output head, else 0 (the engine then scores the full 256,000 output ids).
+     * larger than [minVocab] (the smallest vocabulary that supports masked sampling) and smaller than
+     * the full head, else 0. A vocabulary of exactly 256,000 ids is the full head already (the
+     * engine's unmasked path), so it is not recorded as a mask (v1.23.0).
      */
     fun vocabMask(vocabSize: Int, minVocab: Int): Int =
-        if (vocabSize > minVocab) normalizeMask(vocabSize) else 0
+        if (vocabSize > minVocab && vocabSize < VOCAB_SIZE) vocabSize else 0
 
     /**
      * Normalized mask an evaluator result scored with: reads `vocabMaskHi` (0 = the full 256,000
@@ -57,18 +58,39 @@ object PrototypeFormat {
         if (normalizeMask(mask) > 0) String.format(Locale.US, "%,d", mask) else VOCAB_LABEL
 
     /**
+     * Id count parsed from a uniform-reference label such as "11,262" or "256,000"; 0 when the
+     * label is empty, not a number or outside the valid mask range.
+     */
+    fun idsFromLabel(label: String): Int {
+        val digits = label.replace(",", "").replace(" ", "").trim()
+        if (digits.isEmpty() || !digits.all { it.isDigit() }) return 0
+        val n = digits.toIntOrNull() ?: return 0
+        return normalizeMask(n)
+    }
+
+    /**
      * One line for the held-out evaluation: NLL, bits/token, token count and the uniform reference
-     * ln(256,000) — or ln of the scored vocabulary when the run used the vocabulary-masked loss
-     * (since v1.22.0: evalUniformNll + evalUniformLabel in the result; old results have no label
-     * and print ln 256,000 as before). Shared by the `unseen` check and the `unseen:` line of the
-     * card detail and report.
+     * ln of the scored ids. Since v1.23.0 `evalUniformLabel` is the single stored source for the
+     * reference ("11,262" -> ln 11,262 = 9.329; "256,000" -> ln 256,000 = 12.453) and the NLL is
+     * derived from it, so label and value cannot disagree. Results saved before v1.23.0 carry
+     * `evalUniformNll` (and a label since v1.22.0): the label wins when present, otherwise the
+     * stored NLL is used, otherwise ln 256,000 as before v1.22.0. Shared by the `unseen` check and
+     * the `unseen:` line of the card detail and report.
      */
     fun unseenSummary(r: JSONObject): String {
         val nll = r.optDouble("evalNll", -1.0)
-        val label = r.optString("evalUniformLabel", "").ifEmpty { VOCAB_LABEL }
+        val label = r.optString("evalUniformLabel", "")
+        val ids = idsFromLabel(label)
+        val uniform = if (ids > 0) Math.log(ids.toDouble()) else r.optDouble("evalUniformNll", UNIFORM_NLL)
+        val shown = if (ids > 0) label else VOCAB_LABEL
         return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · uniform reference %.3f (ln %s)",
-            nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), r.optDouble("evalUniformNll", UNIFORM_NLL), label)
+            nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), uniform, shown)
     }
+
+    /** Learning-rate multiplier label (engine flipScale): 0.5 -> "0.5", 0.25 -> "0.25", 2 -> "2". */
+    fun rateLabel(scale: Double): String =
+        if (!scale.isFinite() || scale <= 0.0) "1"
+        else java.math.BigDecimal.valueOf(scale).stripTrailingZeros().toPlainString()
 
     /** Three-decimal number, or "–" for a missing negative value. */
     fun f3(v: Double): String = if (v < 0) "–" else String.format(Locale.US, "%.3f", v)

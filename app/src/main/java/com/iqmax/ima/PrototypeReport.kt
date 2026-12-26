@@ -329,7 +329,7 @@ object PrototypeReport {
 
     /** Output ids a run's loss covers, for the comparison line: all 256,000 or the masked vocabulary. */
     private fun lossRange(mask: Int): String =
-        if (mask >= PrototypeFormat.MASK_MIN) String.format(Locale.US, "%,d vocabulary ids", mask)
+        if (PrototypeFormat.normalizeMask(mask) > 0) String.format(Locale.US, "%,d vocabulary ids", mask)
         else "all " + PrototypeFormat.VOCAB_LABEL + " ids"
 
     /**
@@ -402,6 +402,11 @@ object PrototypeReport {
         val lossMask = PrototypeFormat.lossMask(r)
         if (lossMask > 0) sb.append(" · loss masked to ").append(PrototypeFormat.vocabLabel(lossMask))
             .append(" of ").append(PrototypeFormat.VOCAB_LABEL).append(" ids")
+        // Since v1.23.0 the automatic run records its learning-rate multiplier (engine flipScale);
+        // absent (older results, default) or 1.0 prints no note.
+        val flipScale = r.optDouble("flipScale", 1.0)
+        if (r.has("flipScale") && Math.abs(flipScale - 1.0) > 1e-6) sb.append(" · learning rate ×")
+            .append(PrototypeFormat.rateLabel(flipScale))
         sb.append("\nloss: EMA ").append(PrototypeFormat.f3(r.optDouble("loss", -1.0))).append(" · next-token ").append(PrototypeFormat.f3(r.optDouble("lossNext", -1.0)))
             .append(" · MTP ").append(PrototypeFormat.f3(r.optDouble("lossMtp", -1.0)))
             .append("\n      ACL scope ").append(PrototypeFormat.f3(r.optDouble("lossScope", -1.0))).append(" · boundary ").append(PrototypeFormat.f3(r.optDouble("lossBoundary", -1.0)))

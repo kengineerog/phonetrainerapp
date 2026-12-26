@@ -37,6 +37,19 @@ object AutoPrototype {
     const val EVAL_CHUNKS = 8
     /** First non-special token id: ids 0..15 are specials, 16..271 raw bytes, 272.. learned merges. */
     const val SAMPLE_VOCAB_MIN = 16
+    /**
+     * Learning-rate multiplier the automatic run passes to the engine (`flipScale`, since v1.23.0):
+     * the per-tensor base flip probability is multiplied by this value. It stays 1.0 (the
+     * original bases): on the host's repeating 8-token pattern a lower rate (0.5, 0.25) learned
+     * below the uniform loss in 357 steps where 1.0 did not (4 and 16 were worse), but on the
+     * device's fresh Quick run with 0.5 (512 real tokens) the total EMA fell 15.495 -> 14.842
+     * (MTP 7.515 -> 7.129, ACL scope 6.435 -> 5.071, boundary 6.537 -> 5.480) while the next-token
+     * loss did not move (9.081 -> 9.084), top-1 fell (3.7% -> 2.3%) and the unseen NLL rose
+     * (9.051 -> 9.183). That is not a clear gain, so the automatic default stays 1.0; a future
+     * budget or objective change can set this constant. The Training tab and experiments do not
+     * send the key and keep 1.0 too.
+     */
+    const val LEARN_SCALE = 1.0f
     private val PROMPTS = listOf("The ", "First Citizen:\n", "All:\n")
     private const val SAMPLE_BUDGET = 32L * 1024 * 1024
     private const val DATASET_LICENSE = "MIT (LICENSE file in the dataset repository; not in cardData)"
@@ -239,9 +252,12 @@ object AutoPrototype {
         // vocabLossMask; older results and the Training tab have no mask (0 = full 256,000 ids).
         val maskHi = PrototypeFormat.vocabMask(vinfo.optInt("vocabSize", 0), SAMPLE_VOCAB_MIN)
         res.put("vocabLossMask", maskHi)
+        // Since v1.23.0 the run also records its learning-rate multiplier (engine flipScale).
+        val flipScale = LEARN_SCALE
+        res.put("flipScale", flipScale.toDouble())
         setStep("train", "Training: 0 / $maxChunks chunks")
         progressPm = 0
-        val st = train(ctx, tk, maxChunks, ckptName, streamOffset, streamId, maskHi)
+        val st = train(ctx, tk, maxChunks, ckptName, streamOffset, streamId, maskHi, flipScale)
         val state = st.optString("state", Engine.phase)
         if (state != "done") {
             res.put("chunksDone", st.optLong("chunksDone")).put("trainedTokens", st.optLong("tokensThisRun"))
@@ -292,10 +308,11 @@ object AutoPrototype {
         // The evaluator scores the same vocabulary mask as training (vocabMaskHi in its result;
         // 0 = the full 256,000 ids). The uniform reference is ln(mask) for a masked evaluation, so
         // the unseen NLL is compared with the right baseline (uniform over the scored ids).
+        // Since v1.23.0 only the label is stored ("11,262" or "256,000"); PrototypeFormat derives
+        // the NLL from it (ln of the parsed ids), so the two can never disagree.
         val evMask = PrototypeFormat.evalMask(ev)
         res.put("evalStartToken", ev.optLong("startToken")).put("evalChunks", ev.optInt("chunks", 0))
             .put("evalTokens", ev.optInt("tokens", 0)).put("evalMs", ev.optDouble("ms", 0.0))
-            .put("evalUniformNll", if (evMask > 0) Math.log(evMask.toDouble()) else PrototypeFormat.UNIFORM_NLL)
             .put("evalUniformLabel", PrototypeFormat.vocabLabel(evMask))
         if (ev.optBoolean("ok") && ev.optInt("tokens", 0) > 0) {
             res.put("evalNll", ev.optDouble("nll", -1.0))
@@ -504,7 +521,7 @@ object AutoPrototype {
     }
 
     /** Starts training in the engine thread from stream token [streamOffset], keeps the process in the foreground through TrainingService, waits for the result. */
-    private fun train(ctx: Context, token: Src, chunks: Int, name: String, streamOffset: Long, stream: StreamIdentity?, vocabMaskHi: Int = 0): JSONObject {
+    private fun train(ctx: Context, token: Src, chunks: Int, name: String, streamOffset: Long, stream: StreamIdentity?, vocabMaskHi: Int = 0, flipScale: Float = 1.0f): JSONObject {
         val ed = Storage.prefs(ctx).edit()
             .putInt("train_max_chunks", chunks)
             .putInt("train_chunk_tokens", CHUNK_TOKENS)
@@ -519,7 +536,7 @@ object AutoPrototype {
             .put("fixedCycles", 2).put("maxCycles", 4).put("engramEnabled", true)
             .put("engramNgramEnabled", true).put("engramAssocEnabled", true)
             .put("mtpEnabled", true).put("aclEnabled", true).put("binaryKvCache", true)
-            .put("vocabMaskHi", vocabMaskHi).toString())
+            .put("vocabMaskHi", vocabMaskHi).put("flipScale", flipScale.toDouble()).toString())
         val latch = CountDownLatch(1)
         val done = AtomicReference<JSONObject>()
         val cb: (JSONObject) -> Unit = { jo -> done.set(jo); latch.countDown() }

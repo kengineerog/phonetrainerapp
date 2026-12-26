@@ -143,7 +143,7 @@ std::string modelConfigJson(const ModelConfig& c) {
        << ",\"mtpEnabled\":" << (c.mtpEnabled ? "true" : "false")
        << ",\"aclEnabled\":" << (c.aclEnabled ? "true" : "false")
        << ",\"binaryKvCache\":" << (c.binaryKvCache ? "true" : "false")
-       << ",\"vocabMaskHi\":" << c.vocabMaskHi << "}";
+       << ",\"vocabMaskHi\":" << c.vocabMaskHi << ",\"flipScale\":" << c.flipScale << "}";
     return os.str();
 }
 
@@ -204,6 +204,8 @@ void applyConfig(Model& m, const std::string& json) {
     // Loss vocabulary mask: absent in the JSON means off (full 256,000 ids), so callers that do
     // not pass it (Training tab, experiments) keep the old full-vocab loss.
     cfg.vocabMaskHi = jsonInt(json, "vocabMaskHi", 0);
+    // Learning-rate multiplier (v1.23.0): absent means 1.0 (the original per-tensor flip bases).
+    cfg.flipScale = jsonFloat(json, "flipScale", 1.0f);
     cfg.alpha = jsonFloat(json, "alpha", cfg.alpha);
     cfg.beta = jsonFloat(json, "beta", cfg.beta);
     cfg.gamma = jsonFloat(json, "gamma", cfg.gamma);

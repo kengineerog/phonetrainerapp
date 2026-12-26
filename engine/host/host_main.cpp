@@ -85,6 +85,7 @@ int main(int argc, char** argv) {
         int rounds = argc > 3 ? std::atoi(argv[3]) : 3;
         std::string optName = argc > 4 ? argv[4] : "diode";
         int maskHi = argc > 5 ? std::atoi(argv[5]) : 0;
+        float flipScale = argc > 6 ? static_cast<float>(std::atof(argv[6])) : 1.0f;
         ModelConfig lc;
         lc.optimizer = optimizerFromString(optName);
         lc.adaptiveDepth = false;
@@ -92,6 +93,7 @@ int main(int argc, char** argv) {
         lc.mtpEnabled = true;
         lc.aclEnabled = true;
         lc.vocabMaskHi = maskHi;
+        lc.flipScale = flipScale;
         Model lm(2024);
         lm.setConfig(lc);
         int pattern[8] = {65, 130, 201, 77, 512, 33, 900, 1000};
@@ -104,7 +106,7 @@ int main(int argc, char** argv) {
             hints[i].boundaryLabel = i % 7;
         }
         std::cout << "learn n=" << n << " rounds=" << rounds << " opt=" << optimizerName(lc.optimizer)
-                  << " vocabMaskHi=" << lm.config().vocabMaskHi << "\n";
+                  << " vocabMaskHi=" << lm.config().vocabMaskHi << " flipScale=" << lm.config().flipScale << "\n";
         for (int r = 0; r < rounds; ++r) {
             auto agg = lm.runChunk(toks, hints, true, false);
             std::cout << "round " << r << " lossNext=" << agg.lossNext << " loss=" << agg.loss
@@ -263,6 +265,34 @@ int main(int argc, char** argv) {
                   << " mtpMasked=" << (mtpMasked ? "yes" : "no") << " wideEvalNll=" << wideEval
                   << " check=" << (pass ? "ok" : "FAIL") << "\n";
         if (!pass) return 6;
+    }
+    // 6. Learning-rate scale (v1.23.0): each tensor's base flip probability times flipScale;
+    //    1.0 (or absent/0/NaN) is the original base, values clamp to 0.0625..16.
+    {
+        int cb = -1;
+        for (size_t i = 0; i < model.spec().tensors.size(); ++i)
+            if (model.spec().tensors[i].name == "emb.codebook") cb = static_cast<int>(i);
+        Model m1(4242); m1.setConfig(cfg);
+        ModelConfig c4 = cfg; c4.flipScale = 4.0f;
+        Model m4(4242); m4.setConfig(c4);
+        ModelConfig cz = cfg; cz.flipScale = 0.0f;
+        Model mz(4242); mz.setConfig(cz);
+        ModelConfig cb1 = cfg; cb1.flipScale = 100.0f;
+        Model mb(4242); mb.setConfig(cb1);
+        ModelConfig cn = cfg; cn.flipScale = std::nanf("");
+        Model mn(4242); mn.setConfig(cn);
+        bool one = cb >= 0 && std::fabs(m1.learnBase(cb) - 1.0f / 16.0f) < 1e-6f && m1.config().flipScale == 1.0f;
+        bool four = cb >= 0 && std::fabs(m4.learnBase(cb) - 4.0f / 16.0f) < 1e-6f && m4.config().flipScale == 4.0f;
+        bool zero = cb >= 0 && std::fabs(mz.learnBase(cb) - 1.0f / 16.0f) < 1e-6f && mz.config().flipScale == 1.0f;
+        bool nanok = cb >= 0 && std::fabs(mn.learnBase(cb) - 1.0f / 16.0f) < 1e-6f && mn.config().flipScale == 1.0f;
+        bool clamp = std::fabs(mb.config().flipScale - 16.0f) < 1e-6f && cb >= 0 && std::fabs(mb.learnBase(cb) - 16.0f / 16.0f) < 1e-6f;
+        bool pass6 = one && four && zero && nanok && clamp;
+        std::cout << "flipScale base=" << m1.learnBase(cb) << " scaled=" << m4.learnBase(cb)
+                  << " one=" << (one ? "yes" : "no")
+                  << " four=" << (four ? "yes" : "no") << " zeroOk=" << (zero ? "yes" : "no")
+                  << " nanOk=" << (nanok ? "yes" : "no") << " clamp=" << mb.config().flipScale
+                  << " check=" << (pass6 ? "ok" : "FAIL") << "\n";
+        if (!pass6) return 7;
     }
     std::cout << "metrics: " << model.metricsJson() << "\n";
     return 0;

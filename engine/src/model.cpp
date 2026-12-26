@@ -128,8 +128,14 @@ Model::Model(uint64_t seed) {
     for (int i = 0; i < 7; ++i) {
         bc_[i].act.assign(static_cast<size_t>(blockHidden_[i] + 63) / 64, 0ULL);
     }
-    // Per-tensor learning-rate bases (flip probability per disagreeing bit at step 0).
-    // Small tensors on the direct output/embedding path adapt faster than the big blocks.
+    // Per-tensor learning-rate bases (flip probability per disagreeing bit at step 0), times
+    // cfg_.flipScale (v1.23.0). Small tensors on the direct output/embedding path adapt faster.
+    applyLearnRates();
+    initializeWeights(seed);
+}
+
+void Model::applyLearnRates() {
+    const float scale = cfg_.flipScale;
     for (size_t i = 0; i < tref_.size(); ++i) {
         const std::string& n = ModelSpec::get().tensors[i].name;
         float b = 1.0f / 512.0f;
@@ -140,9 +146,8 @@ Model::Model(uint64_t seed) {
         else if (n.rfind("acl.", 0) == 0) b = 1.0f / 128.0f;
         else if (n.rfind("ctrl.", 0) == 0) b = 1.0f / 256.0f;
         else if (n.rfind("mem.", 0) == 0) b = 1.0f / 128.0f;
-        opt_.setBase(static_cast<int>(i), b);
+        opt_.setBase(static_cast<int>(i), b * scale);
     }
-    initializeWeights(seed);
 }
 
 Model::~Model() = default;
@@ -177,7 +182,11 @@ void Model::setConfig(const ModelConfig& cfg) {
     cfg_ = cfg;
     // A mask outside 2..kVocab (0, 1 or too large) means the full output range.
     if (cfg_.vocabMaskHi < 2 || cfg_.vocabMaskHi > kVocab) cfg_.vocabMaskHi = 0;
+    // Learning-rate multiplier: non-finite or <= 0 means 1.0 (the original bases); clamp 0.0625..16.
+    if (!(cfg_.flipScale > 0.0f) || !std::isfinite(cfg_.flipScale)) cfg_.flipScale = 1.0f;
+    cfg_.flipScale = std::clamp(cfg_.flipScale, 0.0625f, 16.0f);
     if (cfg_.optimizer != opt_.kind()) opt_.configure(cfg_.optimizer, static_cast<int>(tref_.size()));
+    applyLearnRates();
     if (!cfg_.engramEnabled) {
         cfg_.engramNgramEnabled = false;
         cfg_.engramAssocEnabled = false;

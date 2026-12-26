@@ -43,6 +43,10 @@ struct ModelConfig {
     // ids (the old behaviour); 2..kVocab = the softmax, NLL, top-1, sampled negatives and the
     // held-out evaluation use only ids [0, vocabMaskHi). Weights, spec and generation are unchanged.
     int vocabMaskHi = 0;
+    // Learning-rate multiplier for the per-tensor flip bases (since v1.23.0): every tensor's base
+    // flip probability is multiplied by flipScale (normalized to 0.0625..16; non-finite or <= 0
+    // becomes 1.0). 1.0 = the original per-tensor bases, unchanged.
+    float flipScale = 1.0f;
     float alpha = 0.5f;
     float beta = 0.05f;
     float gamma = 0.02f;
@@ -127,6 +131,8 @@ public:
     const ModelConfig& config() const { return cfg_; }
     /** Output-id limit used by the loss and the sampled softmax: the configured mask or all kVocab ids. */
     int vocabLimit() const { return (cfg_.vocabMaskHi >= 2 && cfg_.vocabMaskHi <= kVocab) ? cfg_.vocabMaskHi : kVocab; }
+    /** Base flip probability (learning rate) of tensor [tensorId] after flipScale, for checks/monitoring. */
+    float learnBase(int tensorId) const { return opt_.base(tensorId); }
 
     void initializeWeights(uint64_t seed);
     void resetSequence();
@@ -353,6 +359,7 @@ private:
     CursorHints lastHints_;
     double lastKvRefCosine_ = 0.0;
 
+    void applyLearnRates(); // per-tensor flip bases from the tensor names times cfg_.flipScale
     void resetStepAccumulators();
     void refreshAssocKproj();
     static uint16_t ngramTag(uint64_t key);

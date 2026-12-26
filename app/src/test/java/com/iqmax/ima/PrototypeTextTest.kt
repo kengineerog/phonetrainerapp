@@ -563,7 +563,30 @@ class PrototypeTextTest {
         assertEquals(17, PrototypeFormat.vocabMask(17, 16))
         assertEquals(0, PrototypeFormat.vocabMask(16, 16))
         assertEquals(0, PrototypeFormat.vocabMask(0, 16))
+        assertEquals(0, PrototypeFormat.vocabMask(256000, 16))
         assertEquals(0, PrototypeFormat.vocabMask(300000, 16))
+        assertEquals(255999, PrototypeFormat.vocabMask(255999, 16))
+    }
+
+    @Test fun unseenSummaryDerivesTheUniformReferenceFromTheLabel() {
+        // Since v1.23.0 only evalUniformLabel is stored; the NLL is ln of the parsed ids.
+        val masked = JSONObject().put("evalNll", 9.128).put("evalTokens", 128).put("evalUniformLabel", "11,262")
+        assertEquals("NLL 9.128 (13.17 bits/token) on 128 tokens after the trained part · " +
+            "uniform reference 9.329 (ln 11,262)", PrototypeFormat.unseenSummary(masked))
+        val full = JSONObject().put("evalNll", 12.344).put("evalTokens", 128).put("evalUniformLabel", "256,000")
+        assertEquals("NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · " +
+            "uniform reference 12.453 (ln 256,000)", PrototypeFormat.unseenSummary(full))
+        // A label that is not a valid id count falls back to the stored NLL / the full-head default.
+        val bad = JSONObject().put("evalNll", 12.344).put("evalTokens", 128).put("evalUniformLabel", "n/a")
+            .put("evalUniformNll", PrototypeFormat.UNIFORM_NLL)
+        assertEquals("NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · " +
+            "uniform reference 12.453 (ln 256,000)", PrototypeFormat.unseenSummary(bad))
+        assertEquals(11262, PrototypeFormat.idsFromLabel("11,262"))
+        assertEquals(256000, PrototypeFormat.idsFromLabel("256,000"))
+        assertEquals(0, PrototypeFormat.idsFromLabel(""))
+        assertEquals(0, PrototypeFormat.idsFromLabel("1"))
+        assertEquals(0, PrototypeFormat.idsFromLabel("300,000"))
+        assertEquals(0, PrototypeFormat.idsFromLabel("-5"))
     }
 
     @Test fun evalMaskNormalizesTheEvaluatorMask() {
@@ -589,5 +612,16 @@ class PrototypeTextTest {
         assertEquals("vs previous Quick run (32 chunks): next-token loss −0.100 · speed +0.00 tok/s",
             PrototypeReport.previousLine(r))
         assertTrue(!PrototypeReport.readyDetail(readyResult().put("vocabLossMask", 1)).contains("loss masked"))
+    }
+
+    @Test fun readyDetailShowsTheLearningRateOnlyWhenItIsNotOne() {
+        val d = PrototypeReport.readyDetail(readyResult().put("vocabLossMask", 11262).put("flipScale", 0.5))
+        assertTrue(d.contains("loss masked to 11,262 of 256,000 ids · learning rate ×0.5"))
+        assertTrue(!PrototypeReport.readyDetail(readyResult().put("flipScale", 1.0)).contains("learning rate"))
+        assertTrue(!PrototypeReport.readyDetail(readyResult()).contains("learning rate"))
+        assertEquals("0.5", PrototypeFormat.rateLabel(0.5))
+        assertEquals("0.25", PrototypeFormat.rateLabel(0.25))
+        assertEquals("0.125", PrototypeFormat.rateLabel(0.125))
+        assertEquals("2", PrototypeFormat.rateLabel(2.0))
     }
 }
