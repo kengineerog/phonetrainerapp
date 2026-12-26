@@ -32,7 +32,7 @@ object CoreNative {
     external fun nativeDataset(id: String, verifiedFiles: Int, verifiedBytes: Long, totalFiles: Int, totalBytes: Long, gated: String): Array<String>
     external fun nativeToken(token: String, gatedId: String, gated: String): Array<String>
     external fun nativeTokenTesting(detail: String): String
-    external fun nativeWithResult(title: String, chip: String, detail: String, percent: Int, status: Int, text: String): Array<String>
+    external fun nativeWithResult(title: String, chip: String, detail: String, percent: Int, level: Int, status: Int, text: String): Array<String>
     external fun nativeGpuNoData(title: String): Array<String>
     external fun nativeVulkan(loader: Boolean, devices: Int, deviceName: String, computeBackend: Boolean): Array<String>
     external fun nativeOpencl(loader: Boolean, device: Boolean, deviceName: String, kernelBuild: Boolean, kernelCorrect: Boolean, matvecMs: Double): Array<String>

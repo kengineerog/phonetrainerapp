@@ -138,6 +138,7 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeWithResult(
     chip: JString,
     detail: JString,
     percent: jint,
+    level: jint,
     status: jint,
     text: JString,
 ) -> jobjectArray {
@@ -145,7 +146,7 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeWithResult(
     let chip = jstr(&mut env, &chip);
     let detail = jstr(&mut env, &detail);
     let text = jstr(&mut env, &text);
-    let c = Check { title, chip, detail, percent, level: Level::Ok };
+    let c = Check { title, chip, detail, percent, level: Level::from_ordinal(level) };
     let r = with_result(c, status, &text);
     check_array(&mut env, &r)
 }

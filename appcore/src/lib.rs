@@ -28,6 +28,19 @@ pub enum Level {
     Info = 3,
 }
 
+impl Level {
+    /// Level from the Kotlin `SystemChecks.Level` ordinal (0 OK, 1 WARN, 2 BAD, 3 INFO);
+    /// anything else is INFO.
+    pub fn from_ordinal(v: i32) -> Level {
+        match v {
+            0 => Level::Ok,
+            1 => Level::Warn,
+            2 => Level::Bad,
+            _ => Level::Info,
+        }
+    }
+}
+
 /// One row of the System checks card: title, short chip, detail line, percent 0..100.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Check {
@@ -98,14 +111,16 @@ pub fn bar(percent: i32) -> i32 {
 }
 
 /// A saved token with its middle hidden: `hf_abcd…1234`; `…` for a token of 10 characters or
-/// fewer (counted in characters; tokens are ASCII).
+/// fewer. Length, head and tail count UTF-16 code units, like Kotlin `String.length`, `take(7)`
+/// and `takeLast(4)` in the replaced code (tokens are ASCII, so this only matters for odd
+/// input; a lone surrogate becomes U+FFFD).
 pub fn mask_token(token: &str) -> String {
-    let chars: Vec<char> = token.chars().collect();
-    if chars.len() <= 10 {
+    let units: Vec<u16> = token.encode_utf16().collect();
+    if units.len() <= 10 {
         "…".to_string()
     } else {
-        let head: String = chars[..7].iter().collect();
-        let tail: String = chars[chars.len() - 4..].iter().collect();
+        let head = String::from_utf16_lossy(&units[..7]);
+        let tail = String::from_utf16_lossy(&units[units.len() - 4..]);
         format!("{}…{}", head, tail)
     }
 }
@@ -415,7 +430,9 @@ mod tests {
         assert_eq!(fmt_bytes(1_932_735_283), "1.80 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.1.0 (Rust)");
+        assert_eq!(version(), "ima_core 0.1.1 (Rust)");
+        // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
+        assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }
 
     #[test]
@@ -566,6 +583,23 @@ mod tests {
         assert_eq!(tested.percent, 100);
         let odd_valid = with_result(set.clone(), 0, "Access to the gated dataset: OK (HTTP 307).");
         assert_eq!(odd_valid.chip, "SET");
+        // A VALID result keeps the base row untouched, including a WARN/BAD/INFO level.
+        for lv in [Level::Warn, Level::Bad, Level::Info] {
+            let base = Check { chip: "BASE".to_string(), level: lv, ..set.clone() };
+            let kept = with_result(base, 0, "Token valid: user alice.");
+            assert_eq!(kept.chip, "BASE");
+            assert_eq!(kept.level, lv);
+            assert_eq!(kept.percent, 100);
+            assert_eq!(kept.title, "Hugging Face token");
+            let failed = with_result(Check { chip: "BASE".to_string(), level: lv, ..set.clone() }, 1, "no");
+            assert_eq!(failed.level, Level::Warn);
+            assert_eq!(failed.percent, 0);
+        }
+        assert_eq!(Level::from_ordinal(0), Level::Ok);
+        assert_eq!(Level::from_ordinal(1), Level::Warn);
+        assert_eq!(Level::from_ordinal(2), Level::Bad);
+        assert_eq!(Level::from_ordinal(3), Level::Info);
+        assert_eq!(Level::from_ordinal(9), Level::Info);
         let rejected = with_result(set.clone(), 1, "Token rejected (HTTP 401).");
         assert_eq!(rejected.chip, "REJECTED");
         assert_eq!(rejected.level, Level::Warn);

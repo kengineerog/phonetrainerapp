@@ -18,8 +18,8 @@ android {
         applicationId = "com.iqmax.ima"
         minSdk = 29
         targetSdk = 36
-        versionCode = 59
-        versionName = "1.35.0"
+        versionCode = 60
+        versionName = "1.35.1"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -68,13 +68,16 @@ val buildCoreHost = tasks.register<Exec>("buildCoreHost") {
     group = "build"
     description = "Builds the Rust core library (ima_core) for the host JVM unit tests."
     workingDir = rootProject.file("appcore")
-    commandLine("cargo", "build", "--release", "--offline", "--lib")
+    // --locked keeps Cargo.lock exact; no --offline so a fresh clone can fetch the crates once
+    // (with a populated cargo cache the build needs no network).
+    commandLine("cargo", "build", "--release", "--locked", "--lib")
 }
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     dependsOn(buildCoreHost)
     systemProperty("ima.core.dir", rootProject.file("appcore/target/release").absolutePath)
     // JDK 24+ prints a warning when a library is loaded without native access; older JDKs do
-    // not know this option, so it is added only on a JVM that supports it.
+    // not know this option. No Java toolchain is configured, so the test JVM is the Gradle JVM
+    // and its version decides.
     val javaMajor = System.getProperty("java.version").substringBefore('.').substringBefore('-').toIntOrNull() ?: 0
     if (javaMajor >= 24) jvmArgs("--enable-native-access=ALL-UNNAMED")
 }

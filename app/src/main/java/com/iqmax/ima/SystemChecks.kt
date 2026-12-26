@@ -17,14 +17,13 @@ object SystemChecks {
     enum class Level { OK, WARN, BAD, INFO }
     data class Check(val title: String, val chip: String, val detail: String, val percent: Int, val level: Level)
 
-    const val STORAGE_TITLE = "Storage target"
-    const val TOKEN_TITLE = "Hugging Face token"
+    /** Labels used by HardwareScreen before the hardware probe answers (the Rust core emits the same titles). */
     const val VULKAN_TITLE = "Vulkan GPU"
     const val OPENCL_TITLE = "OpenCL GPU"
-    const val CPU_TITLE = "App CPU"
-    const val RAM_TITLE = "RAM"
 
-    private fun check(a: Array<String>): Check = Check(a[0], a[1], a[2], a[3].toInt(), Level.values()[a[4].toInt()])
+    /** A row from the Rust core; percent and level are parsed fail-safe (bad values → 0, INFO). */
+    private fun check(a: Array<String>): Check =
+        Check(a[0], a[1], a[2], a[3].toIntOrNull() ?: 0, Level.values()[(a[4].toIntOrNull() ?: 3).coerceIn(0, Level.values().size - 1)])
 
     /** Percent of [done] in [total], clamped to 0..100 (0 when the total is unknown). */
     fun percentOf(done: Long, total: Long): Int = CoreNative.nativePercentOf(done, total)
@@ -70,7 +69,8 @@ object SystemChecks {
      * [c] with a [HfAuth] result appended on its own detail line. A failed check turns the row
      * to WARN with a matching chip and an empty bar (a green SET chip with a rejected token or
      * no dataset access would be misleading); a valid result keeps the row. The status is
-     * passed as an explicit number (0 VALID, 1 REJECTED, 2 NO_ACCESS, 3 NOT_CHECKED).
+     * passed as an explicit number (0 VALID, 1 REJECTED, 2 NO_ACCESS, 3 NOT_CHECKED); the base
+     * level crosses too, so a VALID result keeps the row level as it was.
      */
     fun withResult(c: Check, r: HfAuth.Result): Check {
         val st = when (r.status) {
@@ -79,7 +79,7 @@ object SystemChecks {
             HfAuth.Status.NO_ACCESS -> 2
             HfAuth.Status.NOT_CHECKED -> 3
         }
-        return check(CoreNative.nativeWithResult(c.title, c.chip, c.detail, c.percent, st, r.text))
+        return check(CoreNative.nativeWithResult(c.title, c.chip, c.detail, c.percent, c.level.ordinal, st, r.text))
     }
 
     /** A GPU check row for an API the hardware probe did not describe. */
