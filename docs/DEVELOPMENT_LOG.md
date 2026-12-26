@@ -103,6 +103,11 @@ files, why, checks, results, and what remains open.
   edges (removable microSD storage, manual save without a known stream, same bytes under another
   name, corrupted/oversized `stream.json`, unreadable stream, fresh weights on the current
   build).
+* Release record: published as GitHub release `v1.19.1` (id 497973367, tag and `main` at commit
+  `2e84c01`, created 2026-12-26T02:50:18Z); the asset `IMA-Trainer-1.19.1.apk` 11,709,272 bytes
+  has digest `sha256:24025597e3dc378df6dd81f222e012606e0ad21af5673cf64aba6647b7d5c1bf`; the
+  in-app updater on build 474 then reported `Up to date: v1.19.1 (latest release: v1.19.1).`
+  (`Last check: 2026-12-25 18:50:59`).
 
 ### 8. What remains unresolved
 

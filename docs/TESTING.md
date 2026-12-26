@@ -801,6 +801,13 @@ verified build): 11,625,772 bytes, SHA-256
     proto_imp_test: manifest + blobs verified, loaded`; then `Delete` → `Delete proto_imp_test?`
     → DELETE removed the card.
   * Crash buffer: 0 FATAL lines for `com.iqmax.ima`.
+* Release record: published as GitHub release `v1.19.1` (id 497973367, tag and `main` at commit
+  `2e84c01`, created 2026-12-26T02:50:18Z, published 2026-12-26T02:50:28Z); `/releases/latest`
+  returned the asset `IMA-Trainer-1.19.1.apk` 11,709,272 bytes with digest
+  `sha256:24025597e3dc378df6dd81f222e012606e0ad21af5673cf64aba6647b7d5c1bf` (state `uploaded`),
+  tag ref `v1.19.1` (annotated tag `9b98e22c0985`) = commit `2e84c01f99f7`; the in-app updater on
+  build 474 then reported `Installed: v1.19.1 · source: github.com/kengineerog/phonetrainerapp /
+  Up to date: v1.19.1 (latest release: v1.19.1).` (`Last check: 2026-12-25 18:50:59`).
 * Not exercised in v1.19.1: removable microSD storage (the AVD has no SD card; the SAF folder is
   on primary storage and Settings marks it "not on removable storage" as designed), a manual save
   with no known session stream, a fresh-weights run on build 474, a continued run of a checkpoint

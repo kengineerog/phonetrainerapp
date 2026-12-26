@@ -206,8 +206,8 @@ Priority 4 was mostly exercised on builds 473/474: a SAF-folder token stream (`t
 identity over a SAF document and the SAF descriptor seek), a mismatch refusal on the SAF stream,
 the hint in both variants, and export then re-import of a bound checkpoint with `stream.json`
 (Verify `manifest + blobs verified, loaded`; imported copy deleted again). `PrototypeTextTest`
-now has 30 tests (55 host tests in total). See the build status table and `docs/TESTING.md`
-§v1.19.1.
+now has 30 tests (55 host tests in total). Verified on builds 473/474; released as v1.19.1
+(GitHub release id 497973367). See the build status table and `docs/TESTING.md` §v1.19.1.
 Done in v1.19.0: continued prototype runs check the token stream the checkpoint trained on —
 `StreamIdentity` (SHA-256 of the whole stream file, name, bytes, tokens) is written into the
 checkpoint sidecar `stream.json` by every prototype run (and into manual saves while the session
