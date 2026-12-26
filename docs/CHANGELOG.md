@@ -3,7 +3,41 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1 and v1.30.2 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2 and v1.31.0 work).
+
+## v1.31.0 — 2026-12-26
+
+**The Datasets tab remembers its search query, inspected dataset and selected files.** No change
+to the model spec, weights, checkpoints, engine libraries or the existing saved forms.
+
+- New `DatasetsForm.kt` (form logic with no Android calls, only `org.json`; `load`/`save` use
+  `Storage.prefs` through `PrefsJson`): the Datasets-tab inputs are saved as JSON in the app
+  settings key `datasets_form_json` at every change and restored when the tab is built: the
+  search query (up to 200 characters), the inspected dataset id (up to 200 characters) and the
+  selected file paths of that dataset (up to 200 paths, each up to 512 characters; trimmed, no
+  empty entries, duplicates dropped with the first place kept). Missing or invalid stored fields
+  fall back to the defaults (empty query, no dataset, no files).
+- `DatasetsScreen` restores the form in `build()`: the saved query goes back into the search
+  field, and a saved dataset id is inspected again (metadata and file tree from the Hugging Face
+  API); the saved file paths are checked again when the file list arrives. File rows are checked
+  before their listener is attached, so restoring does not save again; a restored path that is
+  not among the listed rows (the 60 smallest files) is dropped and the trimmed selection is
+  saved. A fresh `Inspect` clears the selection and saves the new dataset id at once; the query
+  field, each checkbox, `Clear` and the restored tree save the form. `Clear` unchecks the boxes
+  without a save per box.
+- Inspect race fixed: a late metadata or tree response for an older inspection is ignored (the
+  callbacks compare the response id with the current id), so tapping `Inspect` for a second
+  dataset (or a restore followed by a quick `Inspect`) no longer renders the wrong dataset.
+- Tests: new `DatasetsFormTest` (4 tests: defaults and per-field fallback, round trip, live
+  clamps with trimming, de-duplication and bounds, stored bad values). 109 host tests, 0 failed.
+- Build 496: BUILD SUCCESSFUL in 3m 36s, 0 warnings. APK 11,771,032 bytes, SHA-256
+  `8c5a907a9c611de776fd2152318cecc1817043b613db6357e3edbe3722c78f6d`, versionCode 50.
+- Emulator (build 496, installed over v1.30.2 data): `Inspect` on `Trelis/tiny-shakespeare` →
+  `Loaded 9 files`; checked `download.py` → `Selected: 1 files · 401 B`; query `fineweb`; after
+  Dashboard → Datasets and after a relaunch the dataset was inspected again with `download.py`
+  checked and query `fineweb`; `Clear` → 0 files and no box checked after a relaunch; checked
+  `.gitignore` (8 B) → `Selected: 1 files · 8 B`, kept after a relaunch; 0 app crashes; updater
+  before `Up to date: v1.31.0 (latest release: v1.30.2)` (07:17:23), after `Up to date: v1.31.0 (latest release: v1.31.0). / Last check: 2026-12-26 07:20:45`.
 
 ## v1.30.2 — 2026-12-26
 

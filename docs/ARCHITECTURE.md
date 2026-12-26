@@ -30,6 +30,7 @@ app/src/main/java/com/iqmax/ima/
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest
+  DatasetsForm.kt           saved Datasets-tab inputs: Form (query, datasetId, selected), clamped, toJson/fromJson, load/save in prefs key datasets_form_json (v1.31.0)
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
   Experiments.kt            TokenSrc, Experiments: runner and file I/O of the controlled experiments (run, streamMask, streamVocabMask, results.json)
   ExperimentDefs.kt         catalog (no Android classes): Arm, ExperimentDef, ExperimentDefs (13 definitions, cfg, CHUNK_TOKENS, describe, needsTwoFiles, label, chunkTokensIndex) (v1.29.0)
@@ -400,6 +401,19 @@ Datasets screen shows `?` and `config/split unknown` through `ConfigSplitIndex.l
 entries without the keys show the same). Globs support `*`, `**` and `?` only. The Datasets screen
 shows `Configs (N)` / `Splits (N)` on the dataset card, which now stays above the file list, and
 adds `· config/split` to each file row when known.
+
+The Datasets tab remembers its inputs since v1.31.0 in `DatasetsForm` (prefs key
+`datasets_form_json`): the search query (up to 200 characters), the inspected dataset id (up to
+200 characters) and the selected file paths (up to 200 paths of up to 512 characters; trimmed,
+de-duplicated in order). `DatasetsScreen.build()` restores them: the query goes back into the
+search field and a saved dataset id is inspected again (metadata and tree from the Hugging Face
+API); when the file list arrives, `loadTree()` keeps only saved paths that are among the 60
+listed rows, checks those boxes before attaching their listeners and saves the trimmed set if
+it changed. The form is saved on query edits, on a fresh `Inspect` (which clears the selection),
+on checkbox changes, on `Clear` (one save; the boxes are unchecked with `silentChecks`) and when
+the listed rows drop a saved path. `inspect(id, restoreSelected)` ignores a late metadata or
+tree response whose id is no longer the current id (v1.31.0). The search results list itself is
+not saved.
 
 ### Tokenizer (Tokenizer.kt)
 

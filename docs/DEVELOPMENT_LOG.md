@@ -5,6 +5,61 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.31.0: remembered Datasets search query, inspected dataset and selected files
+
+**Problem.** After v1.28–v1.30 saved the Training, Vocabulary and Experiments inputs, the
+Datasets tab was the last screen whose inputs were memory-only: a tab switch or a new app
+process lost the search query, the inspected dataset card and file list, and the selected file
+boxes. The Datasets tab is the first step of the workflow (dataset → raw file → vocabulary →
+tokenization → training), so losing the selection forced the user to search, inspect and select
+again. The audit of `DatasetsScreen` also showed a race: a late metadata or tree response for an
+earlier `inspect` call could overwrite the card of a newer inspection.
+
+**Changes.** New `DatasetsForm.kt` (pure form logic with `org.json`; `load`/`save` through
+`PrefsJson`, prefs key `datasets_form_json`) with `Form(query, datasetId, selected)`, `clamped`,
+`toJson`, `fromJson`: query and id are trimmed and cut to 200 characters, each path is trimmed to
+512 characters, empty paths are dropped, duplicates keep the first place, at most 200 paths are
+kept. `DatasetsScreen.build()` restores the query into the search field and calls
+`inspect(savedId, savedSelected)` when a dataset id was saved; `inspect` keeps the passed
+selection for a restore and clears it for a fresh inspection (which saves at once).
+`loadTree()` drops saved paths that are not among the 60 listed rows (saving the trimmed set if
+it changed), checks the matching boxes before attaching their listeners, updates the total and
+saves on each checkbox change; `Clear` unchecks the boxes under `silentChecks` and saves once.
+The query field saves on every text change; `loadingForm` guards the `build()` restore. The
+metadata and tree callbacks return early when `currentId != id`, closing the inspect race.
+`DatasetsFormTest` adds 4 host tests.
+
+**Files.** `app/src/main/java/com/iqmax/ima/DatasetsForm.kt` (new), `DatasetsScreen.kt`,
+`app/src/test/java/com/iqmax/ima/DatasetsFormTest.kt` (new), `app/build.gradle.kts` (1.31.0,
+versionCode 50), docs (`CHANGELOG`, `FEATURES`, `ARCHITECTURE`, `PROJECT_STATUS`, `TESTING`,
+`DEVELOPMENT_LOG`), `README.md`, `dist/IMA-Trainer-1.31.0.apk`.
+
+**Checks.** Build 496: BUILD SUCCESSFUL in 3m 36s, 0 warnings, 109 host tests (11 classes), 0
+failed; APK 11,771,032 bytes, SHA-256
+`8c5a907a9c611de776fd2152318cecc1817043b613db6357e3edbe3722c78f6d`, versionCode 50, packaged libs
+unchanged. Emulator API 37 x86_64, build 496 over v1.30.2 data: `Inspect` on
+`Trelis/tiny-shakespeare` → `Loaded 9 files`; checked `download.py` (401 B) → `Selected: 1 files ·
+401 B`; query `fineweb`; after Dashboard → Datasets and after a relaunch the dataset was
+inspected again with `download.py` checked, `Selected: 1 files · 401 B`, query `fineweb`;
+`Clear` → `Selected: 0 files · 0 B`, no box checked after a relaunch; checked `.gitignore` (8 B)
+→ `Selected: 1 files · 8 B`, and after a relaunch `.gitignore` checked, `Selected: 1 files ·
+8 B`, query `fineweb`; 0 app crashes; updater before `Up to date: v1.31.0 (latest release:
+v1.30.2)` (07:17:23), after `Up to date: v1.31.0 (latest release: v1.31.0). / Last check: 2026-12-26 07:20:45`.
+
+**Why.** Every other screen now restores its inputs the same way: one form object, prefs key,
+loading guard, save on change, fallback for bad stored values. The dataset id and file paths are
+stored instead of indices, so the selection survives list changes; the tree fetch on restore
+gives the real sizes and config/split tags again instead of caching stale metadata.
+
+**Open.** The search results list itself is not saved (only the query); restoring a dataset
+needs the network (offline the status line shows the fetch error and `Inspect` can be tapped
+again); a restored path outside the 60 listed rows is dropped; the Training tab still keeps
+`train_form_json` and `train_extras_json` separately; the spinner rebuild sequence still repeats
+in the Training, Vocabulary and Experiments screens; activity recreation was not exercised for
+this tab; arm64 library not run; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.30.2: remove the no-op spinner guard, select imported streams by key, correct the claims
 
 **Problem.** The v1.30.1 audit found that the position guard added in v1.30.1 to the Training

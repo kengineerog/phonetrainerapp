@@ -15,7 +15,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has ten JVM unit-test classes since v1.30.0: `ConfigSplitIndexTest`
+The Android app module has eleven JVM unit-test classes since v1.31.0: `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
@@ -32,12 +32,15 @@ JSON round trip, clamping and per-field fallback including non-string file keys 
 key falls back to the previous position clamped, the first item after a rebuild; a shorter list
 clamps; an empty list gives 0), `TrainingExtrasTest` (5 tests since v1.30.1, added in v1.30.0: defaults and
 per-field fallback including non-string values and an intentionally empty prompt, round trip,
-live clamps, stored bad values; `scopeAndDomainLabelsMatchTheCounts` added in v1.30.1) and `VocabularyFormTest` (3 tests, added in v1.30.0: defaults and
-fallback, round trip, choices and clamp). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
+live clamps, stored bad values; `scopeAndDomainLabelsMatchTheCounts` added in v1.30.1) `VocabularyFormTest` (3 tests, added in v1.30.0: defaults and
+fallback, round trip, choices and clamp) and `DatasetsFormTest` (4 tests, added in v1.31.0:
+defaults and per-field fallback including non-string values, round trip, live clamps with
+trimming, de-duplication and bounds, stored bad values). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
 Kotlin; the other classes use the real `org.json` classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest`. The test classes use no Android classes; the form
-classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `VocabularyForm`) import
+classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `VocabularyForm`,
+`DatasetsForm`) import
 `android.content.Context` for `load`/`save` only, and since v1.30.1 these call `PrefsJson`
 (`Storage.prefs`); the parse, clamp and JSON code they test runs on the host JVM.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
@@ -822,6 +825,38 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.31.0 Remembered Datasets query, inspected dataset and selected files (emulator API 37, x86_64, build 496)
+
+* Host build 496: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 3m 36s, 0 warnings, 109 tests (11 classes: ConfigSplitIndexTest 9 + DatasetsFormTest
+  4 + ExperimentDefsTest 5 + ExperimentFormTest 4 + PrototypeStoreTest 10 + PrototypeTextTest 54
+  + RestoreIndexTest 4 + StreamIdentityTest 6 + TrainingExtrasTest 5 + TrainingFormTest 5 +
+  VocabularyFormTest 3), 0 failed. APK 11,771,032 bytes, SHA-256 `8c5a907a…`, versionCode 50,
+  packaged libs unchanged (x86_64 1,243,624 B, arm64-v8a 1,218,008 B).
+* Emulator build 496, installed over v1.30.2 data. Datasets tab: `Inspect` on the catalogue
+  entry `Trelis/tiny-shakespeare` → `Loaded 9 files for Trelis/tiny-shakespeare`; file rows
+  `.gitignore`, `download.py`, `README.md`, `LICENSE`, `create_dataset.py`, `.gitattributes`,
+  `test.csv`, `input.txt`, `train.csv`. Checked `download.py` (401 B): `Selected: 1 files ·
+  401 B`. Search field typed `fineweb`.
+* Dashboard → Datasets: the dataset was inspected again (`Fetching metadata…` then `Loaded 9
+  files for Trelis/tiny-shakespeare`), `download.py` checked, `Selected: 1 files · 401 B`.
+  After a force-stop and relaunch: the same restored state (dataset loaded, `download.py`
+  checked, `Selected: 1 files · 401 B`).
+* `Clear`: `Selected: 0 files · 0 B`, every box unchecked; after a relaunch the dataset was
+  restored with no box checked.
+* Checked `.gitignore` (8 B): `Selected: 1 files · 8 B`; after a relaunch `.gitignore` checked,
+  `Selected: 1 files · 8 B`, `Revision: 2225a5674b252d623cfb151ef099d179629c2f49` card shown, and
+  the search field showed `fineweb` at the top of the tab.
+* 0 app crashes: `logcat -b crash` has no `iqmax` lines; two entries are old `uiautomator` helper
+  crashes, not the app.
+* Updater: before the release, installed v1.31.0 read `Up to date: v1.31.0 (latest release:
+  v1.30.2)` (07:17:23); 26 s after publish (07:19:47) still `latest release: v1.30.2` (endpoint
+  lag); then `Up to date: v1.31.0 (latest release: v1.31.0). / Last check: 2026-12-26 07:20:45`.
+* Not verified: a physical phone; the arm64 library; the Datasets restore when the network is
+  unavailable at tab open; a restored path that is not among the 60 smallest files on a device
+  (the `retainAll` code is not host-tested; the clamp is); activity recreation; a microSD key
+  missing at launch; malformed stored JSON on a device (host tests only).
 
 ### v1.30.2 Honesty cleanup (no-op spinner guard removed, imported stream selected by key) (emulator API 37, x86_64, build 495)
 
