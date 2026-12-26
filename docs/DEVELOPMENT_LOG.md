@@ -72,8 +72,9 @@ after `Up to date: v1.26.0 (latest release: v1.26.0)`.
 
 This is the first positive learning-rate result on real text. At the Standard budget (2,048
 tokens per arm) ×0.5 gives the best next-token loss (8.8233 vs 9.0803 at ×1.0, −0.257 nats, and
-vs 8.9681 at ×0.25, −0.112), the lowest total loss and half the flip rate; ×0.25 gives the best
-top-1 (5.7%), the lowest MTP and a quarter of the flip rate. At 256 and 512 tokens the lower
+vs 8.9681 at ×0.25, −0.145), the lowest total loss and half the flip rate, but its top-1 is
+lower (2.3% vs 3.3% at ×1.0); ×0.25 gives the best top-1 (5.7%), the lowest MTP (7.5488) and a
+quarter of the flip rate; MTP is highest at ×0.5 (7.6953). At 256 and 512 tokens the lower
 rates cut the total EMA/MTP and flip rate but next-token was best at ×1.0. The gain appears
 between 512 and 2,048 tokens on this stream (experiment arm config, fresh start).
 
@@ -86,6 +87,19 @@ budget-dependent rate) to confirm the gain in the full pipeline, then let Standa
 untested; the `NOT masked` path has a unit test but was not triggered on a device; the Long-size
 budget (256 chunks × 32 tokens) was not run; experiments 1–12 were not re-run; the `arm64-v8a`
 library was not run; no physical phone.
+
+v1.26.0 audit (docs and two code comments only; the released APK was not rebuilt; SPEC 7,
+DESIGN 6, CORRECTNESS 6, QUALITY 7): the auditor re-ran `PrototypeTextTest` (52 tests, 0 failed),
+confirmed the commit contents, the unchanged engine libraries, the APK and release asset, the
+experiment/updater logs and the new `armMaskNote`/`Locale.US`/`maskError`/1..256 cap behavior.
+Fixed: the ×0.5-vs-×0.25 delta (0.145, was 0.112 in four docs and the release body), the
+"highest MTP" sentence (×0.5 has the highest MTP, 7.6953), the tie-rule comment (a tie keeps the
+earlier offer in `RATE_CHOICES`, not "the smaller rate") in `rateChoiceIndex` and its test, the
+×0.5 top-1 caveat, and the GitHub release body of v1.26.0. Open for v1.27.0: the Dashboard
+Standard run at 0.5× (a probe, or a budget-dependent rate) to apply the finding to the automatic
+prototype; splitting the `Experiments` static definitions from the I/O; the blocking
+`Engine.configJson()` read in `TrainingScreen.build()`; a visible hint for the 1..256 chunks
+limit; trimming the repeated arm numbers to the canonical table in `docs/TESTING.md`.
 
 ---
 

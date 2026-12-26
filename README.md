@@ -249,9 +249,10 @@ histogram), foreground training service with notification actions (pause/resume/
   a 512-token masked run (v1.25.0) gave total 15.2047 → 15.0106 → 14.6814, top-1 3.5% → 3.3% →
   5.7%, next-token 9.0706 → 9.1319 → 9.1955 (best at ×1.0), and a 2,048-token (Standard-budget)
   masked run (v1.26.0) gave total 15.7224 → 15.4197 → 15.4928, next-token 9.0803 → 8.8233 →
-  8.9681 (×0.5 best, 0.257 below ×1.0), top-1 3.3% → 2.3% → 5.7%: a lower rate helps at the
-  Standard budget, so the automatic default stays 1.0 for now and a Dashboard Standard run at
-  0.5× is the next check (see `docs/TESTING.md` §v1.24.0, §v1.25.0 and §v1.26.0).
+  8.9681 (×0.5 best: 0.257 below ×1.0 and 0.145 below ×0.25), top-1 3.3% → 2.3% → 5.7% (×0.5
+  lower, ×0.25 best): a lower rate lowers the next-token loss at the Standard budget, so the
+  automatic default stays 1.0 for now and a Dashboard Standard run at 0.5× is the next check
+  (see `docs/TESTING.md` §v1.24.0, §v1.25.0 and §v1.26.0).
 
 * **Datasets**: Hugging Face search, metadata/license/revision inspection via the HF API, per-file
   tree listing with real sizes, individual shard selection, resumable HTTP Range downloads

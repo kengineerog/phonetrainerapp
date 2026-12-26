@@ -307,12 +307,14 @@ the stored `maskError` is shortened to "stream unreadable or id range not maskab
 128×16 = 2,048 tokens per arm (masked to 11,259 ids, 1,820 s): total 15.7224 → 15.4197 →
 15.4928, next 9.0803 → 8.8233 → 8.9681, top-1 3.3% → 2.3% → 5.7%, flips 1.11e-03 → 5.54e-04 →
 2.79e-04 (full table: `docs/TESTING.md` §v1.26.0). At the Standard budget ×0.5 gives the best
-next-token loss (0.257 nats below ×1.0, 0.112 below ×0.25), the lowest total loss and half the
-flip rate; ×0.25 gives the best top-1 (5.7%) and the lowest MTP and flip rate. The automatic
-Dashboard default stays 1.0 in this release. Released as v1.26.0 (release id 498258882, build 485,
-`659a9d87…`, asset 11,727,416 B).
+next-token loss (0.257 nats below ×1.0, 0.145 below ×0.25) and the lowest total loss with half
+the flip rate, but its top-1 is lower (2.3% vs 3.3% at ×1.0); ×0.25 gives the best top-1 (5.7%),
+the lowest MTP (7.5488) and a quarter of the flip rate; MTP is highest at ×0.5 (7.6953). The
+automatic Dashboard default stays 1.0 in this release. Released as v1.26.0 (release id 498258882,
+build 485, `659a9d87…`, asset 11,727,416 B).
 
-Open after v1.26.0 (all v1.25.0 audit code items are done; the v1.26.0 audit follows):
+Open after v1.26.0 (v1.26.0 audit: SPEC 7, DESIGN 6, CORRECTNESS 6, QUALITY 7; all v1.25.0 audit
+code items are done):
 - Top priority — confirm the Standard-budget finding in the automatic prototype: the automatic
   run always records 1.0 (`AutoPrototype.LEARN_SCALE`). Next: run the Dashboard Standard budget
   at 0.5× (a probe build, or a budget-dependent rate) to see whether the gain holds in the full
@@ -331,6 +333,19 @@ Open after v1.26.0 (all v1.25.0 audit code items are done; the v1.26.0 audit fol
   still mixes static defs with I/O (`streamMask`, `loadResults`); `TrainingScreen.build()` makes
   a blocking `Engine.configJson()` JNI read on the UI thread (short); experiments 1–12 were not
   re-run on the new library; the `arm64-v8a` library not run; no physical phone.
+- Audit pass notes (v1.26.0; docs and two code comments only — the released APK was not
+  rebuilt): the auditor re-ran `PrototypeTextTest` (52 tests, 0 failed) and confirmed the commit
+  contents, the unchanged engine libraries, the APK, release asset, logs, `armMaskNote`,
+  `Locale.US`, the shorter `maskError` and the 1..256 cap. Fixed in this pass: the ×0.5-vs-×0.25
+  delta (0.145, was 0.112 in four docs and the release body), the "highest MTP" sentence (MTP is
+  highest at ×0.5: 7.6953), the tie-rule comment (a tie keeps the earlier offer in
+  `RATE_CHOICES`; it said "the smaller rate") in `PrototypeFormat.rateChoiceIndex` and its test,
+  the ×0.5 top-1 caveat (2.3% vs 3.3% at ×1.0), and the release body of v1.26.0 on GitHub. Still
+  open from the audit: apply the finding to the automatic prototype (the Dashboard Standard run
+  at 0.5× above); split the static experiment definitions from the I/O in `Experiments`; the
+  blocking `Engine.configJson()` read on the UI thread in `TrainingScreen.build()`; the chunks
+  field clamps silently above 256 (no hint shows the limit); the arm numbers repeat in several
+  docs (canonical table in `docs/TESTING.md` §v1.26.0).
 
 Done in v1.22.1: the v1.22.0 audit follow-ups. `Model::mtpForward` records a metric top-1 over
 `vocabLimit()` (`lastMtpMetricTop1_`, reported by `trainStep` as `mtpTop1`; `lastMtpTop1_` stays

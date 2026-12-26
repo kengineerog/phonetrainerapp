@@ -696,7 +696,7 @@ class PrototypeTextTest {
         assertEquals(0, PrototypeFormat.rateChoiceIndex(Double.NaN))
         assertEquals(3, PrototypeFormat.rateChoiceIndex(0.0625))
         assertEquals(5, PrototypeFormat.rateChoiceIndex(16.0))
-        // Ties go to the smaller rate: 3.0 -> 2x (not 4x), 0.375 -> 0.5x (not 0.25x).
+        // A tie keeps the earlier offer in RATE_CHOICES order: 3.0 -> 2x (not 4x), 0.375 -> 0.5x (not 0.25x).
         assertEquals(4, PrototypeFormat.rateChoiceIndex(3.0))
         assertEquals(1, PrototypeFormat.rateChoiceIndex(0.375))
     }

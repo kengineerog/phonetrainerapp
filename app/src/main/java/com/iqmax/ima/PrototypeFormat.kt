@@ -139,11 +139,13 @@ object PrototypeFormat {
     /**
      * Spinner index in [RATE_CHOICES] for an engine-reported flipScale, so the Training tab shows
      * the rate the native session holds after a tab switch. Returns the choice closest to
-     * [normalizeScale] of the value (a custom rate such as 0.3 or 3 maps to the nearest offer).
+     * [normalizeScale] of the value (a custom rate such as 0.3 or 3 maps to the nearest offer; a
+     * tie keeps the earlier offer in [RATE_CHOICES] order).
      */
     fun rateChoiceIndex(scale: Double): Int {
         val s = normalizeScale(scale)
-        // minByOrNull keeps the first minimum, so a tie goes to the smaller rate (3.0 -> 2x, 0.375 -> 0.5x).
+        // minByOrNull keeps the first minimum: a tie keeps the earlier offer in RATE_CHOICES
+        // order (3.0 -> 2x, not 4x; 0.375 -> 0.5x, not 0.25x).
         return RATE_CHOICES.indices.minByOrNull { Math.abs(RATE_CHOICES[it] - s) } ?: 0
     }
 

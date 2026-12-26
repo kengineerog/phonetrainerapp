@@ -20,8 +20,9 @@ checkpoints, engine libraries or generation.
   `ExperimentsScreen.armSummary` uses it and formats with `Locale.US` (a comma-decimal locale can
   no longer print `loss 15,2047`). The stored `maskError` is shorter: "stream unreadable or id
   range not maskable".
-- `PrototypeFormat.rateChoiceIndex` uses `minByOrNull` (ties keep the smaller rate: 3.0 → 2×,
-  0.375 → 0.5×); the rate test uses a loop; new test `armMaskNoteCoversAllArmKinds` (masked, mask
+- `PrototypeFormat.rateChoiceIndex` uses `minByOrNull` (a tie keeps the earlier offer in
+  `RATE_CHOICES` order: 3.0 → 2×, 0.375 → 0.5×); the rate test uses a loop; new test
+  `armMaskNoteCoversAllArmKinds` (masked, mask
   0 with and without `maskError`, an older long reason as stored, absent key).
 - Device measurement, experiment 13 at 128×16 = 2,048 tokens per arm (emulator API 37 x86_64,
   build 485, `test.csv_9331.tokens` via the virtual SD card, mask 11,259 ids, uniform 9.329,
@@ -30,9 +31,10 @@ checkpoints, engine libraries or generation.
   15.4197 · 8.8233 · 7.6953 · 3.62 · 2.963 · 5.54e-04 · 2.3% · 3.3% · 1.1%; ×0.25 15.4928 ·
   8.9681 · 7.5488 · 4.00 · 3.468 · 2.79e-04 · 5.7% · 1.4% · 0.9% (MTP top-1 0.0%, 0 FATAL).
   At the Standard budget the lower rates work where 256 and 512 tokens showed no next-token
-  gain: ×0.5 gives the best next-token loss (0.257 below ×1.0 and 0.112 below ×0.25), the lowest
-  total loss and half the flip rate; ×0.25 gives the best top-1 (5.7%) and the lowest MTP and
-  flip rate. The automatic Dashboard default stays 1.0 in this release (the default Quick budget
+  gain: ×0.5 gives the best next-token loss (0.257 below ×1.0 and 0.145 below ×0.25) and the
+  lowest total loss with half the flip rate, but its top-1 is lower (2.3% vs 3.3% at ×1.0); ×0.25
+  gives the best top-1 (5.7%), the lowest MTP (7.5488) and a quarter of the flip rate; MTP is
+  highest at ×0.5 (7.6953). The automatic Dashboard default stays 1.0 in this release (the default Quick budget
   showed no gain at 0.5×); a Dashboard Standard prototype run at 0.5× is the next check before
   Standard/Long could use 0.5×. Full table: `docs/TESTING.md` §v1.26.0.
 - Tests: 77 JVM tests (`PrototypeTextTest` 52, +1), 0 failed, 0 warnings. APK 11,727,416 B,
@@ -42,6 +44,15 @@ checkpoints, engine libraries or generation.
 - Compatibility: saved results, checkpoints, vocabulary locks and reports are unchanged; a
   stored long `maskError` from v1.25.0 prints as stored; a config without `flipScale` keeps 1.0;
   experiment IDs 1–12 keep their configs.
+- Audit pass (v1.26.0; docs and two code comments only — the released APK was not rebuilt):
+  SPEC 7, DESIGN 6, CORRECTNESS 6, QUALITY 7. The auditor re-ran `PrototypeTextTest` (52 tests,
+  0 failed) and confirmed the commit contents, the unchanged engine libraries, the APK and
+  release asset, the logs, `armMaskNote`, `Locale.US`, the shorter `maskError` and the 1..256
+  cap. Fixed: the ×0.5-vs-×0.25 delta (0.145, was 0.112 in four docs and the release body), the
+  "highest MTP" sentence (MTP is highest at ×0.5), the tie-rule comment (a tie keeps the earlier
+  offer in `RATE_CHOICES`, not "the smaller rate") in `PrototypeFormat.rateChoiceIndex` and its
+  test, the ×0.5 top-1 caveat (2.3% vs 3.3% at ×1.0), and the GitHub release body of v1.26.0.
+  Open items are in `docs/PROJECT_STATUS.md`.
 
 ## v1.25.0 — 2026-12-26
 

@@ -839,11 +839,12 @@ verified build): 11,625,772 bytes, SHA-256
   32×16 result (`00:38`) and the v1.24.0 16×16 result (`00:00`); after a force-stop and relaunch
   all three result cards read correctly with their masked arm lines and old notes. 0 FATAL.
   Reading: at the Standard budget the lower rates work where 256 and 512 tokens showed no
-  next-token gain. ×0.5 gives the best next-token loss (8.8233, 0.257 below ×1.0 and 0.112 below
-  ×0.25), the lowest total loss (15.4197) and half the flip rate; ×0.25 gives the best top-1
-  (5.7% vs 3.3% at ×1.0), the lowest MTP (7.5488) and a quarter of the flip rate; ×1.0 has the
-  highest total loss and MTP here (cycles 2.75). The automatic Dashboard default stays 1.0 in
-  this build; a Dashboard Standard run at 0.5× is the next check.
+  next-token gain. ×0.5 gives the best next-token loss (8.8233, 0.257 below ×1.0 and 0.145 below
+  ×0.25) and the lowest total loss (15.4197) with half the flip rate, but its top-1 is lower
+  (2.3% vs 3.3% at ×1.0); ×0.25 gives the best top-1 (5.7%), the lowest MTP (7.5488) and a
+  quarter of the flip rate; ×1.0 has the highest total loss, and MTP is highest at ×0.5 (7.6953)
+  (×1.0 ran 2.75 cycles). The automatic Dashboard default stays 1.0 in this build; a Dashboard
+  Standard run at 0.5× is the next check.
 * Updater: before `Check now` `Installed: v1.26.0 · source: github.com/kengineerog/phonetrainerapp
   / Up to date: v1.26.0 (latest release: v1.25.0). / Last check: 2026-12-26 01:44:16`; after
   `Up to date: v1.26.0 (latest release: v1.26.0). / Last check: 2026-12-26 01:47:55`; 0 FATAL.
@@ -854,6 +855,18 @@ verified build): 11,625,772 bytes, SHA-256
   returns 0; unit test only); the chunks cap above 128 (256 chunks, Long-size budget); experiments
   1–12 on the new library (configs unchanged; 7 not run in-app); the `arm64-v8a` library on a
   phone; no physical phone.
+* v1.26.0 audit pass (docs and two code comments only; the released APK was not rebuilt): the
+  auditor re-ran `PrototypeTextTest` (52 tests, 0 failed) and confirmed the commit contents, the
+  unchanged engine libraries, the APK (versionCode 40, packaged libs 1,243,624 / 1,218,008 B),
+  the release asset and digest, the experiment and updater logs, `armMaskNote` (all arm kinds),
+  `Locale.US` in `armSummary`, the shorter `maskError` and the 1..256 chunks cap on the device
+  at 128. Scores: SPEC 7, DESIGN 6, CORRECTNESS 6, QUALITY 7. Fixed in this pass: the
+  ×0.5-vs-×0.25 delta (0.145, was 0.112), the "highest MTP" sentence (MTP is highest at ×0.5:
+  7.6953), the tie-rule comment (a tie keeps the earlier offer in `RATE_CHOICES`), the ×0.5
+  top-1 caveat, and the v1.26.0 release body on GitHub. Gaps recorded in
+  `docs/PROJECT_STATUS.md` (apply the finding to the automatic prototype; split the `Experiments`
+  static defs from the I/O; blocking `Engine.configJson()` read in `TrainingScreen.build()`; no
+  visible hint for the 1..256 chunks limit; repeated arm numbers trimmed to this table).
 
 ### v1.25.0 Audit follow-ups and experiment 13 at 512 tokens per arm (emulator API 37, x86_64, build 484)
 
