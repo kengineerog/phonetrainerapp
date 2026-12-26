@@ -77,6 +77,11 @@ files, why, checks, results, and what remains open.
   hint (`from token 1,024`); report `app: 1.18.1 (versionCode 30)`, `status: READY`, `RUN HISTORY
   (newest first, 12 runs)`; updater before release `Up to date: v1.18.1 (latest release: v1.18.0).
   / Last check: 2026-12-25 17:09:20`; no app FATAL EXCEPTION.
+* Release record: published as GitHub release `v1.18.1` (id 497904558, tag and `main` at commit
+  `9b3f4ac`, created 2026-12-26T01:11:39Z); `/releases/latest` returned the asset
+  `IMA-Trainer-1.18.1.apk` 11,701,228 bytes with digest `sha256:2f8ae753…`; the in-app updater on
+  build 471 then reported `Up to date: v1.18.1 (latest release: v1.18.1).` (`Last check:
+  2026-12-25 17:13:47`).
 * Not exercised: a training run on build 471 (the changed code is the hint helper text and a
   comment), the unknown-count branch on a device, a fresh-weights run, the refusals, a SAF
   continued run, a manual check, error/interrupted reports, report dialog buttons, physical phone.

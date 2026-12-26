@@ -37,8 +37,11 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
   (`Last check: 2026-12-25 17:09:20`); no app FATAL EXCEPTION. Not exercised: a training run on
   build 471 (helper text only; the hint was read on the device), the unknown-count branch on a
   device, a fresh-weights run, the refusals, a continued run on a microSD/SAF token stream, a
-  manual check, error/interrupted reports, report dialog buttons, physical phone. See
-  `docs/TESTING.md` §v1.18.1.
+  manual check, error/interrupted reports, report dialog buttons, physical phone. Release
+  record: GitHub release `v1.18.1` (id 497904558, tag and `main` at `9b3f4ac`, created
+  2026-12-26T01:11:39Z, asset 11,701,228 bytes, digest `sha256:2f8ae753…`); the in-app updater
+  then reported `Up to date: v1.18.1 (latest release: v1.18.1).` (`Last check: 2026-12-25
+  17:13:47`). See `docs/TESTING.md` §v1.18.1.
 
 ## v1.18.0 — 2026-12-26
 
