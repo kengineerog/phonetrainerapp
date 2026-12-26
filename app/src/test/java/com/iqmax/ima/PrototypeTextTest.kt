@@ -669,9 +669,9 @@ class PrototypeTextTest {
     }
 
     @Test fun experimentThirteenComparesThreeLearningRatesWithTheStreamMask() {
-        val d = Experiments.DEFS.firstOrNull { it.id == 13 }
+        val d = ExperimentDefs.DEFS.firstOrNull { it.id == 13 }
         assertTrue(d != null)
-        assertEquals(13, Experiments.DEFS.size)
+        assertEquals(13, ExperimentDefs.DEFS.size)
         assertEquals(3, d!!.arms.size)
         assertTrue(d.arms.all { it.maskToStream && !it.useB })
         assertEquals(1.0, JSONObject(d.arms[0].configJson).optDouble("flipScale"), 0.0)

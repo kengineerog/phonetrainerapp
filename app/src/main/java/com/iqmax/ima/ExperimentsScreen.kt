@@ -28,6 +28,10 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
     /** Keys of the token files chosen for A and B; kept while those files still exist. */
     private var selectedAKey: String? = null
     private var selectedBKey: String? = null
+    /** Last valid chunks value shown or typed in the field (v1.29.0): an empty field keeps it. */
+    private var lastValidChunks = ExperimentDefs.DEFAULT_CHUNKS
+    /** True while the saved setup or the file list is put into the widgets: listeners do not save then. */
+    private var loadingForm = false
     @Volatile private var running = false
     private val main = Handler(Looper.getMainLooper())
 
@@ -35,11 +39,15 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         // build() makes new views on every tab switch: clear the cached token list so the first
         // refresh() rescans and refills the file selectors and the experiment description.
         tokenPicks = emptyList(); tokenNames = emptyList(); lastFileScan = 0L
+        loadingForm = true
         val c = act.vbox()
         c.addView(act.card("Controlled experiments", "Each arm starts from a fresh deterministic model (same seed). Budget = chunks × chunk tokens. Results are stored in experiments/results.json and are real measurements from this device."))
 
         val setup = act.card("Run an experiment")
-        expSpinner = act.darkSpinner(Experiments.DEFS.map { "${it.id}. ${it.title}" })
+        // Remembered Experiments setup (v1.29.0): experiment, chunks, tokens per chunk, files A/B.
+        val saved = ExperimentForm.clamped(ExperimentForm.load(act))
+        expSpinner = act.darkSpinner(ExperimentDefs.DEFS.map { ExperimentDefs.label(it) })
+        expSpinner.setSelection(ExperimentDefs.DEFS.indexOfFirst { it.id == saved.expId }.coerceAtLeast(0), false)
         setup.addV(expSpinner)
         descText = act.label("", 12f, Palette.text)
         setup.addV(descText)
@@ -48,12 +56,11 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         setup.addV(fileASpinner)
         setup.addV(act.label("Token file B (for language/code and multi-line comparisons)", 11f, Palette.dim))
         fileBSpinner = act.darkSpinner(listOf("(none)"))
-        fileASpinner.onSelect { pos -> tokenPicks.getOrNull(pos)?.let { selectedAKey = tokenKey(it) } }
-        fileBSpinner.onSelect { pos -> tokenPicks.getOrNull(pos)?.let { selectedBKey = tokenKey(it) } }
         setup.addV(fileBSpinner)
         setup.addV(act.label("Chunks per arm (1..256), then tokens per chunk", 11f, Palette.dim))
-        chunksEdit = act.edit("4", "1..256 chunks", numeric = true)
-        chunkSpinner = act.darkSpinner(listOf("8", "16", "24", "32"), 1)
+        chunksEdit = act.edit(saved.chunks.toString(), "1..256 chunks", numeric = true)
+        lastValidChunks = saved.chunks
+        chunkSpinner = act.darkSpinner(ExperimentDefs.CHUNK_TOKENS.map { it.toString() }, ExperimentDefs.chunkTokensIndex(saved.chunkTokens))
         setup.addRow(chunksEdit, chunkSpinner, act.button("Rescan") { refreshFiles() })
         setup.addRow(
             act.button("Run experiment", primary = true) { runExp() },
@@ -61,8 +68,35 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         )
         progressText = act.label("Idle.", 11f, Palette.text, mono = true)
         setup.addV(progressText)
-        expSpinner.onSelect { pos -> describe(pos) }
+        // Token-file keys of the remembered setup; an unknown key falls back to the first file
+        // in refreshFiles().
+        selectedAKey = saved.fileA.ifEmpty { null }
+        selectedBKey = saved.fileB.ifEmpty { null }
+        // Every change is saved at once (v1.29.0), like the Training-tab form.
+        fun saveForm() { ExperimentForm.save(act, currentForm()) }
+        expSpinner.onSelect { pos -> describe(pos); if (!loadingForm) saveForm() }
+        chunkSpinner.onSelect { if (!loadingForm) saveForm() }
+        fileASpinner.onSelect { pos ->
+            tokenPicks.getOrNull(pos)?.let { selectedAKey = tokenKey(it) }
+            if (!loadingForm) saveForm()
+        }
+        fileBSpinner.onSelect { pos ->
+            tokenPicks.getOrNull(pos)?.let { selectedBKey = tokenKey(it) }
+            if (!loadingForm) saveForm()
+        }
+        chunksEdit.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                // Like the Training-tab max-chunks field (v1.28.1): only a valid number is saved;
+                // an empty or partial edit keeps the last valid count.
+                val v = s?.toString()?.toIntOrNull() ?: return
+                lastValidChunks = v.coerceIn(1, ExperimentDefs.MAX_CHUNKS)
+                if (!loadingForm) saveForm()
+            }
+        })
         describe(expSpinner.selectedItemPosition)
+        loadingForm = false
         c.addView(setup)
 
         val res = act.card("Latest result curves (loss next-token per chunk)")
@@ -79,21 +113,28 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
 
     private fun describe(pos: Int) {
         if (!::descText.isInitialized) return
-        val d = Experiments.DEFS.getOrNull(pos) ?: return
-        val sb = StringBuilder()
-        sb.append("Q: ${d.question}\n")
-        if (d.arms.isNotEmpty()) {
-            sb.append("Arms:\n")
-            for (a in d.arms) sb.append("• ${a.label}: ${a.configJson}\n")
-        }
-        if (d.note.isNotEmpty()) sb.append("Note: ${d.note}")
-        descText.text = sb.toString()
+        val d = ExperimentDefs.DEFS.getOrNull(pos) ?: return
+        descText.text = ExperimentDefs.describe(d)
+    }
+
+    /** Current setup as a form (domain values, v1.29.0); the saved prefs hold this directly. */
+    private fun currentForm(): ExperimentForm.Form {
+        val def = ExperimentDefs.DEFS.getOrNull(expSpinner.selectedItemPosition) ?: ExperimentDefs.DEFS[0]
+        return ExperimentForm.Form(
+            expId = def.id,
+            chunks = lastValidChunks,
+            chunkTokens = ExperimentDefs.CHUNK_TOKENS[chunkSpinner.selectedItemPosition.coerceIn(0, ExperimentDefs.CHUNK_TOKENS.size - 1)],
+            fileA = tokenPicks.getOrNull(fileASpinner.selectedItemPosition)?.let { tokenKey(it) } ?: selectedAKey ?: "",
+            fileB = tokenPicks.getOrNull(fileBSpinner.selectedItemPosition)?.let { tokenKey(it) } ?: selectedBKey ?: ""
+        )
     }
 
     private fun tokenKey(t: TokenSrc) = t.file?.absolutePath ?: t.uri?.toString() ?: t.name
 
     private fun refreshFiles() {
         lastFileScan = android.os.SystemClock.elapsedRealtime()
+        val wasLoading = loadingForm
+        loadingForm = true
         val prevA = selectedAKey ?: tokenPicks.getOrNull(fileASpinner.selectedItemPosition)?.let { tokenKey(it) }
         val prevB = selectedBKey ?: tokenPicks.getOrNull(fileBSpinner.selectedItemPosition)?.let { tokenKey(it) }
         val prevPosA = fileASpinner.selectedItemPosition
@@ -122,20 +163,26 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         val ib = upd(fileBSpinner, prevB, prevPosB)
         selectedAKey = picks.getOrNull(ia)?.let { tokenKey(it) }
         selectedBKey = picks.getOrNull(ib)?.let { tokenKey(it) }
+        loadingForm = wasLoading
     }
 
     private fun runExp() {
         if (running) { act.toast("Experiment already running"); return }
         refreshFiles()
-        val def = Experiments.DEFS.getOrNull(expSpinner.selectedItemPosition) ?: return
+        val def = ExperimentDefs.DEFS.getOrNull(expSpinner.selectedItemPosition) ?: return
         val fa = tokenPicks.getOrNull(fileASpinner.selectedItemPosition)
         val fb = tokenPicks.getOrNull(fileBSpinner.selectedItemPosition) ?: fa
         if (def.arms.isNotEmpty() && fa == null) { act.toast("No tokenized file: tokenize a raw dataset first"); return }
-        if (def.id in listOf(8, 9) && fb == null) { act.toast("Experiment ${def.id} needs token files A and B"); return }
+        if (ExperimentDefs.needsTwoFiles(def) && fb == null) { act.toast("Experiment ${def.id} needs token files A and B"); return }
         // Up to 256 chunks (since v1.26.0; was 64): 128x16 or 256x32 = 2,048 / 8,192 tokens per
-        // arm, the Dashboard Standard and Long budgets, can be run as experiments.
-        val chunks = (chunksEdit.text.toString().toIntOrNull() ?: 4).coerceIn(1, 256)
-        val chunkTokens = listOf(8, 16, 24, 32)[chunkSpinner.selectedItemPosition.coerceIn(0, 3)]
+        // arm, the Dashboard Standard and Long budgets, can be run as experiments. The clamped
+        // setup is saved again (ExperimentForm, v1.29.0) and shown back in the chunks field.
+        val form = ExperimentForm.clamped(currentForm())
+        ExperimentForm.save(act, form)
+        lastValidChunks = form.chunks
+        if (chunksEdit.text.toString().toIntOrNull() != form.chunks) chunksEdit.setText(form.chunks.toString())
+        val chunks = form.chunks
+        val chunkTokens = form.chunkTokens
         val profile = ProfileStore.current(act)
         running = true; Experiments.cancelRequested = false
         progressText.text = "Starting ${def.title}…"
