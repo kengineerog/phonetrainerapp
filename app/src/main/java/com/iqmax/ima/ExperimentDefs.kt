@@ -13,10 +13,11 @@ data class Arm(val label: String, val configJson: String, val useB: Boolean = fa
 data class ExperimentDef(val id: Int, val title: String, val question: String, val arms: List<Arm>, val note: String = "")
 
 /**
- * Pure catalog of the 13 controlled experiments and the Experiments-tab inputs (v1.29.0): the
+ * Catalog of the 13 controlled experiments and the Experiments-tab inputs (v1.29.0): the
  * experiment definitions, the default arm config, the chunk/token choices and the description
- * text. No files and no Android calls, so host JVM tests can read it; the runner and the file
- * I/O stay in [Experiments] (`run`, `streamMask`, `streamVocabMask`, `loadResults`).
+ * text. No files and no Android classes (only `org.json`), so host JVM tests can read it; the
+ * runner and the file I/O stay in [Experiments] (`run`, `streamMask`, `streamVocabMask`,
+ * `loadResults`).
  */
 object ExperimentDefs {
     const val MAX_CHUNKS = 256
@@ -112,5 +113,8 @@ object ExperimentDefs {
     }
 
     /** Spinner index of a chunk-token choice; an unknown value falls back to the default (16). */
-    fun chunkTokensIndex(v: Int): Int = CHUNK_TOKENS.indexOf(v).let { if (it >= 0) it else CHUNK_TOKENS.indexOf(DEFAULT_CHUNK_TOKENS) }
+    fun chunkTokensIndex(v: Int): Int {
+        val i = CHUNK_TOKENS.indexOf(v)
+        return if (i >= 0) i else CHUNK_TOKENS.indexOf(DEFAULT_CHUNK_TOKENS)
+    }
 }

@@ -68,8 +68,8 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         )
         progressText = act.label("Idle.", 11f, Palette.text, mono = true)
         setup.addV(progressText)
-        // Token-file keys of the remembered setup; an unknown key falls back to the first file
-        // in refreshFiles().
+        // Token-file keys of the remembered setup; refreshFiles() selects the listed file with
+        // that key, else the previous position clamped (the first file after a rebuild).
         selectedAKey = saved.fileA.ifEmpty { null }
         selectedBKey = saved.fileB.ifEmpty { null }
         // Every change is saved at once (v1.29.0), like the Training-tab form.

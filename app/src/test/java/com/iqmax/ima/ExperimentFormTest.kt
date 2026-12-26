@@ -71,8 +71,10 @@ class ExperimentFormTest {
         val g = ExperimentForm.fromJson(JSONObject().put("fileA", "  $long  ").toString())
         assertEquals(ExperimentForm.MAX_KEY_LEN, g.fileA.length)
         assertEquals("x", g.fileA.take(1))
-        // A non-string file value falls back to the empty key (optString on a missing name).
-        assertEquals("", ExperimentForm.fromJson(JSONObject().put("fileA", JSONObject.NULL).toString()).fileA)
+        // A file value that is not a JSON string (null, number, boolean) falls back to the empty key.
+        for (bad in listOf(JSONObject.NULL, 7, true)) {
+            assertEquals("", ExperimentForm.fromJson(JSONObject().put("fileA", bad).toString()).fileA)
+        }
     }
 
     @Test fun storedIdsMatchTheCatalog() {

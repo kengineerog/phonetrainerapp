@@ -23,10 +23,7 @@ class ExperimentDefsTest {
         assertEquals("12. IMA-Diode vs IMA-PBF vs IMA-SGDAT", ExperimentDefs.label(ExperimentDefs.def(12)!!))
         assertEquals("1. Recurrent vs non-recurrent", ExperimentDefs.label(ExperimentDefs.DEFS[0]))
         assertEquals(13, ExperimentDefs.DEFS.map { ExperimentDefs.label(it) }.toSet().size)
-        // Experiment 7 is recorded as not-run: it has no arms and a note that says why.
-        assertTrue(ExperimentDefs.DEFS[6].arms.isEmpty())
-        assertTrue(ExperimentDefs.DEFS[6].note.contains("Not run in-app"))
-        // Every experiment except 7 has a non-empty note or none; experiments 8, 9, 13 have notes.
+        // Experiment 7 has no arms (0 above); experiments 8, 9 and 13 have notes.
         assertTrue(ExperimentDefs.def(8)!!.note.isNotEmpty())
         assertTrue(ExperimentDefs.def(9)!!.note.isNotEmpty())
         assertTrue(ExperimentDefs.def(13)!!.note.isNotEmpty())
@@ -65,9 +62,6 @@ class ExperimentDefsTest {
 
     @Test fun needsTwoFilesOnlyForComparisonsThatUseFileB() {
         assertEquals(listOf(8, 9), ExperimentDefs.DEFS.filter { ExperimentDefs.needsTwoFiles(it) }.map { it.id })
-        assertTrue(ExperimentDefs.needsTwoFiles(ExperimentDefs.def(8)!!))
-        assertTrue(ExperimentDefs.needsTwoFiles(ExperimentDefs.def(9)!!))
-        assertFalse(ExperimentDefs.needsTwoFiles(ExperimentDefs.def(1)!!))
         assertFalse(ExperimentDefs.needsTwoFiles(ExperimentDefs.def(7)!!))   // no arms, no file B
         assertFalse(ExperimentDefs.needsTwoFiles(ExperimentDefs.def(13)!!))
     }

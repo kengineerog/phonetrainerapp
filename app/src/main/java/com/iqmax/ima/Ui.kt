@@ -330,13 +330,3 @@ fun Spinner.onSelect(f: (Int) -> Unit) {
 fun Spinner.select(pos: Int) {
     setSelection(pos.coerceIn(0, (adapter?.count ?: 1) - 1))
 }
-
-/**
- * Spinner index to select in a rebuilt list: the item whose key matches [prevKey] if it still
- * exists, else [prevPos] clamped to the list (0 when the list is empty).
- */
-fun <T> restoreIndex(items: List<T>, key: (T) -> String, prevKey: String?, prevPos: Int): Int {
-    if (items.isEmpty()) return 0
-    val byKey = if (prevKey == null) -1 else items.indexOfFirst { key(it) == prevKey }
-    return if (byKey >= 0) byKey else prevPos.coerceIn(0, items.size - 1)
-}
