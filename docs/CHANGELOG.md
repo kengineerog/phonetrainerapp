@@ -3,7 +3,44 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1 and v1.28.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0 and v1.28.1 work).
+
+## v1.28.1 — 2026-12-26
+
+**Audit follow-ups to v1.28.0: the Training form stores domain values and owns the engine config
+JSON, the budget leftovers are gone, and bad max-chunks values fall back safely.** No change to
+the model spec, weights, checkpoints, engine libraries or the rate rule.
+
+- TrainingForm: `Form` fields are domain values (`optimizer` = `"diode"` / `"pbf"` / `"sgdat"`,
+  `chunkTokens` 8..64, `fixedCycles` 1..4, `ckptEvery` 1/2/4/8/0, `maxChunks` 0..1,000,000);
+  `clamped` falls back to the defaults per field; `optimizerIndex` / `chunkTokensIndex` /
+  `cyclesIndex` / `ckptEveryIndex` map values to spinner positions. Saved JSON keys: `optimizer`,
+  `chunkTokens`, `maxChunks`, `fixedCycles`, `checkpointEvery` and the raw switches `recurrent`,
+  `adaptive`, `engram`, `ngram`, `assoc`, `mtp`, `acl`, `binaryKv` (the v1.28.0 keys
+  `recurrentEnabled` … are read as a fallback). New `configJson(form, flipScale)` is the one
+  owner of the engine config keys (`optimizer`, `flipScale`, `recurrentEnabled`, `adaptiveDepth`,
+  `fixedCycles`, `maxCycles`, `engramEnabled`, gated `engramNgramEnabled` / `engramAssocEnabled`,
+  `mtpEnabled`, `aclEnabled`, `binaryKvCache`); `TrainingScreen` no longer builds its own JSON.
+- TrainingScreen: `Reset defaults` replaces `Save as default` (which saved nothing extra once
+  the form auto-saved): it shows the defaults in the widgets, saves them and toasts `Defaults
+  restored`. The max-chunks field saves only a valid number, keeps the last valid count while
+  the field is empty and writes the clamped count back on `Start training`.
+- `fromJson`: a negative `maxChunks` now falls back to the default 4 (it narrowed to 0 = all
+  available before); 0 stays the explicit "all available" value.
+- Auto.kt: removed `AutoPrototype.Budget`, `AutoPrototype.BUDGETS` and `AutoPrototype.learnScale`;
+  the run reads `PrototypeFormat.autoLearnScale(maxChunks)` and the Dashboard spinners/start
+  read `PrototypeFormat.AUTO_BUDGETS` with `autoBudgetLabel` + `rateNote` directly.
+- Tests: 84 (TrainingFormTest 5: + `configJsonOwnsTheEngineKeysAndGatingRules`, old-key and
+  negative-input cases), 0 failed, 0 warnings, build 490. Device build 490 (APK 11,744,376 B,
+  sha256 `4ac726f1…`, versionCode 44): form edited to IMA-PBF, 3 fixed cycles, checkpoint every
+  8, max 2 chunks — saved at once and kept after a tab switch and a relaunch; a 2 × 16 = 32-token
+  run from the restored form wrote `RUN_1226_040757` (IMA-PBF, tokens 32, steps 32, last NLL
+  13.8354, cycles(last) 4, flips 4,716,232, VALID LAYOUT); max chunks 0 saved and restored after
+  a tab switch; `Reset defaults` restored the defaults, also after a relaunch; `Apply config` did
+  not change the form; budget labels unchanged; 0 app crashes.
+- Corrections to the v1.28.0 records (CHANGELOG, PROJECT_STATUS, DEVELOPMENT_LOG, TESTING and
+  the v1.28.0 release body): the 192-token run `RUN_1226_032715` and the first form restore
+  happened on build 488, not 489.
 
 ## v1.28.0 — 2026-12-26
 
@@ -32,14 +69,16 @@ spec, weights, checkpoints, engine libraries or the rate rule (Quick 1.0, Standa
   `automaticLearnScaleIsOneForQuickAndHalfForStandardAndLong`), 0 failed. The first build failed
   only the new clamp test (the test expected the default index 2 for checkpoint interval; the
   default is index 1 = every 2 chunks); the test was fixed.
-- Device build 489 (APK 11,744,636 B, sha256 `6fa6c0e7…`, versionCode 43): Training form
-  restored after install (`IMA-SGDAT`, `1.0× (default)`, `32`, max `6`, `2`, `2`, all 8 switches
-  on); two switches turned off persisted across a tab switch and a relaunch; a 6 × 32 = 192-token
-  run from the restored form finished in 66 s and wrote `RUN_1226_032715` (IMA-SGDAT, tokens
-  192, steps 192, last NLL 13.8263, flips 31,996,640, VALID LAYOUT); defaults restored through
-  the UI and kept after a tab switch; Dashboard labels `Quick: 32 chunks × 16 tokens (512
+- Device builds 488/489 (build 489 APK 11,744,636 B, sha256 `6fa6c0e7…`, versionCode 43):
+  Training form restored after install and relaunch on build 488 (`IMA-SGDAT`, `1.0× (default)`,
+  `32`, max `6`, `2`, `2`, all 8 switches on) and again on build 489; the 6 × 32 = 192-token run
+  from the restored form (66 s, `RUN_1226_032715`: IMA-SGDAT, tokens 192, steps 192, last NLL
+  13.8263, flips 31,996,640, VALID LAYOUT) ran on build 488 (the same form code; build 489
+  changed only the label grouping). On build 489: labels `Quick: 32 chunks × 16 tokens (512
   tokens)`, `Standard: … (2,048 tokens) · learning rate ×0.5`, `Long: … (8,192 tokens) · learning
-  rate ×0.5`; 0 app crashes.
+  rate ×0.5`; two switches turned off persisted across a tab switch and a relaunch; defaults
+  restored through the UI and kept after a tab switch; 0 app crashes. Correction added in
+  v1.28.1.
 
 ## v1.27.1 — 2026-12-26
 

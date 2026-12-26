@@ -5,6 +5,51 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.28.1: audit follow-ups (domain-value form, one engine config owner, Reset defaults)
+
+**Problem.** The v1.28.0 audit (SPEC 8, DESIGN 6, CORRECTNESS 8, QUALITY 7) found: the 192-token
+run was attributed to build 489 although it ran on build 488; `TrainingForm.Form` stored spinner
+indices under value-like names while the JSON stored domain values; `TrainingScreen` encoded the
+engine config in a second place (`buildConfigJson`); `Save as default` saved nothing extra once
+the form auto-saved; a stored negative `maxChunks` narrowed to 0 (= all available); the
+max-chunks field could show a different number from the saved one and an empty field saved 4;
+the `AutoPrototype.Budget` / `BUDGETS` / `learnScale` leftovers duplicated `PrototypeFormat`; the
+cycles/checkpoint spinner save paths and max chunks 0 were not exercised on a device.
+
+**Changes.** `TrainingForm.Form` now holds domain values (`optimizer` name, `chunkTokens`,
+`maxChunks`, `fixedCycles`, `ckptEvery`); `clamped` falls back per field; index helpers map
+values to spinner positions. Saved JSON uses the raw switch keys `recurrent` ... `binaryKv` and
+reads the v1.28.0 keys `recurrentEnabled` ... as a fallback. New `TrainingForm.configJson(form,
+flipScale)` builds the engine config (engine keys, `maxCycles`, Engram gating rules); `Apply
+config` and `Start training` use it. `TrainingScreen`: `Reset defaults` replaces `Save as
+default` (show defaults, save, toast `Defaults restored`); the max-chunks field saves only a
+valid number, keeps the last valid count while empty, and writes the clamped count back on
+start. `fromJson` falls back to 4 for a negative `maxChunks`. `Auto.kt`: removed `Budget`,
+`BUDGETS`, `learnScale`; the run reads `PrototypeFormat.autoLearnScale`. `DashboardScreen`:
+spinner labels and starts read `PrototypeFormat.AUTO_BUDGETS` with `autoBudgetLabel` +
+`rateNote`. Tests: `TrainingFormTest` rewritten for the domain model (5 tests, + `configJson`
+test, old-key and negative-input cases). Docs: corrected the build attribution of the 192-token
+run in the v1.28.0 records and the v1.28.0 release body.
+
+**Checks and results.** Build 490: BUILD SUCCESSFUL in 3m 41s, 0 warnings, 84 tests, 0 failed;
+APK 11,744,376 B, sha256 `4ac726f1…`, versionCode 44. Device build 490: start form defaults;
+edited to IMA-PBF, cycles 3, ckpt 8, max 2 — saved at once, kept after a tab switch and a
+relaunch; the 2 × 16 = 32-token run from the restored form wrote `RUN_1226_040757` (IMA-PBF,
+tokens 32, steps 32, last NLL 13.8354, cycles(last) 4, flips 4,716,232, 64.1 MB, VALID LAYOUT);
+max 0 saved and restored after a tab switch; `Reset defaults` restored the defaults and kept
+them after a relaunch; `Apply config` did not change the form; budget labels unchanged; 0 app
+crashes. Updater: before `Up to date: v1.28.1 (latest release: v1.28.0)` (04:11:29); 04:14:13
+(37 s after publish) still v1.28.0; 04:15:23 `Up to date: v1.28.1 (latest release: v1.28.1)`.
+Release v1.28.1 (id 498376258, asset 11,744,376 B, digest `sha256:4ac726f1…`); the v1.28.0
+release body PATCHed with the build-488 correction; the v1.28.1 release body PATCHed with the
+updater lines.
+
+**Remaining / not verified.** A run with max chunks 0; a malformed stored form on a device;
+toasts; a Dashboard Standard run at 1.0; the Long budget; the Experiments definitions/I-O split;
+the arm64 library and a physical phone.
+
+---
+
 ## 2026-12-26 — v1.28.0: remembered Training configuration and a single budget table
 
 **Problem.** (1) Every Training-tab setting (optimizer, chunk tokens, max chunks, cycles,
@@ -45,24 +90,27 @@ BUILD SUCCESSFUL in 1m 2s, 83 tests, 0 failed. Device check on build 488: the bu
 showed `Standard: 128 chunks × 16 tokens (2048 tokens)` — the derived label had lost the comma
 grouping of the old literal. Fix: `PrototypeFormat.autoBudgetLabel` with `Locale.US` `%,d` and
 label asserts in the test; build 489 BUILD SUCCESSFUL in 3m 28s, 83 tests, 0 failed, APK
-11,744,636 B, sha256 `6fa6c0e7…`. Device check on build 489 (installed over v1.27.1 data):
-budget labels `Quick: 32 chunks × 16 tokens (512 tokens)`, `Standard: 128 chunks × 16 tokens
-(2,048 tokens) · learning rate ×0.5`, `Long: 512 chunks × 16 tokens (8,192 tokens) · learning
-rate ×0.5`; Training form after install and relaunch: `IMA-SGDAT`, `1.0× (default)`, `32`, max
-`6`, cycles `2`, ckpt `2`, all 8 switches on (saved by the build-488 form test run); turning
-`Engram hashed n-grams (48M)` and `Strict binary KV cache (off = FP reference)` off saved at
-once and stayed off after a tab switch and a force-stop/relaunch; the run started from that
-restored form (6 chunks × 32 tokens = 192 tokens, IMA-SGDAT, every 2 chunks, FP KV) ran 66 s
-(foreground service 03:27:15–03:28:21) and wrote `RUN_1226_032715` (IMA-SGDAT, tokens 192, steps
-192, last NLL 13.8263, cycles(last) 1, flips 31,996,640, 64.1 MB, VALID LAYOUT); defaults
-restored through the UI (`IMA-Diode`, `1.0× (default)`, `16`, `4`, `2`, `2`, 8 switches on) and
-kept after a tab switch; 0 app crashes (the one crash-buffer entry is the `uiautomator` dump
-helper when two dumps overlapped). Test script pitfalls fixed on the way: dropdown items are
-`TextView` rows inside a `ListView` popup, and a numeric option must match the exact text (the
-earlier substring `startswith('3')` matched the `32` spinner and missed the dropdown). Release
-v1.28.0 (id 498352707, asset 11,744,636 B, digest `sha256:6fa6c0e7…`); updater: before
-publish `Up to date: v1.28.0 (latest release: v1.27.1)` (03:38:15), after publish `Up to date:
-v1.28.0 (latest release: v1.28.0)` (03:45:37); release body PATCHed with the updater lines.
+11,744,636 B, sha256 `6fa6c0e7…`. On build 488 the Training form edits
+(`IMA-SGDAT`, `32` chunk tokens, max `6`) were saved and restored after a tab switch and a
+relaunch; the run started from that restored form (6 chunks × 32 tokens = 192 tokens, IMA-SGDAT,
+every 2 chunks, FP KV) ran 66 s (foreground service 03:27:15–03:28:21) and wrote
+`RUN_1226_032715` (IMA-SGDAT, tokens 192, steps 192, last NLL 13.8263, cycles(last) 1, flips
+31,996,640, 64.1 MB, VALID LAYOUT). Device check on build 489 (installed over the build-488
+data): budget labels `Quick: 32 chunks × 16 tokens (512 tokens)`, `Standard: 128 chunks × 16
+tokens (2,048 tokens) · learning rate ×0.5`, `Long: 512 chunks × 16 tokens (8,192 tokens) ·
+learning rate ×0.5`; Training form still `IMA-SGDAT`, `1.0× (default)`, `32`, max `6`, cycles
+`2`, ckpt `2`, all 8 switches on; turning `Engram hashed n-grams (48M)` and `Strict binary KV
+cache (off = FP reference)` off saved at once and stayed off after a tab switch and a
+force-stop/relaunch; defaults restored through the UI (`IMA-Diode`, `1.0× (default)`, `16`, `4`,
+`2`, `2`, 8 switches on) and kept after a tab switch; 0 app crashes (the one crash-buffer entry
+is the `uiautomator` dump helper when two dumps overlapped). Test script pitfalls fixed on the
+way: dropdown items are `TextView` rows inside a `ListView` popup, and a numeric option must
+match the exact text (the earlier substring `startswith('3')` matched the `32` spinner and
+missed the dropdown). Release v1.28.0 (id 498352707, asset 11,744,636 B, digest
+`sha256:6fa6c0e7…`); updater: before publish `Up to date: v1.28.0 (latest release: v1.27.1)`
+(03:38:15), after publish `Up to date: v1.28.0 (latest release: v1.28.0)` (03:45:37); release
+body PATCHed with the updater lines. Correction in v1.28.1: the 192-token run was on build 488,
+not 489; the original entry had listed it under build 489.
 Remaining / not verified: a Dashboard Standard run at 1.0, the Long budget, the arm64 library and
 a physical phone; the Experiments definitions/I-O split is still open.
 

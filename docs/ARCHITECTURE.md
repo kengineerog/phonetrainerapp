@@ -38,7 +38,7 @@ app/src/main/java/com/iqmax/ima/
   PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard choices (budget, start mode, Continue checkpoint, manual-check length and boundary switch)
-  TrainingForm.kt           saved Training-tab Configuration form: Form, option lists, defaults, clamped, toJson/fromJson, load/save in prefs key train_form_json (v1.28.0)
+  TrainingForm.kt           saved Training-tab Configuration form: Form (domain values), option lists, clamped, index helpers, toJson/fromJson, configJson (engine keys + flipScale), load/save in prefs key train_form_json (v1.28.0; domain values and configJson since v1.28.1)
   StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
@@ -160,8 +160,9 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   `evaluateUnseen`, `maskedCompletion`, the checkpoint choice labels, `manualCheck`, the shared run
   state (`running`, `cancelRequested`, `step`, `progress`, `progressPm`, `prevSummary`) and the
   constants `DATASET_ID`, `DATASET_FILE`, `CHUNK_TOKENS`, `SAMPLE_TOKENS`, `EVAL_CHUNKS`,
-  `SAMPLE_VOCAB_MIN` and `BUDGETS` (since v1.28.0 derived from `PrototypeFormat.AUTO_BUDGETS`: label
-  from `autoBudgetLabel(b, CHUNK_TOKENS)`, chunks, rate).
+  `SAMPLE_VOCAB_MIN` (the `BUDGETS` list and the `learnScale` wrapper of v1.27.0–v1.28.0 were
+  removed in v1.28.1: the Dashboard reads `PrototypeFormat.AUTO_BUDGETS` and the run reads
+  `PrototypeFormat.autoLearnScale` directly).
 * `PrototypeStore` (`PrototypeStore.kt`): the only writer of the three saved files in
   `Engine.logsDir()`: `prototype.json` (`stateFile`, `load`, `persist`), `prototype_history.json`
   (`historyFile`, `loadHistory`, `saveHistory`, `appendHistory`, `historyEntry`,
@@ -260,7 +261,7 @@ values are described in the README; this is the call structure):
    engine config, so the loss, top-1, sampled softmax, MTP sampled loss and evaluation cover only
    ids `[0, vocabSize)`; the run result stores `vocabLossMask`. Since v1.23.0 the same config
    carries `flipScale` and the result stores it as `flipScale`; since v1.27.0 its value comes from
-   `AutoPrototype.learnScale(maxChunks)` → `PrototypeFormat.autoLearnScale(chunks)` (1.0 for
+   `PrototypeFormat.autoLearnScale(chunks)` (v1.27.0–v1.28.0 through the removed `AutoPrototype.learnScale`/`BUDGETS` wrappers; 1.0 for
    Quick at 32 chunks, 0.5 for Standard at 128 and Long at 512), and the Dashboard budget labels
    append `PrototypeFormat.rateNote(...)` (` · learning rate ×0.5`) for Standard and Long; since
    v1.28.0 the labels are `b.label + PrototypeFormat.rateNote(b.rate.toDouble())` and `b.label`
@@ -430,7 +431,7 @@ and reset with a fresh session), so it shows the rate the native session holds a
 config` and a tab switch without a JNI read in `build()`. Since v1.28.0 the rest of the
 Configuration form is restored in `TrainingScreen.build()` from `TrainingForm.load(act)` and saved
 on every change (and before a run) in prefs key `train_form_json`; the spinner is not part of
-that form. Since v1.26.0 `runExp` accepts
+that form. Since v1.28.1 the form fields are domain values, `TrainingForm.configJson(form, flipScale)` is the one builder of the engine config for `Apply config` and `Start training`, `Reset defaults` shows and saves the defaults, and the max-chunks field saves only a valid number. Since v1.26.0 `runExp` accepts
 1..256 chunks (was 1..64), so Standard-size (128×16 = 2,048 tokens per arm) and Long-size
 (256×32 = 8,192) budgets can run as experiments; since v1.27.1 a visible label above the row
 reads `Chunks per arm (1..256), then tokens per chunk` (the placeholder stays `1..256 chunks`).

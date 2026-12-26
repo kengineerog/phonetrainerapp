@@ -20,8 +20,9 @@ The Android app module has five JVM unit-test classes since v1.28.0: `ConfigSpli
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
-calculation) and `TrainingFormTest` (4 tests, added in v1.28.0: defaults, JSON round trip, max
-chunks 0 = all, clamping and fallback of out-of-range fields). They use the real `org.json`
+calculation) and `TrainingFormTest` (5 tests since v1.28.1, added in v1.28.0: defaults, stored-form round trip,
+engine config JSON `configJson` with the gating rules, max chunks 0 = all, clamping and
+per-field fallback including v1.28.0 keys and negative counts). They use the real `org.json`
 classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest` and use no Android classes.
@@ -807,6 +808,46 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.28.1 Audit follow-ups (domain-value form, configJson owner, Reset defaults) (emulator API 37, x86_64, build 490)
+
+* Host build 490: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 3m 41s, 0 warnings, 84 tests (`ConfigSplitIndexTest` 9, `PrototypeTextTest` 54,
+  `PrototypeStoreTest` 10, `StreamIdentityTest` 6, `TrainingFormTest` 5), 0 failed. APK
+  11,744,376 B, sha256 `4ac726f1d7aa477190c1491127fb907237d779287edf01345aaea2cf04dabefc`,
+  versionName 1.28.1, versionCode 44; packaged native libraries unchanged (x86_64 1,243,624 B,
+  arm64-v8a 1,218,008 B).
+* Device, build 490 installed over v1.28.0 data. Start form: `IMA-Diode`, `1.0× (default)`, chunk
+  tokens `16`, max chunks `4`, cycles `2`, checkpoint every `2`, all 8 switches on (defaults from
+  the v1.28.0 run).
+* Edits saved at once (`EDITED`): optimizer `IMA-PBF`, fixed cycles `3`, checkpoint every `8`,
+  max chunks `2`; the same values after Dashboard → Training and after a force-stop/relaunch
+  (`AFTER_TAB_SWITCH`, `AFTER_RELAUNCH`) — the cycles and checkpoint spinner save paths are now
+  exercised on a device.
+* Run from the restored form: `Start training` with 2 chunks × 16 tokens = 32 tokens, IMA-PBF,
+  checkpoint every 8 (only at the end), started through `TrainingForm.configJson`; Checkpoints
+  tab: `RUN_1226_040757` · `2026-12-26 04:08` · 64.1 MB · `optimizer: IMA-PBF · tokens: 32 ·
+  steps: 32 / last NLL: 13.8354 · cycles(last): 4 · flips: 4716232`, `VALID LAYOUT`.
+* Max chunks `0`: typed and saved; after a tab switch the form read max `0` with `IMA-PBF`, `16`,
+  cycles `3`, ckpt `8` (`MAX_ZERO_AFTER_TAB`); a 0 = all-available run was not started.
+* `Reset defaults` pressed: form read `IMA-Diode`, `1.0× (default)`, `16`, `4`, `2`, `2`, 8
+  switches on (`AFTER_RESET`), the same after a force-stop/relaunch (`DEFAULTS_AFTER_RELAUNCH`).
+* `Apply config` pressed on the defaults: form unchanged, no crash (`AFTER_APPLY`).
+* Dashboard budget dropdown: `Quick: 32 chunks × 16 tokens (512 tokens)`, `Standard: 128 chunks ×
+  16 tokens (2,048 tokens) · learning rate ×0.5`, `Long: 512 chunks × 16 tokens (8,192 tokens) ·
+  learning rate ×0.5`; Quick re-picked.
+* 0 app crashes: the crash buffer holds only the `uiautomator` helper crash of 03:22:47 (no line
+  names `iqmax`).
+* Updater: before `Up to date: v1.28.1 (latest release: v1.28.0). / Last check: 2026-12-26
+  04:11:29`; 04:14:13 (37 s after the 04:13:36 publish) still `latest release: v1.28.0`; 04:15:23
+  `Up to date: v1.28.1 (latest release: v1.28.1). / Last check: 2026-12-26 04:15:23`; release
+  v1.28.1 id 498376258 published 12:13:36Z, asset `IMA-Trainer-1.28.1.apk` 11,744,376 B, digest
+  `sha256:4ac726f1…`.
+* Record correction: the 192-token run `RUN_1226_032715` and the first form restore happened on
+  build 488 (v1.28.0), not build 489; corrected in CHANGELOG, PROJECT_STATUS, DEVELOPMENT_LOG
+  and the v1.28.0 release body.
+* Not run: a run with max chunks 0; a malformed stored `train_form_json` on a device (host tests
+  only); toasts are not read (not in the UI dump); a Dashboard Standard run at 1.0.
 
 ### v1.28.0 Remembered Training configuration and single budget table (emulator API 37, x86_64, build 489)
 

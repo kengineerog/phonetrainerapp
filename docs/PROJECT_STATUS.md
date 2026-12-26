@@ -1,17 +1,17 @@
 # IMA Trainer — Project Status
 
-Updated: 2026-12-26 (v1.28.0).
+Updated: 2026-12-26 (v1.28.1).
 
 ## Build status
 
 | Item | State |
 |---|---|
 | Source | `main` on `github.com/kengineerog/phonetrainerapp` |
-| Current version | 1.28.0 (versionCode 43) |
-| Release build | `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17); 83 host JVM tests (9 + 54 + 10 + 6 + 4), 0 failed in build 489 (`:app:assembleRelease :app:testDebugUnitTest`, 3m 28s, 0 warnings; build 488 with the training form: first run 3m 34s failed only the new `TrainingFormTest` clamp expectation, fixed, rerun 1m 2s, 0 warnings; build 489 adds `autoBudgetLabel` with `Locale.US` grouping and label asserts) |
-| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (rebuilt in v1.20.0, v1.22.0 and v1.22.1 from `engine/` with NDK 28.2.13676358, CMake 3.31.6, `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`: v1.22.1 x86_64 11,230,592 B (sha256 `a37bd466…`), arm64-v8a 12,092,984 B (sha256 `005b8480…`), 21 `Native_*` each; v1.22.0 added the `vocabMaskHi` config and evaluation field, v1.22.1 the masked MTP top-1 metric, v1.23.0 `flipScale`/`applyLearnRates`/`learnBase`: x86_64 11,233,712 B (sha256 `34938f9d…`), arm64-v8a 12,098,296 B (sha256 `4f6c5a62…`), 21 `Native_*` each; v1.24.0 `setConfig` applies the bases only when needed, `learnThreshold`: x86_64 11,233,992 B (sha256 `39f48c72…`), arm64-v8a 12,098,576 B (sha256 `eec76474…`), 21 `Native_*` each; v1.25.0 comment-only rebuild of `jni.cpp`: x86_64 11,234,040 B (sha256 `74e885ac…`), arm64-v8a 12,098,608 B (sha256 `05b1ef13…`), 21 `Java_*` each; unchanged in v1.26.0, v1.27.0, v1.27.1 and v1.28.0, no engine source change) |
+| Current version | 1.28.1 (versionCode 44) |
+| Release build | `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL (Gradle 9.6, AGP 9.5, JDK 17); 84 host JVM tests (9 + 54 + 10 + 6 + 5), 0 failed in build 490 (`:app:assembleRelease :app:testDebugUnitTest`, 3m 41s, 0 warnings; v1.28.0: build 488 — first run 3m 34s failed only the new `TrainingFormTest` clamp expectation, fixed, rerun 1m 2s — and build 489 adding `autoBudgetLabel` with `Locale.US` grouping, 3m 28s, 83 tests; v1.28.1: domain-value form, `configJson`, `Reset defaults`, 84 tests) |
+| Native libraries | `arm64-v8a` and `x86_64` prebuilt `libima_engine.so` (rebuilt in v1.20.0, v1.22.0 and v1.22.1 from `engine/` with NDK 28.2.13676358, CMake 3.31.6, `-DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release`: v1.22.1 x86_64 11,230,592 B (sha256 `a37bd466…`), arm64-v8a 12,092,984 B (sha256 `005b8480…`), 21 `Native_*` each; v1.22.0 added the `vocabMaskHi` config and evaluation field, v1.22.1 the masked MTP top-1 metric, v1.23.0 `flipScale`/`applyLearnRates`/`learnBase`: x86_64 11,233,712 B (sha256 `34938f9d…`), arm64-v8a 12,098,296 B (sha256 `4f6c5a62…`), 21 `Native_*` each; v1.24.0 `setConfig` applies the bases only when needed, `learnThreshold`: x86_64 11,233,992 B (sha256 `39f48c72…`), arm64-v8a 12,098,576 B (sha256 `eec76474…`), 21 `Native_*` each; v1.25.0 comment-only rebuild of `jni.cpp`: x86_64 11,234,040 B (sha256 `74e885ac…`), arm64-v8a 12,098,608 B (sha256 `05b1ef13…`), 21 `Java_*` each; unchanged in v1.26.0, v1.27.0, v1.27.1, v1.28.0 and v1.28.1, no engine source change) |
 | APK | Signed with the release key (cert SHA-256 `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`), size and SHA-256 in the README Releases table |
-| Emulator check | Android emulator API 37, `x86_64`, 4 cores: v1.28.0 (build 489): Training Configuration form restored after install, tab switch and relaunch (`IMA-SGDAT`, `1.0× (default)`, 32, max 6, 2, 2; 8 switches), two switches turned off persisted across a tab switch and a relaunch, a 6 × 32 = 192-token run from the restored form finished in 66 s and wrote `RUN_1226_032715` (IMA-SGDAT, tokens 192, steps 192, last NLL 13.8263, VALID LAYOUT), defaults restored through the UI and kept after a tab switch, budget labels `Quick: 32 chunks × 16 tokens (512 tokens)`, `Standard: 128 chunks × 16 tokens (2,048 tokens) · learning rate ×0.5`, `Long: 512 chunks × 16 tokens (8,192 tokens) · learning rate ×0.5`, 0 app crashes; updater before `Up to date: v1.28.0 (latest release: v1.27.1)`, after `Up to date: v1.28.0 (latest release: v1.28.0)`; v1.27.1 saved Standard result (from v1.27.0) reads on build 42 (`app: 1.27.1 (versionCode 42)`) with `learning rate ×0.5` via `rateNote`; Experiments label `Chunks per arm (1..256), then tokens per chunk` present; budget labels Quick plain, Standard/Long `· learning rate ×0.5`; fresh Quick run (512 tokens, rate 1.0, 182 s): EMA 15.495, next 9.081, MTP 7.515, top-1 3.7%, 3.33 cycles, flips 1.11e-03, unseen 9.051 vs 9.329, 3.23 tok/s, checks 7/7, `proto_1226_025842`, no rate note, vs previous Standard: next +0.148, EMA +0.177, top-1 +0.7%, unseen +0.035, 0 FATAL; updater before `Up to date: v1.27.1 (latest release: v1.27.0)`, after `Up to date: v1.27.1 (latest release: v1.27.1)`; v1.27.0 release body corrected to T+184 s; v1.27.0 saved result unchanged (app 1.27.0 (versionCode 41), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), fresh Quick run reproduces the earlier Quick numbers (EMA 15.495, next 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, 3.33 cycles, flips 1.11e-03, unseen 9.051, checks 7/7, `proto_1226_021028`, no rate note, vs previous +0.000), Dashboard budget labels show `· learning rate ×0.5` for Standard and Long, fresh Standard run at 0.5× (128 chunks, 2,004 tokens of max 2,048, 659 s): EMA 15.318, next 8.933, MTP 7.387, top-1 3.0%, MTP top-1 0.1%, 3.30 cycles, flips 5.56e-04, unseen 9.016 (13.01 bits/token) vs 9.329 (ln 11,262), 3.12 tok/s, 5,039 ms/chunk, checks 7/7, `proto_1226_022006` (64.1 MB, weights 32,000,000 B + manifest ok), report `learning rate ×0.5`, vs previous Quick: next −0.148, EMA −0.177, top-1 −0.7%, unseen −0.035, 0 FATAL; Training-tab rate cache: 0.5× → `Apply config` → tab switch → 0.5×, restored 1.0× (default); updater first check 02:37:48 (29 s after publish) still read `latest release: v1.26.0`, second check `Up to date: v1.27.0 (latest release: v1.27.0)`; v1.26.0 saved result unchanged (app 1.26.0 (versionCode 40), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), experiment 13 at 128×16 = 2,048 tokens per arm (Standard budget, 1,820 s, masked to 11,259 ids): ×1.0 15.7224/9.0803/3.3%, ×0.5 15.4197/8.8233/2.3%, ×0.25 15.4928/8.9681/5.7% (loss/next/top-1), flips 1.11e-03/5.54e-04/2.79e-04, 0 FATAL, all three #13 results read back after a relaunch, updater `Up to date: v1.26.0 (latest release: v1.26.0)`; v1.25.0 saved result unchanged (app 1.25.0 (versionCode 39), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab spinner restores the session rate after `Apply config` + tab switch (0.5× → 0.5×; reset → 1.0× (default)), experiment 13 at 32×16 = 512 tokens per arm (466 s, masked to 11,259 ids): ×1.0 15.2047/9.0706/3.5%, ×0.5 15.0106/9.1319/3.3%, ×0.25 14.6814/9.1955/5.7% (loss/next/top-1), flips 1.11e-03/5.56e-04/2.78e-04, 0 FATAL, results read back after a relaunch, updater `Up to date: v1.25.0 (latest release: v1.25.0)`; v1.24.0 saved result unchanged (app 1.24.0, EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab `Learning-rate scale` spinner set to 0.5× (run done in 29 s: EMA 17.2416, next-token 13.2228, flip rate 3.965e-04), experiment 13 on `test.csv_9331.tokens` (16×16, masked to 11,259 ids: ×1.0 15.0296/9.2594/1.6%, ×0.5 14.5433/9.3235/2.3%, ×0.25 14.0160/9.3363/4.3% loss/next/top-1), updater `Up to date: v1.24.0 (latest release: v1.24.0)`; v1.23.0 saved 0.5 test-build result prints `· learning rate ×0.5`, saved v1.22.1 result unchanged, final build 482 fresh Quick run reproduces v1.22.x (next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262), checks 7/7, no rate note), Training-tab Start (EMA 18.9041, next-token 12.4075, top-1 1.56%), updater `Up to date: v1.23.0 (latest release: v1.23.0)`; v1.22.1 saved v1.22.0 result unchanged, Training-tab mask note, Training-tab Start on the new library (4 chunks, 64 tokens, full-vocab loss: EMA 17.5645, next-token 13.0427, top-1 1.56%) and a fresh masked Quick run (READY in 164 s: next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen NLL 9.051 vs 9.329 (ln 11,262), checks 7/7, masked-to-masked comparison); v1.22.0 old unmasked report unchanged, fresh masked Quick run and `Train more` (498 tokens: next-token 9.097, top-1 4.2%, unseen 9.109, checks 7/7); earlier v1.21.0 saved manual-check choices across a tab switch and a relaunch, `Check now` 64 tokens with the boundary stop off; Quick, Standard and Long budget runs, checks, samples, manual checkpoint, report, export, history, updater (see `docs/TESTING.md`) |
+| Emulator check | Android emulator API 37, `x86_64`, 4 cores: v1.28.1 (build 490): Training form edited to IMA-PBF, 3 fixed cycles, checkpoint every 8, max 2 chunks — saved at once, kept after a tab switch and a relaunch; a 2 × 16 = 32-token run from the restored form wrote `RUN_1226_040757` (IMA-PBF, tokens 32, steps 32, last NLL 13.8354, cycles(last) 4, flips 4,716,232, VALID LAYOUT); max chunks 0 saved and restored after a tab switch; `Reset defaults` restored `IMA-Diode`, `1.0× (default)`, 16, 4, 2, 2 and all 8 switches, also after a relaunch; `Apply config` did not change the form; labels `Quick: 32 chunks × 16 tokens (512 tokens)`, `Standard: 128 chunks × 16 tokens (2,048 tokens) · learning rate ×0.5`, `Long: 512 chunks × 16 tokens (8,192 tokens) · learning rate ×0.5`; 0 app crashes; updater before `Up to date: v1.28.1 (latest release: v1.28.0)`, after `Up to date: v1.28.1 (latest release: v1.28.1)`; v1.28.0 (builds 488/489): Training Configuration form restored after install and relaunch on build 488 and again on build 489 (`IMA-SGDAT`, `1.0× (default)`, 32, max 6, 2, 2; 8 switches), two switches turned off persisted across a tab switch and a relaunch (build 489), a 6 × 32 = 192-token run from the restored form on build 488 finished in 66 s and wrote `RUN_1226_032715` (IMA-SGDAT, tokens 192, steps 192, last NLL 13.8263, VALID LAYOUT), defaults restored through the UI and kept after a tab switch (build 489), budget labels with `(2,048 tokens)` / `(8,192 tokens)` (build 489), 0 app crashes; updater before `Up to date: v1.28.0 (latest release: v1.27.1)`, after `Up to date: v1.28.0 (latest release: v1.28.0)`; v1.27.1 saved Standard result (from v1.27.0) reads on build 42 (`app: 1.27.1 (versionCode 42)`) with `learning rate ×0.5` via `rateNote`; Experiments label `Chunks per arm (1..256), then tokens per chunk` present; budget labels Quick plain, Standard/Long `· learning rate ×0.5`; fresh Quick run (512 tokens, rate 1.0, 182 s): EMA 15.495, next 9.081, MTP 7.515, top-1 3.7%, 3.33 cycles, flips 1.11e-03, unseen 9.051 vs 9.329, 3.23 tok/s, checks 7/7, `proto_1226_025842`, no rate note, vs previous Standard: next +0.148, EMA +0.177, top-1 +0.7%, unseen +0.035, 0 FATAL; updater before `Up to date: v1.27.1 (latest release: v1.27.0)`, after `Up to date: v1.27.1 (latest release: v1.27.1)`; v1.27.0 release body corrected to T+184 s; v1.27.0 saved result unchanged (app 1.27.0 (versionCode 41), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), fresh Quick run reproduces the earlier Quick numbers (EMA 15.495, next 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, 3.33 cycles, flips 1.11e-03, unseen 9.051, checks 7/7, `proto_1226_021028`, no rate note, vs previous +0.000), Dashboard budget labels show `· learning rate ×0.5` for Standard and Long, fresh Standard run at 0.5× (128 chunks, 2,004 tokens of max 2,048, 659 s): EMA 15.318, next 8.933, MTP 7.387, top-1 3.0%, MTP top-1 0.1%, 3.30 cycles, flips 5.56e-04, unseen 9.016 (13.01 bits/token) vs 9.329 (ln 11,262), 3.12 tok/s, 5,039 ms/chunk, checks 7/7, `proto_1226_022006` (64.1 MB, weights 32,000,000 B + manifest ok), report `learning rate ×0.5`, vs previous Quick: next −0.148, EMA −0.177, top-1 −0.7%, unseen −0.035, 0 FATAL; Training-tab rate cache: 0.5× → `Apply config` → tab switch → 0.5×, restored 1.0× (default); updater first check 02:37:48 (29 s after publish) still read `latest release: v1.26.0`, second check `Up to date: v1.27.0 (latest release: v1.27.0)`; v1.26.0 saved result unchanged (app 1.26.0 (versionCode 40), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), experiment 13 at 128×16 = 2,048 tokens per arm (Standard budget, 1,820 s, masked to 11,259 ids): ×1.0 15.7224/9.0803/3.3%, ×0.5 15.4197/8.8233/2.3%, ×0.25 15.4928/8.9681/5.7% (loss/next/top-1), flips 1.11e-03/5.54e-04/2.79e-04, 0 FATAL, all three #13 results read back after a relaunch, updater `Up to date: v1.26.0 (latest release: v1.26.0)`; v1.25.0 saved result unchanged (app 1.25.0 (versionCode 39), EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab spinner restores the session rate after `Apply config` + tab switch (0.5× → 0.5×; reset → 1.0× (default)), experiment 13 at 32×16 = 512 tokens per arm (466 s, masked to 11,259 ids): ×1.0 15.2047/9.0706/3.5%, ×0.5 15.0106/9.1319/3.3%, ×0.25 14.6814/9.1955/5.7% (loss/next/top-1), flips 1.11e-03/5.56e-04/2.78e-04, 0 FATAL, results read back after a relaunch, updater `Up to date: v1.25.0 (latest release: v1.25.0)`; v1.24.0 saved result unchanged (app 1.24.0, EMA 15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note), Training-tab `Learning-rate scale` spinner set to 0.5× (run done in 29 s: EMA 17.2416, next-token 13.2228, flip rate 3.965e-04), experiment 13 on `test.csv_9331.tokens` (16×16, masked to 11,259 ids: ×1.0 15.0296/9.2594/1.6%, ×0.5 14.5433/9.3235/2.3%, ×0.25 14.0160/9.3363/4.3% loss/next/top-1), updater `Up to date: v1.24.0 (latest release: v1.24.0)`; v1.23.0 saved 0.5 test-build result prints `· learning rate ×0.5`, saved v1.22.1 result unchanged, final build 482 fresh Quick run reproduces v1.22.x (next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262), checks 7/7, no rate note), Training-tab Start (EMA 18.9041, next-token 12.4075, top-1 1.56%), updater `Up to date: v1.23.0 (latest release: v1.23.0)`; v1.22.1 saved v1.22.0 result unchanged, Training-tab mask note, Training-tab Start on the new library (4 chunks, 64 tokens, full-vocab loss: EMA 17.5645, next-token 13.0427, top-1 1.56%) and a fresh masked Quick run (READY in 164 s: next-token 9.081, top-1 3.7%, MTP top-1 0.0%, unseen NLL 9.051 vs 9.329 (ln 11,262), checks 7/7, masked-to-masked comparison); v1.22.0 old unmasked report unchanged, fresh masked Quick run and `Train more` (498 tokens: next-token 9.097, top-1 4.2%, unseen 9.109, checks 7/7); earlier v1.21.0 saved manual-check choices across a tab switch and a relaunch, `Check now` 64 tokens with the boundary stop off; Quick, Standard and Long budget runs, checks, samples, manual checkpoint, report, export, history, updater (see `docs/TESTING.md`) |
 | Physical phone | Not available; arm64 library not run. `tools/device_probe.sh` waits for a phone |
 
 ## Implemented functionality
@@ -406,17 +406,19 @@ the live session rate from `Engine.liveFlipScale`). Tests: 83 (`TrainingFormTest
 0 failed, 0 warnings. Build 488: first run (3m 34s) failed only the new clamp test (the test
 expected the wrong checkpoint default index); fixed; rerun 1m 2s. Device build 488 showed the
 derived labels lost the thousands separator (`(2048 tokens)`); `autoBudgetLabel` restored
-`2,048` / `8,192`, build 489 (3m 28s) verified on the emulator: labels `Quick … (512 tokens)`,
-`Standard: 128 chunks × 16 tokens (2,048 tokens) · learning rate ×0.5`, `Long: 512 chunks × 16
-tokens (8,192 tokens) · learning rate ×0.5`; Training form after install and relaunch
-`IMA-SGDAT`, `1.0× (default)`, `32`, max `6`, cycles `2`, ckpt `2`, 8 switches on; two switches
-off saved at once and kept after a tab switch and a relaunch; the 6 × 32 = 192-token run from
-the restored form finished in 66 s and wrote `RUN_1226_032715` (IMA-SGDAT, tokens 192, steps 192,
-last NLL 13.8263, cycles(last) 1, flips 31,996,640, 64.1 MB, VALID LAYOUT); defaults restored
-through the UI (`IMA-Diode`, `1.0× (default)`, `16`, `4`, `2`, `2`, 8 switches on) and kept after
-a tab switch; 0 app crashes; updater before `Up to date: v1.28.0 (latest release: v1.27.1)`,
-after `Up to date: v1.28.0 (latest release: v1.28.0)`. Released as v1.28.0 (release id 498352707,
-build 489, `6fa6c0e7…`, asset 11,744,636 B). Full result: `docs/TESTING.md` §v1.28.0.
+`2,048` / `8,192`. Device build 488: Training form restored after install and relaunch
+(`IMA-SGDAT`, `1.0× (default)`, `32`, max `6`, cycles `2`, ckpt `2`, 8 switches on) and the
+6 × 32 = 192-token run from that restored form (66 s, `RUN_1226_032715`: IMA-SGDAT, tokens 192,
+steps 192, last NLL 13.8263, cycles(last) 1, flips 31,996,640, 64.1 MB, VALID LAYOUT). Build 489
+(3m 28s): labels `Quick … (512 tokens)`, `Standard: 128 chunks × 16 tokens (2,048 tokens) ·
+learning rate ×0.5`, `Long: 512 chunks × 16 tokens (8,192 tokens) · learning rate ×0.5`; form
+`IMA-SGDAT`, `1.0× (default)`, `32`, max `6`, `2`, `2`, 8 switches on; two switches off saved at
+once and kept after a tab switch and a relaunch; defaults restored through the UI (`IMA-Diode`,
+`1.0× (default)`, `16`, `4`, `2`, `2`, 8 switches on) and kept after a tab switch; 0 app
+crashes; updater before `Up to date: v1.28.0 (latest release: v1.27.1)`, after `Up to date:
+v1.28.0 (latest release: v1.28.0)`. Released as v1.28.0 (release id 498352707, build 489,
+`6fa6c0e7…`, asset 11,744,636 B; release body corrected in v1.28.1: the run was on build 488).
+Full result: `docs/TESTING.md` §v1.28.0.
 
 Open after v1.28.0 (items remaining from the v1.27.0 audit and this round):
 - Measurement gaps: a Dashboard Standard run at 1.0 was not measured (the control is experiment
@@ -433,6 +435,70 @@ Open after v1.28.0 (items remaining from the v1.27.0 audit and this round):
   dump); a training run on build 489 itself (the same form code ran 192 tokens on build 488);
   Standard or Long chosen as the saved budget in this round (the dropdown was opened and the
   current Quick entry re-picked, no automatic run was made with this APK).
+- Open notes: split the static experiment definitions from the I/O in `Experiments`
+  (`streamMask`, `loadResults`); the Training tab's non-Configuration inputs (token file,
+  generation prompt/scope/domain/length, checkpoint name) are not saved; the arm numbers repeat
+  in several docs (canonical table in `docs/TESTING.md` §v1.26.0); a Long-size experiment
+  (256×32) was not run; experiments 1–12 were not re-run on the new library; the `arm64-v8a`
+  library not run; no physical phone.
+
+Audit pass notes (v1.28.0; SPEC 8, DESIGN 6, CORRECTNESS 8, QUALITY 7; v1.28.1 fixes the items
+below): the device records put the 192-token run under build 489; it ran on build 488 (build 489
+changed only the budget label grouping; corrected here, in CHANGELOG, DEVELOPMENT_LOG, TESTING
+and the v1.28.0 release body). `TrainingForm.Form` stored spinner indices under value-like names
+while the JSON stored domain values, and `TrainingScreen.buildConfigJson()` encoded the engine
+config a second time. `Save as default` saved nothing extra once the form auto-saved. `fromJson`
+narrowed a negative `maxChunks` to 0 (= all available). The max-chunks field could show one value
+while another was saved, and an empty field saved the default 4. `AutoPrototype.Budget` /
+`BUDGETS` / `learnScale` duplicated `PrototypeFormat.AUTO_BUDGETS` / `autoLearnScale`. The
+cycles and checkpoint spinner save paths and max chunks 0 had not been exercised on a device.
+
+Done in v1.28.1: the v1.28.0 audit follow-ups. `TrainingForm.Form` holds domain values
+(`optimizer` name, `chunkTokens`, `maxChunks`, `fixedCycles`, `ckptEvery`); `clamped` falls back
+per field; `optimizerIndex` / `chunkTokensIndex` / `cyclesIndex` / `ckptEveryIndex` give the
+spinner positions. Saved JSON keys: `optimizer`, `chunkTokens`, `maxChunks`, `fixedCycles`,
+`checkpointEvery` and the raw switches `recurrent`, `adaptive`, `engram`, `ngram`, `assoc`, `mtp`,
+`acl`, `binaryKv` (the v1.28.0 keys `recurrentEnabled` … are read as a fallback). New
+`TrainingForm.configJson(form, flipScale)` is the one builder of the engine config (`optimizer`,
+`flipScale`, `recurrentEnabled`, `adaptiveDepth`, `fixedCycles`, `maxCycles`, `engramEnabled`,
+gated `engramNgramEnabled` / `engramAssocEnabled`, `mtpEnabled`, `aclEnabled`, `binaryKvCache`);
+`TrainingScreen` calls it for `Apply config` and `Start training`. `Reset defaults` replaces
+`Save as default`: it shows the defaults in the widgets, saves them and toasts `Defaults
+restored`. The max-chunks field saves only a valid number, keeps the last valid count while the
+field is empty and writes the clamped count back on `Start training`; a stored negative
+`maxChunks` falls back to 4 (not 0). `AutoPrototype.Budget`, `AutoPrototype.BUDGETS` and
+`AutoPrototype.learnScale` are removed; the run reads `PrototypeFormat.autoLearnScale(maxChunks)`
+and the Dashboard spinners/start read `PrototypeFormat.AUTO_BUDGETS` with `autoBudgetLabel` +
+`rateNote`. Tests: 84 (`TrainingFormTest` 5: + `configJsonOwnsTheEngineKeysAndGatingRules`, old-key
+and negative-input cases), 0 failed, 0 warnings, build 490 (3m 41s). Device build 490 (installed
+over v1.28.0 data): form edited to IMA-PBF, 3 fixed cycles, checkpoint every 8, max 2 chunks —
+saved at once and kept after a tab switch and a relaunch; the 2 × 16 = 32-token run from that
+restored form wrote `RUN_1226_040757` (IMA-PBF, tokens 32, steps 32, last NLL 13.8354,
+cycles(last) 4, flips 4,716,232, 64.1 MB, VALID LAYOUT); max chunks 0 saved and restored after a
+tab switch; `Reset defaults` restored `IMA-Diode`, `1.0× (default)`, `16`, `4`, `2`, `2` and all 8
+switches, also after a relaunch; `Apply config` did not change the form; Dashboard budget labels
+unchanged (`Quick: 32 chunks × 16 tokens (512 tokens)`, `Standard: 128 chunks × 16 tokens (2,048
+tokens) · learning rate ×0.5`, `Long: 512 chunks × 16 tokens (8,192 tokens) · learning rate
+×0.5`); 0 app crashes. Updater: before `Up to date: v1.28.1 (latest release: v1.28.0)`; 04:14:13
+(37 s after publish) still `latest release: v1.28.0`; 04:15:23 `Up to date: v1.28.1 (latest
+release: v1.28.1)`. Released as v1.28.1 (release id 498376258, build 490, `4ac726f1…`, asset
+11,744,376 B). Full result: `docs/TESTING.md` §v1.28.1.
+
+Open after v1.28.1 (remaining from the v1.28.0 audit and this round):
+- Measurement gaps: a Dashboard Standard run at 1.0 was not measured (the control is experiment
+  13's 2,048-token ×1.0 arm: next 8.8233, mask 11,259 ids, eval on another split); the Long
+  budget at 0.5 is a setting choice, not measured (8,192 tokens about 44 minutes at 3.1 tok/s);
+  the 0.1% masked MTP top-1 in the Standard run is a single result; a rate schedule (warm-up or
+  decay) is untested in the app; the Standard run was not repeated on v1.27.1, v1.28.0 or
+  v1.28.1 (rate rule unchanged).
+- Robustness not exercised on a device: the `NOT masked` path (`streamVocabMask` returning 0) —
+  unit-tested through `PrototypeFormat.armMaskNote` but not triggered on a device; a stream whose
+  max id is 0, 1, 255,999 or larger on a device; two concurrent `Engine.setConfig` calls (the
+  `@Synchronized` change is by inspection and unit tests only); a run with max chunks 0 (0 = all
+  available was saved, restored and tab-switched, not started); the toasts `Defaults restored` /
+  `Configuration applied` (toasts are not in the UI dump); a stream with fewer tokens than the
+  requested chunks (the engine's short-stream refusal is unchanged); a malformed stored
+  `train_form_json` on a device (host tests only).
 - Open notes: split the static experiment definitions from the I/O in `Experiments`
   (`streamMask`, `loadResults`); the Training tab's non-Configuration inputs (token file,
   generation prompt/scope/domain/length, checkpoint name) are not saved; the arm numbers repeat
