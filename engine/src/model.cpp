@@ -179,14 +179,18 @@ const Model::TRef& Model::T(const std::string& name) {
 }
 
 void Model::setConfig(const ModelConfig& cfg) {
+    const float oldScale = cfg_.flipScale;
     cfg_ = cfg;
     // A mask outside 2..kVocab (0, 1 or too large) means the full output range.
     if (cfg_.vocabMaskHi < 2 || cfg_.vocabMaskHi > kVocab) cfg_.vocabMaskHi = 0;
     // Learning-rate multiplier: non-finite or <= 0 means 1.0 (the original bases); clamp 0.0625..16.
     if (!(cfg_.flipScale > 0.0f) || !std::isfinite(cfg_.flipScale)) cfg_.flipScale = 1.0f;
     cfg_.flipScale = std::clamp(cfg_.flipScale, 0.0625f, 16.0f);
-    if (cfg_.optimizer != opt_.kind()) opt_.configure(cfg_.optimizer, static_cast<int>(tref_.size()));
-    applyLearnRates();
+    const bool optimizerChanged = cfg_.optimizer != opt_.kind();
+    if (optimizerChanged) opt_.configure(cfg_.optimizer, static_cast<int>(tref_.size()));
+    // Only a changed learning rate re-applies the bases: setBase resets theta to base, so doing it
+    // on every setConfig would reset the adaptive threshold of a running session (v1.24.0).
+    if (optimizerChanged || cfg_.flipScale != oldScale) applyLearnRates();
     if (!cfg_.engramEnabled) {
         cfg_.engramNgramEnabled = false;
         cfg_.engramAssocEnabled = false;

@@ -5,14 +5,22 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 
 /** A tokenized stream for experiments: an internal file or a SAF (microSD) document. */
 data class TokenSrc(val name: String, val file: File?, val uri: Uri?)
-data class Arm(val label: String, val configJson: String, val useB: Boolean = false, val chunkTokens: Int? = null)
+/**
+ * One arm of an experiment. [maskToStream] (experiment 13, since v1.24.0) sets
+ * `ModelConfig.vocabMaskHi` at run time to the stream's observed id range + 1, so the loss is on
+ * the masked ln(mask) scale like the Dashboard prototype.
+ */
+data class Arm(val label: String, val configJson: String, val useB: Boolean = false, val chunkTokens: Int? = null, val maskToStream: Boolean = false)
 data class ExperimentDef(val id: Int, val title: String, val question: String, val arms: List<Arm>, val note: String = "")
 
-/** The 12 controlled experiments with reproducible configurations. */
+/** The 13 controlled experiments with reproducible configurations. */
 object Experiments {
     private fun cfg(vararg over: Pair<String, Any>): String {
         val o = JSONObject()
@@ -71,10 +79,48 @@ object Experiments {
             Arm("IMA-Diode", cfg("optimizer" to "diode")),
             Arm("IMA-PBF", cfg("optimizer" to "pbf")),
             Arm("IMA-SGDAT", cfg("optimizer" to "sgdat"))
-        ))
+        )),
+        ExperimentDef(13, "Learning rate ×1.0 vs ×0.5 vs ×0.25", "Does a lower binary learning-rate scale lower the loss on real text?", listOf(
+            Arm("×1.0 (default)", cfg("flipScale" to 1.0), maskToStream = true),
+            Arm("×0.5", cfg("flipScale" to 0.5), maskToStream = true),
+            Arm("×0.25", cfg("flipScale" to 0.25), maskToStream = true)
+        ), note = "flipScale multiplies each tensor's base flip probability (0.0625..16; 1.0 = original bases). Each arm starts from the same fresh deterministic model on token file A. The loss is masked at run time to the stream's observed id range + 1 (vocabMaskHi), so the numbers are on the ln(mask) scale, like the Dashboard prototype (a 512-token fresh run at ×0.5 gave total EMA 14.842 against 15.495 at ×1.0, but no next-token gain).")
     )
 
     @Volatile var cancelRequested = false
+
+    /**
+     * Highest token id in the first 2,000,000 int32 LE tokens of [ins] plus one, as a mask count
+     * for `ModelConfig.vocabMaskHi`: 0 when the stream is empty or the range is not a usable mask
+     * (below [PrototypeFormat.MASK_MIN] or the full head). Pure, so host tests can call it.
+     */
+    fun streamMask(ins: InputStream): Int {
+        val b = ByteArray(4)
+        var max = 0
+        var count = 0
+        val input = if (ins is BufferedInputStream) ins else BufferedInputStream(ins, 1 shl 16)
+        while (count < 2_000_000) {
+            var got = 0
+            while (got < 4) {
+                val n = input.read(b, got, 4 - got)
+                if (n < 0) break
+                got += n
+            }
+            if (got < 4) break
+            val v = (b[0].toInt() and 0xFF) or ((b[1].toInt() and 0xFF) shl 8) or
+                ((b[2].toInt() and 0xFF) shl 16) or ((b[3].toInt() and 0xFF) shl 24)
+            if (v > max) max = v
+            count++
+        }
+        val m = max + 1
+        return if (count == 0 || m < PrototypeFormat.MASK_MIN || m >= PrototypeFormat.VOCAB_SIZE) 0 else m
+    }
+
+    /** Mask count for [tf], or 0 when it cannot be read or the range is not a valid mask. */
+    fun streamVocabMask(ctx: Context, tf: TokenSrc): Int = try {
+        val ins = if (tf.file != null) FileInputStream(tf.file) else ctx.contentResolver.openInputStream(tf.uri!!)
+        ins?.use { streamMask(it) } ?: 0
+    } catch (t: Throwable) { 0 }
 
     fun resultsFile(ctx: Context): File = File(Engine.logsDir(), "results.json")
 
@@ -119,14 +165,23 @@ object Experiments {
             var st = JSONObject()
             try {
                 Native.setSchedulerProfile(p, profile)
-                Native.setConfig(p, arm.configJson)
+                // Experiment 13 (v1.24.0): mask the loss at run time to the stream's observed id
+                // range + 1, like the Dashboard prototype's vocabulary mask.
+                var cfgJson = arm.configJson
+                var maskHi = 0
+                if (arm.maskToStream) {
+                    maskHi = streamVocabMask(ctx, tf)
+                    cfgJson = JSONObject(arm.configJson).put("vocabMaskHi", maskHi).toString()
+                }
+                Native.setConfig(p, cfgJson)
                 val pfd = if (tf.file != null) ParcelFileDescriptor.open(tf.file, ParcelFileDescriptor.MODE_READ_ONLY)
                           else ctx.contentResolver.openFileDescriptor(tf.uri!!, "r") ?: throw RuntimeException("cannot open tokenized file")
                 val ct = arm.chunkTokens ?: chunkTokens
                 st = JSONObject(Native.trainSession(p, pfd.detachFd(), chunks, ct, 0, "", ""))
-                st.put("config", arm.configJson)
+                st.put("config", cfgJson)
                 st.put("chunkTokens", ct)
                 st.put("tokenFile", tf.name)
+                if (arm.maskToStream) st.put("vocabMaskHi", maskHi)
             } catch (t: Throwable) {
                 st = JSONObject().put("state", "error").put("error", t.message ?: t.toString())
             } finally {

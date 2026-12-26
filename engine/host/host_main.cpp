@@ -286,11 +286,28 @@ int main(int argc, char** argv) {
         bool zero = cb >= 0 && std::fabs(mz.learnBase(cb) - 1.0f / 16.0f) < 1e-6f && mz.config().flipScale == 1.0f;
         bool nanok = cb >= 0 && std::fabs(mn.learnBase(cb) - 1.0f / 16.0f) < 1e-6f && mn.config().flipScale == 1.0f;
         bool clamp = std::fabs(mb.config().flipScale - 16.0f) < 1e-6f && cb >= 0 && std::fabs(mb.learnBase(cb) - 16.0f / 16.0f) < 1e-6f;
-        bool pass6 = one && four && zero && nanok && clamp;
+        // v1.24.0: a setConfig with the same rate keeps the adaptive threshold (Diode moves theta to
+        // base*(0.5+cond) on the first step); a changed rate re-applies the bases and resets it.
+        Model mt(4242); mt.setConfig(cfg);
+        auto tchunk = makeTokens(16, 2000, 77); auto thints = makeHints(16);
+        mt.runChunk(tchunk, thints, true, false);
+        float thBefore = cb >= 0 ? mt.learnThreshold(cb) : 0.0f;
+        float baseBefore = cb >= 0 ? mt.learnBase(cb) : 0.0f;
+        bool moved = std::fabs(thBefore - baseBefore) > 1e-4f;
+        mt.setConfig(cfg);
+        bool kept = cb >= 0 && std::fabs(mt.learnThreshold(cb) - thBefore) < 1e-7f &&
+                    std::fabs(mt.learnBase(cb) - baseBefore) < 1e-7f;
+        ModelConfig ch = cfg; ch.flipScale = 0.5f;
+        mt.setConfig(ch);
+        bool reset = cb >= 0 && std::fabs(mt.learnThreshold(cb) - 0.5f * baseBefore) < 1e-7f &&
+                     std::fabs(mt.learnBase(cb) - 0.5f * baseBefore) < 1e-7f;
+        bool pass6 = one && four && zero && nanok && clamp && moved && kept && reset;
         std::cout << "flipScale base=" << m1.learnBase(cb) << " scaled=" << m4.learnBase(cb)
                   << " one=" << (one ? "yes" : "no")
                   << " four=" << (four ? "yes" : "no") << " zeroOk=" << (zero ? "yes" : "no")
                   << " nanOk=" << (nanok ? "yes" : "no") << " clamp=" << mb.config().flipScale
+                  << " thetaMoved=" << (moved ? "yes" : "no") << " thetaKept=" << (kept ? "yes" : "no")
+                  << " thetaReset=" << (reset ? "yes" : "no")
                   << " check=" << (pass6 ? "ok" : "FAIL") << "\n";
         if (!pass6) return 7;
     }

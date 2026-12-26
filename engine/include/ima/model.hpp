@@ -127,12 +127,17 @@ public:
     const ModelSpec& spec() const { return ModelSpec::get(); }
     const SpecReport& specReport() const { return spec().report; }
 
+    /** Applies cfg. The per-tensor learning-rate bases are re-applied only when the optimizer or
+     *  flipScale changes (v1.24.0): BinaryOptimizer::setBase sets theta = base, so re-applying the
+     *  same bases on every call would reset the adaptive threshold of a running session. */
     void setConfig(const ModelConfig& cfg);
     const ModelConfig& config() const { return cfg_; }
     /** Output-id limit used by the loss and the sampled softmax: the configured mask or all kVocab ids. */
     int vocabLimit() const { return (cfg_.vocabMaskHi >= 2 && cfg_.vocabMaskHi <= kVocab) ? cfg_.vocabMaskHi : kVocab; }
     /** Base flip probability (learning rate) of tensor [tensorId] after flipScale, for checks/monitoring. */
     float learnBase(int tensorId) const { return opt_.base(tensorId); }
+    /** Current adaptive flip threshold of tensor [tensorId] (Diode/PBF/SGDAT); equals the base before any step. */
+    float learnThreshold(int tensorId) const { return opt_.threshold(tensorId); }
 
     void initializeWeights(uint64_t seed);
     void resetSequence();

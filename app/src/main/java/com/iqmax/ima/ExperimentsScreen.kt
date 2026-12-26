@@ -150,10 +150,12 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
     private fun armSummary(label: String, o: JSONObject): String {
         if (o.length() == 0) return "• $label: no data"
         if (o.optString("state") == "error") return "• $label: error ${o.optString("error")}"
+        val mask = if (o.has("vocabMaskHi")) o.optInt("vocabMaskHi", 0) else 0
         return String.format("• %s: loss %.4f · next %.4f · mtp %.4f · cycles %.2f · %.3f tok/s · flips %.2e\n   top1 %.1f%% · mtp-top1 %.1f%% · scope %.1f%% · boundary %.1f%% · chunks %d×%d · file %s",
             label, o.optDouble("loss", -1.0), o.optDouble("lossNext", -1.0), o.optDouble("lossMtp", -1.0), o.optDouble("avgCycles", 0.0),
             o.optDouble("tokensPerSec", 0.0), o.optDouble("flipRate", 0.0), o.optDouble("top1Acc", 0.0) * 100, o.optDouble("mtpTop1Acc", 0.0) * 100,
-            o.optDouble("scopeAcc", 0.0) * 100, o.optDouble("boundaryAcc", 0.0) * 100, o.optInt("chunksDone"), o.optInt("chunkTokens"), o.optString("tokenFile"))
+            o.optDouble("scopeAcc", 0.0) * 100, o.optDouble("boundaryAcc", 0.0) * 100, o.optInt("chunksDone"), o.optInt("chunkTokens"), o.optString("tokenFile")) +
+            (if (mask > 0) " · loss masked to $mask ids" else "")
     }
 
     private fun showResults() {

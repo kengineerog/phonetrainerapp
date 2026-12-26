@@ -30,6 +30,19 @@ object PrototypeFormat {
      */
     fun normalizeMask(mask: Int): Int = if (mask in MASK_MIN..VOCAB_SIZE) mask else 0
 
+    /** Smallest learning-rate multiplier (`flipScale`) the engine accepts: 1/16. */
+    const val SCALE_MIN = 0.0625
+
+    /** Largest learning-rate multiplier (`flipScale`) the engine accepts: 16. */
+    const val SCALE_MAX = 16.0
+
+    /**
+     * Learning-rate multiplier rule, the same one `Model::setConfig` uses: non-finite or <= 0 is
+     * 1.0 (the original bases), everything else is clamped to [SCALE_MIN, SCALE_MAX].
+     */
+    fun normalizeScale(scale: Double): Double =
+        if (!scale.isFinite() || scale <= 0.0) 1.0 else scale.coerceIn(SCALE_MIN, SCALE_MAX)
+
     /**
      * Normalized loss mask of a result: 0 = the loss covers all 256,000 output ids (older results
      * have no `vocabLossMask`), otherwise the scored id count (since v1.22.0). One owner for the
@@ -74,23 +87,37 @@ object PrototypeFormat {
      * reference ("11,262" -> ln 11,262 = 9.329; "256,000" -> ln 256,000 = 12.453) and the NLL is
      * derived from it, so label and value cannot disagree. Results saved before v1.23.0 carry
      * `evalUniformNll` (and a label since v1.22.0): the label wins when present, otherwise the
-     * stored NLL is used, otherwise ln 256,000 as before v1.22.0. Shared by the `unseen` check and
-     * the `unseen:` line of the card detail and report.
+     * stored NLL is used, otherwise ln 256,000 as before v1.22.0. Since v1.24.0 the value and its
+     * label always come from the same source: a stored NLL that is not ln 256,000 and has no valid
+     * label is printed without an "(ln …)" suffix (no guessed id count). Shared by the `unseen`
+     * check and the `unseen:` line of the card detail and report.
      */
     fun unseenSummary(r: JSONObject): String {
         val nll = r.optDouble("evalNll", -1.0)
         val label = r.optString("evalUniformLabel", "")
         val ids = idsFromLabel(label)
-        val uniform = if (ids > 0) Math.log(ids.toDouble()) else r.optDouble("evalUniformNll", UNIFORM_NLL)
-        val shown = if (ids > 0) label else VOCAB_LABEL
-        return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · uniform reference %.3f (ln %s)",
-            nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), uniform, shown)
+        val stored = if (r.has("evalUniformNll")) r.optDouble("evalUniformNll", -1.0) else -1.0
+        val ref: String
+        if (ids > 0) {
+            ref = String.format(Locale.US, "uniform reference %.3f (ln %s)", Math.log(ids.toDouble()), label)
+        } else if (stored > 0.0 && Math.abs(stored - UNIFORM_NLL) < 5e-4) {
+            ref = String.format(Locale.US, "uniform reference %.3f (ln %s)", UNIFORM_NLL, VOCAB_LABEL)
+        } else if (stored > 0.0) {
+            ref = String.format(Locale.US, "uniform reference %.3f", stored)
+        } else {
+            ref = String.format(Locale.US, "uniform reference %.3f (ln %s)", UNIFORM_NLL, VOCAB_LABEL)
+        }
+        return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · %s",
+            nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), ref)
     }
 
-    /** Learning-rate multiplier label (engine flipScale): 0.5 -> "0.5", 0.25 -> "0.25", 2 -> "2". */
+    /**
+     * Learning-rate multiplier label (engine flipScale) after the engine rule: 0.5 -> "0.5",
+     * 0.25 -> "0.25", 2 -> "2"; out-of-range values show the rate the engine would use
+     * (0.01 -> "0.0625", 100 -> "16").
+     */
     fun rateLabel(scale: Double): String =
-        if (!scale.isFinite() || scale <= 0.0) "1"
-        else java.math.BigDecimal.valueOf(scale).stripTrailingZeros().toPlainString()
+        java.math.BigDecimal.valueOf(normalizeScale(scale)).stripTrailingZeros().toPlainString()
 
     /** Three-decimal number, or "–" for a missing negative value. */
     fun f3(v: Double): String = if (v < 0) "–" else String.format(Locale.US, "%.3f", v)

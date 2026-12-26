@@ -624,4 +624,60 @@ class PrototypeTextTest {
         assertEquals("0.125", PrototypeFormat.rateLabel(0.125))
         assertEquals("2", PrototypeFormat.rateLabel(2.0))
     }
+
+    @Test fun rateLabelAndNormalizeScaleFollowTheEngineRule() {
+        assertEquals(1.0, PrototypeFormat.normalizeScale(0.0), 0.0)
+        assertEquals(1.0, PrototypeFormat.normalizeScale(-2.0), 0.0)
+        assertEquals(1.0, PrototypeFormat.normalizeScale(Double.NaN), 0.0)
+        assertEquals(0.5, PrototypeFormat.normalizeScale(0.5), 0.0)
+        assertEquals(0.0625, PrototypeFormat.normalizeScale(0.01), 0.0)
+        assertEquals(16.0, PrototypeFormat.normalizeScale(100.0), 0.0)
+        assertEquals("0.0625", PrototypeFormat.rateLabel(0.01))
+        assertEquals("16", PrototypeFormat.rateLabel(100.0))
+        assertEquals("1", PrototypeFormat.rateLabel(0.0))
+        assertEquals("1", PrototypeFormat.rateLabel(Double.NaN))
+        assertEquals("0.0625", PrototypeFormat.rateLabel(0.0625))
+        assertEquals("16", PrototypeFormat.rateLabel(16.0))
+        assertTrue(PrototypeReport.readyDetail(readyResult().put("flipScale", 0.01)).contains("learning rate ×0.0625"))
+        assertTrue(PrototypeReport.readyDetail(readyResult().put("flipScale", 100.0)).contains("learning rate ×16"))
+    }
+
+    @Test fun unseenSummaryStoredMaskedNllWithoutAValidLabelPrintsNoFalseLn() {
+        val r = JSONObject().put("evalNll", 9.128).put("evalTokens", 128)
+            .put("evalUniformNll", Math.log(11262.0)).put("evalUniformLabel", "n/a")
+        assertEquals("NLL 9.128 (13.17 bits/token) on 128 tokens after the trained part · uniform reference 9.329",
+            PrototypeFormat.unseenSummary(r))
+    }
+
+    private fun le(vararg ids: Int): java.io.ByteArrayInputStream {
+        val b = java.io.ByteArrayOutputStream()
+        for (v in ids) { b.write(v and 255); b.write((v shr 8) and 255); b.write((v shr 16) and 255); b.write((v shr 24) and 255) }
+        return java.io.ByteArrayInputStream(b.toByteArray())
+    }
+
+    @Test fun streamMaskFindsTheObservedIdRange() {
+        assertEquals(11262, Experiments.streamMask(le(5, 16, 11261, 11261)))
+        assertEquals(2, Experiments.streamMask(le(0, 1)))
+        assertEquals(273, Experiments.streamMask(le(272, 16)))
+        assertEquals(0, Experiments.streamMask(le()))
+        assertEquals(0, Experiments.streamMask(le(0)))
+        assertEquals(0, Experiments.streamMask(le(0, 255999)))
+        assertEquals(0, Experiments.streamMask(le(0, 300000)))
+        // A trailing partial token is ignored.
+        assertEquals(6, Experiments.streamMask(java.io.ByteArrayInputStream(byteArrayOf(5, 0, 0, 0, 16, 0))))
+        assertEquals(17, Experiments.streamMask(java.io.ByteArrayInputStream(byteArrayOf(5, 0, 0, 0, 16, 0, 0, 0, 99))))
+    }
+
+    @Test fun experimentThirteenComparesThreeLearningRatesWithTheStreamMask() {
+        val d = Experiments.DEFS.firstOrNull { it.id == 13 }
+        assertTrue(d != null)
+        assertEquals(13, Experiments.DEFS.size)
+        assertEquals(3, d!!.arms.size)
+        assertTrue(d.arms.all { it.maskToStream && !it.useB })
+        assertEquals(1.0, JSONObject(d.arms[0].configJson).optDouble("flipScale"), 0.0)
+        assertEquals(0.5, JSONObject(d.arms[1].configJson).optDouble("flipScale"), 0.0)
+        assertEquals(0.25, JSONObject(d.arms[2].configJson).optDouble("flipScale"), 0.0)
+        assertTrue(!JSONObject(d.arms[0].configJson).has("vocabMaskHi"))
+        assertTrue(d.note.contains("vocabMaskHi"))
+    }
 }

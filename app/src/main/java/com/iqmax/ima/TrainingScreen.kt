@@ -21,6 +21,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     override val title = "Training"
     private lateinit var tokenSpinner: Spinner
     private lateinit var optSpinner: Spinner
+    private lateinit var scaleSpinner: Spinner
     private lateinit var chunkSpinner: Spinner
     private lateinit var cyclesSpinner: Spinner
     private lateinit var ckptSpinner: Spinner
@@ -75,6 +76,9 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         cfg.addV(act.label("Optimizer", 11f, Palette.dim))
         optSpinner = act.darkSpinner(listOf("IMA-Diode", "IMA-PBF", "IMA-SGDAT"))
         cfg.addV(optSpinner)
+        cfg.addV(act.label("Learning-rate scale (flipScale; 1.0 = original bases)", 11f, Palette.dim))
+        scaleSpinner = act.darkSpinner(SCALE_LABELS)
+        cfg.addV(scaleSpinner)
         cfg.addV(act.label("Chunk tokens (context per chunk)", 11f, Palette.dim))
         chunkSpinner = act.darkSpinner(listOf("8", "16", "24", "32", "48", "64"), 1)
         cfg.addV(chunkSpinner)
@@ -289,6 +293,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         val chunkList = listOf(8, 16, 24, 32, 48, 64)
         val o = JSONObject()
         o.put("optimizer", optimizers[optSpinner.selectedItemPosition.coerceIn(0, 2)])
+        o.put("flipScale", SCALE_VALUES[scaleSpinner.selectedItemPosition.coerceIn(0, SCALE_VALUES.size - 1)])
         o.put("recurrentEnabled", swRecurrent.isChecked)
         o.put("adaptiveDepth", swAdaptive.isChecked)
         o.put("fixedCycles", cyclesSpinner.selectedItemPosition + 1)
@@ -312,7 +317,6 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         val ckptEvery = listOf(1, 2, 4, 8, 0)[ckptSpinner.selectedItemPosition.coerceIn(0, 4)]
         val cfgOk = Engine.setConfig(buildConfigJson())
         if (!cfgOk) { act.toast("Config rejected"); return }
-        Engine.setConfig(buildConfigJson())
         val name = "run_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
         // Resume from previous checkpoint if one was loaded: store offset 0 (loaded checkpoint already has weights).
         val ed = Storage.prefs(act).edit()
@@ -391,6 +395,12 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
 
     private fun scopeName(s: Int) = listOf("word", "phrase", "sentence", "paragraph", "structural block").getOrElse(s) { "?" }
     private fun boundaryName(b: Int) = listOf("word", "phrase", "sentence", "paragraph", "function", "class", "code block").getOrElse(b) { "none" }
+
+    private companion object {
+        /** flipScale choices for the Training tab (engine range 0.0625..16; the engine clamps). */
+        val SCALE_VALUES = listOf(1.0, 0.5, 0.25, 0.125, 2.0, 4.0)
+        val SCALE_LABELS = listOf("1.0× (default)", "0.5×", "0.25×", "0.125×", "2.0×", "4.0×")
+    }
 
     override fun refresh() {
         if (!::stateText.isInitialized) return
