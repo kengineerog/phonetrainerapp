@@ -18,8 +18,8 @@ android {
         applicationId = "com.iqmax.ima"
         minSdk = 29
         targetSdk = 36
-        versionCode = 58
-        versionName = "1.34.1"
+        versionCode = 59
+        versionName = "1.35.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -58,4 +58,23 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+}
+
+// v1.35.0: the Rust core (appcore/) is built for the host so the host JVM unit tests
+// (SystemChecksTest) run against the same Rust code through JNI. On Android the library is
+// loaded from the APK; its two ABI libraries are prebuilt into
+// app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so (build steps in README.md).
+val buildCoreHost = tasks.register<Exec>("buildCoreHost") {
+    group = "build"
+    description = "Builds the Rust core library (ima_core) for the host JVM unit tests."
+    workingDir = rootProject.file("appcore")
+    commandLine("cargo", "build", "--release", "--offline", "--lib")
+}
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    dependsOn(buildCoreHost)
+    systemProperty("ima.core.dir", rootProject.file("appcore/target/release").absolutePath)
+    // JDK 24+ prints a warning when a library is loaded without native access; older JDKs do
+    // not know this option, so it is added only on a JVM that supports it.
+    val javaMajor = System.getProperty("java.version").substringBefore('.').substringBefore('-').toIntOrNull() ?: 0
+    if (javaMajor >= 24) jvmArgs("--enable-native-access=ALL-UNNAMED")
 }

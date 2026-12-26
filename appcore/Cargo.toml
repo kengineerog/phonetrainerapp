@@ -1,0 +1,20 @@
+[package]
+name = "ima_core"
+version = "0.1.0"
+edition = "2021"
+description = "IMA core logic in Rust (libima_core.so): pure application logic behind a thin JNI bridge (first module: Hardware-tab System checks)"
+
+[lib]
+name = "ima_core"
+crate-type = ["cdylib", "rlib"]
+
+[[example]]
+name = "bench"
+path = "examples/bench.rs"
+
+[dependencies]
+jni = { version = "0.21", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

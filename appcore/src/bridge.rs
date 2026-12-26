@@ -1,0 +1,201 @@
+//! JNI bridge of the Rust core (`com.iqmax.ima.CoreNative`).
+//!
+//! Every function returns plain Java types: `Check` rows cross as `String[5]`
+//! (title, chip, detail, percent decimal text, level ordinal), see `Check::fields`.
+//! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
+
+use crate::*;
+use jni::objects::{JObject, JString};
+use jni::sys::{jboolean, jdouble, jint, jlong, jobjectArray, jstring};
+use jni::JNIEnv;
+
+fn jstr(env: &mut JNIEnv, s: &JString) -> String {
+    env.get_string(s).map(|x| x.into()).unwrap_or_default()
+}
+
+fn new_jstr(env: &mut JNIEnv, s: &str) -> jstring {
+    env.new_string(s).map(|x| x.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+fn check_array(env: &mut JNIEnv, c: &Check) -> jobjectArray {
+    let fields = c.fields();
+    let arr = match env.new_object_array(fields.len() as i32, "java/lang/String", JObject::null()) {
+        Ok(a) => a,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    for (i, f) in fields.iter().enumerate() {
+        match env.new_string(f) {
+            Ok(js) => {
+                let o: JObject = js.into();
+                if env.set_object_array_element(&arr, i as i32, &o).is_err() {
+                    return std::ptr::null_mut();
+                }
+            }
+            Err(_) => return std::ptr::null_mut(),
+        }
+    }
+    arr.into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeVersion(mut env: JNIEnv, _this: JObject) -> jstring {
+    new_jstr(&mut env, &version())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativePercentOf(_env: JNIEnv, _this: JObject, done: jlong, total: jlong) -> jint {
+    percent_of(done, total)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeBar(_env: JNIEnv, _this: JObject, percent: jint) -> jint {
+    bar(percent)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeMaskToken(mut env: JNIEnv, _this: JObject, token: JString) -> jstring {
+    let t = jstr(&mut env, &token);
+    new_jstr(&mut env, &mask_token(&t))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeGated(mut env: JNIEnv, _this: JObject, gated_js: JString) -> jboolean {
+    let g = jstr(&mut env, &gated_js);
+    if crate::gated(&g) { 1 } else { 0 }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeGatedNote(mut env: JNIEnv, _this: JObject, gated_js: JString) -> jstring {
+    let g = jstr(&mut env, &gated_js);
+    new_jstr(&mut env, &gated_note(&g))
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeStorage(
+    mut env: JNIEnv,
+    _this: JObject,
+    label: JString,
+    saf: jboolean,
+    removable: jboolean,
+    ok: jboolean,
+    free_known: jboolean,
+    free_bytes: jlong,
+    total_bytes: jlong,
+    ds_files: jint,
+    ds_bytes: jlong,
+    app_files: jint,
+    app_bytes: jlong,
+) -> jobjectArray {
+    let label = jstr(&mut env, &label);
+    let c = storage(&label, saf != 0, removable != 0, ok != 0, free_known != 0, free_bytes, total_bytes, ds_files, ds_bytes, app_files, app_bytes);
+    check_array(&mut env, &c)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeDataset(
+    mut env: JNIEnv,
+    _this: JObject,
+    id: JString,
+    verified_files: jint,
+    verified_bytes: jlong,
+    total_files: jint,
+    total_bytes: jlong,
+    gated: JString,
+) -> jobjectArray {
+    let id = jstr(&mut env, &id);
+    let g = jstr(&mut env, &gated);
+    let c = dataset(&id, verified_files, verified_bytes, total_files, total_bytes, &g);
+    check_array(&mut env, &c)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeToken(
+    mut env: JNIEnv,
+    _this: JObject,
+    token_js: JString,
+    gated_id_js: JString,
+    gated_js: JString,
+) -> jobjectArray {
+    let t = jstr(&mut env, &token_js);
+    let gi = jstr(&mut env, &gated_id_js);
+    let g = jstr(&mut env, &gated_js);
+    let c = crate::token(&t, &gi, &g);
+    check_array(&mut env, &c)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeTokenTesting(mut env: JNIEnv, _this: JObject, detail: JString) -> jstring {
+    let d = jstr(&mut env, &detail);
+    new_jstr(&mut env, &token_testing(&d))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeWithResult(
+    mut env: JNIEnv,
+    _this: JObject,
+    title: JString,
+    chip: JString,
+    detail: JString,
+    percent: jint,
+    status: jint,
+    text: JString,
+) -> jobjectArray {
+    let title = jstr(&mut env, &title);
+    let chip = jstr(&mut env, &chip);
+    let detail = jstr(&mut env, &detail);
+    let text = jstr(&mut env, &text);
+    let c = Check { title, chip, detail, percent, level: Level::Ok };
+    let r = with_result(c, status, &text);
+    check_array(&mut env, &r)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeGpuNoData(mut env: JNIEnv, _this: JObject, title: JString) -> jobjectArray {
+    let t = jstr(&mut env, &title);
+    let c = gpu_no_data(&t);
+    check_array(&mut env, &c)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeVulkan(
+    mut env: JNIEnv,
+    _this: JObject,
+    loader: jboolean,
+    devices: jint,
+    device_name: JString,
+    compute_backend: jboolean,
+) -> jobjectArray {
+    let name = jstr(&mut env, &device_name);
+    let c = vulkan(loader != 0, devices, &name, compute_backend != 0);
+    check_array(&mut env, &c)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeOpencl(
+    mut env: JNIEnv,
+    _this: JObject,
+    loader: jboolean,
+    device: jboolean,
+    device_name: JString,
+    kernel_build: jboolean,
+    kernel_correct: jboolean,
+    matvec_ms: jdouble,
+) -> jobjectArray {
+    let name = jstr(&mut env, &device_name);
+    let c = opencl(loader != 0, device != 0, &name, kernel_build != 0, kernel_correct != 0, matvec_ms);
+    check_array(&mut env, &c)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeCpu(_env: JNIEnv, _this: JObject, pct: jint, max_temp_c: jdouble) -> jobjectArray {
+    let mut env = _env;
+    let c = cpu(pct, max_temp_c);
+    check_array(&mut env, &c)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeRam(mut env: JNIEnv, _this: JObject, total_kb: jlong, avail_kb: jlong) -> jobjectArray {
+    let c = ram(total_kb, avail_kb);
+    check_array(&mut env, &c)
+}

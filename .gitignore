@@ -4,6 +4,7 @@
 build/
 app/build/
 tokenizer/target/
+appcore/target/
 local.properties
 
 # Signing material: never commit

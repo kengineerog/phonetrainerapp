@@ -55,7 +55,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
         // gpuText by the first refresh() instead of staying at "Probing…".
         hwShownOn = null
         val c = act.vbox()
-        val checks = act.card("System checks", "Live checks read on this device. Each bar shows a value or how far a check got: storage target (microSD?), last dataset share, Hugging Face token for gated datasets, Vulkan and OpenCL GPU, CPU load and RAM.")
+        val checks = act.card("System checks", "Live checks read on this device. Each bar shows a value or how far a check got: storage target (microSD?), last dataset share, Hugging Face token for gated datasets, Vulkan and OpenCL GPU, CPU load and RAM. Computed by the Rust core: " + CoreNative.version() + ".")
         storageCheck = addCheck(checks, Palette.accent)
         datasetCheck = addCheck(checks, Palette.accent)
         tokenCheckRow = addCheck(checks, Palette.accent)
