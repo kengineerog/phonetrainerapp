@@ -149,7 +149,7 @@ object Storage {
         return JSONObject()
             .put("freeBytes", t.freeBytes).put("totalBytes", t.totalBytes)
             .put("freeKnown", t.freeKnown).put("targetLabel", t.label)
-            .put("targetSaf", t.saf).put("targetRemovable", t.removable)
+            .put("targetOk", t.ok).put("targetSaf", t.saf).put("targetRemovable", t.removable)
             .put("datasetsBytes", dsBytes).put("checkpointsBytes", ckptBytes)
             .put("prepBytes", prepBytes).put("logsBytes", logBytes)
             .put("saf", Storage.safTree(ctx)?.toString() ?: "")

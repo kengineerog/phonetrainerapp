@@ -2,7 +2,11 @@ package com.iqmax.ima
 
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.Spinner
 import android.widget.TextView
 import org.json.JSONArray
@@ -28,11 +32,39 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
     @Volatile private var teleBusy = false
     private val main = Handler(Looper.getMainLooper())
 
+    /** One row of the System checks card (v1.34.0): title + chip, detail line, percent bar (max 1000). */
+    private class CheckRow(val title: TextView, val chip: TextView, val detail: TextView, val bar: ProgressBar)
+    private lateinit var storageCheck: CheckRow
+    private lateinit var datasetCheck: CheckRow
+    private lateinit var tokenCheckRow: CheckRow
+    private lateinit var vulkanCheck: CheckRow
+    private lateinit var openclCheck: CheckRow
+    private lateinit var cpuCheck: CheckRow
+    private lateinit var ramCheck: CheckRow
+    @Volatile private var lastTele: JSONObject? = null
+    @Volatile private var tokenBusy = false
+    private var tokenResultFor: String? = null
+    private var tokenResult = ""
+    private var hwDone = false
+    private var cpuPrevMs = -1L
+    private var cpuPrevWall = -1L
+    private var cpuLoadPct = -1
+
     override fun build(): View {
         // build() makes new views on every tab switch: the cached probe is redrawn onto the new
         // gpuText by the first refresh() instead of staying at "Probing…".
         hwShownOn = null
         val c = act.vbox()
+        val checks = act.card("System checks", "Live checks read on this device. Each bar shows a value or how far a check got: storage target (microSD?), last dataset share, Hugging Face token for gated datasets, Vulkan and OpenCL GPU, CPU load and RAM.")
+        storageCheck = addCheck(checks, Palette.accent)
+        datasetCheck = addCheck(checks, Palette.accent)
+        tokenCheckRow = addCheck(checks, Palette.accent)
+        checks.addRow(act.button("Test token") { testToken() })
+        vulkanCheck = addCheck(checks, Palette.purple)
+        openclCheck = addCheck(checks, Palette.blue)
+        cpuCheck = addCheck(checks, Palette.blue)
+        ramCheck = addCheck(checks, Palette.blue)
+        c.addView(checks)
         c.addView(act.card("Hardware discovery", "All topology, GPU and telemetry values are read on this device at runtime. Nothing about the Snapdragon 675 is hard-coded."))
 
         val cpu = act.card("CPU topology & scheduler")
@@ -44,7 +76,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
         cpu.addV(act.label("Excluded core (reserved for Android — cannot be enforced exclusively without root)", 11f, Palette.dim))
         excludeSpinner = act.darkSpinner(listOf("Auto (last E-core)"))
         cpu.addV(excludeSpinner)
-        cpu.addRow(act.button("Apply scheduler") { applyScheduler() }, act.button("Re-probe") { hw = null; loadHardware(); loadScheduler() })
+        cpu.addRow(act.button("Apply scheduler") { applyScheduler() }, act.button("Re-probe") { hw = null; hwDone = false; loadHardware(); loadScheduler() })
         schedStatus = act.label("", 11f, Palette.dim, mono = true)
         cpu.addV(schedStatus)
         c.addView(cpu)
@@ -57,7 +89,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
         c.addView(bench)
 
         val gpu = act.card("GPU compute probe (OpenCL / Vulkan)")
-        gpu.addV(act.button("Probe GPU") { hw = null; loadHardware() })
+        gpu.addV(act.button("Probe GPU") { hw = null; hwDone = false; loadHardware() })
         gpuText = act.label("Probing…", 12f, Palette.text, mono = true)
         gpu.addV(gpuText)
         c.addView(gpu)
@@ -72,6 +104,108 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
         storage.addV(storageText)
         c.addView(storage)
         return act.screenScroll(c)
+    }
+
+    private fun addCheck(card: LinearLayout, barColor: Int): CheckRow {
+        val head = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val t = act.label("…", 12f, Palette.text, mono = true)
+        val ch = act.chip("…", Palette.dim, Palette.chip)
+        head.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(ch)
+        card.addV(head)
+        val d = act.label("…", 11f, Palette.dim, mono = true)
+        card.addV(d)
+        val b = act.progressBar(barColor)
+        card.addV(b)
+        card.spacer(4)
+        return CheckRow(t, ch, d, b)
+    }
+
+    private fun show(r: CheckRow, c: SystemChecks.Check) {
+        r.title.text = c.title
+        val (fg, bg) = when (c.level) {
+            SystemChecks.Level.OK -> Pair(Palette.accent, Palette.accentDim)
+            SystemChecks.Level.WARN -> Pair(Palette.warn, Palette.warnDim)
+            SystemChecks.Level.BAD -> Pair(Palette.danger, Palette.dangerDim)
+            SystemChecks.Level.INFO -> Pair(Palette.blue, Palette.blueDim)
+        }
+        setChip(r.chip, c.chip, fg, bg)
+        r.detail.text = c.detail
+        r.bar.progress = SystemChecks.bar(c.percent)
+    }
+
+    /** Fills the System checks rows from the storage usage JSON, the dataset summary, token, probe and telemetry. */
+    private fun updateChecks(u: JSONObject) {
+        if (!::storageCheck.isInitialized) return
+        val manifest = Datasets.loadManifest(act).optJSONArray("files") ?: JSONArray()
+        val (allFiles, allBytes) = DatasetSummary.allVerified(manifest)
+        show(storageCheck, SystemChecks.storage(u.optString("targetLabel"), u.optString("targetSaf").isNotEmpty(),
+            u.optBoolean("targetRemovable"), u.optBoolean("targetOk", true), u.optBoolean("freeKnown", true),
+            u.optLong("freeBytes"), u.optLong("totalBytes"), allFiles, allBytes))
+        val s = DatasetSummary.load(act)
+        if (s.id.isEmpty()) show(datasetCheck, SystemChecks.dataset("", 0, 0, 0, 0, ""))
+        else {
+            val (vf, vb) = DatasetSummary.verifiedIn(manifest, s.id)
+            show(datasetCheck, SystemChecks.dataset(s.id, vf, vb, s.files, s.bytes, s.gated))
+        }
+        val tok = Storage.hfToken(act)
+        val base = SystemChecks.token(tok)
+        val res = when {
+            tokenBusy -> "Testing token…"
+            tok.isNotEmpty() && tok == tokenResultFor -> tokenResult
+            else -> ""
+        }
+        show(tokenCheckRow, if (res.isEmpty()) base else SystemChecks.withResult(base, res))
+        val j = hw
+        if (j != null) updateGpuChecks(j)
+        else if (hwDone) {
+            show(vulkanCheck, SystemChecks.gpuNoData("Vulkan GPU"))
+            show(openclCheck, SystemChecks.gpuNoData("OpenCL GPU"))
+        }
+        updateTeleChecks()
+    }
+
+    private fun updateTeleChecks() {
+        if (!::cpuCheck.isInitialized) return
+        val t = lastTele
+        show(cpuCheck, SystemChecks.cpu(cpuLoadPct, if (t != null) t.optDouble("maxTempC", -1.0) else -1.0))
+        show(ramCheck, if (t != null) SystemChecks.ram(t.optLong("memTotalKB", 0), t.optLong("memAvailKB", 0)) else SystemChecks.ram(0, 0))
+    }
+
+    /** App process CPU (Process.getElapsedCpuTime) against the wall clock between two refreshes. */
+    private fun sampleCpu() {
+        val cpuMs = android.os.Process.getElapsedCpuTime()
+        val wall = android.os.SystemClock.elapsedRealtime()
+        if (cpuPrevWall >= 0L) cpuLoadPct = CpuSampler.percent(cpuPrevMs, cpuPrevWall, cpuMs, wall)
+        cpuPrevMs = cpuMs
+        cpuPrevWall = wall
+    }
+
+    private fun updateGpuChecks(j: JSONObject) {
+        if (!::vulkanCheck.isInitialized) return
+        val g = j.optJSONObject("gpu") ?: JSONObject()
+        val oc = g.optJSONObject("opencl") ?: JSONObject()
+        val vk = g.optJSONObject("vulkan") ?: JSONObject()
+        show(vulkanCheck, SystemChecks.vulkan(vk.optBoolean("loader"), vk.optInt("devices"), vk.optString("deviceName"), vk.optBoolean("computeBackend")))
+        show(openclCheck, SystemChecks.opencl(oc.optBoolean("loader"), oc.optBoolean("device"), oc.optString("deviceName"), oc.optBoolean("kernelBuild"), oc.optBoolean("kernelCorrect"), oc.optDouble("matvecMs", -1.0)))
+    }
+
+    /** Checks the saved token in the background with the Hugging Face whoami endpoint. */
+    private fun testToken() {
+        val tok = Storage.hfToken(act)
+        if (tok.isEmpty()) { act.toast("No token saved: Settings → Hugging Face access"); return }
+        if (tokenBusy) return
+        tokenBusy = true
+        val ctx = act.applicationContext
+        thread {
+            val r = HfAuth.check(ctx, tok)
+            main.post {
+                tokenBusy = false
+                tokenResultFor = tok
+                tokenResult = r.text
+                if (::tokenCheckRow.isInitialized) show(tokenCheckRow, SystemChecks.withResult(SystemChecks.token(tok), r.text))
+            }
+        }
     }
 
     private fun loadScheduler() {
@@ -122,7 +256,14 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
     private fun loadHardware() {
         thread {
             val j = runCatching { JSONObject(Native.hardwareJson()) }.getOrNull()
-            main.post { hw = j; renderHw() }
+            main.post {
+                hw = j; hwDone = true; renderHw()
+                if (j != null) updateGpuChecks(j)
+                else if (::vulkanCheck.isInitialized) {
+                    show(vulkanCheck, SystemChecks.gpuNoData("Vulkan GPU"))
+                    show(openclCheck, SystemChecks.gpuNoData("OpenCL GPU"))
+                }
+            }
         }
     }
 
@@ -143,6 +284,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
         s.append("note: ${g.optString("note")}")
         gpuText.text = s.toString()
         hwShownOn = gpuText
+        updateGpuChecks(j)
     }
 
     private fun runBench() {
@@ -180,16 +322,20 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
         }
         if (u.optBoolean("freeKnown", true) && u.optLong("freeBytes") < 5L * Storage.GB) s.append("⚠ Free space is below 5 GB: free storage before starting new downloads or training.\n")
         storageText.text = s.toString()
+        sampleCpu()
+        updateChecks(u)
         if (!teleBusy) {
             teleBusy = true
             thread {
                 val t = runCatching { JSONObject(Native.telemetryJson()) }.getOrNull()
                 main.post {
                     teleBusy = false
+                    lastTele = t
+                    updateTeleChecks()
                     if (t != null && ::teleText.isInitialized) {
                         val freqs = t.optJSONArray("coreFreqKHz")
                         teleText.text = "RAM total ${fmtBytes(t.optLong("memTotalKB") * 1024)} · available ${fmtBytes(t.optLong("memAvailKB") * 1024)}\n" +
-                            "CPU load ${if (t.optDouble("cpuLoad", -1.0) >= 0) String.format("%.1f%%", t.optDouble("cpuLoad") * 100) else "unavailable (sampling)"}\n" +
+                            "CPU load ${if (t.optDouble("cpuLoad", -1.0) >= 0) String.format("%.1f%%", t.optDouble("cpuLoad") * 100) else "unavailable (Android 8+ blocks /proc/stat for apps)"}\n" +
                             "max SoC/CPU temp: ${if (t.optDouble("maxTempC", -1.0) > 0) String.format("%.1f °C", t.optDouble("maxTempC")) else "not exposed"} · battery: ${if (t.optDouble("batteryTempC", -1000.0) > -100) String.format("%.1f °C", t.optDouble("batteryTempC")) else "not exposed"}\n" +
                             "core freq kHz: ${freqs ?: "[]"}"
                     }

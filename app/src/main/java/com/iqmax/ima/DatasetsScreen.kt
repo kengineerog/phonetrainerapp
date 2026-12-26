@@ -279,6 +279,8 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                 if (currentId != id) return@post
                 if (err != null) { statusText.text = "Tree error for $id: $err"; return@post }
                 currentFiles = arr
+                // v1.34.0: total files and bytes of this dataset for the System checks card (no file names).
+                DatasetSummary.save(act, DatasetSummary.fromTree(id, meta.optString("gated", "false"), arr, System.currentTimeMillis()))
                 val card = act.card("Files (${arr.length()})", "Real sizes from the HF tree API. Select individual shards; total is computed from selected files. Config/split comes from the dataset card patterns and served splits when known.")
                 val sorted = ArrayList<JSONObject>()
                 for (i in 0 until arr.length()) sorted.add(arr.getJSONObject(i))
