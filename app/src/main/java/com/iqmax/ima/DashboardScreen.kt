@@ -38,6 +38,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private lateinit var autoStartSpinner: Spinner
     private lateinit var autoCkptSpinner: Spinner
     private lateinit var autoStartHint: TextView
+    private lateinit var autoMoreBtn: android.widget.Button
     private var startHintKey = ""
     /** Names of the valid checkpoints in the Continue selector (spinner position minus 1), newest first. */
     private var ckptChoiceNames: List<String> = emptyList()
@@ -81,7 +82,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             "Press Start: get data, build the vocabulary, tokenize, train, save a checkpoint, make 3 sample completions (best first) plus one longer sample with the ACL boundary stop off (up to 64 tokens), " +
                 "score the model on unseen tokens that follow the trained part and run automatic checks. " +
                 "It uses an existing token stream or raw file first; if none exist it downloads Trelis/tiny-shakespeare/input.txt (1.1 MB, public) from Hugging Face. " +
-                "Samples are masked to the built vocabulary, so the text decodes. You can also type a prompt and press Check now for a manual check. " +
+                "Train more continues from the newest valid checkpoint with the same budget, so each run trains the next tokens and the vs-previous line shows the change. " +
+                "Samples are masked to the built vocabulary, so the text decodes. You can also type a prompt and press Check now for a manual check; the length and boundary choice are saved. " +
                 "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
         autoSpinner = act.darkSpinner(AutoPrototype.BUDGETS.map { it.first })
         autoSpinner.setSelection(PrototypePrefs.budget(act).coerceIn(0, AutoPrototype.BUDGETS.size - 1), false)
@@ -127,6 +129,9 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 act.toast("Stop requested")
             }
         )
+        autoMoreBtn = act.button("Train more (continue, same budget)") { startMore() }
+        autoMoreBtn.visibility = View.GONE
+        auto.addRow(autoMoreBtn)
         val badgeRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
         autoBadge = act.chip("NOT RUN YET", Palette.dim, Palette.chip)
         badgeRow.addView(autoBadge)
@@ -171,17 +176,24 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         manual.addView(act.label("MANUAL CHECK", 10f, Palette.accent, bold = true).apply {
             letterSpacing = 0.08f; setPadding(0, act.dp(8f), 0, 0)
         })
-        manual.addView(act.label("Type a prompt, pick a length and whether the ACL boundary may stop the completion, then press Check now: the app runs one masked completion with the current model and shows the ids, the mask and the result. The automatic run already makes 3 samples by itself, plus a longer sample with the boundary stop off.", 10.5f, Palette.dim))
+        manual.addView(act.label("Type a prompt, pick a length and whether the ACL boundary may stop the completion, then press Check now: the app runs one masked completion with the current model and shows the ids, the mask and the result. The length and the boundary switch are saved. The automatic run already makes 3 samples by itself, plus a longer sample with the boundary stop off.", 10.5f, Palette.dim))
         manualPrompt = act.edit("The ", "prompt for the manual check")
         manual.addV(manualPrompt, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = act.dp(4f) })
-        manualLenSpinner = act.darkSpinner(listOf("Length: 24 tokens", "Length: 64 tokens", "Length: 128 tokens"))
-        manualLenSpinner.setSelection(0, false)
+        manualLenSpinner = act.darkSpinner(PrototypePrefs.MANUAL_LENGTHS.map { "Length: $it tokens" })
+        manualLenSpinner.setSelection(PrototypePrefs.manualLenIndex(act), false)
+        manualLenSpinner.onSelect { pos ->
+            val i = pos.coerceIn(0, PrototypePrefs.MANUAL_LENGTHS.size - 1)
+            if (i != PrototypePrefs.manualLenIndex(act)) PrototypePrefs.setManualLenIndex(act, i)
+        }
         manual.addV(manualLenSpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = act.dp(4f) })
         manualBoundarySw = androidx.appcompat.widget.SwitchCompat(act).apply {
             text = "Stop at ACL boundary"
             textSize = 12f
             setTextColor(Palette.text)
-            isChecked = true
+            isChecked = PrototypePrefs.manualStopBoundary(act)
+        }
+        manualBoundarySw.setOnCheckedChangeListener { _, checked ->
+            if (checked != PrototypePrefs.manualStopBoundary(act)) PrototypePrefs.setManualStopBoundary(act, checked)
         }
         manual.addV(manualBoundarySw)
         manualBtn = act.button("Check now") { runManualCheck() }
@@ -367,6 +379,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 val processed = if (load.summary.has("processedTokens")) load.summary.optLong("processedTokens") else null
                 PrototypeFormat.continueHint(load.name, processed, chosen != null, load.stream != null)
             }
+            if (::autoMoreBtn.isInitialized) autoMoreBtn.visibility =
+                if (valid.isEmpty() || cs.state == "running") View.GONE else View.VISIBLE
         }
         val lrow = cs.longSample
         val sSig = cs.samples.joinToString("|") { "${it.best}:${it.prompt}:${it.text}:${it.meta}" } +
@@ -434,9 +448,13 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
 
     private fun runManualCheck() {
         val prompt = manualPrompt.text.toString()
-        val lengths = intArrayOf(AutoPrototype.SAMPLE_TOKENS, 64, AutoPrototype.MAX_CHECK_TOKENS)
-        val len = lengths[manualLenSpinner.selectedItemPosition.coerceIn(0, lengths.size - 1)]
+        val lengths = PrototypePrefs.MANUAL_LENGTHS
+        val lenIdx = manualLenSpinner.selectedItemPosition.coerceIn(0, lengths.size - 1)
+        val len = lengths[lenIdx]
         val boundary = manualBoundarySw.isChecked
+        // Save again here: a spinner callback can arrive after the last selection change.
+        PrototypePrefs.setManualLenIndex(act, lenIdx)
+        PrototypePrefs.setManualStopBoundary(act, boundary)
         manualBtn.isEnabled = false
         manualOut.text = "Checking with the current model…"
         thread {
@@ -489,6 +507,32 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         val chunks = AutoPrototype.BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, AutoPrototype.BUDGETS.size - 1)].second
         val cont = autoStartSpinner.selectedItemPosition == 1
         AutoPrototype.start(act, chunks, cont, if (cont) selectedCkpt else null)
+        refreshAuto()
+    }
+
+    /** One-tap continuation: continue from the newest valid checkpoint with the budget in the spinner. */
+    private fun startMore() {
+        if (AutoPrototype.running) { act.toast("Automatic run already active"); return }
+        if (Engine.training) { act.toast("A training run is already active. Stop it first."); return }
+        val valid = AutoPrototype.validCheckpoints(act)
+        if (valid.isEmpty()) { act.toast("No valid checkpoint yet. Press Start with fresh weights first."); return }
+        // Continue from "latest valid" (the newest valid checkpoint), not an older chosen one.
+        selectedCkpt = null
+        PrototypePrefs.setContinueCheckpoint(act, null)
+        loadingChoices = true
+        try {
+            autoCkptSpinner.setSelection(0, false)
+        } finally {
+            loadingChoices = false
+        }
+        autoCkptSpinner.isEnabled = true
+        autoCkptSpinner.alpha = 1f
+        autoStartSpinner.setSelection(1, false)
+        PrototypePrefs.setContinueFromCheckpoint(act, true)
+        startHintKey = ""
+        // Start directly as a Continue run from "latest valid", independent of spinner callback timing.
+        val chunks = AutoPrototype.BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, AutoPrototype.BUDGETS.size - 1)].second
+        AutoPrototype.start(act, chunks, true, null)
         refreshAuto()
     }
 
