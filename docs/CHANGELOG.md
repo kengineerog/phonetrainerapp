@@ -5,6 +5,60 @@ history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0 and v1.35.1 work).
 
+## v1.37.0 — 2026-12-26
+
+**Rust-first migration step 3a: Hugging Face tree JSON parsing moves to the Rust core, with the
+Kotlin `org.json` baseline recorded first and host benchmarks.** No change to the model spec,
+weights, checkpoints, data formats, dataset manifest JSON or the engine/tokenizer JNI names.
+Version code 63, `ima_core` 0.3.0.
+
+What changed and why:
+- New `appcore/src/hf.rs` (`serde_json` 1.0.157): `parse_tree(body)` returns the file rows of one
+  tree API page with the rules of the replaced `Datasets.fetchTree` loop (only `"type":"file"`,
+  LFS size and oid when an `lfs` object exists, plain size otherwise, numeric strings and
+  doubles like org.json `optLong`, a non-object element stops the page and keeps earlier rows,
+  an invalid body gives no rows); `first_file(body)` replaces `HfAuth.firstFile` (non-object
+  elements skipped, string path trimmed like Kotlin, cut to 512 UTF-16 code units);
+  `encode_tree_row` is the JNI row text (`path \t size \t sha256 \t lfs`, escaped). Why: the
+  tree parse is the bulk JSON work of the Datasets tab (up to 1,000 files per page, several
+  pages) and the roadmap step named HF JSON parsing next.
+- JNI: 2 new exports (21 in total): `nativeParseTree`, `nativeFirstFile`. `CoreNative.kt` adds
+  `TreeFile`, fail-safe `parseTree` (decodes the escaped row text; a broken row is skipped) and
+  `firstFile`. `Datasets.fetchTree` asks the core for each page and only builds the JSON rows;
+  `HfAuth.firstFile` calls the core. `org.json` remains for metadata, search, manifest and
+  prefs JSON (step 3b).
+- Baseline first: `tools/TreeBench.java` (new) reproduces the replaced loop with org.json
+  20240303 on real saved API pages. Host (Windows x86_64, Rust 1.100.1, JDK 25), mean / best:
+  fineweb page 1 (299,548 B, 885 files) 31.84 / 29.50 ms → Rust pure 3.80 / 3.10 ms, JNI
+  10.37 / 7.41 ms; fineweb page 2 (324,739 B, 1,000 LFS files) 34.27 / 28.96 ms → 4.02 / 3.38 ms,
+  JNI 10.11 / 8.46 ms; Trelis tree (881 B, 9 files) 0.09 / 0.08 ms → 0.01 / 0.01 ms. Pure Rust
+  about 8.6–9.5× faster, through JNI with the Kotlin row decode about 3.4–4.0× faster; the row
+  checksum (SHA-256 over `path|size|sha256|lfs` of every row) is equal in the three
+  implementations. `tools/CoreBench.java` (`-Dima.tree=`) and `examples/bench.rs`
+  (`IMA_TREE_BENCH=`) extended.
+- Tests: 5 new Rust tests in `hf.rs` (19 in the crate on Windows, 20 on Unix hosts); new host
+  JVM test `CoreHfTest` (3 tests: parity with the replaced Kotlin loop on 10 sample bodies,
+  escaped row decode, first-file rules and the 512-unit cut); `HfAuthTest` keeps its 4 tests
+  through Rust. 138 JVM tests in 20 classes.
+- Sizes and dependency: `libima_core.so` arm64-v8a 514,032 B (+97,304), x86_64 570,792 B
+  (+112,568, mostly serde_json); APK 12,348,105 B (+108,216); `serde_json` 1.0.157 + serde
+  1.0.230 in `Cargo.lock` (the cached serde 1.0.229 is yanked, so the first resolution used the
+  network; later builds work `--offline --locked`).
+
+Components: `appcore/` (`hf.rs`, `lib.rs`, `bridge.rs`, `Cargo.toml`, `Cargo.lock`,
+`examples/bench.rs`), `CoreNative.kt`, `Datasets.kt`, `HfAuth.kt`, `CoreHfTest.kt`,
+`libima_core.so` (both ABIs), `tools/TreeBench.java`, `tools/CoreBench.java`. Compatibility:
+data formats and engine/tokenizer interfaces unchanged; `CoreNative` gains two functions; the
+tree row JSON keys and their order (`path`, `size`, `sha256`, `lfs`) are unchanged.
+
+Checks: `cargo test --release --offline --locked` 19 passed; build 509 `BUILD SUCCESSFUL in
+9m 47s`, 0 warnings, 138 JVM tests in 20 classes, 0 failed; APK 12,348,105 bytes
+`bc3608f3…6df98`, versionCode 63, cert `ee3194a2…40853`; emulator (API 37, x86_64, build 509
+over v1.36.1 data): `ima_core 0.3.0 (Rust)`, `Salesforce/wikitext` 16 rows, `codeparrot/
+github-code` 1,132 files over 2 pages (Hardware: "0 of 1132 files on disk · 0 B of
+301.72 GB verified (0%)"), updater before `Up to date: v1.37.0 (latest release: v1.36.1)`,
+after `Up to date: v1.37.0 (latest release: v1.37.0)`, 0 crash lines.
+
 ## v1.36.1 — 2026-12-26
 
 **Audit fixes for Rust-first migration step 2: one core version, cap and UTF-16 checks in the

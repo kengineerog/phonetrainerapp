@@ -844,6 +844,50 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.37.0 Rust migration step 3a: Hugging Face tree JSON parsing (emulator API 37, x86_64, build 509)
+
+- Rust host tests: `cargo test --release --offline --locked` in `appcore/` → 19 passed,
+  0 failed on Windows (7 System checks + 7 hash/manifest + 5 `hf`; 20 tests exist on Unix
+  hosts, where the fd test also runs).
+- Host JVM tests: 138 in 20 classes, 0 failed. New `CoreHfTest` (3 tests: parity with the
+  replaced `fetchTree` loop on 10 sample bodies, escaped row decode, `firstFile` rules and the
+  512-unit cut); `HfAuthTest` 4 tests now run through the Rust `firstFile`.
+- Benchmarks (host: Windows x86_64, Rust 1.100.1 release, JDK 25; real saved tree API pages;
+  mean / best): `tools/TreeBench.java` (org.json 20240303, replaced code) vs Rust pure vs
+  `tools/CoreBench.java` through JNI (`CoreNative.parseTree`, includes the Kotlin row decode):
+
+  | Page | org.json | Rust pure | JNI | rows, checksum |
+  |---|---:|---:|---:|---|
+  | fineweb page 1 (299,548 B) | 31.84 / 29.50 ms | 3.80 / 3.10 ms | 10.37 / 7.41 ms | 885, `484be455…` equal |
+  | fineweb page 2 (324,739 B) | 34.27 / 28.96 ms | 4.02 / 3.38 ms | 10.11 / 8.46 ms | 1,000, `88933c56…` equal |
+  | Trelis tree (881 B) | 0.09 / 0.08 ms | 0.01 / 0.01 ms | 0.08 / 0.07 ms | 9, `1ea47f8e…` equal |
+
+- Android libraries rebuilt: arm64-v8a 514,032 B, x86_64 570,792 B; 21 JNI exports each.
+- Build 509 (`:app:assembleRelease :app:testDebugUnitTest`): BUILD SUCCESSFUL in 9m 47s,
+  0 warnings, 138 JVM tests in 20 classes, 0 failed. APK 12,348,105 B, SHA-256
+  `bc3608f3106889c16b51145eabbf6f7f7cd713da5898075293a44db0c5a6df98`, versionCode 63,
+  versionName 1.37.0, cert SHA-256 `ee3194a2…40853`.
+- Emulator (installed over v1.36.1 data, crash buffer cleared):
+  - Hardware → subtitle "...Computed by the Rust core: ima_core 0.3.0 (Rust)."; Storage
+    `PARTLY INTERNAL` 99% (free 508.0 MB of 510.0 MB, 5 files 2.9 MB, 2 files 1.2 MB
+    internal); at start Dataset `Salesforce/wikitext` 1 of 16 files, 603.3 KB of 613.9 MB
+    verified (0%).
+  - Datasets → Add by ID `Salesforce/wikitext`: 16 distinct file rows of the tree parsed on
+    device by the Rust core (`.gitattributes 1.1 KB [git]`, `README.md 10.2 KB [git]`,
+    `wikitext-2-v1/validation-00000-of-00001.parquet 603.3 KB [LFS sha256]`, train shards
+    148.6–149.8 MB); "Selected: 0 files · 0 B"; manifest "5 verified files · 2.9 MB ·
+    0 duplicates".
+  - Datasets → Add by ID `codeparrot/github-code` (2 pages, 1,132 files): rows in 5.1 s;
+    Hardware after: `Dataset: codeparrot/github-code` "0 of 1132 files on disk · 0 B of
+    301.72 GB verified (0%) · not gated" — page 2 (Link header) parsed by the Rust core too.
+  - Settings → Check now before the release: `Up to date: v1.37.0 (latest release: v1.36.1).
+    / Last check: 2026-12-26 13:53:32`; after the release: `Up to date: v1.37.0 (latest
+    release: v1.37.0). / Last check: 2026-12-26 14:03:58`.
+  - 0 `iqmax`/FATAL lines in `logcat -b crash`.
+- Not checked: `HuggingFaceFW/fineweb` Inspect (more than 25 pages; did not finish within a
+  117 s wait, loop capped at 20 pages); the gated-access path (`HfAuth.checkAccess` →
+  `firstFile`, no token saved); arm64 device run; phone benchmark.
+
 ### v1.36.1 Audit fixes for Rust core step 2 (emulator API 37, x86_64, build 508)
 
 - Rust host tests: `cargo test --release --offline --locked` in `appcore/` → 14 passed,

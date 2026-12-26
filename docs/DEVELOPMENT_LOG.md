@@ -5,6 +5,102 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.37.0: Rust core step 3a — Hugging Face tree JSON parsing
+
+### 1. What problem or opportunity was identified
+
+The Rust-first roadmap names HF dataset JSON parsing as step 3: the Datasets tab parses
+Hugging Face API JSON with `org.json` (tree pages, search, metadata, saved results). The tree
+parse is the bulk work (up to 1,000 entries per page, several pages for large datasets) and
+two functions were clear candidates: `Datasets.fetchTree` (page rows: path, size, LFS sha256)
+and `HfAuth.firstFile` (first file path of a tree page). Step 3 is now split: 3a = tree
+parsing (this release), 3b = metadata/search/manifest/prefs JSON later.
+
+### 2. What was investigated
+
+Read `Datasets.fetchTree`, `HfAuth.firstFile` and every org.json use (Datasets.kt,
+DatasetSummary.kt, DatasetsResults.kt, HfAuth.kt, DatasetsForm.kt); checked which functions
+have host tests as parity oracle (`HfAuthTest.firstFileOfTree`, `DatasetsResultsTest`,
+`DatasetSummaryTest`); fetched real tree API pages from huggingface.co for the baseline
+(fineweb page 1: 115 directories + 885 files, 299,548 bytes; page 2 via the Link cursor:
+1,000 LFS parquet files, 324,739 bytes; Trelis/tiny-shakespeare: 9 files, 881 bytes) and
+counted pages for candidate datasets (fineweb > 25 pages; codeparrot/github-code 2 pages,
+1,132 files — chosen for the multi-page device check). Checked the cargo cache: serde_json
+1.0.154 was present but its serde 1.0.229 is yanked, so a normal (online) resolution was
+needed once to pick serde 1.0.230 + serde_json 1.0.157 into `Cargo.lock`.
+
+### 3. What changes were implemented
+
+- `appcore/src/hf.rs`: `TreeFile`, `parse_tree` (same skip/stop/fallback rules as the Kotlin
+  loop, org.json `optLong`-like number handling for numbers and numeric strings),
+  `first_file` (Kotlin trim set, 512 UTF-16 units), `encode_tree_row` (escaped row text) and
+  5 tests.
+- Bridge: `nativeParseTree` (String[] of rows), `nativeFirstFile` (String) — 21 functions.
+- `CoreNative.kt`: externals, `TreeFile`, fail-safe `parseTree` (decode + skip malformed
+  rows), `firstFile`, `unescape`.
+- Callers: `Datasets.fetchTree` builds JSON rows from `CoreNative.parseTree(body)`;
+  `HfAuth.firstFile` = `CoreNative.firstFile` (unused JSONArray import removed).
+- Benchmarks: `tools/TreeBench.java` (org.json baseline, new), `tools/CoreBench.java`
+  (`-Dima.tree=`), `appcore/examples/bench.rs` (`IMA_TREE_BENCH=`).
+- Version: crate 0.3.0, app 1.37.0 / 63.
+
+### 4. Which files and components were affected
+
+`appcore/src/hf.rs` (new), `appcore/src/lib.rs`, `appcore/src/bridge.rs`,
+`appcore/Cargo.toml`, `appcore/Cargo.lock`, `appcore/examples/bench.rs`,
+`app/src/main/java/com/iqmax/ima/CoreNative.kt`, `Datasets.kt`, `HfAuth.kt`,
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`, `app/src/test/java/com/iqmax/ima/
+CoreHfTest.kt` (new), `app/build.gradle.kts`, `tools/TreeBench.java` (new),
+`tools/CoreBench.java`, docs.
+
+### 5. Why the chosen implementation was appropriate
+
+One JNI call per HTTP response (not per row), as the roadmap requires: Kotlin sends the body,
+Rust parses it and returns the rows as one `String[]`; Kotlin decodes fields and builds the
+JSON objects the rest of the screen already expects. `serde_json` is the standard Rust JSON
+parser and was already in the local cargo cache; it adds about 100 KB per ABI. Row text uses a
+small explicit escape instead of a second JSON parse in Kotlin. The rules stay those of the
+replaced Kotlin loop, and the checksum over parsed rows is equal in the Java baseline, pure
+Rust and JNI harness.
+
+### 6. What tests or checks were performed
+
+`cargo test --release --offline --locked` in `appcore/`; both Android libraries rebuilt with
+NDK 28.2.13676358, stripped, 21 exports checked with `llvm-nm`; Gradle build 509
+`:app:assembleRelease :app:testDebugUnitTest` (log `/tmp/imatest/g1370.log`); host benchmarks
+(Rust bench, `TreeBench.java` with org.json 20240303, `CoreBench.java` through JNI) with the
+row checksum compared across the three; emulator (API 37, x86_64) install over v1.36.1 data,
+Hardware tab, Datasets Add by ID for `Salesforce/wikitext` and `codeparrot/github-code`,
+Settings updater before and after the release, crash buffer; GitHub release v1.37.0 with the
+APK digest check.
+
+### 7. What the results were
+
+Rust: 19 tests passed on Windows (20 on Unix hosts). Build 509: BUILD SUCCESSFUL in 9m 47s
+(the host was under heavy disk load during this build; tests took longer than usual), 0
+warnings, 138 JVM tests in 20 classes, 0 failed. Benchmarks (host, mean / best): fineweb page 2
+34.27 / 28.96 ms Java → 4.02 / 3.38 ms Rust → 10.11 / 8.46 ms JNI; page 1 31.84 / 29.50 →
+3.80 / 3.10 → 10.37 / 7.41 ms; checksums equal (`88933c56…`, `484be455…`). Libraries 514,032 B
+(arm64-v8a) and 570,792 B (x86_64); APK 12,348,105 B `bc3608f3…6df98`, versionCode 63.
+Emulator: `ima_core 0.3.0 (Rust)`; wikitext 16 rows with `[git]` and `[LFS sha256]` sizes;
+codeparrot/github-code loaded in 5.1 s with 1,132 files over 2 pages (Hardware "0 of 1132
+files on disk · 0 B of 301.72 GB verified (0%)"); updater before `Up to date: v1.37.0 (latest
+release: v1.36.1)`, after `Up to date: v1.37.0 (latest release: v1.37.0)`; 0 crash lines.
+Release 498905546 with asset digest `sha256:bc3608f3…`.
+
+### 8. What remains unresolved
+
+- `org.json` remains for `fetchMeta` card metadata (configs/splits/configFiles), `search`
+  (`Datasets.search`), `DatasetsResults`, `DatasetSummary` and prefs JSON — step 3b.
+- The gated-access path (`HfAuth.checkAccess` → `firstFile`) was not triggered on the
+  emulator (no token saved); it is covered by `CoreHfTest`/`HfAuthTest`.
+- `HuggingFaceFW/fineweb` Inspect did not finish within a 117 s emulator wait (its tree has
+  more than 25 pages; the fetch loop stops at 20 pages) — pre-existing behaviour, not a crash.
+- `serde_json` adds about 100 KB per ABI; a hand-written parser was rejected as error-prone.
+- No phone benchmark and no arm64 device run, as before.
+
+---
+
 ## 2026-12-26 — v1.36.1: audit fixes for Rust core step 2
 
 ### 1. What problem or opportunity was identified
