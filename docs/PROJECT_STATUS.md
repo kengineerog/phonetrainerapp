@@ -109,7 +109,9 @@ Updated: 2026-12-25 (v1.19.0).
   imported archives, and manual saves made when the session stream is unknown — are accepted for
   any stream, and the `starts at token N` line shows the position that was used; a manual save
   after a prototype run or after loading a checkpoint with `stream.json` carries that identity.
-  The same stream bytes under another name count as the same stream. A stream that cannot fill
+  The same stream bytes under another name count as the same stream. The Dashboard hint names
+  the different-stream refusal; it applies only when the checkpoint records a stream, because
+  checkpoints without `stream.json` are accepted on any stream. A stream that cannot fill
   the budget after the start position is refused before training. The budget, start mode and
   chosen Continue checkpoint are saved in the app settings (since v1.12.0); a tab switch, an
   activity recreation and a new app process keep them. A chosen checkpoint that no longer exists

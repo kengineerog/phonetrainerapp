@@ -80,10 +80,12 @@ files, why, checks, results, and what remains open.
 ### 6. What tests or checks were performed
 
 * Host JVM tests: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL;
-  54 tests (9 + 10 + 29 + 6), 0 failed, 0 compiler warnings. The first full compile stopped at
-  two test assertions; both were test-only fixes (`JSONObject` key order is alphabetical, so
-  field checks replaced a fixed prefix check; `bytes = 17` with `tokens = 4` is valid integer
-  division, so the mismatch case became `bytes = 20`).
+  54 tests (9 + 10 + 29 + 6), 0 failed, 0 compiler warnings. The first attempt failed to compile
+  (`TrainingService.kt`: the optional `stream` parameter was placed after `onDone`, so the
+  trailing-lambda calls no longer resolved; it was moved before `onDone`). Two test-only fixes
+  followed failed test runs: `JSONObject` key order is alphabetical, so field checks replaced a
+  fixed prefix check, and `bytes = 17` with `tokens = 4` is valid integer division, so the
+  mismatch case became `bytes = 20`.
 * Release build 472: APK 11,709,120 bytes, SHA-256
   `8cb07571fa1e047d7177e548b14e511de48323bcc8b5d31b12687ca5698b4eb5`, versionCode 31,
   versionName 1.19.0, native `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same key (cert
@@ -122,6 +124,11 @@ files, why, checks, results, and what remains open.
   `sha256:8cb07571fa1e047d7177e548b14e511de48323bcc8b5d31b12687ca5698b4eb5`; the in-app updater
   on build 472 then reported `Up to date: v1.19.0 (latest release: v1.19.0).` (`Last check:
   2026-12-25 18:08:20`).
+* Audit follow-up (docs only): the build-history and pre-existing-checkpoint wording in
+  `docs/TESTING.md` §v1.19.0 and §6 of this entry were corrected to match what actually happened;
+  the README Known limits and the PROJECT_STATUS known-limitation bullet now state that the
+  different-stream refusal in the Dashboard hint applies only when the checkpoint records a
+  stream.
 
 ### 8. What remains unresolved
 

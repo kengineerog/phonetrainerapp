@@ -496,7 +496,8 @@ loader availability; the app repeats the same discovery at runtime.
   trains from token 0), from imports, or from manual saves when the session stream is unknown have
   no identity and are accepted for any stream, so their processed-token count can still point into
   a different stream. Manual saves after a prototype run or after loading a checkpoint with
-  `stream.json` carry that identity.
+  `stream.json` carry that identity. The Dashboard Continue hint names the different-stream
+  refusal; it applies only when the checkpoint records a stream.
 * In-app experiments use small token budgets (a few chunks); treat differences as preliminary
   measurements, not validated architectural conclusions.
 * The 256K vocabulary requires a large diverse corpus. On a small sample the trainer stops when no

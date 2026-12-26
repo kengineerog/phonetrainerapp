@@ -731,20 +731,25 @@ verified build): 11,625,772 bytes, SHA-256
   card description); `app/build.gradle.kts` (version 1.19.0, versionCode 31). No engine,
   tokenizer or JNI change.
 * Host JVM tests: final `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD
-  SUCCESSFUL in 48 s (assembleRelease up-to-date from the same sources; the first full compile
-  of build 472 took 3m 12s and stopped at a test assertion). 0 `w:` lines; `ConfigSplitIndexTest`
-  9, `PrototypeStoreTest` 10, `PrototypeTextTest` 29, `StreamIdentityTest` 6 → 54 tests, 0
-  skipped, 0 failed, 0 errors. During the build two test-only fixes were made: `JSONObject` key
-  order is alphabetical (field checks instead of a fixed prefix), and `bytes = 17` with
-  `tokens = 4` is valid integer division (the mismatch case became `bytes = 20`).
+  SUCCESSFUL in 48 s (assembleRelease up-to-date from the same sources). 0 `w:` lines;
+  `ConfigSplitIndexTest` 9, `PrototypeStoreTest` 10, `PrototypeTextTest` 29,
+  `StreamIdentityTest` 6 → 54 tests, 0 skipped, 0 failed, 0 errors. Earlier attempts of build 472
+  failed before this pass: first a compile error in `TrainingService.kt` (the optional `stream`
+  parameter was placed after `onDone`, so the trailing-lambda calls no longer resolved; it was
+  moved before `onDone`), then test-only assertion failures in `StreamIdentityTest` (`JSONObject`
+  key order is alphabetical, so field checks replaced a fixed prefix check; `bytes = 17` with
+  `tokens = 4` is valid integer division, so the mismatch case became `bytes = 20`). Some of
+  those failed build logs were overwritten by an overlapping Gradle run, so their timings are
+  not recorded here.
 * Release build 472: APK 11,709,120 bytes, SHA-256
   `8cb07571fa1e047d7177e548b14e511de48323bcc8b5d31b12687ca5698b4eb5`, versionCode 31, versionName
   1.19.0, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same key (cert SHA-256
   `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`).
 * Emulator: API 37, `x86_64`, 4 cores; build 472 installed over the v1.18.1 data
   (`versionName=1.19.0`).
-  * Existing checkpoints (`proto_1225_174356` etc. before the run, older ones after it) showed
-    `stream: not recorded`.
+  * Checkpoints created before build 472 (for example `proto_1225_161931`, `proto_1225_155923`,
+    `proto_1225_153558`, `proto_1225_151401`, `proto_1225_144823`) showed `stream: not
+    recorded`.
   * Dashboard hint for the restored chosen checkpoint: `Fresh: reset the session to the same
     deterministic weights before training. Continue (chosen checkpoint): load proto_1225_144823
     (1,024 tokens trained) first, then train the selected budget on the next part of the token
