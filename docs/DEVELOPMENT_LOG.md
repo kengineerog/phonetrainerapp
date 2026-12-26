@@ -5,6 +5,95 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.24.0: learning-rate scale in the app (Training tab, experiment 13), setConfig threshold fix
+
+### 1. What problem or opportunity was identified
+
+The v1.23.0 audit gave SPEC 6: the engine had a learning-rate multiplier, but no in-app workflow
+could send it, so the research loop that motivated the knob had no phone path. The same audit
+found that `Model::setConfig` re-applied the learning-rate bases on every call and that
+`BinaryOptimizer::setBase` resets the adaptive threshold `theta_`, so a mid-session `Apply config`
+silently reset Diode/PBF/SGDAT adaptation. Two small Kotlin edges were named too: `unseenSummary`
+could mix a stored NLL with the wrong "(ln …)" label, and `rateLabel` duplicated part of the
+engine normalization rule.
+
+### 2. What was investigated
+
+* `TrainingScreen.kt`: `buildConfigJson()` feeds `Apply config` and `Start training`; the engine
+  session keeps the applied config, so a spinner there reaches real training.
+* `Experiments.kt`: arms are static `(label, configJson)` pairs; experiment 13 needs a masked
+  loss for a stream whose vocabulary size is unknown at definition time, so the mask must be
+  computed at run time from the token file (internal file or SAF document).
+* `optimizer.cpp` / `model.cpp`: `configure()` keeps old bases, `setBase` writes base and theta;
+  Diode sets theta = clamp(base*(0.5+cond), base*0.25, base*4) per step, so theta differs from
+  base right after the first chunk — a good observable for the selftest.
+
+### 3. What changes were implemented
+
+* Engine: `setConfig` saves the old scale first, then calls `applyLearnRates()` only when the
+  optimizer or `flipScale` changed; new `Model::learnThreshold(tensorId)`. Host selftest block 6
+  adds a trained model, a repeated `setConfig` (theta kept) and a 0.5× `setConfig` (base and theta
+  reset). JNI unchanged.
+* Training tab: `Learning-rate scale (flipScale; 1.0 = original bases)` spinner (1.0×, 0.5×, 0.25×,
+  0.125×, 2×, 4×) written into `buildConfigJson()`; the duplicate `Engine.setConfig` call in
+  `startTraining` is removed.
+* Experiments: `Arm.maskToStream`; `Experiments.streamMask(InputStream)` (first 2,000,000 int32 LE
+  tokens, highest id + 1 when in 2..255,999 else 0); `streamVocabMask(ctx, tf)`; `run()` adds
+  `vocabMaskHi` to the config for such arms and stores it in the result; `armSummary` appends
+  `· loss masked to N ids`; experiment 13 `Learning rate ×1.0 vs ×0.5 vs ×0.25` with a note.
+* Kotlin: `PrototypeFormat.SCALE_MIN/SCALE_MAX/normalizeScale`, `rateLabel` uses it,
+  `unseenSummary` takes value and label from one source, `readyDetail` normalizes the stored
+  `flipScale` and drops the redundant `has` guard.
+
+### 4. Files affected
+
+`engine/include/ima/model.hpp`, `engine/src/model.cpp`, `engine/host/host_main.cpp`,
+`app/src/main/java/com/iqmax/ima/{TrainingScreen,Experiments,ExperimentsScreen,PrototypeFormat,PrototypeReport}.kt`,
+`app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`, `app/build.gradle.kts`, prebuilt
+libraries, `dist/`, docs.
+
+### 5. Why this implementation
+
+The Training-tab spinner reuses the existing config path (no new JNI, one JSON key that defaults
+to 1.0). The experiment's mask is derived from the stream at run time so the same 13-arm table
+stays static and the loss is comparable to the Dashboard's masked numbers. The `setConfig` change
+is the smallest form of "apply only when needed" and keeps the constructor path (which always
+applies the bases once).
+
+### 6. What tests or checks were performed
+
+Host `selftest 16` (exit 0) and `learn 8 1 diode 4096`; Gradle `testDebugUnitTest assembleRelease`
+(75 tests, 0 warnings); emulator API 37 build 483: saved Dashboard result, Training-tab 0.5×
+run, experiment 13 run (3 arms, 16×16 tokens, 327 s), re-open of the recorded experiment result,
+updater before/after.
+
+### 7. Results
+
+* Engine: `thetaMoved=yes thetaKept=yes thetaReset=yes check=ok`; `learn 8 1 diode 4096` equals
+  the v1.22.0/v1.23.0 numbers (lossNext 8.97663, flips 702274, evalNll 8.73243).
+* Training tab 0.5×: done in 29 s, 4 / 4 chunks, 64 tokens, EMA 17.2416, next-token 13.2228,
+  flip rate 3.965e-04, 2.3760 tok/s. (Full-vocab loss, not comparable with the masked prototype.)
+* Experiment 13 (masked to 11,259 ids, uniform 9.329, fresh start, 256 tokens): ×1.0 loss 15.0296 ·
+  next 9.2594 · MTP 7.1140 · top-1 1.6% · flips 1.07e-03; ×0.5 14.5433 · 9.3235 · 6.6500 · 2.3% ·
+  5.32e-04; ×0.25 14.0160 · 9.3363 · 6.3971 · 4.3% · 2.70e-04. Lower rates cut the total EMA
+  (MTP) and raised top-1, but the next-token loss was best at ×1.0. The automatic default stays
+  1.0.
+* Dashboard saved result unchanged; updater `Up to date: v1.24.0 (latest release: v1.24.0).`;
+  released as v1.24.0 (release id 498186769, build 483, `9d60fa86…`, asset 11,726,100 B).
+
+### 8. What remains unresolved
+
+The rate lever is now usable and measured in-app, but no setting beat ×1.0 on next-token loss
+at 256 tokens; Standard and Long budgets, a rate schedule and the masked Quick run at 0.5 with
+the new engine remain unmeasured; experiments 1–12 were not re-run on the new library; a
+nonzero masked `MTP top-1` on a device is still unseen (0.0% in all three arms); the
+Training-tab spinner resets on a tab switch like the other Training-tab settings (not saved);
+the arm64 library was not run; no physical phone. Two build attempts that ran concurrently
+against `app/build` failed with toolchain errors (no source cause; the single build after them
+succeeded).
+
+---
+
 ## 2026-12-26 — v1.23.0: learning-rate multiplier flipScale, learning-rate study, mask follow-ups
 
 ### 1. What problem or opportunity was identified

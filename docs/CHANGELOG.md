@@ -3,7 +3,56 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1 and v1.23.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0 and v1.24.0 work).
+
+## v1.24.0 — 2026-12-26
+
+**The learning-rate lever on the phone: Training-tab control, Experiment 13 with a stream-masked
+loss, and the adaptive-threshold fix.** Finishes the v1.23.0 audit follow-ups; no change to the
+model spec, weights, checkpoints or generation.
+
+- Engine (C++): `Model::setConfig` re-applies the per-tensor learning-rate bases only when the
+  optimizer or `flipScale` changes. Before, every `setConfig` called `applyLearnRates()`, and
+  `BinaryOptimizer::setBase` sets `theta = base`, so a mid-session `Apply config` silently reset
+  the adaptive flip threshold of a running session (Diode, PBF, SGDAT). New
+  `Model::learnThreshold(tensorId)` accessor; host selftest block 6 adds `thetaMoved=yes
+  thetaKept=yes thetaReset=yes`. Behavior at 1.0 is identical (host `learn 8 1 diode 4096`:
+  lossNext 8.97663, flips 702274, evalNll 8.73243). `libima_engine.so` rebuilt for both ABIs:
+  x86_64 11,233,992 B (sha256 `39f48c726e47…`), arm64-v8a 12,098,576 B (sha256 `eec764741773…`),
+  21 `Native_*` each.
+- Training tab (Kotlin): new `Learning-rate scale (flipScale; 1.0 = original bases)` spinner
+  with 1.0× (default), 0.5×, 0.25×, 0.125×, 2× and 4×; it is part of the config JSON sent by
+  `Apply config` and `Start training` (`flipScale`; absent = 1.0, the engine clamps to
+  0.0625..16). The duplicate `Engine.setConfig` call in `startTraining` is removed.
+- Experiments: new experiment 13 `Learning rate ×1.0 vs ×0.5 vs ×0.25` (three arms, fresh
+  deterministic session each, token file A). `Arm.maskToStream` sets `vocabMaskHi` at run time to
+  the stream's observed id range + 1 (`Experiments.streamMask(InputStream)` reads the first
+  2,000,000 int32 LE tokens; valid when 2..255,999; `streamVocabMask(ctx, tf)` handles internal
+  files and SAF documents), so the arm loss is on the ln(mask) scale like the Dashboard
+  prototype; the arm result stores `vocabMaskHi` and the arm summary adds `· loss masked to N
+  ids`. Experiments 1–12 are unchanged (7 still not run in-app).
+- Kotlin fixes from the v1.23.0 audit: `PrototypeFormat.normalizeScale` (non-finite or <= 0 →
+  1.0, clamp 0.0625..16, the engine rule) is shared by `rateLabel` and `readyDetail` (a stored
+  `flipScale` 0.01 shows ×0.0625, 100 shows ×16); `unseenSummary` takes value and label from one
+  source (a stored masked NLL with an invalid label prints `uniform reference 9.329` with no
+  `(ln 256,000)` claim); the redundant `r.has("flipScale")` guard is removed.
+- Device measurement, experiment 13 (emulator API 37 x86_64, build 483, `test.csv_9331.tokens`
+  on the virtual SD card, 52,347 tokens, 16 chunks × 16 tokens = 256 tokens per arm, mask 11,259
+  ids, uniform ln(11,259) = 9.329): ×1.0 loss 15.0296 · next 9.2594 · MTP 7.1140 · cycles 3.93 ·
+  top-1 1.6% · flips 1.07e-03; ×0.5 loss 14.5433 · next 9.3235 · MTP 6.6500 · cycles 4.00 · top-1
+  2.3% · flips 5.32e-04; ×0.25 loss 14.0160 · next 9.3363 · MTP 6.3971 · cycles 4.00 · top-1 4.3%
+  · flips 2.70e-04; MTP top-1 0.0% for all arms. Lower rates cut the flip rate (about half and
+  quarter), the total EMA (mostly MTP) and raised top-1, but the next-token loss was best at
+  ×1.0 in this 256-token run. The automatic Dashboard default stays 1.0.
+- Training tab on build 483 with 0.5×: 4 chunks · 64 tokens done in 29 s, EMA 17.2416,
+  next-token 13.2228 (full 256,000-id loss), flip rate 3.965e-04 (total flips 3,522,030),
+  2.3760 tok/s. Dashboard saved result unchanged on build 483 (app 1.24.0 (versionCode 38), EMA
+  15.495, next-token 9.081, top-1 3.7%, unseen 9.051 vs 9.329, no rate note).
+- Tests: 75 JVM tests (`PrototypeTextTest` 50, +4: normalizeScale/rateLabel clamp and
+  readyDetail, stored masked NLL without a valid label, `streamMask` parsing and range rules,
+  experiment 13 arms and note), 0 failed, 0 warnings.
+- Compatibility: saved results, checkpoints, vocabulary locks and reports are unchanged; a
+  config without `flipScale` keeps 1.0; experiment IDs 1–12 keep their configs.
 
 ## v1.23.0 — 2026-12-26
 

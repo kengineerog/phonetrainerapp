@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (46 tests since v1.23.0, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (50 tests since v1.24.0, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -805,6 +805,72 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.24.0 Learning-rate scale control, experiment 13 with a stream-masked loss, setConfig threshold fix (emulator API 37, x86_64, build 483)
+
+* Host harness (`/tmp/imatest/ima_host5.exe`, g++ -O2 -std=c++17): `selftest 16` exit 0; block 5
+  `vocabMask … check=ok`; block 6 `flipScale base=0.0625 scaled=0.25 one=yes four=yes zeroOk=yes
+  nanOk=yes clamp=16 thetaMoved=yes thetaKept=yes thetaReset=yes check=ok` (Diode theta after one
+  chunk differs from the base; a repeated `setConfig` with the same rate keeps it; a changed rate
+  resets base and theta to 0.5×). `learn 8 1 diode 4096`: `lossNext=8.97663 loss=12.5287
+  flips=702274 evalNll=8.73243` — identical to v1.23.0 / v1.22.0.
+* Engine libraries rebuilt (SDK CMake 3.31.6, NDK 28.2, android-29, Release): x86_64 11,233,992 B
+  (sha256 `39f48c726e47…`), arm64-v8a 12,098,576 B (sha256 `eec764741773…`), 21 `Native_*` each.
+* Host build 483: `./gradlew --no-daemon testDebugUnitTest assembleRelease` BUILD SUCCESSFUL,
+  0 warnings, 75 tests (`ConfigSplitIndexTest` 9, `PrototypeTextTest` 50, `PrototypeStoreTest` 10,
+  `StreamIdentityTest` 6), 0 failed. APK 11,726,100 B, sha256
+  `9d60fa86150518775d0d378f4d892758ece795088721ca59d84ff967d13dc985`, versionName 1.24.0,
+  versionCode 38, cert `ee3194a2…`; `adb install -r` Success over v1.23.0 data.
+* Notes on the build: two earlier build attempts ran at the same time against the same
+  `app/build` directory (a stopped background command kept its Gradle build alive). They failed
+  without producing a release APK — Kotlin reported `IC_FAILED_TO_COMPILE_INCREMENTALLY`,
+  `Detected multiple Kotlin daemon sessions`, bogus `Unresolved reference` errors in
+  `Experiments.kt` and `NoSuchFileException` under `app/build/test-results/.../in-progress-*`.
+  After both ended, a single build succeeded (the log `g1240b.log`; `app/build` outputs were
+  rewritten, test XMLs and the APK have fresh timestamps). No source change was needed for that.
+* Training tab on build 483 (`x1.py`, `x3.py`; `x1.log`, `x3.log`): `Learning-rate scale (flipScale;
+  1.0 = original bases)` label and `1.0× (default)` spinner present; switched to `0.5×`;
+  `Start training` (4 chunks × 16, 64 tokens, full 256,000-id loss): `State done` at T+29 s,
+  `Chunks 4 / 4 (total 4)`, `Tokens (run) 64 (model 64)`, `Loss (EMA) 17.2416`, `Loss next-token
+  13.2228`, `Flip rate 3.965e-04 · total flips 3522030`, `Tokens/s 2.3760 tok/s · 420.9 ms/token`,
+  `Top-1 acc 0.00%`, 0 FATAL.
+* Experiments tab on build 483 (`x1.py`, `x2.py`; `x1.log`, `x2.log`): experiment 13 selected from
+  the spinner (`13. Learning rate ×1.0 vs ×0.5 vs ×0.25`), description shows the three arms with
+  `"flipScale":1`, `0.5`, `0.25` and the note; chunks edit 4 → 16, chunk tokens 16; token file A
+  switched from `[internal] test.csv_95402.tokens (52347 tokens)` to `[microSD]
+  test.csv_9331.tokens (52347 tokens)` (SAF path of `streamVocabMask`); `Run experiment`: arms
+  ran 16×16 = 256 tokens each (progress `… : ×1.0 (default)`, `… : ×0.5`, `… : ×0.25`), `Finished:
+  done` at T+327 s. Recorded result `#13 Learning rate ×1.0 vs ×0.5 vs ×0.25 · 2026-12-26 00:00 ·
+  done` (shown again after a relaunch from `experiments/results.json`):
+    * `• ×1.0 (default): loss 15.0296 · next 9.2594 · mtp 7.1140 · cycles 3.93 · 2.200 tok/s ·
+      flips 1.07e-03 / top1 1.6% · mtp-top1 0.0% · scope 0.0% · boundary 5.9% · chunks 16×16 ·
+      file test.csv_9331.tokens · loss masked to 11259 ids`
+    * `• ×0.5: loss 14.5433 · next 9.3235 · mtp 6.6500 · cycles 4.00 · 2.172 tok/s · flips
+      5.32e-04 / top1 2.3% · mtp-top1 0.0% · scope 0.8% · boundary 8.2% · chunks 16×16 · file
+      test.csv_9331.tokens · loss masked to 11259 ids`
+    * `• ×0.25: loss 14.0160 · next 9.3363 · mtp 6.3971 · cycles 4.00 · 3.139 tok/s · flips
+      2.70e-04 / top1 4.3% · mtp-top1 0.0% · scope 1.2% · boundary 7.0% · chunks 16×16 · file
+      test.csv_9331.tokens · loss masked to 11259 ids`
+    * `files: A=test.csv_9331.tokens B=test.csv_95402.tokens · budget 16×16`; the note explains
+      `flipScale` and the run-time mask. Mask 11,259 = stream max id 11,258 + 1 (the built
+      vocabulary has 11,262 ids; ln(11,259) = 9.329). Lower rates cut the flip rate (~1/2, ~1/4),
+      the total EMA (MTP 7.1140 → 6.6500 → 6.3971) and raised top-1 (1.6% → 2.3% → 4.3%), but
+      next-token was best at ×1.0 (9.2594 vs 9.3235 vs 9.3363).
+* Dashboard saved result on build 483 (`x3.py`): `app: 1.24.0 (versionCode 38)`, EMA 15.495,
+  next-token 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, `unseen: NLL 9.051 (13.06 bits/token)
+  on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`, no `learning rate`
+  text; 0 FATAL.
+* Updater after the release (`upd2.py`, `upd1240.log`): before `Check now`: `Installed: v1.24.0 ·
+  source: github.com/kengineerog/phonetrainerapp / Up to date: v1.24.0 (latest release: v1.23.0). /
+  Last check: 2026-12-26 00:09:55`; after: `Up to date: v1.24.0 (latest release: v1.24.0). / Last
+  check: 2026-12-26 00:14:02`. GitHub release v1.24.0: id 498186769, created 2026-12-26T07:33:15Z,
+  published 2026-12-26T08:13:15Z, asset `IMA-Trainer-1.24.0.apk` 11,726,100 bytes, digest
+  `sha256:9d60fa86150518775d0d378f4d892758ece795088721ca59d84ff967d13dc985`, state uploaded.
+* Not exercised in this round: experiments 1–12 on the new library (configs unchanged; 7 not run
+  in-app); the Training-tab spinner choices other than 0.5×; an experiment-13 run on an internal
+  token file (the SAF path ran); a stream whose max id is 0, 1, 255,999 or larger on a device
+  (unit tests only); a mid-session `Apply config` on a device (host selftest only); the
+  `arm64-v8a` library on a phone; no physical phone.
 
 ### v1.23.0 Learning-rate multiplier (flipScale), learning-rate study and mask fixes (emulator API 37, x86_64, builds 481 and 482)
 

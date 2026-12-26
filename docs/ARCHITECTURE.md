@@ -31,7 +31,7 @@ app/src/main/java/com/iqmax/ima/
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
-  Experiments.kt            TokenSrc, Arm, ExperimentDef, Experiments: the 12 controlled experiments
+  Experiments.kt            TokenSrc, Arm, ExperimentDef, Experiments: the 13 controlled experiments
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
@@ -176,7 +176,8 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   tests in `StreamIdentityTest` (6 tests).
 * `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
   `VOCAB_SIZE` (256,000), `VOCAB_LABEL` ("256,000"), `MASK_MIN` (2), `normalizeMask` (2..256,000 =
-  mask, else 0; the engine rule), `lossMask(result)`, `vocabMask(vocabSize, minVocab)`,
+  mask, else 0; the engine rule), `SCALE_MIN` (0.0625), `SCALE_MAX` (16), `normalizeScale` (non-finite
+  or <= 0 → 1.0, else clamped: the engine flipScale rule; since v1.24.0), `lossMask(result)`, `vocabMask(vocabSize, minVocab)`,
   `evalMask(evaluator result)`, `vocabLabel(mask)` (all since v1.22.1: one owner for the mask rule
   and label; since v1.23.0 `vocabMask` returns 0 for a vocabulary of 256,000 ids or more,
   `idsFromLabel(label)` parses a `"11,262"`-style label back to its id count or 0, and
@@ -292,7 +293,9 @@ ids)` and only the speed delta. `PrototypeStore.historyEntry` also stores `vocab
 `formatHistory` appends `· loss masked to N ids` for masked entries; `readyDetail` appends
 `· loss masked to N of 256,000 ids` to its training line. Since v1.23.0 it also appends
 `· learning rate ×<value>` (via `PrototypeFormat.rateLabel`) when the result stores a
-`flipScale` other than 1.0; older results and the default print no note. Since v1.22.1 all of these normalize
+`flipScale` other than 1.0; older results and the default print no note. The stored value is read
+through `PrototypeFormat.normalizeScale` (since v1.24.0), so an out-of-range stored value shows
+the rate the engine would use; the absent key defaults to 1.0 (no `has` guard needed). Since v1.22.1 all of these normalize
 the stored value through `PrototypeFormat.lossMask` (2..256,000, else 0), like the engine. The history entry (`historyEntry`)
 stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines` prints it as
 `eval` (or `–`). `previousLine` and `historyLines` live in `PrototypeReport`; `historyEntry` and
@@ -389,11 +392,17 @@ tokens, ms, threads, file}` and removes the `.tmp` file on failure. SAF document
 
 ### Experiments (Experiments.kt)
 
-`Experiments.DEFS` defines the 12 controlled experiments. `Experiments.run` creates a fresh
+`Experiments.DEFS` defines the 13 controlled experiments. `Experiments.run` creates a fresh
 `Native.create()` session for each arm (same deterministic initial weights), applies the arm
 configuration, trains on the selected token stream and appends the result to
 `filesDir/experiments/results.json`. Experiment 7 is recorded as `not-run` because it needs an
-external floating-point reference.
+external floating-point reference. Since v1.24.0 an arm with `maskToStream` (experiment 13:
+`Learning rate ×1.0 vs ×0.5 vs ×0.25`) gets `vocabMaskHi` added to its config at run time:
+`Experiments.streamMask(InputStream)` reads the first 2,000,000 int32 LE tokens of the stream
+and returns highest id + 1 when it is in 2..255,999 (else 0), `streamVocabMask(ctx, tf)`
+opens an internal file or a SAF document for it; the arm result stores `vocabMaskHi` and
+`armSummary` adds `· loss masked to N ids`. The arm config JSON itself (shown in the
+description) carries only `flipScale`.
 
 ### CheckpointStore (CheckpointStore.kt)
 
@@ -481,14 +490,14 @@ Since v1.23.0 `ModelConfig.flipScale` (default 1.0; `Model::setConfig` maps non-
 to 1.0 and clamps to 0.0625..16) multiplies every per-tensor base flip probability:
 `Model::applyLearnRates()` computes the bases from the tensor names (emb.codebook 1/16, emb.up
 1/64, out_mix./mtp./acl./mem. 1/128, ctrl. 1/256, else 1/512) times `cfg_.flipScale` and calls
-the optimizer's `setBase`; it runs in the constructor and on every `setConfig`, so 1.0
-reproduces the old bases. `Model::learnBase(tensorId)` returns the effective base. `jni.cpp`
-reads `flipScale` (absent = 1.0) and reports it in `modelConfigJson`. Known side effect
-(v1.23.0): `applyLearnRates()` runs on every `setConfig` and `BinaryOptimizer::setBase` resets
-the adaptive threshold `theta_` to `baseTheta`, so a mid-session `Apply config` resets that
-adaptation (before v1.23.0 `theta_` was kept; follow-up: call `applyLearnRates()` only when
-`flipScale` or the tensor set changes). `PrototypeFormat.rateLabel` prints a stored value
-without clamping it to 0.0625..16 (display only; the engine clamps). MTP heads predict the
+the optimizer's `setBase`. It runs in the constructor; since v1.24.0 `setConfig` calls it only
+when the optimizer or `flipScale` changed (a `setConfig` with the same values keeps the
+adaptive threshold `theta_`; `BinaryOptimizer::setBase` sets `theta_ = base`), so 1.0
+reproduces the old bases and a mid-session `Apply config` no longer resets the adaptation.
+`Model::learnBase(tensorId)` and `Model::learnThreshold(tensorId)` return the effective base
+and the current adaptive threshold. `jni.cpp` reads `flipScale` (absent = 1.0) and reports it
+in `modelConfigJson`. `PrototypeFormat.rateLabel`/`normalizeScale` apply the same clamp to a
+displayed value (since v1.24.0). MTP heads predict the
 next 1–3 tokens as an auxiliary objective (`mtpTargets` = tokens `i+2 .. i+4`). `runChunk(tokens)`
 calls `forwardToken(tokens[i])` and `trainStep(tokens[i+1], ...)` for `i = 0 .. size-2`, so the
 model input never contains a future token; future tokens appear only as targets.
