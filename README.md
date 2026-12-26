@@ -321,9 +321,12 @@ histogram), foreground training service with notification actions (pause/resume/
   **not run in-app** because the engine refuses to silently substitute floating-point weights;
   experiment 11 covers the binary KV cache vs the transient FP reference KV path. The token file
   pickers list internal and `[microSD]` `.tokens` streams; a microSD stream is opened through its
-  SAF file descriptor, and "Rescan" re-reads the list. The definition text and the file pickers are
-  filled when the tab opens and after a tab switch; the chosen files stay selected while they
-  exist. Results are saved with configurations,
+  SAF file descriptor, and "Rescan" re-reads the list. Since v1.29.0 the chosen experiment, chunks
+  per arm, tokens per chunk and the token-file keys of files A and B are saved in the app
+  settings (`ExperimentForm`, prefs key `exp_form_json`) on every change and before a run, and
+  restored after a tab switch, an activity recreation and a relaunch; a saved file that no
+  longer exists falls back to the first file. The experiment catalog and the description text
+  live in pure Kotlin (`ExperimentDefs`). Results are saved with configurations,
   budgets, token files and measured metrics.
 * **Checkpoints**: atomic checkpoint directories (`weights.bin`, `optimizer.bin`, `kv.bin`,
   `engram_index.bin`, `optimizer_meta.bin`, `state.json`, `manifest.sha256` written last), verified
@@ -383,15 +386,15 @@ cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniL
 # 3. APK
 ./gradlew assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew assembleRelease   # signed with keystore/ima-release.jks (passwords in keystore.properties)
-./gradlew testDebugUnitTest # host JVM unit tests (ConfigSplitIndexTest, PrototypeTextTest, PrototypeStoreTest, StreamIdentityTest, TrainingFormTest)
+./gradlew testDebugUnitTest # host JVM unit tests (ConfigSplitIndexTest, PrototypeTextTest, PrototypeStoreTest, StreamIdentityTest, TrainingFormTest, ExperimentDefsTest, ExperimentFormTest)
 ```
 
-Installable build for the phone: `dist/IMA-Trainer-1.28.1.apk`
+Installable build for the phone: `dist/IMA-Trainer-1.29.0.apk`
 ([download the latest release](https://github.com/kengineerog/phonetrainerapp/releases/latest))
 (release build, signed with APK
-Signature Scheme v2, package `com.iqmax.ima`, version 1.28.1, versionCode 44, minSdk 29, native code for
+Signature Scheme v2, package `com.iqmax.ima`, version 1.29.0, versionCode 45, minSdk 29, native code for
 `arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
-or run `adb install -r dist/IMA-Trainer-1.28.1.apk`. Version 1.0.1 and later check GitHub Releases
+or run `adb install -r dist/IMA-Trainer-1.29.0.apk`. Version 1.0.1 and later check GitHub Releases
 for updates inside the app (see Releases below). A phone that still runs 1.0.0 must install 1.0.1
 (or a newer release) once by hand, because 1.0.0 has no updater. Uninstall any earlier debug IMA build first: a debug
 APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
@@ -405,6 +408,7 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 
 | Release | APK | Size | SHA-256 |
 |---|---|---:|---|
+| [v1.29.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.29.0) | `IMA-Trainer-1.29.0.apk` | 11,752,564 bytes | `6ebdf2780628a4722cad99d7879ed272084d2e37593770f80c66f4ab632345e7` |
 | [v1.28.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.28.1) | `IMA-Trainer-1.28.1.apk` | 11,744,376 bytes | `4ac726f1d7aa477190c1491127fb907237d779287edf01345aaea2cf04dabefc` |
 | [v1.28.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.28.0) | `IMA-Trainer-1.28.0.apk` | 11,744,636 bytes | `6fa6c0e76b803ddd805f0ff56d908168000e8b1d46dfb6e5bdcdc3c3d0016192` |
 | [v1.27.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.27.1) | `IMA-Trainer-1.27.1.apk` | 11,728,292 bytes | `08f0f693f4f3c7c189ef6919ea8cce299996a9ed8dbae7fb705a30284688e843` |

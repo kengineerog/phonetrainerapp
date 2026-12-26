@@ -31,7 +31,9 @@ app/src/main/java/com/iqmax/ima/
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
-  Experiments.kt            TokenSrc, Arm, ExperimentDef, Experiments: the 13 controlled experiments
+  Experiments.kt            TokenSrc, Experiments: runner and file I/O of the controlled experiments (run, streamMask, streamVocabMask, results.json)
+  ExperimentDefs.kt         pure catalog: Arm, ExperimentDef, ExperimentDefs (13 definitions, cfg, CHUNK_TOKENS, describe, needsTwoFiles, label, chunkTokensIndex) (v1.29.0)
+  ExperimentForm.kt         saved Experiments-tab setup: Form (expId, chunks, chunkTokens, fileA, fileB), clamped, toJson/fromJson, load/save in prefs key exp_form_json (v1.29.0)
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
@@ -410,7 +412,9 @@ tokens, ms, threads, file}` and removes the `.tmp` file on failure. SAF document
 
 ### Experiments (Experiments.kt)
 
-`Experiments.DEFS` defines the 13 controlled experiments. `Experiments.run` creates a fresh
+`ExperimentDefs.DEFS` (in `ExperimentDefs.kt`, pure Kotlin, host-tested since v1.29.0) defines the
+13 controlled experiments, the default arm config, the chunk-token choices (8/16/24/32, default
+16) and the description text (`describe`). `Experiments.run` creates a fresh
 `Native.create()` session for each arm (same deterministic initial weights), applies the arm
 configuration, trains on the selected token stream and appends the result to
 `filesDir/experiments/results.json`. Experiment 7 is recorded as `not-run` because it needs an
@@ -435,6 +439,13 @@ that form. Since v1.28.1 the form fields are domain values, `TrainingForm.config
 1..256 chunks (was 1..64), so Standard-size (128×16 = 2,048 tokens per arm) and Long-size
 (256×32 = 8,192) budgets can run as experiments; since v1.27.1 a visible label above the row
 reads `Chunks per arm (1..256), then tokens per chunk` (the placeholder stays `1..256 chunks`).
+Since v1.29.0 `ExperimentsScreen` remembers its setup: `ExperimentForm` (expId, chunks 1..256,
+chunkTokens 8/16/24/32, file keys A/B) is restored in `build()` and saved on every change and
+before a run (prefs key `exp_form_json`, `Storage.prefs`); the chunks field keeps the last valid
+number while it is empty and shows the clamped count (1..256) when `Run experiment` starts; the
+`loadingForm` guard keeps the restore and `refreshFiles()` from saving half-restored values; a
+stored file key is the internal path or the SAF URI, and a key that no longer matches a listed
+file falls back to the first file.
 
 ### CheckpointStore (CheckpointStore.kt)
 

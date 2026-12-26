@@ -3,7 +3,40 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0 and v1.28.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1 and v1.29.0 work).
+
+## v1.29.0 — 2026-12-26
+
+**The Experiments tab remembers its setup, and the experiment catalog is separated from the
+runner.** No change to the model spec, weights, checkpoints, engine libraries or the experiment
+definitions.
+
+- New `ExperimentDefs.kt` (pure Kotlin): `Arm`, `ExperimentDef`, the 13 definitions `DEFS`, the
+  default arm config `cfg`, the chunk choices `CHUNK_TOKENS = [8, 16, 24, 32]` (default 16),
+  `MAX_CHUNKS = 256`, `DEFAULT_EXP_ID = 1`, `DEFAULT_CHUNKS = 4`, `def`, `label`, `needsTwoFiles`,
+  `describe` and `chunkTokensIndex`. `Experiments.kt` keeps only `TokenSrc`, the cancel flag and
+  the runner/file I/O (`streamMask`, `streamVocabMask`, `resultsFile`, `loadResults`,
+  `appendResult`, `run`). No experiment definition or arm config changed.
+- New `ExperimentForm.kt`: the Experiments-tab setup (`Form(expId, chunks, chunkTokens, fileA,
+  fileB)`) is stored as JSON in `Storage.prefs` key `exp_form_json`. `fromJson` falls back per
+  field (unknown experiment id → 1, chunks below 1 → 4, above 256 → 256, bad chunk tokens → 16,
+  file keys only when they are JSON strings, trimmed, at most 1024 characters).
+- `ExperimentsScreen`: the saved setup is restored when the tab is built (start, tab switch,
+  activity recreation, relaunch) and saved on every experiment, chunks, tokens-per-chunk, file A
+  or file B change and before a run. The chunks field saves only a valid number, keeps the last
+  valid value in memory while empty and shows the clamped count (1..256) when the run starts.
+  `refreshFiles()` does not save while the form is loading. A saved file key that is no longer
+  listed falls back to the first file.
+- Tests: new `ExperimentDefsTest` (5 tests: 13 unique ids, the default experiment exists, each
+  description non-empty, `needsTwoFiles` equals "any arm uses file B", `chunkTokensIndex` maps
+  only the four choices) and `ExperimentFormTest` (4 tests: defaults, JSON round trip,
+  clamping/per-field fallback including non-string file keys and the 1024-character limit,
+  stored ids checked against the catalog). `PrototypeTextTest` reads `ExperimentDefs.DEFS`.
+  Total 93 host tests, 0 failed.
+- Compatibility: an app with no stored `exp_form_json` starts from experiment 1, 4 chunks, 16
+  tokens per chunk and the first listed token file, as before. Existing results, checkpoints,
+  `train_form_json` and engine configs are untouched. APK 11,752,564 bytes, SHA-256
+  `6ebdf2780628a4722cad99d7879ed272084d2e37593770f80c66f4ab632345e7`, versionCode 45.
 
 ## v1.28.1 — 2026-12-26
 

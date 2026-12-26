@@ -5,6 +5,65 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.29.0: remembered Experiments setup, catalog split from the runner
+
+**Problem.** The Experiments tab lost its setup on every tab switch and relaunch: the experiment,
+chunks per arm, tokens per chunk and chosen token files were rebuilt from the defaults each time
+`ExperimentsScreen.build()` ran, and an empty chunks field fell back to a fixed number without a
+clamp on run. The 13 experiment definitions, arm configs and description text sat in
+`Experiments.kt` next to the runner and file I/O, so the catalog could only be tested through
+JSON (one `PrototypeTextTest` case) and could not be inspected as plain data.
+
+**Investigation.** `Experiments.DEFS`, `cfg`, `CHUNK_TOKENS`, `describe` were `internal`/static
+in `Experiments.kt`; `ExperimentsScreen` filled its spinners in `build()` and kept selections in
+fields only, the chunks field read `toIntOrNull() ?: 4` on focus loss; `refreshFiles()` rebuilt
+the file spinners. `TrainingForm.kt` (v1.28.0/v1.28.1) showed the pattern: a pure form class
+with `clamped`, `toJson`, `fromJson`, per-field fallback, `load`/`save`, and a `loadingForm`
+guard in the screen.
+
+**Changes.**
+- `ExperimentDefs.kt` (new): `Arm`, `ExperimentDef`, `DEFS` (13 definitions, unchanged values),
+  `cfg`, `MAX_CHUNKS = 256`, `DEFAULT_EXP_ID = 1`, `DEFAULT_CHUNKS = 4`, `CHUNK_TOKENS = [8, 16,
+  24, 32]`, `DEFAULT_CHUNK_TOKENS = 16`, `def`, `label`, `needsTwoFiles`, `describe`,
+  `chunkTokensIndex`.
+- `Experiments.kt`: keeps `TokenSrc`, the cancel flag, `streamMask`, `streamVocabMask`,
+  `resultsFile`, `loadResults`, `appendResult`, `run`.
+- `ExperimentForm.kt` (new): `Form(expId, chunks, chunkTokens, fileA, fileB)`, `clamped`,
+  `toJson`, `fromJson` (per-field fallback; file keys only JSON strings, trimmed, at most 1024
+  characters), `load`, `save` in prefs key `exp_form_json`.
+- `ExperimentsScreen.kt`: restores the saved form in `build()` under a `loadingForm` guard,
+  saves on every experiment / chunks / tokens-per-chunk / file change and before a run, keeps
+  `lastValidChunks` while the field is empty, shows the clamped count on run, `refreshFiles()`
+  does not save during restore, `runExp()` saves the clamped form, `describe()` uses
+  `ExperimentDefs.describe`.
+- Tests: `ExperimentDefsTest` (5), `ExperimentFormTest` (4); `PrototypeTextTest` reads
+  `ExperimentDefs.DEFS`. `app/build.gradle.kts`: 1.29.0 / versionCode 45. No engine, native,
+  model or checkpoint change.
+
+**Why.** Same pattern and guarantees as `TrainingForm`: one owner for the catalog (pure data,
+host-testable, no Android classes), one owner for the stored setup (per-field fallback so an
+old or damaged JSON never blocks the tab), and one guard in the screen so listeners do not write
+defaults during restore. The experiment values are copied 1:1, so results and configs stay
+comparable with earlier releases.
+
+**Checks.** Build 491: BUILD SUCCESSFUL 3m 32s, 0 warnings, 93 tests, 0 failed. Emulator
+(x86_64, API 37, release APK installed over v1.28.1 data): default setup on first open; exp 12 /
+8 chunks / 24 tokens per chunk kept across a tab switch and a relaunch; experiment 12 smoke run
+(1×8 per arm, 3 arms = 24 tokens) finished in 19 s, result `#12 … 04:37 · done` appended with
+three arms (IMA-Diode 17.5796 / next 13.8147, IMA-PBF 16.4977 / 12.8433, IMA-SGDAT 17.4336 /
+13.6385), read back after a relaunch; file A changed to `input.txt_82186.tokens` and kept across
+a tab switch and a relaunch; 0 app crashes. First script attempts failed on script faults (tab
+lookup retry, wrong tuple unpack, popup items are `CheckedTextView`), not on app faults.
+
+**Results.** Experiments setup survives tab switches, activity recreation and relaunches on the
+emulator; the catalog is covered by 5 host tests; 93 host tests pass. The smoke run shows the
+runner still works from a restored setup (tiny budget, not a comparison).
+
+**Remaining.** Not verified: physical phone, arm64 library, microSD entries of the Experiments
+popups, the deleted-file fallback on a device, a malformed stored `exp_form_json` on a device;
+the Training/Vocabulary token-stream pickers and raw-source selections are still memory-only;
+the measurement gaps listed in `docs/PROJECT_STATUS.md` stay open.
+
 ## 2026-12-26 — v1.28.1: audit follow-ups (domain-value form, one engine config owner, Reset defaults)
 
 **Problem.** The v1.28.0 audit (SPEC 8, DESIGN 6, CORRECTNESS 8, QUALITY 7) found: the 192-token

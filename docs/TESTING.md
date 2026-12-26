@@ -11,19 +11,24 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Host engine harness | Spec validation, micro-training, checkpoint roundtrip | `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`, then `./ima_host` (or the CMake host build) |
 | Tokenizer host CLI | BPE training, vocabulary info, encode, roundtrip | `cargo run --release --bin ima_tok -- <train/info/encode/roundtrip> ...` in `tokenizer/` |
 | Tokenizer host tests | Formatted parallel encoder stream layout, `.tmp` cleanup | `cargo test --release` in `tokenizer/` (added in v1.10.0) |
-| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer, the prototype store, the stream identity sidecar and the saved Training-tab form (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`, `StreamIdentityTest.kt`, `TrainingFormTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1; stream identity tests in v1.19.0; training-form tests in v1.28.0) |
+| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer, the prototype store, the stream identity sidecar, the saved Training-tab form, the experiment catalog and the saved Experiments-tab setup (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`, `StreamIdentityTest.kt`, `TrainingFormTest.kt`, `ExperimentDefsTest.kt`, `ExperimentFormTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1; stream identity tests in v1.19.0; training-form tests in v1.28.0; experiment catalog and form tests in v1.29.0) |
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has five JVM unit-test classes since v1.28.0: `ConfigSplitIndexTest`
+The Android app module has seven JVM unit-test classes since v1.29.0: `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
 calculation) and `TrainingFormTest` (5 tests since v1.28.1, added in v1.28.0: defaults, stored-form round trip,
 engine config JSON `configJson` with the gating rules, max chunks 0 = all, clamping and
-per-field fallback including v1.28.0 keys and negative counts). They use the real `org.json`
-classes through
+per-field fallback including v1.28.0 keys and negative counts), `ExperimentDefsTest` (5 tests,
+added in v1.29.0: 13 unique experiment ids, the default experiment exists, each description
+text is not empty, `needsTwoFiles` equals "any arm uses file B", `chunkTokensIndex` maps only
+the four chunk-token choices) and `ExperimentFormTest` (4 tests, added in v1.29.0: defaults,
+JSON round trip, clamping and per-field fallback including non-string file keys and the
+1024-character limit, stored experiment ids checked against the catalog). All classes except
+`ConfigSplitIndexTest` use the real `org.json` classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest` and use no Android classes.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
@@ -808,6 +813,38 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.29.0 Remembered Experiments setup, catalog split (emulator API 37, x86_64, build 491)
+
+* Host build 491: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 3m 32s, 0 warnings, 93 tests (`ConfigSplitIndexTest` 9 + `ExperimentDefsTest` 5 +
+  `ExperimentFormTest` 4 + `PrototypeTextTest` 54 + `PrototypeStoreTest` 10 + `StreamIdentityTest` 6
+  + `TrainingFormTest` 5), 0 failed. APK 11,752,564 bytes, SHA-256 `6ebdf278…`, versionCode 45,
+  packaged libs unchanged (x86_64 1,243,624 B, arm64-v8a 1,218,008 B).
+* Emulator build 491, installed over v1.28.1 data: Experiments setup on first open — experiment 1
+  (`1. Recurrent vs non-recurrent`), 4 chunks, 16 tokens per chunk, file A and B
+  `[internal] test.csv_95402.tokens (52347 tokens)`.
+* Edited to experiment 12 (`12. IMA-Diode vs IMA-PBF vs IMA-SGDAT`), 8 chunks, 24 tokens per
+  chunk — kept after a tab switch (Dashboard → Experiments) and after a force-stop and relaunch.
+* Smoke run: experiment 12, 1 chunk × 8 tokens per arm (3 arms, 24 tokens), started from the
+  restored setup; `Finished: done · IMA-Diode vs IMA-PBF vs IMA-SGDAT` after 19 s; new result
+  `#12 IMA-Diode vs IMA-PBF vs IMA-SGDAT · 2026-12-26 04:37 · done`, `files:
+  A=test.csv_95402.tokens B=test.csv_95402.tokens · budget 1×8`; arms (full-vocab loss / next /
+  MTP): IMA-Diode 17.5796 / 13.8147 / 6.0132; IMA-PBF 16.4977 / 12.8433 / 5.9846; IMA-SGDAT
+  17.4336 / 13.6385 / 5.9125; top-1 0.0% for IMA-Diode; cycles 4.00. Tiny budget: a smoke test
+  of the saved setup and the runner, not a model comparison. The result card read the same after
+  a relaunch, and the setup after the relaunch was experiment 12, 1 chunk, 8 tokens per chunk.
+* File A changed to `[internal] input.txt_82186.tokens (480812 tokens)` (second popup item; the
+  popup items are `CheckedTextView` rows) — kept after a tab switch and after a relaunch, file B
+  stayed `test.csv_95402.tokens`.
+* 0 app crashes (`logcat -b crash`: no `iqmax` lines; only the old `uiautomator` helper crash of
+  03:22:47).
+* Updater: before the release, installed v1.29.0 read `Up to date: v1.29.0 (latest release:
+  v1.28.1)` (04:41:53); 30 s after publish (04:43:48) `/releases/latest` still returned v1.28.1;
+  04:45:34 `Up to date: v1.29.0 (latest release: v1.29.0)` (last check 04:45:34).
+* Not verified: a physical phone; the arm64 library; the microSD entries of the Experiments file
+  popups (not in the first popup page); a saved file that was deleted (fallback only in host
+  tests); a malformed stored `exp_form_json` on a device.
 
 ### v1.28.1 Audit follow-ups (domain-value form, configJson owner, Reset defaults) (emulator API 37, x86_64, build 490)
 
