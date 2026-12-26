@@ -67,13 +67,11 @@ object ExperimentForm {
             expId = expId,
             chunks = chunks,
             chunkTokens = chunkTokens,
-            fileA = fileKey(o, "fileA"),
-            fileB = fileKey(o, "fileB")
+            // A stored file key: only a JSON string counts (a null or number gives ""), trimmed and bounded.
+            fileA = PrefsJson.str(o, "fileA", MAX_KEY_LEN),
+            fileB = PrefsJson.str(o, "fileB", MAX_KEY_LEN)
         )
     }
-
-    /** A stored file key: only a JSON string counts (a null or number gives ""), trimmed and bounded. */
-    private fun fileKey(o: JSONObject, key: String): String = PrefsJson.str(o, key, MAX_KEY_LEN)
 
     fun load(ctx: Context): Form = fromJson(PrefsJson.load(ctx, KEY))
     fun save(ctx: Context, f: Form) { PrefsJson.save(ctx, KEY, toJson(f)) }

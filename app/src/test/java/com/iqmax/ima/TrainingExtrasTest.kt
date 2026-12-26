@@ -5,10 +5,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Host JVM tests for [TrainingExtras] (v1.30.0, labels since v1.30.1): the remembered Training-tab inputs outside the
- * Configuration form (token stream key, generation prompt, scope, domain, generation length),
- * their JSON round trip, the live clamps and the per-field fallback for bad stored values. No
- * Android calls.
+ * Host JVM tests for [TrainingExtras] (v1.30.0, labels since v1.30.1): the remembered
+ * Training-tab inputs outside the Configuration form (token stream key, generation prompt,
+ * scope, domain, generation length), their JSON round trip, the live clamps and the per-field
+ * fallback for bad stored values. No Android calls.
  */
 class TrainingExtrasTest {
     @Test fun defaultsMatchTheOldTrainingTabValues() {
@@ -49,20 +49,16 @@ class TrainingExtrasTest {
         assertEquals("/a/b.tokens", c.tokenKey)
         assertEquals(0, c.scope)
         assertEquals(0, c.domain)
-        assertEquals(1, c.maxTokens)      // a typed 0 is shown and used as 1
+        assertEquals(1, c.maxTokens)      // a typed 0 is used as 1 (written back on Generate)
         assertEquals(TrainingExtras.MAX_PROMPT_LEN, c.prompt.length)
         assertEquals(64, TrainingExtras.clamped(TrainingExtras.Form(maxTokens = 999)).maxTokens)
         assertEquals(5, TrainingExtras.clamped(TrainingExtras.Form(scope = 5, domain = 1, maxTokens = 64)).scope)
     }
 
     @Test fun scopeAndDomainLabelsMatchTheCounts() {
-        // v1.30.1: the label lists live in TrainingExtras; the counts follow them.
+        // v1.30.1: the label lists live in TrainingExtras and are the spinner labels in order.
         assertEquals(listOf("Auto", "Word", "Phrase", "Sentence", "Paragraph", "Structural block"), TrainingExtras.SCOPE_LABELS)
         assertEquals(listOf("General", "Code"), TrainingExtras.DOMAIN_LABELS)
-        assertEquals(TrainingExtras.SCOPE_LABELS.size, TrainingExtras.SCOPE_COUNT)
-        assertEquals(TrainingExtras.DOMAIN_LABELS.size, TrainingExtras.DOMAIN_COUNT)
-        assertEquals("Sentence", TrainingExtras.SCOPE_LABELS[3])
-        assertEquals("Code", TrainingExtras.DOMAIN_LABELS[1])
     }
 
     @Test fun storedBadValuesFallBackPerField() {

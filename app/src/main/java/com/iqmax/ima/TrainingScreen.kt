@@ -77,10 +77,9 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         data.addV(act.label("Tokenized file (.tokens, int32 LE):", 11f, Palette.dim))
         tokenSpinner = act.darkSpinner(listOf("(no tokenized files yet)"))
         // v1.30.0: the chosen stream is saved in TrainingExtras (train_extras_json) on every change.
+        // refreshTokens() keeps loadingExtras true while it swaps the adapter and calls select(idx),
+        // so a rebuild callback never saves a transient key (v1.30.1 position guard removed in v1.30.2).
         tokenSpinner.onSelect { pos ->
-            // A queued callback from the temporary position 0 after an adapter rebuild is ignored:
-            // only the position the spinner really shows counts (v1.30.1).
-            if (pos != tokenSpinner.selectedItemPosition) return@onSelect
             tokenFiles.getOrNull(pos)?.let { selectedTokenKey = it.key }
             if (!loadingExtras) saveExtras()
         }
@@ -279,7 +278,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
             try {
                 val dst = File(Engine.tokenizedDir(), "imported_" + System.currentTimeMillis() + ".tokens")
                 act.contentResolver.openInputStream(uri)?.use { ins -> FileOutputStream(dst).use { ins.copyTo(it) } }
-                act.runOnUiThread { if (!::tokenSpinner.isInitialized) return@runOnUiThread; act.toast("Imported ${dst.name}"); refreshTokens() }
+                // Select the imported stream by its key (v1.30.2), like a fresh tokenization.
+                act.runOnUiThread { if (!::tokenSpinner.isInitialized) return@runOnUiThread; act.toast("Imported ${dst.name}"); refreshTokens(dst.absolutePath) }
             } catch (t: Throwable) { act.runOnUiThread { act.toast("Import failed: ${t.message}") } }
         }
     }

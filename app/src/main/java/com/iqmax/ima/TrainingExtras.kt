@@ -16,8 +16,9 @@ import org.json.JSONObject
  * Two fallback rules (same as [ExperimentForm]): a stored value that is missing or invalid falls
  * back to the default (no token key, prompt "The quick brown fox", scope 0 = Auto, domain 0 =
  * General, 8 tokens; a stored length over 64 clamps to 64, a stored length below 1 falls back to
- * 8); the live form and a generation clamp the length to 1..64 (a typed 0 is shown and used as
- * 1). A stored empty prompt stays empty (the prompt may be cleared on purpose).
+ * 8); the live form and a generation clamp the length to 1..64 (a typed 0 is used as 1 and
+ * written back to the field on `Generate`). A stored empty prompt stays empty (the prompt may be
+ * cleared on purpose).
  */
 object TrainingExtras {
     const val KEY = "train_extras_json"
