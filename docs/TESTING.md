@@ -750,9 +750,11 @@ verified build): 11,625,772 bytes, SHA-256
   content://com.android.externalstorage.documents/tree/primary%3ADocuments%2Fima_saf`.
   * SAF token stream: Training tab → `Tokenize raw file…` → `[internal] test.csv (116.4 KB)`
     wrote `/sdcard/Documents/ima_saf/ima/tokenized/test.csv_63105.tokens` (209,388 bytes =
-    52,347 tokens, SHA-256
-    `fb0efecebfaf9e74fd85433598d1f0af9b49a2c345fe60004f192b47326e739c` — the same SHA-256 as the
-    internal `test.csv_95402.tokens`; same bytes, other name).
+    52,347 tokens; `adb shell sha256sum` gives
+    `fb0efecebfaf9e74fd85433598d1f0af9b49a2c345fe60004f192b47326e739c`, whose first 12 hex digits
+    `fb0efecebfaf…` equal the fingerprint the v1.19.0 mismatch error showed for the internal
+    `test.csv_95402.tokens`. The full hash of the internal file was not read on the release
+    build, so content equality is not proven; the names differ).
   * Build 473, Dashboard with `Latest valid: proto_1225_174926` (bound to
     `input.txt_82186.tokens`): hint ended `… from token 2,020. A stream that cannot fill the
     budget from there, or is not the stream the checkpoint trained on, is refused before
@@ -809,10 +811,21 @@ verified build): 11,625,772 bytes, SHA-256
   build 474 then reported `Installed: v1.19.1 · source: github.com/kengineerog/phonetrainerapp /
   Up to date: v1.19.1 (latest release: v1.19.1).` (`Last check: 2026-12-25 18:50:59`).
 * Not exercised in v1.19.1: removable microSD storage (the AVD has no SD card; the SAF folder is
-  on primary storage and Settings marks it "not on removable storage" as designed), a manual save
-  with no known session stream, a fresh-weights run on build 474, a continued run of a checkpoint
-  on the same stream bytes under another name, an unreadable stream, a corrupted or oversized
-  `stream.json` on the device, and anything on a physical phone.
+  on primary storage and Settings marks it "not on removable storage" as designed; the
+  `tokenStreamStorage = "saf"` → report `microSD` branch is covered only by the host test), a
+  manual save with no known session stream, a fresh-weights run on build 474, a continued run of
+  a checkpoint on the same stream bytes under another name, an unreadable stream, a corrupted or
+  oversized `stream.json` on the device, and anything on a physical phone.
+* Audit follow-up (test and docs only, APK unchanged): the `saf_folder` report assertion in
+  `PrototypeTextTest` was simplified to a direct `folder[3]` check, and the SAF stream wording
+  now says only what was measured (the 12-hex fingerprint matches the v1.19.0 fingerprint of
+  internal `test.csv_95402.tokens`; the full internal hash was not read). Host tests after the
+  change: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 1m 3s,
+  0 `w:` lines, 55 tests, 0 failed. `assembleRelease` rebuilt the APK because AGP embeds
+  `META-INF/version-control-info.textproto`: the rebuilt file (`50a6110a6efd…`, 11,709,276
+  bytes) differs from build 474 (`24025597e3dc…`, 11,709,272 bytes) only in that entry — all 888
+  other zip entries have identical CRCs. `dist/` and the GitHub release keep the
+  emulator-verified build 474.
 
 ### v1.19.0 Token-stream identity in checkpoints (emulator API 37, x86_64)
 

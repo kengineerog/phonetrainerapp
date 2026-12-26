@@ -212,9 +212,8 @@ class PrototypeTextTest {
         assertFalse(d.contains("unseen:"))
         assertEquals("checkpoint: proto_x (see Checkpoints)", lines[lines.size - 1])
         // A SAF folder on non-removable storage is named "SAF folder", not "microSD" (v1.19.1).
-        assertEquals("token stream: auto_x.tokens (1,000 tokens, SAF folder)", lines[3].replace("microSD", "SAF folder").let { lines[3] }.let {
-            PrototypeReport.readyDetail(JSONObject(r.toString()).put("tokenStreamStorage", "saf_folder")).split("\n")[3]
-        })
+        val folder = PrototypeReport.readyDetail(JSONObject(r.toString()).put("tokenStreamStorage", "saf_folder")).split("\n")
+        assertEquals("token stream: auto_x.tokens (1,000 tokens, SAF folder)", folder[3])
     }
 
     @Test fun readyDetailWithContinuedRunShowsResumedCheckpoint() {

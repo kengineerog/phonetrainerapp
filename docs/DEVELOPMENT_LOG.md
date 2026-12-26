@@ -77,7 +77,8 @@ files, why, checks, results, and what remains open.
   SHA-256 `e96bf63d93b7667b32f704c352462e1370303db7259f1a7ca02f8e88aa50d73a`.
 * Emulator API 37 x86_64 with the SAF folder `Documents/ima_saf` on primary storage:
   * Tokenized `[internal] test.csv` to the SAF folder: `test.csv_63105.tokens` (52,347 tokens,
-    SHA-256 `fb0efecebfaf…`, the same bytes as internal `test.csv_95402.tokens`).
+    SHA-256 `fb0efecebfaf…`; its first 12 hex digits match the fingerprint the v1.19.0 mismatch
+    error showed for internal `test.csv_95402.tokens`; the full internal hash was not read).
   * Build 473: bound `proto_1225_174926` refused on the SAF stream after 6 s (both streams and
     fingerprints named, no training, no new checkpoint); continued Quick run from unbound
     `proto_1225_144823` on the SAF stream READY in 147 s (499 tokens, unseen NLL 11.939, checks
@@ -103,6 +104,15 @@ files, why, checks, results, and what remains open.
   edges (removable microSD storage, manual save without a known stream, same bytes under another
   name, corrupted/oversized `stream.json`, unreadable stream, fresh weights on the current
   build).
+* Audit follow-up (test and docs only): the `saf_folder` report assertion in `PrototypeTextTest`
+  was simplified to a direct `folder[3]` check; the SAF stream comparison wording now says only
+  that the 12-hex fingerprint matches (the full internal hash was not read); the README and
+  PROJECT_STATUS known-limits text notes that a mismatch cannot be detected when the selected
+  stream cannot be read. Host tests after the change: BUILD SUCCESSFUL in 1m 3s, 55 tests, 0
+  failed; `assembleRelease` rebuilt the APK only because AGP embeds
+  `META-INF/version-control-info.textproto` (rebuilt file `50a6110a…`, 11,709,276 bytes; all 888
+  other entries CRC-identical to build 474), so `dist/` and the release asset keep the
+  emulator-verified build 474 (`24025597…`).
 * Release record: published as GitHub release `v1.19.1` (id 497973367, tag and `main` at commit
   `2e84c01`, created 2026-12-26T02:50:18Z); the asset `IMA-Trainer-1.19.1.apk` 11,709,272 bytes
   has digest `sha256:24025597e3dc378df6dd81f222e012606e0ad21af5673cf64aba6647b7d5c1bf`; the

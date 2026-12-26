@@ -112,7 +112,8 @@ Updated: 2026-12-26 (v1.19.1).
   The same stream bytes under another name count as the same stream. Since v1.19.1 the Dashboard
   hint names the different-stream refusal only when the checkpoint records a stream; checkpoints
   without `stream.json` are accepted on any stream and their hint says only that a short stream
-  is refused. The report names the stream storage: `microSD` for removable SAF storage, `SAF
+  is refused. The mismatch check also needs an identity for the selected stream: if that stream
+  cannot be read (no hash), the run is accepted. The report names the stream storage: `microSD` for removable SAF storage, `SAF
   folder` for a SAF folder on non-removable storage (since v1.19.1), `internal` otherwise. A stream that cannot fill
   the budget after the start position is refused before training. The budget, start mode and
   chosen Continue checkpoint are saved in the app settings (since v1.12.0); a tab switch, an
@@ -207,7 +208,10 @@ identity over a SAF document and the SAF descriptor seek), a mismatch refusal on
 the hint in both variants, and export then re-import of a bound checkpoint with `stream.json`
 (Verify `manifest + blobs verified, loaded`; imported copy deleted again). `PrototypeTextTest`
 now has 30 tests (55 host tests in total). Verified on builds 473/474; released as v1.19.1
-(GitHub release id 497973367). See the build status table and `docs/TESTING.md` §v1.19.1.
+(GitHub release id 497973367). A test-and-docs audit follow-up simplified one test assertion
+and corrected the SAF-stream wording (12-hex fingerprint match, not a full hash comparison);
+`dist/` and the release asset keep the emulator-verified build 474 (a rebuild differs only in
+the embedded VCS-info entry). See the build status table and `docs/TESTING.md` §v1.19.1.
 Done in v1.19.0: continued prototype runs check the token stream the checkpoint trained on —
 `StreamIdentity` (SHA-256 of the whole stream file, name, bytes, tokens) is written into the
 checkpoint sidecar `stream.json` by every prototype run (and into manual saves while the session
