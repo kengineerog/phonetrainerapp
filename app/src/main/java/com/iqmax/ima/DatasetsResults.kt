@@ -24,7 +24,7 @@ object DatasetsResults {
     const val MAX_ROWS = 20
     const val MAX_COUNT = 1_000_000_000
 
-    data class Row(val id: String = "", val downloads: Int = 0, val likes: Int = 0)
+    data class Row(val id: String, val downloads: Int, val likes: Int)
     data class Results(val query: String = "", val savedAt: Long = 0L, val rows: List<Row> = emptyList())
 
     /** Live clamp: every field is trimmed and bounded; rows are de-duplicated by id in order. */
@@ -36,12 +36,13 @@ object DatasetsResults {
         }.filter { it.id.isNotEmpty() }.distinctBy { it.id }.take(MAX_ROWS)
     )
 
-    /** Rows of a search API array (`Datasets.search` output), mapped with the same clamps. */
+    /** Rows of a search API array (`Datasets.search` output), mapped with the same clamps (a row needs a string id). */
     fun fromSearch(query: String, arr: JSONArray, savedAt: Long): Results {
         val list = ArrayList<Row>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            list.add(Row(o.optString("id", ""), intOf(o, "downloads"), intOf(o, "likes")))
+            val id = o.opt("id") as? String ?: continue
+            list.add(Row(id, intOf(o, "downloads"), intOf(o, "likes")))
         }
         return clamped(Results(query = query, savedAt = savedAt, rows = list))
     }
@@ -77,18 +78,13 @@ object DatasetsResults {
     /**
      * An int field clamped to `0..MAX_COUNT`; a missing or non-number value falls back to 0.
      * Any JSON number (Integer, Long, Double, BigDecimal) goes through Double first, so a count
-     * above 1,000,000,000 clamps to MAX_COUNT instead of wrapping negative (v1.32.0).
+     * above 1,000,000,000 clamps to MAX_COUNT instead of wrapping negative (v1.32.0);
+     * `Datasets.search` passes the raw counts on as Long (v1.32.1).
      */
     private fun intOf(o: JSONObject, key: String): Int {
-        val n = when (val v = o.opt(key)) {
-            is Int -> v
-            is Number -> {
-                val d = v.toDouble()
-                if (d.isFinite()) d.coerceIn(0.0, MAX_COUNT.toDouble()).toInt() else 0
-            }
-            else -> 0
-        }
-        return n.coerceIn(0, MAX_COUNT)
+        val v = o.opt(key) as? Number ?: return 0
+        val d = v.toDouble()
+        return if (d.isFinite()) d.coerceIn(0.0, MAX_COUNT.toDouble()).toInt() else 0
     }
 
     fun load(ctx: Context): Results = fromJson(PrefsJson.load(ctx, KEY))

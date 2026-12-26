@@ -112,7 +112,8 @@ object Datasets {
                 val arr = JSONArray(body)
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    out.put(JSONObject().put("id", o.optString("id")).put("downloads", o.optInt("downloads")).put("likes", o.optInt("likes")))
+                    // v1.32.1: raw counts as Long so DatasetsResults.intOf clamps big values instead of wrapping.
+                    out.put(JSONObject().put("id", o.optString("id")).put("downloads", o.optLong("downloads")).put("likes", o.optLong("likes")))
                 }
             }
         }

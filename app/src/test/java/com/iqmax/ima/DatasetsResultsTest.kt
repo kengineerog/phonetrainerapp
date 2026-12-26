@@ -13,6 +13,7 @@ class DatasetsResultsTest {
             .put(JSONObject().put("id", "HuggingFaceFW/fineweb").put("downloads", 9).put("likes", 9))
             .put(JSONObject().put("id", "   ").put("downloads", 5))
             .put(JSONObject().put("downloads", 7))
+            .put(JSONObject().put("id", 5).put("downloads", 9))
             .put(JSONObject().put("id", "a/b").put("downloads", -3).put("likes", 2_500_000_000L))
         val r = DatasetsResults.fromSearch(" fineweb ", arr, 1_700_000_000_000L)
         assertEquals("fineweb", r.query)

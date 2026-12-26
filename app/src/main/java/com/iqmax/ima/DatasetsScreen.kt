@@ -32,6 +32,8 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
     private var loadingForm = false
     /** True while Clear unchecks the boxes (v1.31.0): the checkbox listeners do not save then. */
     private var silentChecks = false
+    /** True when the running inspection may scroll to the dataset card (v1.32.1: false for a restore under saved results). */
+    private var pendingScroll = true
     private val main = Handler(Looper.getMainLooper())
 
     override fun build(): View {
@@ -92,7 +94,9 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         loadingForm = false
         // v1.31.0: inspect the saved dataset again; the saved file selection (put into `selected`
         // above) is checked when its file list arrives (loadTree keeps only the listed paths).
-        if (savedForm.datasetId.isNotEmpty()) inspect(savedForm.datasetId, restoreSelection = true)
+        // v1.32.1: when saved search results are shown at the top, the restored inspection does
+        // not scroll to the dataset card, so the tab opens on the saved results.
+        if (savedForm.datasetId.isNotEmpty()) inspect(savedForm.datasetId, restoreSelection = true, scroll = savedResults.rows.isEmpty())
         return rootScroll
     }
 
@@ -198,10 +202,11 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    private fun inspect(id: String, restoreSelection: Boolean = false) {
+    private fun inspect(id: String, restoreSelection: Boolean = false, scroll: Boolean = true) {
         if (id.isEmpty()) return
         currentId = id
         currentMeta = null; currentFiles = null
+        pendingScroll = scroll
         // A restored inspection (build(), v1.31.0) keeps the selection that build() put into
         // `selected`; a fresh inspection clears it and saves the new dataset id at once.
         if (!restoreSelection) { selected = mutableSetOf(); saveForm() }
@@ -240,7 +245,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
             card.addV(act.label("⚠ Gated dataset: add a Hugging Face read token in Settings to download.", 11f, Palette.warn))
         }
         detailBox.addView(card)
-        scrollToDetail()
+        if (pendingScroll) scrollToDetail()
     }
 
     private fun loadTree(id: String, meta: JSONObject) {
@@ -304,7 +309,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                 // configs and splits stay visible while files are selected.
                 detailBox.addView(card)
                 statusText.text = "Loaded ${arr.length()} files for $id"
-                scrollToDetail()
+                if (pendingScroll) scrollToDetail()
             }
         }
     }
