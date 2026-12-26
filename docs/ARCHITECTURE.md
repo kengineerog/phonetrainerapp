@@ -34,6 +34,10 @@ app/src/main/java/com/iqmax/ima/
   DatasetsResults.kt        saved Datasets-tab search results: Results (query, savedAt, rows), Row (id, downloads, likes), clamped, fromSearch, toJson/fromJson, load/save in prefs key datasets_results_json (v1.32.0)
   DatasetsDownloads.kt      process-wide Datasets download batch state: running, status, attached screen Ui (downloadStatus, downloadDone), begin(text): Boolean (false while running; owns the busy check, v1.33.1), post, finish (v1.33.0)
   DownloadText.kt           pure status lines of a Datasets download batch: IDLE, BUSY, begin, progress, failed, finished (v1.33.0)
+  SystemChecks.kt           pure texts and numbers of the Hardware-tab System checks card: Check(title, chip, detail, percent, level), Level, storage, dataset, gatedNote, token, withResult, gpuNoData, vulkan, opencl, cpu, ram, percentOf, bar, maskToken (v1.34.0)
+  HfAuth.kt                 Hugging Face token check against https://huggingface.co/api/whoami-v2: Result(ok, text), fromResponse, fromError, check(ctx, token) (v1.34.0)
+  DatasetSummary.kt         last inspected dataset summary in prefs key datasets_summary_json (id, files, bytes, gated, savedAt), fromTree, toJson/fromJson, load/save, verifiedIn, allVerified (v1.34.0)
+  CpuSampler.kt             app process CPU percent of one core between two refreshes from Process.getElapsedCpuTime() (v1.34.0)
   NetError.kt               NetError.TEXT and text(e): one network error text for Datasets requests; pure Kotlin (v1.31.2)
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
   Experiments.kt            TokenSrc, Experiments: runner and file I/O of the controlled experiments (run, streamMask, streamVocabMask, results.json)
@@ -451,6 +455,19 @@ again; the manifest line refreshes when the batch ends. The worker calls `Datase
 the application context (v1.33.1), so a recreated activity is not held by a running batch; the
 `.part` resume and the storage folder read per file are unchanged (a folder change mid-batch
 affects the remaining files while the batch line keeps the target named at the start).
+
+Since v1.34.0 the Hardware tab starts with a `System checks` card (`HardwareScreen`, values from
+`SystemChecks`): storage target (from `Storage.usage`: `targetLabel`, `targetOk`,
+`targetSaf`, `targetRemovable`, free bytes; bar = free percent), last inspected dataset share
+(the summary saved by `DatasetsScreen` after each successful listing via `DatasetSummary`,
+compared with the verified manifest bytes; bar = verified ÷ all bytes), Hugging Face token
+(`HfAuth` whoami-v2 check from the `Test token` button; 401 → REJECTED, 403 → NO ACCESS,
+network error → NOT CHECKED; the detail names Settings → Hugging Face access), Vulkan stages
+(loader, devices, compute backend: 0/33/66/100), OpenCL stages (loader, device, kernel build,
+kernel result: 0/25/50/75/100), app CPU (`CpuSampler`: `Process.getElapsedCpuTime()` per wall
+time since the last refresh; Android 8+ blocks `/proc/stat` for apps, so whole-device load is
+not available) and RAM used percent (native telemetry). The card refreshes with the screen
+tick (about 1.5 s); the GPU rows update when `Native.hardwareJson()` returns.
 
 ### Tokenizer (Tokenizer.kt)
 

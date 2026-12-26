@@ -3,7 +3,65 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0 and v1.33.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1 and v1.34.0 work).
+
+## v1.34.0 — 2026-12-26
+
+**Hardware tab: System checks card with percentage bars.** Seven live checks at the top of the
+Hardware tab, each with a title, a status chip, a detail line and a percent bar; no change to
+the model spec, weights, checkpoints or engine libraries.
+
+- **Storage target (microSD?)** — `MICROSD` when datasets go to the removable microSD card via
+  the SAF folder (free percent bar, label, stored dataset files and bytes), `INTERNAL` or
+  `NOT MICROSD` (warn), `PERMISSION` (bad) when the folder permission is lost. `Storage.usage`
+  now also returns `targetOk`.
+- **Dataset: percentage of all files** — the last inspected dataset (new `DatasetSummary`,
+  saved by `DatasetsScreen` after each successful listing: id, file count, total bytes, gated
+  flag; no file names) against the verified manifest bytes: `4 of 9 files on disk · 2.3 MB of
+  2.4 MB verified (99%) · not gated`, chip `99%` / `COMPLETE`, bar = verified ÷ all bytes; the
+  gated flag is shown (`not gated`, `gated: auto`, `GATED (manual): needs a Hugging Face token
+  with access`).
+- **Hugging Face token** — `NOT SET` with the exact place: Settings → Hugging Face access →
+  field `hf_…` → Save token; `SET` with the masked token (`hf_inva…n123`). New `HfAuth`:
+  `Test token` calls `https://huggingface.co/api/whoami-v2` with the saved token; valid →
+  "Token valid: user <name> · token role <role>"; 401 → chip `REJECTED` (warn, empty bar);
+  403 → `NO ACCESS`; network error → `NOT CHECKED`; any failed check turns the row to WARN.
+- **Vulkan GPU** — bar over the probe stages (loader 1/3, device 2/3, compute backend 3/3):
+  `PROBE ONLY` 66% on the emulator with the full device name; `READY` 100% if a compute backend
+  exists; `NO LOADER` / `NO DEVICE` (warn). `OpenCL GPU` — loader/device/kernel build/kernel
+  result (0/25/50/75/100%): `NO LOADER` on the emulator; `KERNEL OK` with the matvec time.
+- **CPU load** — app process CPU in percent of one core since the last refresh (new
+  `CpuSampler`: `android.os.Process.getElapsedCpuTime()` against the wall clock). Android 8+
+  blocks `/proc/stat` for apps with SELinux (the denial is hidden), so no normal app can read
+  whole-device CPU load: the first attempt with a `/proc/stat` sampler stayed on "sampling" on
+  the device, and the card now says in the detail line "App CPU: N% of one core since the last
+  refresh (Android 8+ blocks whole-device CPU load for apps)". The Live telemetry line says
+  "unavailable (Android 8+ blocks /proc/stat for apps)" instead of "sampling".
+- **RAM** — used of total with the used percent bar and available bytes (native telemetry).
+- New pure files and host tests: `SystemChecks.kt` (`SystemChecksTest`, 6 tests), `HfAuth.kt`
+  (`HfAuthTest`, 2), `DatasetSummary.kt` (`DatasetSummaryTest`, 2), `CpuSampler.kt`
+  (`CpuSamplerTest`, 2) → 129 tests in 18 classes.
+- Build (503, final): BUILD SUCCESSFUL in 2m 58s, 0 warnings, 129 tests in 18 classes, 0
+  failed. APK 11,808,172 bytes, SHA-256
+  `e862274fa0b9c4b5d21197a4afeed04408b9c8cee14ec0d53973dac9b938f709`, versionCode 57.
+  Earlier builds of this version: 3m 47s (127 tests), then 3m 11s and 2m 53s (129 tests); the
+  emulator runs changed the Vulkan name cut, the CPU source and the REJECTED chip.
+- Emulator (API 37, x86_64, final build over v1.33.1 data; crash buffer cleared): System
+  checks rows: Storage target `MICROSD` 99% ("microSD card: microSD (SDCARD) · free 508.6 MB of
+  510.0 MB (99% free) · stored datasets: 4 file(s) · 2.3 MB"), Dataset `Dataset:
+  Trelis/tiny-shakespeare` 99% ("4 of 9 files on disk · 2.3 MB of 2.4 MB verified (99%) · not
+  gated"), Hugging Face token `NOT SET`, Vulkan GPU `PROBE ONLY` ("Vulkan loader: yes ·
+  devices: 1 · Goldfish GFXStream (SwiftShader Device (LLVM 10.0.0)) · compute backend: no
+  (probe only in v1; training and inference run on the CPU backend)."), OpenCL GPU `NO
+  LOADER`, CPU load `5%` / `8%` ("App CPU: 8% of one core since the last refresh (Android 8+
+  blocks whole-device CPU load for apps)."), RAM `45%` / `46%`. Datasets tab re-inspected
+  Trelis → `Loaded 9 files…`; back to Hardware → the Dataset row above. Settings → dummy token
+  `hf_invalidtoken123` → Save token → row `SET` ("Saved token hf_inva…n123 (app-private
+  preferences, sent only to huggingface.co). Tap Test token to check it."); `Test token` →
+  chip `REJECTED`, bar empty, detail adds "Token rejected (HTTP 401). Check the token, or make
+  a new read token on huggingface.co/settings/tokens."; Clear token → `NOT SET`; 0 `iqmax`
+  lines in `logcat -b crash`; updater before `Up to date: v1.34.0 (latest release: v1.33.1). / Last check: 2026-12-26 10:53:08`, after publish 2026-12-26 10:54:12 still
+  `latest release: v1.33.1` (endpoint lag), then `Up to date: v1.34.0 (latest release: v1.34.0). / Last check: 2026-12-26 10:54:40`.
 
 ## v1.33.1 — 2026-12-26
 

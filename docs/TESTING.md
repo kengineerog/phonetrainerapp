@@ -15,7 +15,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has fourteen JVM unit-test classes since v1.33.0: `ConfigSplitIndexTest`
+The Android app module has eighteen JVM unit-test classes since v1.34.0: `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
@@ -40,7 +40,7 @@ added in v1.31.1: a saved list keeps only listed paths in saved order, trimmed a
 de-duplicated), `NetErrorTest` (2 tests, added in v1.31.2: `UnknownHostException`,
 `ConnectException`, `NoRouteToHostException` and `SocketTimeoutException` give `NetError.TEXT` =
 `network unavailable (no connection or timeout)`; an `IOException` with another message, a
-`RuntimeException` and an exception without a message keep their own text), `DatasetsResultsTest` (3 tests, added in v1.32.0: a search API array becomes the saved rows with trim, dropped empty/repeated ids and bounds; 20-row cap, 200-character id cut and JSON round trip; bad stored values fall back and a 3,000,000,000 count clamps to `MAX_COUNT` instead of wrapping; a row with a missing or numeric id is dropped in `fromSearch` (v1.32.1)), `DownloadTextTest` (2 tests, added in v1.33.0: `begin`, `progress` with the byte sizes, `failed` and `finished` lines; the `IDLE` and `BUSY` texts). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
+`RuntimeException` and an exception without a message keep their own text), `DatasetsResultsTest` (3 tests, added in v1.32.0: a search API array becomes the saved rows with trim, dropped empty/repeated ids and bounds; 20-row cap, 200-character id cut and JSON round trip; bad stored values fall back and a 3,000,000,000 count clamps to `MAX_COUNT` instead of wrapping; a row with a missing or numeric id is dropped in `fromSearch` (v1.32.1)), `DownloadTextTest` (2 tests, added in v1.33.0: `begin`, `progress` with the byte sizes, `failed` and `finished` lines; the `IDLE` and `BUSY` texts), `SystemChecksTest` (6 tests, added in v1.34.0: `percentOf`, `bar` and `maskToken`; storage rows for microSD, permission lost, not microSD, internal and unknown free space; dataset rows for none, partial, half, complete, empty, gated / auto / false; token rows, valid and failed results; Vulkan and OpenCL stages with full device names; CPU and RAM rows), `HfAuthTest` (2 tests, added in v1.34.0: 200 answer with user name and role, bare JSON and non-JSON; 401, 403, 503 and network error texts), `DatasetSummaryTest` (2 tests, added in v1.34.0: tree totals, JSON round trip, empty and bad values; verified manifest bytes per dataset and in total, negative sizes clamped) and `CpuSamplerTest` (2 tests, added in v1.34.0: app CPU percent between refreshes, 0 %, 100 % clamp and unusable samples). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
 Kotlin; the other classes use the real `org.json` classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest`. The test classes use no Android classes; the form
@@ -830,6 +830,53 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.34.0 Hardware System checks card (emulator API 37, x86_64, final build 503)
+
+* Host build 503 (final for v1.34.0; `./gradlew --no-daemon :app:assembleRelease
+  :app:testDebugUnitTest`): BUILD SUCCESSFUL in 2m 58s, 0 warnings, 129 tests (18 classes), 0
+  failed. APK 11,808,172 bytes, SHA-256
+  `e862274fa0b9c4b5d21197a4afeed04408b9c8cee14ec0d53973dac9b938f709`, versionCode 57; packaged
+  libs unchanged (x86_64 1,243,624 B, arm64-v8a 1,218,008 B). Earlier builds of this version:
+  3m 47s (127 tests), 3m 11s and 2m 53s (129 tests).
+* Emulator final build, installed over v1.33.1 data; `adb logcat -b crash -c` first. State:
+  Trelis/tiny-shakespeare inspected, manifest 4 verified files, microSD SAF folder, online.
+* Hardware → System checks: Storage target `MICROSD` 99% ("microSD card: microSD (SDCARD) ·
+  free 508.6 MB of 510.0 MB (99% free) · stored datasets: 4 file(s) · 2.3 MB"); Dataset
+  `Dataset: Trelis/tiny-shakespeare` `99%` ("4 of 9 files on disk · 2.3 MB of 2.4 MB verified
+  (99%) · not gated"); Hugging Face token `NOT SET` ("No token saved. Put a read token in
+  Settings → Hugging Face access (field hf_…), tap Save token, then tap Test token here. Gated
+  datasets (for example lmsys) need it."); Vulkan GPU `PROBE ONLY` 66% ("Vulkan loader: yes ·
+  devices: 1 · Goldfish GFXStream (SwiftShader Device (LLVM 10.0.0)) · compute backend: no
+  (probe only in v1; training and inference run on the CPU backend)."); OpenCL GPU `NO LOADER`
+  ("OpenCL loader: no — this device has no OpenCL loader library."); CPU load `5%` / `8%`
+  ("App CPU: 8% of one core since the last refresh (Android 8+ blocks whole-device CPU load
+  for apps)."); RAM `45%` / `46%` ("used 1.78 GB of 3.82 GB · available 2.04 GB").
+* Datasets tab: saved state restored, Trelis re-inspected → `Loaded 9 files for
+  Trelis/tiny-shakespeare` (the listing saves the `DatasetSummary`); back to Hardware → the
+  Dataset row above (before the first listing the row reads `Dataset` `NONE`).
+* Settings → dummy token `hf_invalidtoken123` → Save token → Hardware row `SET` ("Saved token
+  hf_inva…n123 (app-private preferences, sent only to huggingface.co). Tap Test token to check
+  it."); tap `Test token` → chip `REJECTED` (warn colour), bar empty, detail adds "Token
+  rejected (HTTP 401). Check the token, or make a new read token on
+  huggingface.co/settings/tokens." (real whoami-v2 request from the device).
+* Settings → Clear token → Hardware row back to `NOT SET`.
+* 0 `iqmax` lines in `logcat -b crash`.
+* Earlier builds of 1.34.0: build (a) 3m 47s showed the Vulkan name cut at 48 characters and
+  CPU load "SAMPLING" for ever — the native telemetry sampler (two samples 120 ms apart) and
+  the first `/proc/stat` sampler both failed because Android 8+ blocks `/proc/stat` for apps
+  with SELinux and hides the denial; build (b) 3m 11s kept `SAMPLING`; build (c) 2m 53s
+  showed `App CPU: 5%` and the dummy-token 401 path but kept the green `SET` chip after a
+  rejected token; the final build (d) 2m 58s adds the `REJECTED` chip and was re-checked on the
+  device.
+* Updater: before the release, installed v1.34.0 read `Up to date: v1.34.0 (latest release: v1.33.1). / Last check: 2026-12-26 10:53:08`; after publish, 2026-12-26 10:54:12
+  still `latest release: v1.33.1` (endpoint lag); then `Up to date: v1.34.0 (latest release: v1.34.0). / Last check: 2026-12-26 10:54:40`.
+* Not verified: a physical phone; the arm64 library; a valid Hugging Face token (HTTP 200
+  parsing is host-tested only); a gated dataset with access (the gated note is host-tested; the
+  device showed "not gated" for Trelis only); GPU compute backends (emulator has no OpenCL;
+  Vulkan is probe only); the free-space and dataset bars on a full microSD card; a
+  permission-lost storage folder on the device; whole-device CPU load (not available to apps
+  since Android 8).
 
 ### v1.33.1 Audit fixes for the Datasets download batch (emulator API 37, x86_64, build 502)
 

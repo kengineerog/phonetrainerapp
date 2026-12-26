@@ -5,6 +5,84 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.34.0: Hardware tab System checks card with percentage bars
+
+**Opportunity (user request).** The user asked for a way to check several things in one place,
+with percentage bars in a nice UI: which dataset is stored and what percentage of all its files
+that is; whether a gated dataset works and where to put the Hugging Face token for it; whether
+the external microSD card is the storage target; whether the Vulkan GPU is initialized; and
+CPU / GPU / RAM progress.
+
+**Changes.** New "System checks" card at the top of the Hardware tab (`HardwareScreen`), seven
+rows with a title, a status chip, a detail line and a percent bar, refreshed on the screen tick
+(about 1.5 s):
+- Storage target (`MICROSD` / `NOT MICROSD` / `INTERNAL` / `PERMISSION`): from `Storage.usage`
+  (new field `targetOk`), free percent bar, stored dataset files and bytes.
+- Dataset: the last inspected dataset (new `DatasetSummary`, saved by `DatasetsScreen` after each
+  successful listing: id, file count, total bytes, gated flag; no file names) against the
+  verified manifest bytes; bar = verified ÷ all bytes; gated flag in the detail.
+- Hugging Face token: `NOT SET` with the exact place (Settings → Hugging Face access → field
+  `hf_…` → Save token); `SET` with the masked token. New `HfAuth` (`Test token` button, whoami-v2
+  with the saved token): valid keeps `SET`; 401 → `REJECTED`, 403 → `NO ACCESS`, network error
+  → `NOT CHECKED` (warn, empty bar).
+- Vulkan GPU: stages loader (33) / devices (66) / compute backend (100); `PROBE ONLY` 66% on the
+  emulator, full device name.
+- OpenCL GPU: stages loader (25) / device (50) / kernel build (75) / kernel correct (100).
+- CPU load: new `CpuSampler`, app process CPU percent of one core since the last refresh.
+- RAM: used percent bar and available bytes from native telemetry.
+New pure helper `SystemChecks` holds all row texts and numbers; the Live telemetry CPU line now
+says "unavailable (Android 8+ blocks /proc/stat for apps)".
+
+**Investigation.** The first device run showed CPU load stuck on "SAMPLING". The native
+telemetry sampler takes its two samples only 120 ms apart and the emulator's `/proc/stat` does
+not move in that window; a first Kotlin sampler on `/proc/stat` (1.5 s window) failed too.
+Android 8 (Oreo) blocks `/proc/stat` for apps with SELinux (`dontaudit untrusted_app_all
+proc_stat:file read`, issue 37140047), which also hides the denial from logcat, so no normal app
+can read whole-device CPU load. The app's own CPU time (`Process.getElapsedCpuTime()`) is
+available on every version; the card now shows that and says so in the detail line.
+
+**Files.** New `app/src/main/java/com/iqmax/ima/SystemChecks.kt`, `HfAuth.kt`,
+`DatasetSummary.kt`, `CpuSampler.kt`; changed `HardwareScreen.kt`, `DatasetsScreen.kt`,
+`Storage.kt`, `app/build.gradle.kts` (1.34.0, versionCode 57); new tests `SystemChecksTest.kt`,
+`HfAuthTest.kt`, `DatasetSummaryTest.kt`, `CpuSamplerTest.kt`; docs (`CHANGELOG`, `FEATURES`,
+`ARCHITECTURE`, `PROJECT_STATUS`, `TESTING`, `DEVELOPMENT_LOG`), `README.md`,
+`dist/IMA-Trainer-1.34.0.apk` (and the old `dist/IMA-Trainer-1.33.1.apk` removed).
+
+**Why.** One honest place that answers "is storage on the microSD card, how much of the dataset
+is on disk, does the token work, is the GPU initialized, how busy are CPU and RAM" with simple
+bars; every value is read on the device at runtime, and where Android does not allow a reading
+(whole-device CPU load, GPU compute in v1) the card says so instead of inventing a number.
+
+**Checks.** Build 503 (final): BUILD SUCCESSFUL in 2m 58s, 0 warnings, 129 host tests in 18
+classes (117 + `SystemChecksTest` 6 + `HfAuthTest` 2 + `DatasetSummaryTest` 2 +
+`CpuSamplerTest` 2), 0 failed; APK 11,808,172 bytes, SHA-256
+`e862274fa0b9c4b5d21197a4afeed04408b9c8cee14ec0d53973dac9b938f709`, versionCode 57; packaged
+libs unchanged. Earlier builds of this version: 3m 47s (127 tests), 3m 11s and 2m 53s (129
+tests) after the emulator runs changed the Vulkan name cut, the CPU source and the REJECTED
+chip. Emulator API 37 x86_64, final build over v1.33.1 data, crash buffer cleared: Storage
+target `MICROSD` 99% ("microSD card: microSD (SDCARD) · free 508.6 MB of 510.0 MB (99% free) ·
+stored datasets: 4 file(s) · 2.3 MB"); Dataset `Dataset: Trelis/tiny-shakespeare` `99%` ("4 of
+9 files on disk · 2.3 MB of 2.4 MB verified (99%) · not gated"); Hugging Face token `NOT SET`
+with instructions; Vulkan GPU `PROBE ONLY` ("Vulkan loader: yes · devices: 1 · Goldfish
+GFXStream (SwiftShader Device (LLVM 10.0.0)) · compute backend: no (probe only in v1; training
+and inference run on the CPU backend)."); OpenCL GPU `NO LOADER`; CPU load `5%` / `8%` ("App
+CPU: 8% of one core since the last refresh (Android 8+ blocks whole-device CPU load for
+apps)."); RAM `45%` / `46%`; Datasets tab re-inspected Trelis → `Loaded 9 files…`, back to
+Hardware → the Dataset row above; Settings → dummy token `hf_invalidtoken123` → Save token →
+row `SET` ("Saved token hf_inva…n123 …"); `Test token` → chip `REJECTED`, bar empty, detail
+adds "Token rejected (HTTP 401). Check the token, or make a new read token on
+huggingface.co/settings/tokens."; Clear token → `NOT SET`; 0 `iqmax` lines in `logcat -b
+crash`; updater before `Up to date: v1.34.0 (latest release: v1.33.1). / Last check: 2026-12-26 10:53:08`, after publish 2026-12-26 10:54:12 still `latest release:
+v1.33.1` (endpoint lag), then `Up to date: v1.34.0 (latest release: v1.34.0). / Last check: 2026-12-26 10:54:40`.
+
+**Open.** A valid Hugging Face token (device check used a dummy token only; HTTP 200 parsing
+is host-tested only), a gated dataset with access and its gated note on the device, GPU
+compute backends (emulator has no OpenCL; Vulkan is probe only), the free-space and dataset
+bars on a full microSD card, a permission-lost storage folder on the device, whole-device CPU
+load (not available to apps since Android 8); arm64 library not run; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.33.1: audit fixes for the Datasets download batch
 
 **Problem (found by the v1.33.0 audit).** (1) The one-batch rule lived in the screen (the same
