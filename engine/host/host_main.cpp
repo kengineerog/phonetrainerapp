@@ -2,6 +2,7 @@
 // Build (desktop): g++ -O2 -std=c++17 -I engine/include engine/src/*.cpp engine/host/host_main.cpp
 #include "ima/model.hpp"
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <cstring>
@@ -83,12 +84,14 @@ int main(int argc, char** argv) {
         int n = argc > 2 ? std::atoi(argv[2]) : 120;
         int rounds = argc > 3 ? std::atoi(argv[3]) : 3;
         std::string optName = argc > 4 ? argv[4] : "diode";
+        int maskHi = argc > 5 ? std::atoi(argv[5]) : 0;
         ModelConfig lc;
         lc.optimizer = optimizerFromString(optName);
         lc.adaptiveDepth = false;
         lc.fixedCycles = 1;
         lc.mtpEnabled = true;
         lc.aclEnabled = true;
+        lc.vocabMaskHi = maskHi;
         Model lm(2024);
         lm.setConfig(lc);
         int pattern[8] = {65, 130, 201, 77, 512, 33, 900, 1000};
@@ -100,7 +103,8 @@ int main(int argc, char** argv) {
             hints[i].scopeLabel = i % 5;
             hints[i].boundaryLabel = i % 7;
         }
-        std::cout << "learn n=" << n << " rounds=" << rounds << " opt=" << optimizerName(lc.optimizer) << "\n";
+        std::cout << "learn n=" << n << " rounds=" << rounds << " opt=" << optimizerName(lc.optimizer)
+                  << " vocabMaskHi=" << lm.config().vocabMaskHi << "\n";
         for (int r = 0; r < rounds; ++r) {
             auto agg = lm.runChunk(toks, hints, true, false);
             std::cout << "round " << r << " lossNext=" << agg.lossNext << " loss=" << agg.loss
@@ -207,6 +211,35 @@ int main(int argc, char** argv) {
                   << " inMask=" << (inMask ? "yes" : "no") << " samePrefix="
                   << (samePrefix ? "yes" : "no") << " check=" << (pass ? "ok" : "FAIL") << "\n";
         if (!pass) return 5;
+    }
+    // 5. Vocabulary-masked loss (v1.22.0): a mask limits the loss, top-1, sampled softmax and the
+    //    held-out evaluation to ids [0, vocabMaskHi). 0/1 or > kVocab means the full range.
+    {
+        ModelConfig mc = cfg;
+        mc.vocabMaskHi = 1;
+        Model bad(4242);
+        bad.setConfig(mc);
+        bool invalidOff = bad.vocabLimit() == kVocab && bad.config().vocabMaskHi == 0;
+        const int mask = 2000;
+        mc.vocabMaskHi = mask;
+        Model masked(4242);
+        masked.setConfig(mc);
+        Model full(4242);
+        full.setConfig(cfg);
+        auto toks = makeTokens(16, mask, 31415);   // ids 0..1999: all inside the mask
+        auto hs = makeHints(16);
+        double maskedEval = masked.evaluateChunk(toks, hs);
+        double fullEval = full.evaluateChunk(toks, hs);
+        auto agg = masked.runChunk(toks, hs, true, false);
+        bool finite = std::isfinite(maskedEval) && std::isfinite(agg.lossNext) && std::isfinite(agg.loss) &&
+                      agg.top1Acc >= 0.0 && agg.top1Acc <= 1.0;
+        bool pass = invalidOff && masked.vocabLimit() == mask && full.vocabLimit() == kVocab && finite &&
+                    maskedEval > 0.0 && maskedEval < 9.0 && fullEval > 10.5;
+        std::cout << "vocabMask invalidOff=" << (invalidOff ? "yes" : "no") << " limit=" << masked.vocabLimit()
+                  << " maskedEvalNll=" << maskedEval << " fullEvalNll=" << fullEval
+                  << " maskedLossNext=" << agg.lossNext << " maskedTop1=" << agg.top1Acc
+                  << " check=" << (pass ? "ok" : "FAIL") << "\n";
+        if (!pass) return 6;
     }
     std::cout << "metrics: " << model.metricsJson() << "\n";
     return 0;

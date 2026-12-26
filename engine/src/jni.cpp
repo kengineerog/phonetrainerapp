@@ -142,7 +142,8 @@ std::string modelConfigJson(const ModelConfig& c) {
        << ",\"fixedCycles\":" << c.fixedCycles << ",\"maxCycles\":" << c.maxCycles
        << ",\"mtpEnabled\":" << (c.mtpEnabled ? "true" : "false")
        << ",\"aclEnabled\":" << (c.aclEnabled ? "true" : "false")
-       << ",\"binaryKvCache\":" << (c.binaryKvCache ? "true" : "false") << "}";
+       << ",\"binaryKvCache\":" << (c.binaryKvCache ? "true" : "false")
+       << ",\"vocabMaskHi\":" << c.vocabMaskHi << "}";
     return os.str();
 }
 
@@ -200,6 +201,9 @@ void applyConfig(Model& m, const std::string& json) {
     cfg.mtpEnabled = jsonBool(json, "mtpEnabled", cfg.mtpEnabled);
     cfg.aclEnabled = jsonBool(json, "aclEnabled", cfg.aclEnabled);
     cfg.binaryKvCache = jsonBool(json, "binaryKvCache", cfg.binaryKvCache);
+    // Loss vocabulary mask: absent in the JSON means off (full 256,000 ids), so callers that do
+    // not pass it (Training tab, experiments) keep the old full-vocab loss.
+    cfg.vocabMaskHi = jsonInt(json, "vocabMaskHi", 0);
     cfg.alpha = jsonFloat(json, "alpha", cfg.alpha);
     cfg.beta = jsonFloat(json, "beta", cfg.beta);
     cfg.gamma = jsonFloat(json, "gamma", cfg.gamma);
@@ -598,9 +602,14 @@ JNIEXPORT jstring JNICALL Java_com_iqmax_ima_Native_evaluateFile(JNIEnv* env, jo
         if (offset > 4096) { buf.erase(buf.begin(), buf.begin() + static_cast<ptrdiff_t>(offset)); offset = 0; }
         chunks++;
     }
+    int maskHi = 0;
+    {
+        std::lock_guard<std::mutex> lk(s->mu);
+        maskHi = s->model->config().vocabMaskHi;
+    }
     std::ostringstream os;
     os << "{\"ok\":true,\"nll\":" << (nt ? sum / static_cast<double>(nt) : 0.0) << ",\"tokens\":" << nt
-       << ",\"chunks\":" << chunks << "}";
+       << ",\"chunks\":" << chunks << ",\"vocabMaskHi\":" << maskHi << "}";
     {
         std::lock_guard<std::mutex> lk(s->mu);
         s->evalResult = os.str();

@@ -65,6 +65,7 @@ object PrototypeStore {
         .put("loss", r.optDouble("loss", -1.0)).put("lossNext", r.optDouble("lossNext", -1.0))
         .put("top1Acc", r.optDouble("top1Acc", -1.0)).put("tokensPerSec", r.optDouble("tokensPerSec", 0.0))
         .put("evalNll", r.optDouble("evalNll", -1.0))
+        .put("vocabLossMask", r.optInt("vocabLossMask", 0))
         .put("checkpoint", r.optString("checkpoint"))
 
     /**

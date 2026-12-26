@@ -175,6 +175,8 @@ const Model::TRef& Model::T(const std::string& name) {
 
 void Model::setConfig(const ModelConfig& cfg) {
     cfg_ = cfg;
+    // A mask outside 2..kVocab (0, 1 or too large) means the full output range.
+    if (cfg_.vocabMaskHi < 2 || cfg_.vocabMaskHi > kVocab) cfg_.vocabMaskHi = 0;
     if (cfg_.optimizer != opt_.kind()) opt_.configure(cfg_.optimizer, static_cast<int>(tref_.size()));
     if (!cfg_.engramEnabled) {
         cfg_.engramNgramEnabled = false;
@@ -989,8 +991,14 @@ void Model::outputPath(const float* h, std::vector<float>& hFinal) {
         int c = dot_bin_row(blob, cb.off + static_cast<uint64_t>(v) * kEmbDim, e128Bits_.data(), kEmbDim);
         logits_[v] = static_cast<float>(c) * scale;
     }
-    for (int v = 0; v < kVocab; ++v) probs_[v] = logits_[v];
-    softmaxInPlace(probs_.data(), kVocab);
+    // Vocabulary-masked softmax (since v1.22.0): with cfg_.vocabMaskHi set, probabilities are
+    // normalized over ids [0, lim) and ids >= lim get probability 0, so the NLL, top-1, sampled
+    // softmax and evaluation measure the vocabulary the model was given. lim == kVocab is the
+    // exact old full-vocab path.
+    const int lim = vocabLimit();
+    for (int v = 0; v < lim; ++v) probs_[v] = logits_[v];
+    softmaxInPlace(probs_.data(), lim);
+    for (int v = lim; v < kVocab; ++v) probs_[v] = 0.0f;
 }
 
 void Model::mtpForward(const float* h) {
@@ -1191,7 +1199,7 @@ StepMetrics Model::forwardToken(int tokenId, const CursorHints& hints) {
     m.engramHits = engHits_;
     m.engramCollisions = engCollisions_;
     m.engramConfidence = engConf_;
-    m.top1 = argmax(logits_.data(), kVocab);
+    m.top1 = argmax(logits_.data(), vocabLimit());
     m.scopePred = argmax(scopeProbs_.data(), kScopes);
     m.boundaryPred = argmax(lastBoundLogits_, kBoundaryClasses);
     lastStepMs_ = static_cast<uint64_t>(

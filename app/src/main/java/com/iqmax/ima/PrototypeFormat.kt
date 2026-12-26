@@ -17,12 +17,16 @@ object PrototypeFormat {
 
     /**
      * One line for the held-out evaluation: NLL, bits/token, token count and the uniform reference
-     * ln(256,000). Shared by the `unseen` check and the `unseen:` line of the card detail and report.
+     * ln(256,000) — or ln of the scored vocabulary when the run used the vocabulary-masked loss
+     * (since v1.22.0: evalUniformNll + evalUniformLabel in the result; old results have no label
+     * and print ln 256,000 as before). Shared by the `unseen` check and the `unseen:` line of the
+     * card detail and report.
      */
     fun unseenSummary(r: JSONObject): String {
         val nll = r.optDouble("evalNll", -1.0)
-        return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · uniform reference %.3f (ln 256,000)",
-            nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), r.optDouble("evalUniformNll", UNIFORM_NLL))
+        val label = r.optString("evalUniformLabel", "").ifEmpty { "256,000" }
+        return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · uniform reference %.3f (ln %s)",
+            nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), r.optDouble("evalUniformNll", UNIFORM_NLL), label)
     }
 
     /** Three-decimal number, or "–" for a missing negative value. */

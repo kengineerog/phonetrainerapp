@@ -77,6 +77,7 @@ object AutoPrototype {
             .put("tokensPerSec", old.optDouble("tokensPerSec", 0.0))
             .put("top1Acc", old.optDouble("top1Acc", -1.0))
             .put("evalNll", old.optDouble("evalNll", -1.0))
+            .put("vocabLossMask", old.optInt("vocabLossMask", 0))
             .put("time", old.optLong("time", 0))
         else null
         // History before this run (seeded from the previous saved ready result on first use),
@@ -232,9 +233,15 @@ object AutoPrototype {
         // 5. Train with the chosen starting weights; wait for the end of the run.
         if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
         val ckptName = "proto_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
+        // Since v1.22.0 the automatic run trains and scores its loss over the built vocabulary
+        // (ids [0, vocabSize)) instead of all 256,000 output ids; 0 when the vocabulary is too small
+        // for a mask (the native engine then uses the full 256,000 ids). Recorded in the result as
+        // vocabLossMask; older results and the Training tab have no mask (0 = full 256,000 ids).
+        val maskHi = vinfo.optInt("vocabSize", 0).let { if (it > SAMPLE_VOCAB_MIN) it else 0 }
+        res.put("vocabLossMask", maskHi)
         setStep("train", "Training: 0 / $maxChunks chunks")
         progressPm = 0
-        val st = train(ctx, tk, maxChunks, ckptName, streamOffset, streamId)
+        val st = train(ctx, tk, maxChunks, ckptName, streamOffset, streamId, maskHi)
         val state = st.optString("state", Engine.phase)
         if (state != "done") {
             res.put("chunksDone", st.optLong("chunksDone")).put("trainedTokens", st.optLong("tokensThisRun"))
@@ -282,9 +289,15 @@ object AutoPrototype {
         val evalStart = streamOffset + res.optLong("trainedTokens")
         setStep("eval", "Scoring unseen tokens after token " + String.format(Locale.US, "%,d", evalStart) + "…")
         val ev = evaluateUnseen(tk, evalStart)
+        // The evaluator scores the same vocabulary mask as training (vocabMaskHi in its result;
+        // 0 = the full 256,000 ids). The uniform reference is ln(mask) for a masked evaluation, so
+        // the unseen NLL is compared with the right baseline (uniform over the scored ids).
+        val evMask = if (ev.optBoolean("ok")) ev.optInt("vocabMaskHi", 0).let { if (it >= 2) it else 0 } else 0
         res.put("evalStartToken", ev.optLong("startToken")).put("evalChunks", ev.optInt("chunks", 0))
             .put("evalTokens", ev.optInt("tokens", 0)).put("evalMs", ev.optDouble("ms", 0.0))
-            .put("evalUniformNll", PrototypeFormat.UNIFORM_NLL)
+            .put("evalUniformNll", if (evMask > 0) Math.log(evMask.toDouble()) else PrototypeFormat.UNIFORM_NLL)
+            .put("evalUniformLabel", if (evMask > 0) String.format(Locale.US, "%,d", evMask) else "256,000")
+        if (evMask > 0) res.put("evalMaskHi", evMask)
         if (ev.optBoolean("ok") && ev.optInt("tokens", 0) > 0) {
             res.put("evalNll", ev.optDouble("nll", -1.0))
         } else {
@@ -492,7 +505,7 @@ object AutoPrototype {
     }
 
     /** Starts training in the engine thread from stream token [streamOffset], keeps the process in the foreground through TrainingService, waits for the result. */
-    private fun train(ctx: Context, token: Src, chunks: Int, name: String, streamOffset: Long, stream: StreamIdentity?): JSONObject {
+    private fun train(ctx: Context, token: Src, chunks: Int, name: String, streamOffset: Long, stream: StreamIdentity?, vocabMaskHi: Int = 0): JSONObject {
         val ed = Storage.prefs(ctx).edit()
             .putInt("train_max_chunks", chunks)
             .putInt("train_chunk_tokens", CHUNK_TOKENS)
@@ -506,7 +519,8 @@ object AutoPrototype {
             .put("optimizer", "diode").put("recurrentEnabled", true).put("adaptiveDepth", true)
             .put("fixedCycles", 2).put("maxCycles", 4).put("engramEnabled", true)
             .put("engramNgramEnabled", true).put("engramAssocEnabled", true)
-            .put("mtpEnabled", true).put("aclEnabled", true).put("binaryKvCache", true).toString())
+            .put("mtpEnabled", true).put("aclEnabled", true).put("binaryKvCache", true)
+            .put("vocabMaskHi", vocabMaskHi).toString())
         val latch = CountDownLatch(1)
         val done = AtomicReference<JSONObject>()
         val cb: (JSONObject) -> Unit = { jo -> done.set(jo); latch.countDown() }

@@ -39,6 +39,10 @@ struct ModelConfig {
     bool mtpEnabled = true;
     bool aclEnabled = true;
     bool binaryKvCache = true;
+    // Vocabulary mask for the loss and the sampled softmax (since v1.22.0): 0 = all kVocab output
+    // ids (the old behaviour); 2..kVocab = the softmax, NLL, top-1, sampled negatives and the
+    // held-out evaluation use only ids [0, vocabMaskHi). Weights, spec and generation are unchanged.
+    int vocabMaskHi = 0;
     float alpha = 0.5f;
     float beta = 0.05f;
     float gamma = 0.02f;
@@ -121,6 +125,8 @@ public:
 
     void setConfig(const ModelConfig& cfg);
     const ModelConfig& config() const { return cfg_; }
+    /** Output-id limit used by the loss and the sampled softmax: the configured mask or all kVocab ids. */
+    int vocabLimit() const { return (cfg_.vocabMaskHi >= 2 && cfg_.vocabMaskHi <= kVocab) ? cfg_.vocabMaskHi : kVocab; }
 
     void initializeWeights(uint64_t seed);
     void resetSequence();

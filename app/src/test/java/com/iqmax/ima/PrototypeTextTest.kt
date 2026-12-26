@@ -501,4 +501,49 @@ class PrototypeTextTest {
         assertEquals(1, PrototypeReport.formatHistory(arr, 1).size)
         assertTrue(PrototypeReport.formatHistory(JSONArray(), 12).isEmpty())
     }
+
+    // ---- v1.22.0: vocabulary-masked loss and evaluation (vocabLossMask) ----
+
+    @Test fun unseenSummaryUsesTheMaskedUniformReference() {
+        val r = JSONObject().put("evalNll", 9.128).put("evalTokens", 128)
+            .put("evalUniformNll", Math.log(11262.0)).put("evalUniformLabel", "11,262")
+        assertEquals("NLL 9.128 (13.17 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)",
+            PrototypeFormat.unseenSummary(r))
+    }
+
+    @Test fun previousLineSkipsLossDeltasWhenTheLossRangeDiffers() {
+        val r = JSONObject().put("budgetChunks", 32).put("vocabLossMask", 11262)
+            .put("lossNext", 9.512).put("loss", 16.2).put("top1Acc", 0.02).put("evalNll", 9.4).put("tokensPerSec", 2.39)
+            .put("previous", JSONObject().put("budgetChunks", 32).put("vocabLossMask", 0)
+                .put("lossNext", 12.041).put("loss", 18.719).put("top1Acc", 0.021).put("evalNll", 12.344).put("tokensPerSec", 2.32))
+        assertEquals("vs previous Quick run (32 chunks): loss not compared (previous run scored all 256,000 ids, " +
+            "this run scored 11,262 vocabulary ids) · speed +0.07 tok/s", PrototypeReport.previousLine(r))
+    }
+
+    @Test fun previousLineComparesLossValuesWithTheSameMask() {
+        val r = JSONObject().put("vocabLossMask", 11262).put("lossNext", 9.50).put("tokensPerSec", 2.4)
+            .put("previous", JSONObject().put("budgetChunks", 32).put("vocabLossMask", 11262)
+                .put("lossNext", 9.60).put("tokensPerSec", 2.4))
+        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.100 · speed +0.00 tok/s",
+            PrototypeReport.previousLine(r))
+    }
+
+    @Test fun readyDetailNotesTheMaskedLossRange() {
+        val d = PrototypeReport.readyDetail(readyResult().put("vocabLossMask", 11262))
+        assertTrue(d.contains("training: 32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.30 tok/s · " +
+            "7028 ms/chunk · loss masked to 11,262 of 256,000 ids"))
+    }
+
+    @Test fun historyKeepsAndPrintsTheMaskedLossRange() {
+        val h = PrototypeStore.historyEntry(JSONObject().put("vocabLossMask", 11262), 1000L)
+        assertEquals(11262, h.getInt("vocabLossMask"))
+        assertEquals(0, PrototypeStore.historyEntry(JSONObject(), 1000L).getInt("vocabLossMask"))
+        val arr = JSONArray().put(JSONObject().put("time", t1404).put("budgetChunks", 32).put("startWeights", "fresh")
+            .put("trainedTokens", 512).put("loss", 18.0).put("lossNext", 9.5).put("top1Acc", 0.02)
+            .put("tokensPerSec", 2.39).put("evalNll", 9.4).put("checkpoint", "proto_x").put("vocabLossMask", 11262))
+        val lines = PrototypeReport.formatHistory(arr, 12)
+        assertEquals("#1  12-25 14:04 · Quick 32 chunks · fresh weights\n" +
+            "    512 tokens · EMA 18.000 · next 9.500 · top-1 2.0% · eval 9.400\n" +
+            "    2.39 tok/s · proto_x · loss masked to 11,262 ids", lines[0])
+    }
 }

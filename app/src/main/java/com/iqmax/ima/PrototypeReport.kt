@@ -207,6 +207,10 @@ object PrototypeReport {
                 .append(" · eval ").append(PrototypeFormat.f3(h.optDouble("evalNll", -1.0))).append("\n")
             sb.append("    ").append(String.format(Locale.US, "%.2f tok/s", h.optDouble("tokensPerSec", 0.0)))
                 .append(" · ").append(h.optString("checkpoint").ifEmpty { "no checkpoint" })
+            // Entries since v1.22.0 record vocabLossMask: their loss values cover the built
+            // vocabulary, not the 256,000 output ids (older entries have no field and no marker).
+            val hmask = h.optInt("vocabLossMask", 0)
+            if (hmask >= 2) sb.append(" · loss masked to ").append(String.format(Locale.US, "%,d", hmask)).append(" ids")
             out.add(sb.toString())
         }
         return out
@@ -323,7 +327,17 @@ object PrototypeReport {
         return out
     }
 
-    /** One line: how this run changed against the previous finished run. Empty when there is none. */
+    /** Output ids a run's loss covers, for the comparison line: all 256,000 or the masked vocabulary. */
+    private fun lossRange(mask: Int): String =
+        if (mask >= 2) String.format(Locale.US, "%,d vocabulary ids", mask) else "all 256,000 ids"
+
+    /**
+     * One line: how this run changed against the previous finished run. Empty when there is none.
+     * Loss values (next-token, EMA, top-1, unseen NLL) are compared only when both runs scored the
+     * same output ids (vocabLossMask equal; 0 = all 256,000 ids, the value of older results). A run
+     * with the vocabulary-masked loss (v1.22.0) compared with an older full-vocab run prints
+     * `loss not compared (previous run scored …, this run scored …)` and only the speed delta.
+     */
     internal fun previousLine(r: JSONObject): String {
         val p = r.optJSONObject("previous") ?: return ""
         val parts = ArrayList<String>()
@@ -331,10 +345,16 @@ object PrototypeReport {
             val a = r.optDouble(key, -1.0); val b = p.optDouble(key, -1.0)
             if (a >= 0 && b >= 0) parts.add(label + " " + (if (a - b >= 0) "+" else "\u2212") + fmt(Math.abs(a - b)))
         }
-        delta("next-token loss", "lossNext") { String.format(Locale.US, "%.3f", it) }
-        delta("loss EMA", "loss") { String.format(Locale.US, "%.3f", it) }
-        delta("top-1 accuracy", "top1Acc") { String.format(Locale.US, "%.1f%%", it * 100.0) }
-        delta("unseen NLL", "evalNll") { String.format(Locale.US, "%.3f", it) }
+        val curMask = if (r.has("vocabLossMask")) r.optInt("vocabLossMask", 0) else 0
+        val prevMask = if (p.has("vocabLossMask")) p.optInt("vocabLossMask", 0) else 0
+        if (curMask == prevMask) {
+            delta("next-token loss", "lossNext") { String.format(Locale.US, "%.3f", it) }
+            delta("loss EMA", "loss") { String.format(Locale.US, "%.3f", it) }
+            delta("top-1 accuracy", "top1Acc") { String.format(Locale.US, "%.1f%%", it * 100.0) }
+            delta("unseen NLL", "evalNll") { String.format(Locale.US, "%.3f", it) }
+        } else {
+            parts.add("loss not compared (previous run scored " + lossRange(prevMask) + ", this run scored " + lossRange(curMask) + ")")
+        }
         delta("speed", "tokensPerSec") { String.format(Locale.US, "%.2f tok/s", it) }
         if (parts.isEmpty()) return ""
         val chunks = p.optInt("budgetChunks", 0)
@@ -376,6 +396,10 @@ object PrototypeReport {
         // `streamOffset`; older results also carry `resumedTokens`, but that was not a data offset.
         val streamOffset = r.optLong("streamOffset", 0)
         if (streamOffset > 0) sb.append(" · starts at token ").append(String.format(Locale.US, "%,d", streamOffset))
+        // Since v1.22.0 the automatic run scores its loss over the built vocabulary; older results
+        // have no vocabLossMask and print no note (their loss covers all 256,000 ids).
+        val lossMask = r.optInt("vocabLossMask", 0)
+        if (lossMask >= 2) sb.append(" · loss masked to ").append(String.format(Locale.US, "%,d", lossMask)).append(" of 256,000 ids")
         sb.append("\nloss: EMA ").append(PrototypeFormat.f3(r.optDouble("loss", -1.0))).append(" · next-token ").append(PrototypeFormat.f3(r.optDouble("lossNext", -1.0)))
             .append(" · MTP ").append(PrototypeFormat.f3(r.optDouble("lossMtp", -1.0)))
             .append("\n      ACL scope ").append(PrototypeFormat.f3(r.optDouble("lossScope", -1.0))).append(" · boundary ").append(PrototypeFormat.f3(r.optDouble("lossBoundary", -1.0)))

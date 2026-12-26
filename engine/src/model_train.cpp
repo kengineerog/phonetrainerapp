@@ -89,11 +89,12 @@ void Model::updateLinear(const TRef& w, const TRef* bias, const uint64_t* inBits
 }
 
 int Model::sampleTokens(const float* logits, int target, uint64_t seed, int out[33]) const {
+    const int lim = vocabLimit();
     const int K = 16;
     int topId[K];
     float topVal[K];
     for (int i = 0; i < K; ++i) { topVal[i] = -1e30f; topId[i] = -1; }
-    for (int v = 0; v < kVocab; ++v) {
+    for (int v = 0; v < lim; ++v) {
         float val = logits[v];
         if (val > topVal[K - 1]) {
             int pos = K - 1;
@@ -111,8 +112,8 @@ int Model::sampleTokens(const float* logits, int target, uint64_t seed, int out[
     for (int i = 0; i < K; ++i) if (topId[i] >= 0 && topId[i] != target) out[n++] = topId[i];
     Rng rng(mix64(seed ^ 0x51A9E1234ULL ^ stepCount_));
     for (int i = 0; i < 16; ++i) {
-        int v = static_cast<int>(rng.next() % static_cast<uint64_t>(kVocab));
-        if (v == target) v = (v + 1) % kVocab;
+        int v = static_cast<int>(rng.next() % static_cast<uint64_t>(lim));
+        if (v == target) v = (v + 1) % lim;
         bool dup = false;
         for (int j = 0; j < n; ++j) if (out[j] == v) { dup = true; break; }
         if (!dup) out[n++] = v;
@@ -174,11 +175,12 @@ ErrVec Model::sampledEmbeddingError(const float* logits, const float* probs, int
                                     uint64_t seed, double* nllOut) {
     ErrVec eOut;
     eOut.init(kEmbDim);
+    const int lim = vocabLimit();
     const int K = 16;
     int topId[K];
     float topVal[K];
     for (int i = 0; i < K; ++i) { topVal[i] = -1e30f; topId[i] = -1; }
-    for (int v = 0; v < kVocab; ++v) {
+    for (int v = 0; v < lim; ++v) {
         float val = logits[v];
         if (val > topVal[K - 1]) {
             int pos = K - 1;
@@ -199,8 +201,8 @@ ErrVec Model::sampledEmbeddingError(const float* logits, const float* probs, int
     }
     Rng rng(mix64(seed ^ 0x51A9E1234ULL ^ stepCount_));
     for (int i = 0; i < 16; ++i) {
-        int v = static_cast<int>(rng.next() % static_cast<uint64_t>(kVocab));
-        if (v == target) v = (v + 1) % kVocab;
+        int v = static_cast<int>(rng.next() % static_cast<uint64_t>(lim));
+        if (v == target) v = (v + 1) % lim;
         sample[nSample++] = v;
     }
     // Sample probability normalization from the full model distribution.
@@ -231,13 +233,14 @@ ErrVec Model::sampledEmbeddingError(const float* logits, const float* probs, int
 }
 
 double Model::sampledNll(const float* logits, int target, uint64_t seed, int* top1Out) {
+    const int lim = vocabLimit();
     const int K = 16;
     int topId[K];
     float topVal[K];
     for (int i = 0; i < K; ++i) { topVal[i] = -1e30f; topId[i] = -1; }
     int best = 0;
     float bestV = logits[0];
-    for (int v = 0; v < kVocab; ++v) {
+    for (int v = 0; v < lim; ++v) {
         float val = logits[v];
         if (val > bestV) { bestV = val; best = v; }
         if (val > topVal[K - 1]) {
@@ -258,8 +261,8 @@ double Model::sampledNll(const float* logits, int target, uint64_t seed, int* to
     for (int i = 0; i < K; ++i) if (topId[i] >= 0 && topId[i] != target) sample[n++] = topId[i];
     Rng rng(mix64(seed ^ 0xA11CE5ULL ^ stepCount_));
     for (int i = 0; i < 16; ++i) {
-        int v = static_cast<int>(rng.next() % static_cast<uint64_t>(kVocab));
-        if (v == target) v = (v + 1) % kVocab;
+        int v = static_cast<int>(rng.next() % static_cast<uint64_t>(lim));
+        if (v == target) v = (v + 1) % lim;
         sample[n++] = v;
     }
     float mx = -1e30f;
@@ -334,11 +337,12 @@ void Model::backwardMtp(const ErrVec& eH, const int mtpTargets[3], StepMetrics& 
         e128.init(kEmbDim);
         {
             // Build sampled softmax over target + top-16 + 16 random for the sampled gradient.
+            const int lim = vocabLimit();
             const int K = 16;
             float topVal[K];
             int topId[K];
             for (int i = 0; i < K; ++i) { topVal[i] = -1e30f; topId[i] = -1; }
-            for (int v = 0; v < kVocab; ++v) {
+            for (int v = 0; v < lim; ++v) {
                 float val = lg[v];
                 if (val > topVal[K - 1]) {
                     int pos = K - 1;
@@ -357,8 +361,8 @@ void Model::backwardMtp(const ErrVec& eH, const int mtpTargets[3], StepMetrics& 
             for (int i = 0; i < K; ++i) if (topId[i] >= 0 && topId[i] != mtpTargets[p]) sample[n++] = topId[i];
             Rng rng(mix64(0x777ULL + p ^ stepCount_ * 31ULL));
             for (int i = 0; i < 16; ++i) {
-                int v = static_cast<int>(rng.next() % static_cast<uint64_t>(kVocab));
-                if (v == mtpTargets[p]) v = (v + 1) % kVocab;
+                int v = static_cast<int>(rng.next() % static_cast<uint64_t>(lim));
+                if (v == mtpTargets[p]) v = (v + 1) % lim;
                 sample[n++] = v;
             }
             float mx = -1e30f;
@@ -573,7 +577,7 @@ StepMetrics Model::trainStep(int target, const int mtpTargets[3], const CursorHi
     // Main next-token loss (full softmax).
     m.lossNext = -std::log(std::max<double>(probs_[target], 1e-12));
     lastNll_ = m.lossNext;
-    m.top1 = argmax(logits_.data(), kVocab);
+    m.top1 = argmax(logits_.data(), vocabLimit());
     m.top1Correct = (m.top1 == target);
     m.cycles = lastCycles_;
     m.engramHits = engHits_;
