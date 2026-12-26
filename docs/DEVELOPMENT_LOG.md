@@ -5,6 +5,80 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.19.1 verification: virtual SD card, same-bytes continue, manual save without a stream, fresh weights
+
+### 1. What problem or opportunity was identified
+
+* The v1.19.1 audit named the last unverified edges of the checkpoint/stream binding
+  (PROJECT_STATUS priority 4): removable microSD storage (the `tokenStreamStorage = "saf"` →
+  `microSD` report branch and the removable-volume detection were covered by a host test only;
+  the AVD had no SD card), a checkpoint continued on the same stream bytes under another name, a
+  manual save made while the session stream is unknown, and a fresh-weights run on the current
+  build. This pass verifies them on build 474; no app code changes.
+
+### 2. What was investigated
+
+* `Storage.target` marks a SAF tree as removable when its volume (`treeVolume`) is removable;
+  `AutoPrototype.run` stores `saf` / `saf_folder` / `app` and `PrototypeReport` prints `microSD`
+  / `SAF folder` / `internal`.
+* The AVD `ima_test` config had `hw.sdCard=yes` and `sdcard.size=512 MB` but no image. The
+  emulator uses a qcow2 overlay next to the `-sdcard` base image (`sdcard.img.qcow2`, backing
+  file `sdcard.img`); the base file alone holds no guest data.
+* `Engine.loadCheckpoint` sets `sessionStream` from the checkpoint's `stream.json` (null when
+  absent), so a manual save right after loading an unbound checkpoint is a manual save with no
+  known session stream.
+
+### 3. What changes were implemented
+
+* No app code change. Emulator setup only: `mksdcard.exe 512M`; first start with `-sdcard`, then
+  both `sdcard.img` and `sdcard.img.qcow2` copied into `~/.android/avd/ima_test.avd/`, so plain
+  emulator starts mount `public:253,80` at `/storage/0000-0000`. The storage folder was set to
+  `ima_sd` on the card (`tree/0000-0000%3Aima_sd`).
+
+### 4. Which files and components were affected
+
+* Documentation only (`README.md`, `docs/TESTING.md` §v1.19.1b, `docs/FEATURES.md`,
+  `docs/PROJECT_STATUS.md`, this entry); build 474 (`dist/IMA-Trainer-1.19.1.apk`) unchanged.
+
+### 5. Why the chosen implementation was appropriate
+
+* Placing the SD card base and overlay in the AVD directory keeps the card (and the app's
+  persisted SAF permission for `ima_sd`) available on every later plain emulator start without a
+  `-sdcard` flag.
+
+### 6. What tests or checks were performed
+
+* Emulator API 37 x86_64, build 474 (versionCode 32), virtual SD card:
+  * Settings: `Storage target: microSD (SDCARD) · free 510.0 MB of 510.0 MB / SAF root:
+    …tree/0000-0000%3Aima_sd … ✓ Datasets and tokenized streams are written to microSD.`
+  * Tokenized `test.csv` to the card: `test.csv_9331.tokens` (52,347 tokens); full SHA-256 with
+    `adb shell sha256sum` identical to the primary-storage `test.csv_63105.tokens`
+    (`fb0efecebfaf9e74fd85433598d1f0af9b49a2c345fe60004f192b47326e739c`).
+  * Continued Quick run from bound `proto_1225_183855` on the SD stream (same bytes, other
+    name): accepted, READY 139 s, starts at token 2,020, 497 tokens, report `token stream:
+    test.csv_9331.tokens (52,347 tokens, microSD)`, unseen NLL 11.713, checks 7 / 7, checkpoint
+    `proto_1225_191506` (`stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347 tokens`).
+  * Manual save after Load `PROTO_1225_144823`: `MANUAL_1225_192056` (1,024 tokens)
+    `stream: not recorded`; its hint had no different-stream clause; deleted again.
+  * Fresh-weights Quick run: READY 156 s, 512 tokens, unseen NLL 11.833, checks 7 / 7, checkpoint
+    `proto_1225_192310` bound to the SD stream; history `#1 … fresh weights`.
+  * Cold reboot: card mounted, `test.csv_9331.tokens` present, Settings target still microSD,
+    Dashboard restored READY with `Latest valid: proto_1225_192310`. One `System UI isn't
+    responding` dialog on the fresh boot (dismissed with Wait); no app ANR or FATAL.
+
+### 7. What the results were
+
+* The removable-SAF `microSD` branch, same-bytes-under-another-name acceptance, manual save with
+  an unknown session stream (no `stream.json`, hint without the clause) and the fresh-weights
+  run all work on build 474. PROJECT_STATUS priority 4 now lists only the corrupted/oversized
+  `stream.json` and unreadable-stream cases (host tests cover parse/read) and the physical phone.
+  The AVD keeps the virtual SD card for later rounds.
+
+### 8. What remains unresolved
+
+* Not exercised: a corrupted or oversized `stream.json` on the device and an unreadable stream
+  (release build, app-private storage), anything on a physical phone.
+
 ## 2026-12-26 — v1.19.1: precise Continue hint, `SAF folder` label, SAF continued runs and export/import
 
 ### 1. What problem or opportunity was identified

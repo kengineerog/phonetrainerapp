@@ -714,6 +714,79 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.19.1b Virtual SD card verification: same-bytes continue, manual save without a stream, fresh weights (build 474, emulator API 37, x86_64)
+
+* Why: the v1.19.1 audit and PROJECT_STATUS priority 4 named the remaining unverified edges:
+  removable microSD storage (the `tokenStreamStorage = "saf"` → report `microSD` branch and the
+  removable-volume detection), a checkpoint continued on the same stream bytes under another
+  name, a manual save made while the session stream is unknown, and a fresh-weights run on the
+  current build. No app code changed in this pass (build 474, 55 host tests unchanged).
+* Virtual SD card: `mksdcard.exe 512M …/sdcard.img`; the first emulator start with
+  `-sdcard …/sdcard.img` wrote an overlay `sdcard.img.qcow2` next to the base image (all card
+  data lives in the overlay; the base file alone is empty), so both files were copied into
+  `~/.android/avd/ima_test.avd/`. Plain starts (`emulator -avd ima_test -no-window -no-audio
+  -no-boot-anim -no-snapshot -gpu swiftshader_indirect`, no `-sdcard`) then mount the card as
+  `public:253,80 mounted 0000-0000` at `/storage/0000-0000`.
+  * The cold boot showed a one-time `System UI isn't responding` dialog (dismissed with `Wait`);
+    the app itself had no ANR and no FATAL line in the crash buffer.
+  * Storage folder: Settings → `Choose storage folder` → picker drawer → `SDCARD` root (blocked:
+    `Can't use this folder`) → `CREATE NEW FOLDER` → `ima_sd` → `USE THIS FOLDER` → `ALLOW`.
+    Settings showed `Storage target: microSD (SDCARD) · free 510.0 MB of 510.0 MB / SAF root:
+    content://com.android.externalstorage.documents/tree/0000-0000%3Aima_sd / Layout:
+    ima/raw_<dataset>/ (raw files) · ima/tokenized/ (token streams) / ✓ Datasets and tokenized
+    streams are written to microSD.`
+* SAF token stream on the card: Training tab → `Tokenize raw file…` → `[internal] test.csv
+  (116.4 KB)` wrote `/storage/0000-0000/ima_sd/ima/tokenized/test.csv_9331.tokens` (209,388
+  bytes, 52,347 tokens). `adb shell sha256sum` of that file and of the primary-storage SAF file
+  `test.csv_63105.tokens` gave the same full SHA-256
+  `fb0efecebfaf9e74fd85433598d1f0af9b49a2c345fe60004f192b47326e739c` (the internal
+  `test.csv_95402.tokens` stays unreadable on the release build).
+* Same bytes under another name (continued run on the SD stream): Dashboard,
+  `Latest valid: proto_1225_183855` (2,020 tokens, bound to `test.csv_63105.tokens`), hint `…
+  from token 2,020. A stream that cannot fill the budget from there, or is not the stream the
+  checkpoint trained on, is refused before training.` Start: accepted (the identities match),
+  READY in 139 s: `continued from proto_1225_183855 (2,020 tokens trained before this run)`,
+  `data: test.csv_9331.tokens`, `token stream: test.csv_9331.tokens (52,347 tokens, microSD)`,
+  `starts at token 2,020`, `32 chunks · 497 tokens of max 512 (chunks stop at EOS) · 3.96 tok/s ·
+  3957 ms/chunk`, `EMA 19.232 · next-token 11.958`, `top-1 2.8%`, `unseen: NLL 11.713 (16.90
+  bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)`,
+  `vs previous Quick run (32 chunks): next-token loss −0.106 · loss EMA +0.285 · top-1 accuracy
+  +1.6% · unseen NLL −0.439 · speed +0.16 tok/s`, checks 7 / 7, checkpoint `proto_1225_191506`
+  (2,517 tokens, card `stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347 tokens`); history
+  `#1  12-25 19:17 · Quick 32 chunks · from proto_1225_183855 (2,020 tokens before) / 497 tokens
+  · EMA 19.232 · next 11.958 · top-1 2.8% · eval 11.713 / 3.96 tok/s · proto_1225_191506`.
+* Manual save without a known session stream: Checkpoints → `Load` on `PROTO_1225_144823` (no
+  `stream.json`) → top action `Save checkpoint` → `MANUAL_1225_192056 · VALID LAYOUT` with
+  `tokens: 1024 · steps: 1024 / last NLL: 13.6547 … / stream: not recorded`. Dashboard spinner
+  `Latest valid: manual_1225_192056` (the newest valid checkpoint): hint `Continue (latest valid
+  checkpoint): load manual_1225_192056 (1,024 tokens trained) first, … from token 1,024. A
+  stream that cannot fill the budget from there is refused before training.` (no different-stream
+  clause). The manual checkpoint was deleted again.
+* Fresh-weights run on build 474: start-mode spinner → `Start: fresh weights`; Start → READY in
+  156 s: `start: fresh weights (same deterministic start every run)`, `data:
+  test.csv_9331.tokens`, `token stream: test.csv_9331.tokens (52,347 tokens, microSD)`, `32
+  chunks · 512 tokens of max 512 (chunks stop at EOS) · 3.83 tok/s · 4226 ms/chunk`, `EMA 18.616
+  · next-token 11.997`, `top-1 3.3%`, `unseen: NLL 11.833 (17.07 bits/token) on 128 tokens after
+  the trained part`, `vs previous Quick run (32 chunks): next-token loss +0.040 · loss EMA
+  −0.615 · top-1 accuracy +0.5% · unseen NLL +0.121 · speed −0.13 tok/s`, checks 7 / 7,
+  checkpoint `proto_1225_192310` (512 tokens, `stream: test.csv_9331.tokens · fb0efecebfaf… ·
+  52,347 tokens`); history `#1  12-25 19:25 · Quick 32 chunks · fresh weights / 512 tokens · EMA
+  18.616 · next 11.997 · top-1 3.3% · eval 11.833 / 3.83 tok/s · proto_1225_192310`. The start
+  mode was switched back to `Start: continue from a checkpoint`; the spinner shows `Latest valid:
+  proto_1225_192310` with the different-stream clause in its hint.
+* After a cold reboot (same plain emulator command): `public:253,80 mounted 0000-0000`,
+  `/storage/0000-0000/ima_sd/ima/tokenized/test.csv_9331.tokens` present, Settings still showed
+  `Storage target: microSD (SDCARD) … ✓ Datasets and tokenized streams are written to
+  microSD.`, Dashboard restored `READY`, `Start: continue from a checkpoint`, `Latest valid:
+  proto_1225_192310`, hint `… from token 512. A stream that cannot fill the budget from there, or
+  is not the stream the checkpoint trained on, is refused before training.`; updater `Installed:
+  v1.19.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.19.1 (latest release:
+  v1.19.1). / Last check: 2026-12-25 19:38:49`.
+* Crash buffer: 0 FATAL lines for `com.iqmax.ima`.
+* Not exercised: a corrupted or oversized `stream.json` on the device and an unreadable stream
+  (app storage is private on the release build; host tests cover parse/read), and anything on a
+  physical phone.
+
 ### v1.19.1 Precise Continue hint, `SAF folder` report label, SAF continued runs and export/import (emulator API 37, x86_64)
 
 * Why: the v1.19.0 audit named a hint overclaim (the Dashboard hint named the different-stream
