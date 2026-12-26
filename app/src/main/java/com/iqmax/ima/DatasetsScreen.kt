@@ -28,14 +28,27 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
     private var currentId: String = ""
     private var currentFiles: JSONArray? = null
     private var selected: MutableSet<String> = mutableSetOf()
+    /** True while build() puts the saved form into the widgets (v1.31.0): the query listener does not save then. */
+    private var loadingForm = false
+    /** True while Clear unchecks the boxes (v1.31.0): the checkbox listeners do not save then. */
+    private var silentChecks = false
     private val main = Handler(Looper.getMainLooper())
 
     override fun build(): View {
+        loadingForm = true
+        val savedForm = DatasetsForm.load(act)
+        selected = savedForm.selected.toMutableSet()
         val c = act.vbox()
         c.addView(act.card("Hugging Face Dataset Manager", "Search, inspect metadata/license/revision, pick individual shards, resumable download with size + SHA-256 verification, cross-dataset dedup and storage accounting."))
 
         val search = act.card("Search Hugging Face")
-        searchEdit = act.edit("", "dataset query, e.g. fineweb")
+        searchEdit = act.edit(savedForm.query, "dataset query, e.g. fineweb")
+        // v1.31.0: the search query is saved in DatasetsForm (datasets_form_json) on every change.
+        searchEdit.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { saveForm() }
+        })
         search.addV(searchEdit)
         search.addRow(
             act.button("Search", primary = true) { doSearch() },
@@ -73,7 +86,21 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         )
         c.addView(st)
         rootScroll = act.screenScroll(c)
+        loadingForm = false
+        // v1.31.0: inspect the saved dataset again; the saved file selection is checked when its
+        // file list arrives (loadTree keeps only the paths that are listed there).
+        if (savedForm.datasetId.isNotEmpty()) inspect(savedForm.datasetId, savedForm.selected)
         return rootScroll
+    }
+
+    /** Saves the Datasets-tab inputs (v1.31.0): search query, inspected dataset id and file selection. */
+    private fun saveForm() {
+        if (loadingForm || !::searchEdit.isInitialized) return
+        DatasetsForm.save(act, DatasetsForm.Form(
+            query = searchEdit.text.toString(),
+            datasetId = currentId,
+            selected = selected.toList()
+        ))
     }
 
     /** Results of the storage-folder pickers (also delivered after an activity recreation). */
@@ -89,8 +116,10 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                 Storage.setSafTree(act, uri)
                 act.toast("Storage folder set: " + Storage.target(act).label)
                 updateManifestText()
-                // A recreated activity has no inspected dataset or file selection yet: the folder is
-                // saved and the user picks the files again. In the same activity the download continues.
+                // After an activity recreation the inspected dataset and the file selection are
+                // restored from the saved form, but the file list may still be loading when the
+                // folder result arrives: the folder is saved and the user taps Download selected
+                // again. In the same activity the download continues.
                 if (currentMeta != null && selected.isNotEmpty()) startDownload()
             }
             else -> act.toast("Unknown picker action: $action")
@@ -152,15 +181,20 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    private fun inspect(id: String) {
+    private fun inspect(id: String, restoreSelected: List<String> = emptyList()) {
         if (id.isEmpty()) return
         currentId = id
-        currentMeta = null; currentFiles = null; selected = mutableSetOf()
+        currentMeta = null; currentFiles = null; selected = restoreSelected.toMutableSet()
+        // A fresh inspection clears the selection and saves the form; a restored inspection
+        // (build(), v1.31.0) starts with the saved selection instead.
+        if (restoreSelected.isEmpty()) saveForm()
         detailBox.removeAllViews()
         statusText.text = "Fetching metadata for $id …"
         thread {
             val meta = Datasets.fetchMeta(act, id)
             main.post {
+                // A late response for an older inspection is ignored (v1.31.0).
+                if (currentId != id) return@post
                 if (!meta.optBoolean("ok")) {
                     statusText.text = "$id: ${meta.optString("error")}"
                     return@post
@@ -199,6 +233,8 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
             val (arr, err) = Datasets.fetchTree(act, id, rev)
             val cs = Datasets.configSplitIndex(meta)
             main.post {
+                // A late response for an older inspection is ignored (v1.31.0).
+                if (currentId != id) return@post
                 if (err != null) { statusText.text = "Tree error for $id: $err"; return@post }
                 currentFiles = arr
                 val card = act.card("Files (${arr.length()})", "Real sizes from the HF tree API. Select individual shards; total is computed from selected files. Config/split comes from the dataset card patterns and served splits when known.")
@@ -206,6 +242,12 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                 for (i in 0 until arr.length()) sorted.add(arr.getJSONObject(i))
                 sorted.sortBy { it.optLong("size") }
                 val limit = minOf(sorted.size, 60)
+                // v1.31.0: a restored selection keeps only the paths that are listed below.
+                val before = selected.size
+                val shown = HashSet<String>()
+                for (i in 0 until limit) shown.add(sorted[i].optString("path"))
+                selected.retainAll(shown)
+                if (selected.size != before) saveForm()
                 val total = act.label("Selected: 0 files · 0 B", 12f, Palette.accent, mono = true)
                 val checks = ArrayList<Pair<String, android.widget.CheckBox>>()
                 for (i in 0 until limit) {
@@ -218,16 +260,28 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                         textSize = 11f
                         setTextColor(Palette.text)
                         typeface = android.graphics.Typeface.MONOSPACE
-                        setOnCheckedChangeListener { _, on -> if (on) selected.add(path) else selected.remove(path); updateSel(total) }
+                        // Checked before the listener is attached, so restoring does not save again.
+                        isChecked = selected.contains(path)
+                        setOnCheckedChangeListener { _, on ->
+                            if (silentChecks) return@setOnCheckedChangeListener
+                            if (on) selected.add(path) else selected.remove(path)
+                            updateSel(total); saveForm()
+                        }
                     }
                     checks.add(Pair(path, cb))
                     card.addV(cb)
                 }
                 if (sorted.size > limit) card.addV(act.label("Showing the $limit smallest files of ${sorted.size}. Use search / smaller subsets.", 10f, Palette.dim))
                 card.addV(total)
+                updateSel(total)
                 card.addRow(
                     act.button("Download selected", primary = true) { startDownload() },
-                    act.button("Clear") { selected.clear(); for ((_, cb) in checks) cb.isChecked = false; updateSel(total) }
+                    act.button("Clear") {
+                        silentChecks = true
+                        for ((_, cb) in checks) cb.isChecked = false
+                        silentChecks = false
+                        selected.clear(); updateSel(total); saveForm()
+                    }
                 )
                 // Keep the dataset card above the file list: revision, license, gated flag,
                 // configs and splits stay visible while files are selected.
