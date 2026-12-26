@@ -27,10 +27,10 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; 19 JNI functions)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
-  Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2)
+  Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor)
   DatasetsForm.kt           saved Datasets-tab inputs: Form (query, datasetId, selected), clamped, toJson/fromJson, keepListed (v1.31.1), load/save in prefs key datasets_form_json (v1.31.0)
   DatasetsResults.kt        saved Datasets-tab search results: Results (query, savedAt, rows), Row (id, downloads, likes), clamped, fromSearch, toJson/fromJson, load/save in prefs key datasets_results_json (v1.32.0)
   DatasetsDownloads.kt      process-wide Datasets download batch state: running, status, attached screen Ui (downloadStatus, downloadDone), begin(text): Boolean (false while running; owns the busy check, v1.33.1), post, finish (v1.33.0)
@@ -45,7 +45,7 @@ app/src/main/java/com/iqmax/ima/
   ExperimentDefs.kt         catalog (no Android classes): Arm, ExperimentDef, ExperimentDefs (13 definitions, cfg, CHUNK_TOKENS, describe, needsTwoFiles, label, chunkTokensIndex) (v1.29.0)
   ExperimentForm.kt         saved Experiments-tab setup: Form (expId, chunks, chunkTokens, fileA, fileB), clamped, toJson/fromJson, load/save in prefs key exp_form_json (v1.29.0)
   RestoreIndex.kt           restoreIndex: spinner index after a rebuild or Rescan (key match, else previous position clamped), pure Kotlin, host-tested (v1.29.1)
-  CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
+  CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
   PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint)
@@ -55,7 +55,7 @@ app/src/main/java/com/iqmax/ima/
   TrainingExtras.kt         saved Training-tab inputs outside the Configuration form: Form (tokenKey, prompt, scope, domain, maxTokens), clamped, toJson/fromJson, load/save in prefs key train_extras_json (v1.30.0)
   VocabularyForm.kt         saved Vocabulary-tab inputs: Form (sourceKey, sampleIndex), SAMPLE_MB (8/32/64/128 MB), clamped, toJson/fromJson, load/save in prefs key vocab_form_json (v1.30.0)
   PrefsJson.kt              shared prefs JSON helper for the saved forms: load(ctx, key), save(ctx, key, json), str(obj, key, maxLen) (v1.30.1)
-  StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json
+  StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json; since v1.36.0 `hash(File)` uses the Rust core file hash
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
@@ -481,9 +481,10 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core`, cdylib `libima_core.so`; plan and evaluation in
-`docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic (`SystemChecks`)
-into it:
+`appcore/` is the Rust core crate (`ima_core` 0.2.0, cdylib `libima_core.so`; plan and
+evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
+(`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
+`verify_manifest`):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -494,29 +495,46 @@ into it:
   gated)`, `token_testing`, `with_result(c, status, text)` (status 0..3; unknown → NOT
   CHECKED; a VALID result keeps the base level and percent), `gpu_no_data`, `vulkan`,
   `opencl`, `cpu`, `ram`; 7 host unit tests.
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (16 functions); a
+* `appcore/src/hash.rs`: streaming SHA-256 (`sha256_bytes`, `sha256_reader`, `sha256_file`,
+  `sha256_fd` — Unix, takes ownership of a detached descriptor; 64 KiB buffer; crate `sha2`
+  0.10.9) and `verify_manifest(dir, text)` with the checkpoint rules of
+  `Model::loadCheckpoint` (line format, UTF-16 `take(60)`, plain names, duplicate check,
+  per-file SHA-256, five blob sizes, non-empty `state.json`, `IMAEIDX1` magic); 7 host unit
+  tests. Kotlin callers: `Datasets.sha256File`, the SAF verify step of `Datasets.download`,
+  `CheckpointStore.verifyManifest` (keeps the 64 KB cap and throws `BadArchive`),
+  `StreamIdentity.hash(File)`.
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (19 functions since
+  v1.36.0: `nativeSha256File`, `nativeSha256Fd`, `nativeVerifyManifest`; hash results cross as
+  `String[3]` = hex, bytes, error, the manifest check as one `String` with empty = valid); a
   `Check` crosses as `String[5]` (title, chip, detail, percent decimal text, level ordinal
   text), simple values as primitives, booleans as `jboolean`. `nativeWithResult` takes the
-  base `level` as well, so a VALID result returns the row unchanged (v1.35.1). `nativeWithResult` takes the
-  base `level` as well, so a VALID result returns the row unchanged (v1.35.1). `nativeWithResult` takes the
   base `level` as well, so a VALID result returns the row unchanged (v1.35.1).
-* `appcore/examples/bench.rs`: host benchmark of the pure functions (no JNI).
+* `appcore/examples/bench.rs`: host benchmark of the pure functions (no JNI) and of the
+  step 2 workloads (64 MiB SHA-256, one `verify_manifest`); `tools/HashBench.java` is the Java
+  baseline, `tools/CoreBench.java` the JNI harness.
 * Kotlin: `CoreNative.kt` (one object, `System.loadLibrary("ima_core")`, fallback to
   `ima.core.dir` + `System.mapLibraryName("ima_core")` for host JVM tests) and the
   `SystemChecks.kt` wrapper. `withResult` maps `HfAuth.Status` to the number explicitly and
   passes the base level ordinal; the wrapper parses percent and level fail-safe (bad values →
   0 / INFO). Only the two GPU labels (`VULKAN_TITLE`, `OPENCL_TITLE`) stay in Kotlin for the
-  pre-probe rows.
+  pre-probe rows. Since v1.36.0 `CoreNative.kt` also carries `FileHash`, fail-safe `fileHash`,
+  `sha256File`, `sha256Fd` and `verifyManifest`.
 * Host tests: Gradle task `buildCoreHost` (`cargo build --release --locked --lib` in
   `appcore/`; `--locked` since v1.35.1, no `--offline`, so a fresh clone can fetch the crates
   once and `Cargo.lock` stays exact) runs before `testDebugUnitTest` and sets `ima.core.dir` to
   `appcore/target/release`; on JDK 24+ the test JVM (the Gradle JVM: no Java toolchain is
   configured) gets `--enable-native-access=ALL-UNNAMED`. `SystemChecksTest` (6 tests; v1.35.1
-  adds level assertions to `tokenRowAndResult`) is the parity test of the Rust code. The JNI
-  benchmark harness is `tools/CoreBench.java`.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (373,336 B) and `x86_64`
-  (408,720 B), NDK 28.2.13676358, Android 29. The engine and tokenizer libraries and their
-  JNI interfaces are unchanged.
+  adds level assertions to `tokenRowAndResult`) is the parity test of the Rust code; since
+  v1.36.0 `CoreHashTest` (3 tests: known SHA-256 values, error results, a generated checkpoint
+  manifest verified and fault messages) calls `sha256File` and `verifyManifest` through
+  `CoreNative`, and `StreamIdentityTest.hashFile*` runs the Rust file hash. 135 JVM tests in 19
+  classes. The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java` is the
+  Java baseline of step 2.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (416,840 B) and `x86_64`
+  (458,192 B), NDK 28.2.13676358, Android 29. Dependencies `jni` 0.21 and `sha2` 0.10.9; the
+  aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
+  fallback, built with NDK clang/llvm-ar), x86_64 uses the built-in SHA-NI backend. The engine
+  and tokenizer libraries and their JNI interfaces are unchanged.
 
 ### Tokenizer (Tokenizer.kt)
 

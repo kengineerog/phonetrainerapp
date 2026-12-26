@@ -15,7 +15,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has eighteen JVM unit-test classes since v1.34.0: `ConfigSplitIndexTest`
+The Android app module has nineteen JVM unit-test classes since v1.36.0 (eighteen since v1.34.0): `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
@@ -48,11 +48,19 @@ classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `Vocabul
 `DatasetsForm`) import
 `android.content.Context` for `load`/`save` only, and since v1.30.1 these call `PrefsJson`
 (`Storage.prefs`); the parse, clamp and JSON code they test runs on the host JVM.
-Since v1.35.0 the Rust core crate `appcore/` has 7 host unit tests (`cargo test --release` in
-`appcore/`: numbers and mask, storage targets, dataset share, token row and result, GPU stages,
-CPU and RAM, JNI field order). The Gradle task `buildCoreHost` builds the host library before
+Since v1.35.0 the Rust core crate `appcore/` has host unit tests (`cargo test --release` in
+`appcore/`): 14 since v1.36.0 — numbers and mask, storage targets, dataset share, token row and
+result, GPU stages, CPU and RAM, JNI field order, plus 7 hash and manifest tests in `hash.rs`
+(known SHA-256 vectors, trickling and interrupted readers, error results, descriptor ownership,
+valid/CRLF manifest, bad lines, duplicates, missing file, hash mismatch, blob sizes, empty
+`state.json`, engram magic). The Gradle task `buildCoreHost` builds the host library before
 `testDebugUnitTest`; the host benchmarks are `cargo run --release --example bench` in `appcore/`
-(pure Rust) and `tools/CoreBench.java` (through JNI; commands in its header).
+(pure Rust, including the 64 MiB SHA-256 and `verify_manifest` workloads), `tools/HashBench.java`
+(Java `MessageDigest` baseline) and `tools/CoreBench.java` (through JNI; commands in its
+header; fixed in v1.36.0 for the 7-argument `nativeWithResult`). Since v1.36.0 `CoreHashTest`
+(3 tests, in the nineteen classes: known SHA-256 values, error results, a generated checkpoint
+folder verified with fault messages) calls `sha256File` and `verifyManifest` through
+`CoreNative`, and `StreamIdentityTest.hashFile*` runs the Rust file hash.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
 other verification relies on the build, the host harness/CLI, and emulator runs.
 
@@ -835,6 +843,70 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.36.0 Rust migration step 2: SHA-256 hashing and checkpoint manifest verification (emulator API 37, x86_64, build 507)
+
+* Host: `cargo test --release --locked` in `appcore/` → 14 passed, 0 failed (7 hash tests
+  added: known SHA-256 vectors; empty file; trickling reader; `Interrupted` retry; read error;
+  missing file and directory; descriptor ownership; valid/CRLF manifests; bad lines with UTF-16
+  `take(60)`; duplicates; missing file; hash mismatch; blob sizes; empty `state.json`; engram
+  magic; short engram file; constants).
+* Android libraries rebuilt for `aarch64-linux-android` (with `CC_aarch64_linux_android` /
+  `AR_aarch64_linux_android` set for `sha2-asm`) and `x86_64-linux-android` (NDK
+  28.2.13676358, Android 29, `llvm-strip --strip-unneeded`): `libima_core.so` arm64-v8a
+  416,840 B, x86_64 458,192 B; 19 `Java_com_iqmax_ima_CoreNative_*` exports each.
+  `llvm-objdump -d`: 56 `sha256h`/`sha256su0`/`sha256su1` instructions in the arm64 library, 44
+  `sha256rnds2`/`sha256msg1` instructions in the x86_64 library (the hardware backends are
+  compiled in; runtime-detected).
+* Host baseline (`tools/HashBench.java`, 64 MiB file `<temp>/ima-bench-64m.bin`, SHA-256
+  `a271990038660ae044c9d479cc40f7c49602c732551943b85244b27b685d1687`): run 1 best 134.2 ms
+  (500 MB/s), runs 2–3 best 124.1 ms / 123.8 ms (541–542 MB/s).
+* Host Rust benchmark (`cargo run --release --example bench`): `sha256_file` 64 MiB 85.2–96.4 ms
+  (696–788 MB/s); buffer sweep 64 KiB–1 MiB 79–104 ms (within noise, 64 KiB kept);
+  `verify_manifest` of 67,222,364 bytes in six files 88.2–93.2 ms best across runs; a bad
+  manifest line is rejected in 0.002 ms without reading files.
+* Host JNI benchmark (`tools/CoreBench.java`): `sha256File` 64 MiB 90.0 / 93.0 / 100.7 ms (best
+  90.0 ms, 746 MB/s; SHA-256 equal to the Java baseline); `verifyManifest` 88.2 / 93.8 / 89.6 ms
+  (best 88.2 ms); JNI card refresh 49,509.6 ns (unchanged order, test payload with base level
+  0). Earlier v1.35.1 numbers are in the step 1 section below.
+* Host build 507 (`./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest`): BUILD
+  SUCCESSFUL in 3m 55s, 0 warnings, 135 JVM tests in 19 classes, 0 failed (`CoreHashTest` 3,
+  `StreamIdentityTest` 6, `SystemChecksTest` 6, the rest as in v1.35.1); `buildCoreHost` ran
+  `cargo build --release --locked --lib`; packaged libraries: core 416,840 / 458,192 B, engine
+  1,218,008 / 1,243,624 B and tokenizer 548,896 / 605,584 B unchanged; APK 12,239,749 bytes,
+  SHA-256 `7f148360a5da270fa312da6007cd0fa9b22bc832bd0271e58e49b4d07c381fa1`, versionCode 61.
+* Emulator (API 37, `x86_64`, build 507 over v1.35.1 data, crash buffer cleared): before the
+  downloads, Hardware → System checks subtitle "Computed by the Rust core: ima_core 0.2.0
+  (Rust)."; rows: Storage target `PARTLY INTERNAL` 99% ("microSD card: microSD (SDCARD) · free
+  508.6 MB of 510.0 MB (99% free) · stored datasets: 4 file(s) · 2.3 MB · 2 file(s) · 1.2 MB are
+  in internal app storage (download them again to move them to the microSD card)"), Dataset
+  `Dataset: Trelis/tiny-shakespeare` `99%` ("4 of 9 files on disk · 2.3 MB of 2.4 MB verified
+  (99%) · not gated"), token `NOT SET`, Vulkan `PROBE ONLY`, OpenCL `NO LOADER`, `App CPU`, RAM
+  "used 1.80 GB of 3.82 GB · available 2.03 GB".
+* Datasets → re-downloaded `Trelis/tiny-shakespeare/.gitignore` (8 B, [git]) to the microSD SAF
+  folder: "Download finished: 1/1 files verified → microSD (SDCARD)." (Rust descriptor hash
+  path).
+* Datasets → Add by ID `Salesforce/wikitext`; selected the smallest LFS file
+  `wikitext-2-v1/validation-00000-of-00001.parquet` (603.3 KB, [LFS sha256]); download to the
+  microSD SAF folder: "Download finished: 1/1 files verified → microSD (SDCARD)." The batch
+  counts a file as verified only when the SHA-256 of the SAF document (hashed by Rust
+  `sha256_fd` from the detached descriptor) equals the Hugging Face LFS oid in the tree entry,
+  so this confirms the on-device Rust SHA-256 of a 603 KB SAF document is correct. Manifest
+  text: "5 verified files · 2.9 MB · 0 duplicates".
+* Hardware after: Storage target `PARTLY INTERNAL` 99% ("microSD card: microSD (SDCARD) · free
+  508.0 MB of 510.0 MB (99% free) · stored datasets: 5 file(s) · 2.9 MB · 2 file(s) · 1.2 MB are
+  in internal app storage (download them again to move them to the microSD card)"), Dataset
+  `Dataset: Salesforce/wikitext` `0%` ("1 of 16 files on disk · 603.3 KB of 613.9 MB verified
+  (0%) · not gated"), token `NOT SET`, RAM "used 1.81 GB of 3.82 GB · available 2.01 GB"; 0
+  `iqmax`/FATAL lines in `logcat -b crash`.
+* Updater: before publish `Up to date: v1.36.0 (latest release: v1.35.1). / Last check:
+  2026-12-26 12:40:11`; after publish 12:42:11 still `latest release: v1.35.1` (endpoint lag);
+  then `Up to date: v1.36.0 (latest release: v1.36.0). / Last check: 2026-12-26 12:43:14` (0
+  FATAL).
+* Not verified: benchmarks on the phone or on an arm64 device (host only); the ARM64 SHA-2
+  hardware backend and the ARM64 software fallback at runtime; checkpoint archive import
+  through the UI on the emulator (`verify_manifest` is tested in `cargo test` and
+  `CoreHashTest`); a valid Hugging Face token on the device.
 
 ### v1.35.1 Audit fixes for the Rust core step 1 (emulator API 37, x86_64, build 506)
 

@@ -5,6 +5,94 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.36.0: Rust migration step 2 — streaming SHA-256 and checkpoint manifest verification
+
+### 1. What problem or opportunity was identified
+
+The Rust-first plan (`docs/RUST_MIGRATION.md`) names step 2 as the first module with a real
+workload: the Kotlin app computed SHA-256 with `MessageDigest` in three places (`Datasets.sha256File`,
+the SAF verify loop of `Datasets.download`, and the per-file loop of
+`CheckpointStore.verifyManifest`), and `StreamIdentity.hash(File)` hashed token stream files.
+These are MB-to-GB files, so the work per JNI call is large and a speed difference can be
+measured — unlike the System checks rows of step 1.
+
+### 2. What was investigated
+
+Where hashing happens (four call sites; the SAF case only had an `InputStream`, no path); the
+rules of the checkpoint manifest check and the engine's `Model::loadCheckpoint` it mirrors (line
+format, `take(60)`, plain-name rule, blob sizes, `IMAEIDX1` magic, `state.json` non-empty);
+whether `sha2` 0.10.9 (already used by the tokenizer, in the local cargo cache) has an aarch64
+hardware path (only with the `asm`/`asm-aarch64` feature, which pulls `sha2-asm`; the built-in
+x86_64 SHA-NI path needs no C compiler); that a SAF document can be hashed without copying if
+Kotlin detaches a file descriptor (`openFileDescriptor(uri, "r").detachFd()`), the writing path
+already relies on `openFileDescriptor` for the same provider; the buffer size (sweep 64 KiB to
+1 MiB, no measurable difference).
+
+### 3. What changes were implemented
+
+* Baseline first: `tools/HashBench.java` (Java `MessageDigest` SHA-256, 64 KiB buffer,
+  `"%02x".format` hex — the replaced code) run on a generated 64 MiB file: 124–134 ms
+  (500–542 MB/s).
+* Rust core `ima_core` 0.2.0, new `appcore/src/hash.rs`: `sha256_bytes`, `sha256_reader` (64 KiB
+  buffer, `Interrupted` retry), `sha256_file`, `sha256_fd` (Unix; takes ownership and closes the
+  descriptor), `verify_manifest(dir, text)` with the Kotlin messages; 7 new Rust tests.
+* JNI: `nativeSha256File`, `nativeSha256Fd`, `nativeVerifyManifest` (19 functions in total;
+  hash results as `String[3]`: hex, bytes, error). `CoreNative.kt`: `FileHash`, fail-safe
+  `fileHash`, `sha256File`, `sha256Fd`, `verifyManifest`.
+* Kotlin: `Datasets.sha256File` and the SAF verify step (`hashDocument`) call Rust;
+  `CheckpointStore.verifyManifest` keeps the 64 KB cap and manifest read and throws `BadArchive`
+  with the Rust message (dead `HEX64_RE`, `BLOB_SIZES` removed); `StreamIdentity.hash(File)`
+  uses `CoreNative.sha256File`; `MessageDigest` remains only in `StreamIdentity.hash(InputStream)`.
+* aarch64 hardware SHA-256: `[target.'cfg(target_arch = "aarch64")'.dependencies] sha2 = { version
+  = "0.10", features = ["asm-aarch64"] }` in `appcore/Cargo.toml`; host and x86_64 builds stay on
+  the built-in SHA-NI backend with no C compiler. The aarch64 Android build needs
+  `CC_aarch64_linux_android` and `AR_aarch64_linux_android` (NDK clang, `llvm-ar`), documented
+  in `docs/RUST_MIGRATION.md`.
+* `tools/CoreBench.java`: fixed the call to `nativeWithResult` (6 arguments since v1.35.0; 7
+  since v1.35.1 added the base level — the committed harness had not compiled since then) and
+  added the step 2 benchmarks.
+* New host JVM test `CoreHashTest` (3 tests). Version 1.36.0, versionCode 61.
+
+### 4. Which files and components were affected
+
+`appcore/src/hash.rs` (new), `appcore/src/lib.rs` (module declaration, docs, version test),
+`appcore/src/bridge.rs`, `appcore/examples/bench.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`;
+`app/src/main/java/com/iqmax/ima/CoreNative.kt`, `Datasets.kt`, `CheckpointStore.kt`,
+`StreamIdentity.kt`; `app/src/test/java/com/iqmax/ima/CoreHashTest.kt` (new);
+`app/build.gradle.kts` (version); `app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`;
+`tools/HashBench.java` (new), `tools/CoreBench.java`; `dist/IMA-Trainer-1.36.0.apk`.
+
+### 5. Why the chosen implementation was appropriate
+
+One file read per call, one JNI call per file, no copying for SAF documents, and the manifest
+rules stay in one place with the same messages (the error text is user-visible). The baseline
+was recorded before the port on the same file, and the crates are pinned in `Cargo.lock`.
+Enabling the SHA-2 extension backend only for aarch64 keeps the host build free of a C
+compiler while giving the phone target the hardware path when the CPU has it. `String[3]`
+keeps the JNI surface plain (no exceptions through JNI, no JSON).
+
+### 6. What tests or checks were performed
+
+`cargo test --release --locked` in `appcore/` (14 passed); Android libraries built for both
+ABIs and checked with `llvm-objdump` (SHA-256 instructions present in both); host benchmarks:
+Java baseline 124–134 ms, Rust 85–96 ms, JNI 90.0 ms, `verify_manifest` 88.2–93.2 ms (SHA-256
+`a27199…` equal in all three); build 507 (`:app:assembleRelease :app:testDebugUnitTest`): 3m
+55s, 0 warnings, 135 JVM tests in 19 classes, 0 failed, APK 12,239,749 bytes SHA-256
+`7f148360…`; emulator API 37 x86_64: subtitle `ima_core 0.2.0 (Rust)`, rows as before, a
+603.3 KB LFS file (`Salesforce/wikitext` `wikitext-2-v1/validation-00000-of-00001.parquet`)
+downloaded to the microSD SAF folder and verified against its Hugging Face SHA-256 by the Rust
+descriptor hash, manifest 5 verified files, 0 crash lines, updater `Up to date: v1.36.0
+(latest release: v1.36.0)`.
+
+### 7. What remains unresolved
+
+No phone benchmark; the ARM64 hardware SHA-2 backend and the ARM64 software fallback were not
+run; checkpoint archive import through the UI was not exercised on the emulator; a valid
+Hugging Face token on the device is still untested; steps 3–5 of the migration (HF JSON
+parsing, pure form modules, C++ engine module evaluation) are planned, not done.
+
+---
+
 ## 2026-12-26 — v1.35.1: audit fixes for the Rust core step 1
 
 **Problem (audit of v1.35.0).** The audit found: the JNI bridge rebuilt the row with

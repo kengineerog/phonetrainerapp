@@ -5,89 +5,61 @@ history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0 and v1.35.1 work).
 
-## v1.35.1 — 2026-12-26
+## v1.36.0 — 2026-12-26
 
-**Audit fixes for the v1.35.0 Rust core step 1.** No change to the model spec, weights,
-checkpoints, data formats or the engine/tokenizer JNI interfaces.
+**Rust-first migration step 2: streaming SHA-256 hashing and checkpoint manifest verification
+in the Rust core, with the Kotlin/Java baseline recorded first and host benchmarks.** No change
+to the model spec, weights, checkpoints, data formats, dataset manifest JSON or the
+engine/tokenizer JNI interfaces.
 
-- **`withResult` keeps the row level across JNI.** The v1.35.0 bridge rebuilt the row with
-  `level = OK`, so a VALID result on a WARN/BAD/INFO base row would have turned it OK (not
-  reachable today, but a parity defect). `CoreNative.nativeWithResult` takes the base `level`
-  (`CoreNative.nativeWithResult(title, chip, detail, percent, level, status, text)`); Rust
-  `Level::from_ordinal` maps 0 OK, 1 WARN, 2 BAD, 3 INFO (other → INFO); a VALID result keeps
-  chip, percent and level, a failed result still turns the row to WARN with percent 0. Rust
-  tests cover WARN/BAD/INFO base rows; Kotlin assertions added to `tokenRowAndResult`.
-- **`maskToken` counts UTF-16 code units** like Kotlin `String.length`, `take(7)` and
-  `takeLast(4)` (ASCII tokens unchanged; a 4-emoji token with 11 UTF-16 units is tested).
-- **Fail-safe row parsing**: `SystemChecks.check` parses percent and level with defaults (bad
-  percent → 0, bad level → INFO, clamped index) instead of throwing on a bad ordinal.
-- **Dead labels removed**: `STORAGE_TITLE`, `TOKEN_TITLE`, `CPU_TITLE`, `RAM_TITLE` in
-  `SystemChecks.kt` had no callers; only `VULKAN_TITLE` and `OPENCL_TITLE` remain.
-- **Portable `buildCoreHost`**: `cargo build --release --locked --lib` (no `--offline`), so a
-  fresh clone can fetch the crates once while `Cargo.lock` stays exact; the native-access
-  comment states that the test JVM is the Gradle JVM (no Java toolchain is configured).
-- **Benchmark harness committed**: `tools/CoreBench.java` is the JNI benchmark (commands in
-  its header and in `docs/RUST_MIGRATION.md`); the JNI boundary cost is stated as the measured
-  range, about 4–8 µs per call that passes strings or returns a `String[]` (4.0–8.4 µs).
-- **Roadmap corrected** (audit advice): step 2 is dataset data processing — manifest
-  scan/verify and SHA-256 hashing of downloaded files — with the Kotlin baseline recorded
-  before the port; HF JSON parsing and the form/parse modules follow after that.
-- Crate `ima_core` 0.1.1; `libima_core.so` arm64-v8a 373,336 B, x86_64 408,720 B (NDK
-  28.2.13676358, Android 29, stripped).
-- Build 506: BUILD SUCCESSFUL in 3m 24s, 0 warnings, 132 host JVM tests in 18 classes, 0
-  failed, `cargo test --release` 7 passed; APK 12,193,737 bytes, SHA-256
-  `a9dbda6406bf60d6c5192549ee155898f12236780f9a2f2054f580793d3e023e`, versionCode 60.
-- Emulator (API 37, x86_64, build 506 over v1.35.0 data; crash buffer cleared): System checks
-  subtitle "Computed by the Rust core: ima_core 0.1.1 (Rust)."; Storage target `PARTLY
-  INTERNAL` 99%, Dataset `Dataset: Trelis/tiny-shakespeare` `99%` ("4 of 9 files on disk ·
-  2.3 MB of 2.4 MB verified (99%) · not gated"), token `NOT SET`, RAM "used 1.82 GB of
-  3.82 GB · available 2.00 GB"; Settings → dummy token `hf_invalidtoken123` → Save token →
-  `SET` → `Test token` → chip `REJECTED`, detail adds "Token rejected (HTTP 401). Check the
-  token, or make a new read token on huggingface.co/settings/tokens."; Clear token → `NOT
-  SET`; 0 `iqmax` lines in `logcat -b crash`; updater before `Up to date: v1.35.1 (latest release: v1.35.0). / Last check: 2026-12-26 12:00:16`, after publish
-  2026-12-26 12:01:45 still `latest release: v1.35.0` (endpoint lag), then `Up to date: v1.35.1 (latest release: v1.35.1). / Last check: 2026-12-26 12:03:24`.
-
-## v1.35.1 — 2026-12-26
-
-**Audit fixes for the v1.35.0 Rust core step 1.** No change to the model spec, weights,
-checkpoints, data formats or the engine/tokenizer JNI interfaces.
-
-- **`withResult` keeps the row level across JNI.** The v1.35.0 bridge rebuilt the row with
-  `level = OK`, so a VALID result on a WARN/BAD/INFO base row would have turned it OK (not
-  reachable today, but a parity defect). `CoreNative.nativeWithResult` takes the base `level`
-  (`CoreNative.nativeWithResult(title, chip, detail, percent, level, status, text)`); Rust
-  `Level::from_ordinal` maps 0 OK, 1 WARN, 2 BAD, 3 INFO (other → INFO); a VALID result keeps
-  chip, percent and level, a failed result still turns the row to WARN with percent 0. Rust
-  tests cover WARN/BAD/INFO base rows; Kotlin assertions added to `tokenRowAndResult`.
-- **`maskToken` counts UTF-16 code units** like Kotlin `String.length`, `take(7)` and
-  `takeLast(4)` (ASCII tokens unchanged; a 4-emoji token with 11 UTF-16 units is tested).
-- **Fail-safe row parsing**: `SystemChecks.check` parses percent and level with defaults (bad
-  percent → 0, bad level → INFO, clamped index) instead of throwing on a bad ordinal.
-- **Dead labels removed**: `STORAGE_TITLE`, `TOKEN_TITLE`, `CPU_TITLE`, `RAM_TITLE` in
-  `SystemChecks.kt` had no callers; only `VULKAN_TITLE` and `OPENCL_TITLE` remain.
-- **Portable `buildCoreHost`**: `cargo build --release --locked --lib` (no `--offline`), so a
-  fresh clone can fetch the crates once while `Cargo.lock` stays exact; the native-access
-  comment states that the test JVM is the Gradle JVM (no Java toolchain is configured).
-- **Benchmark harness committed**: `tools/CoreBench.java` is the JNI benchmark (commands in
-  its header and in `docs/RUST_MIGRATION.md`); the JNI boundary cost is stated as the measured
-  range, about 4–8 µs per call that passes strings or returns a `String[]` (4.0–8.4 µs).
-- **Roadmap corrected** (audit advice): step 2 is dataset data processing — manifest
-  scan/verify and SHA-256 hashing of downloaded files — with the Kotlin baseline recorded
-  before the port; HF JSON parsing and the form/parse modules follow after that.
-- Crate `ima_core` 0.1.1; `libima_core.so` arm64-v8a 373,336 B, x86_64 408,720 B (NDK
-  28.2.13676358, Android 29, stripped).
-- Build 506: BUILD SUCCESSFUL in 3m 24s, 0 warnings, 132 host JVM tests in 18 classes, 0
-  failed, `cargo test --release` 7 passed; APK 12,193,737 bytes, SHA-256
-  `a9dbda6406bf60d6c5192549ee155898f12236780f9a2f2054f580793d3e023e`, versionCode 60.
-- Emulator (API 37, x86_64, build 506 over v1.35.0 data; crash buffer cleared): System checks
-  subtitle "Computed by the Rust core: ima_core 0.1.1 (Rust)."; Storage target `PARTLY
-  INTERNAL` 99%, Dataset `Dataset: Trelis/tiny-shakespeare` `99%` ("4 of 9 files on disk ·
-  2.3 MB of 2.4 MB verified (99%) · not gated"), token `NOT SET`, RAM "used 1.82 GB of
-  3.82 GB · available 2.00 GB"; Settings → dummy token `hf_invalidtoken123` → Save token →
-  `SET` → `Test token` → chip `REJECTED`, detail adds "Token rejected (HTTP 401). Check the
-  token, or make a new read token on huggingface.co/settings/tokens."; Clear token → `NOT
-  SET`; 0 `iqmax` lines in `logcat -b crash`; updater before `Up to date: v1.35.1 (latest release: v1.35.0). / Last check: 2026-12-26 12:00:16`, after publish
-  2026-12-26 12:01:45 still `latest release: v1.35.0` (endpoint lag), then `Up to date: v1.35.1 (latest release: v1.35.1). / Last check: 2026-12-26 12:03:24`.
+- **Rust core `ima_core` 0.2.0** — new `appcore/src/hash.rs` (crate `sha2` 0.10.9): streaming
+  SHA-256 of a file, a byte reader and an open file descriptor (`sha256_fd` takes ownership and
+  always closes the descriptor; 64 KiB buffer) and `verify_manifest(dir, text)` with the full
+  checkpoint manifest rules and error messages of the replaced Kotlin code (line format
+  `<64 lowercase hex>  <name>`, UTF-16 length and `take(60)`, plain names, no duplicate names,
+  every listed file present with that SHA-256, the five blob sizes, listed non-empty
+  `state.json`, `IMAEIDX1` magic). 7 new Rust tests (14 total).
+- **JNI**: 3 new exports (19 in total): `nativeSha256File`, `nativeSha256Fd`,
+  `nativeVerifyManifest`; hash results cross as `String[3]` (hex, bytes, error). `CoreNative.kt`
+  adds `FileHash`, fail-safe parsing, `sha256File(path)`, `sha256Fd(fd)`,
+  `verifyManifest(dir, text)`.
+- **Kotlin callers**: `Datasets.sha256File(File)` and the SAF verify step of `Datasets.download`
+  call Rust; a SAF document is hashed through a detached file descriptor
+  (`openFileDescriptor(uri, "r")` → `detachFd()`), read once and never copied. `CheckpointStore.verifyManifest`
+  keeps the 64 KB size cap, reads the manifest and throws `BadArchive` with the Rust message
+  (dead Kotlin `HEX64_RE` and `BLOB_SIZES` removed). `StreamIdentity.hash(File)` uses the Rust
+  file hash. Kotlin `MessageDigest` remains only in `StreamIdentity.hash(InputStream)`.
+- **Benchmark (host, same 64 MiB file, SHA-256 `a271990038660ae044c9d479cc40f7c49602c732551943b85244b27b685d1687`)**:
+  the replaced Java code (`tools/HashBench.java`: MessageDigest SHA-256, 64 KiB buffer,
+  `"%02x".format`) 124–134 ms (500–542 MB/s); Rust `sha256_file` 85–96 ms (696–788 MB/s);
+  through JNI 90.0 ms best; one `verify_manifest` of 67,222,364 bytes in six files 88–93 ms
+  (through JNI 88.2 ms). About 1.4–1.5× faster on this x86_64 host; the 4–8 µs JNI cost is
+  negligible for file-sized calls. Buffer sweep 64 KiB–1 MiB within noise; 64 KiB kept. Not
+  measured on a phone.
+- **AArch64 hardware SHA-256**: the `sha2` crate's SHA-2 extension backend (`asm-aarch64`
+  feature, runtime detected, software fallback) is enabled for aarch64 targets only; host and
+  x86_64 builds use the built-in SHA-NI backend and need no C compiler. `llvm-objdump` shows
+  `sha256h`/`sha256su0`/`sha256su1` in the arm64 library and SHA-NI instructions in the x86_64
+  library. The aarch64 Android build now also needs the NDK clang and `llvm-ar` (documented).
+- **Tooling fix**: `tools/CoreBench.java` still called the six-argument `nativeWithResult` from
+  v1.35.0 and did not compile against v1.35.1; it now passes the base level and adds the step 2
+  benchmarks.
+- **Tests**: new host JVM test `CoreHashTest` (3 tests: known SHA-256 values, error results,
+  generated checkpoint manifest verify and fault messages). 135 JVM tests in 19 classes; 14
+  Rust tests. Build 507: 3m 55s, 0 warnings; APK 12,239,749 bytes, SHA-256
+  `7f148360a5da270fa312da6007cd0fa9b22bc832bd0271e58e49b4d07c381fa1`, versionCode 61;
+  `libima_core.so` arm64-v8a 416,840 B, x86_64 458,192 B; engine and tokenizer libraries
+  unchanged.
+- **Emulator (API 37, x86_64, build 507 over v1.35.1 data)**: System checks subtitle
+  "Computed by the Rust core: ima_core 0.2.0 (Rust)."; a 603.3 KB LFS file
+  (`Salesforce/wikitext`, `wikitext-2-v1/validation-00000-of-00001.parquet`) downloaded to the
+  microSD SAF folder was verified by the Rust descriptor hash against the Hugging Face
+  SHA-256 ("Download finished: 1/1 files verified → microSD (SDCARD)."); manifest "5 verified
+  files · 2.9 MB · 0 duplicates"; 0 crash lines; updater `Up to date: v1.36.0 (latest release:
+  v1.36.0)`.
+- **Compatibility**: minSdk 29, both ABIs, data formats and JNI interfaces unchanged. Rollback
+  is the previous Kotlin `MessageDigest` loops; no data or engine interface depends on the new
+  functions.
 
 ## v1.35.1 — 2026-12-26
 
