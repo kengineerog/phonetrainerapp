@@ -37,13 +37,12 @@ model spec, weights, checkpoints or generation.
   source (a stored masked NLL with an invalid label prints `uniform reference 9.329` with no
   `(ln 256,000)` claim); the redundant `r.has("flipScale")` guard is removed.
 - Device measurement, experiment 13 (emulator API 37 x86_64, build 483, `test.csv_9331.tokens`
-  on the virtual SD card, 52,347 tokens, 16 chunks × 16 tokens = 256 tokens per arm, mask 11,259
-  ids, uniform ln(11,259) = 9.329): ×1.0 loss 15.0296 · next 9.2594 · MTP 7.1140 · cycles 3.93 ·
-  top-1 1.6% · flips 1.07e-03; ×0.5 loss 14.5433 · next 9.3235 · MTP 6.6500 · cycles 4.00 · top-1
-  2.3% · flips 5.32e-04; ×0.25 loss 14.0160 · next 9.3363 · MTP 6.3971 · cycles 4.00 · top-1 4.3%
-  · flips 2.70e-04; MTP top-1 0.0% for all arms. Lower rates cut the flip rate (about half and
-  quarter), the total EMA (mostly MTP) and raised top-1, but the next-token loss was best at
-  ×1.0 in this 256-token run. The automatic Dashboard default stays 1.0.
+  via the virtual SD card, 16×16 = 256 tokens per arm, loss masked at run time to 11,259 ids,
+  uniform 9.329): lower rates cut the flip rate (1.07e-03 → 5.32e-04 → 2.70e-04), the total EMA
+  (15.0296 → 14.5433 → 14.0160, mostly MTP 7.1140 → 6.6500 → 6.3971) and raised top-1 (1.6% →
+  2.3% → 4.3%), but the next-token loss was best at ×1.0 (9.2594 vs 9.3235 vs 9.3363); MTP top-1
+  0.0% for all arms. The automatic Dashboard default stays 1.0. Full arm table: `docs/TESTING.md`
+  §v1.24.0.
 - Training tab on build 483 with 0.5×: 4 chunks · 64 tokens done in 29 s, EMA 17.2416,
   next-token 13.2228 (full 256,000-id loss), flip rate 3.965e-04 (total flips 3,522,030),
   2.3760 tok/s. Dashboard saved result unchanged on build 483 (app 1.24.0 (versionCode 38), EMA
@@ -53,6 +52,11 @@ model spec, weights, checkpoints or generation.
   experiment 13 arms and note), 0 failed, 0 warnings.
 - Compatibility: saved results, checkpoints, vocabulary locks and reports are unchanged; a
   config without `flipScale` keeps 1.0; experiment IDs 1–12 keep their configs.
+- Audit pass (v1.24.0, docs only — the released APK was not rebuilt): SPEC 8, DESIGN 7,
+  CORRECTNESS 8, QUALITY 6. The audit confirmed the selftest, the 1.0 golden numbers, the APK
+  contents and all device numbers; this pass fixed the stale "experiments keep the full-vocab
+  loss" statements (experiment 13 masks), the "12 experiments" count and the repeated arm
+  table. Open items are in `docs/PROJECT_STATUS.md`.
 
 ## v1.23.0 — 2026-12-26
 

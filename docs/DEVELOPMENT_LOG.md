@@ -73,11 +73,11 @@ updater before/after.
   the v1.22.0/v1.23.0 numbers (lossNext 8.97663, flips 702274, evalNll 8.73243).
 * Training tab 0.5×: done in 29 s, 4 / 4 chunks, 64 tokens, EMA 17.2416, next-token 13.2228,
   flip rate 3.965e-04, 2.3760 tok/s. (Full-vocab loss, not comparable with the masked prototype.)
-* Experiment 13 (masked to 11,259 ids, uniform 9.329, fresh start, 256 tokens): ×1.0 loss 15.0296 ·
-  next 9.2594 · MTP 7.1140 · top-1 1.6% · flips 1.07e-03; ×0.5 14.5433 · 9.3235 · 6.6500 · 2.3% ·
-  5.32e-04; ×0.25 14.0160 · 9.3363 · 6.3971 · 4.3% · 2.70e-04. Lower rates cut the total EMA
-  (MTP) and raised top-1, but the next-token loss was best at ×1.0. The automatic default stays
-  1.0.
+* Experiment 13 (masked to 11,259 ids, uniform 9.329, fresh start, 256 tokens; full table in
+  `docs/TESTING.md` §v1.24.0): ×1.0 total 15.0296 · next 9.2594 · top-1 1.6% · flips 1.07e-03;
+  ×0.5 14.5433 · 9.3235 · 2.3% · 5.32e-04; ×0.25 14.0160 · 9.3363 · 4.3% · 2.70e-04 (MTP 7.1140 →
+  6.6500 → 6.3971). Lower rates cut the total EMA (MTP) and raised top-1, but next-token was best
+  at ×1.0. The automatic default stays 1.0.
 * Dashboard saved result unchanged; updater `Up to date: v1.24.0 (latest release: v1.24.0).`;
   released as v1.24.0 (release id 498186769, build 483, `9d60fa86…`, asset 11,726,100 B).
 
@@ -91,6 +91,15 @@ Training-tab spinner resets on a tab switch like the other Training-tab settings
 the arm64 library was not run; no physical phone. Two build attempts that ran concurrently
 against `app/build` failed with toolchain errors (no source cause; the single build after them
 succeeded).
+
+v1.24.0 audit (docs-only pass; the released APK was not rebuilt; SPEC 8, DESIGN 7, CORRECTNESS
+8, QUALITY 6): the auditor confirmed the selftest, the golden 1.0 numbers, the APK contents and
+all device numbers. Fixed in docs: the stale "experiments keep the full-vocab loss" statements
+(experiment 13 masks), the "12 experiments" count and the repeated arm table (canonical in
+`docs/TESTING.md` §v1.24.0). Open, recorded in `docs/PROJECT_STATUS.md`: a larger-budget
+experiment 13 or masked Dashboard run at 0.5×; reading the Training-tab rate back from the
+engine config on rebuild; an explicit "not masked" marker when `streamVocabMask` fails; one
+owner for the offered rates; the `jni.cpp` comment and the experiment-13 note wording.
 
 ---
 

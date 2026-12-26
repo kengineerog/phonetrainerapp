@@ -866,10 +866,18 @@ verified build): 11,625,772 bytes, SHA-256
   check: 2026-12-26 00:14:02`. GitHub release v1.24.0: id 498186769, created 2026-12-26T07:33:15Z,
   published 2026-12-26T08:13:15Z, asset `IMA-Trainer-1.24.0.apk` 11,726,100 bytes, digest
   `sha256:9d60fa86150518775d0d378f4d892758ece795088721ca59d84ff967d13dc985`, state uploaded.
+* v1.24.0 audit pass (docs only; the released APK was not rebuilt): the auditor confirmed the
+  selftest (`thetaMoved=yes thetaKept=yes thetaReset=yes check=ok`), the 1.0 golden numbers, the
+  APK contents (versionCode 38, packaged libs 1,243,624 / 1,218,008 B, new strings present),
+  75 tests and all documented device numbers. Scores: SPEC 8, DESIGN 7, CORRECTNESS 8, QUALITY
+  6. Gaps recorded in `docs/PROJECT_STATUS.md` (budget still 256 tokens; spinner not synced with
+  the session config after a tab switch; silent unmasked fallback if the stream read fails;
+  offered rates in two places; stale wording fixed in this pass).
 * Not exercised in this round: experiments 1–12 on the new library (configs unchanged; 7 not run
   in-app); the Training-tab spinner choices other than 0.5×; an experiment-13 run on an internal
   token file (the SAF path ran); a stream whose max id is 0, 1, 255,999 or larger on a device
-  (unit tests only); a mid-session `Apply config` on a device (host selftest only); the
+  (unit tests only); a stream read failure in `streamVocabMask` (returns 0, the arm then scores all
+  256,000 ids; not exercised on a device); a mid-session `Apply config` on a device (host selftest only); the
   `arm64-v8a` library on a phone; no physical phone.
 
 ### v1.23.0 Learning-rate multiplier (flipScale), learning-rate study and mask fixes (emulator API 37, x86_64, builds 481 and 482)

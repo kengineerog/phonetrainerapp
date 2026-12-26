@@ -204,9 +204,10 @@ Updated: 2026-12-26 (v1.24.0).
 * Since v1.22.0 automatic loss numbers are measured over the built vocabulary (11,262 ids in the
   emulator runs) and are not comparable with results saved before v1.22.0 (all 256,000 ids; the
   old uniform reference was 12.453). `previousLine` leaves the loss out when two runs scored
-  different id sets and the report names the mask; the Training tab and experiments still use the
-  full 256,000-id loss (the Training tab's Live metrics card says so), and the mask includes the
-  16 special ids (0–15) as possible targets. Since v1.22.1 `MTP top-1` is scored over the same
+  different id sets and the report names the mask; the Training tab and experiments 1–12 still use
+  the full 256,000-id loss (the Training tab's Live metrics card says so), experiment 13 masks
+  each arm at run time to the stream's observed id range + 1 (11,259 in the emulator run), and
+  the mask includes the 16 special ids (0–15) as possible targets. Since v1.22.1 `MTP top-1` is scored over the same
   masked ids as `top-1` (the generation draft check keeps the full-head value internally). A
   target id at or beyond the mask scores as the 1e-12 floor (the automatic run masks to the
   stream's vocabulary size, so it cannot hit this; a hand-set smaller mask would).
@@ -271,18 +272,32 @@ redundant guard removed. Tests: 75 (PrototypeTextTest 50, +4), 0 failed, 0 warni
 rebuilt: x86_64 11,233,992 B (sha256 `39f48c72…`), arm64-v8a 12,098,576 B (sha256 `eec76474…`).
 Device: build 483 saved result unchanged; Training-tab 0.5× run done in 29 s (EMA 17.2416,
 next-token 13.2228, flip rate 3.965e-04, 2.3760 tok/s); experiment 13 on `test.csv_9331.tokens`
-(16×16, masked to 11,259 ids): ×1.0 loss 15.0296 · next 9.2594 · MTP 7.1140 · top-1 1.6% ·
-flips 1.07e-03; ×0.5 14.5433 · 9.3235 · 6.6500 · 2.3% · 5.32e-04; ×0.25 14.0160 · 9.3363 ·
-6.3971 · 4.3% · 2.70e-04 (MTP top-1 0.0%, 0 FATAL). Released as v1.24.0 (release id 498186769,
+(16×16, masked to 11,259 ids): total EMA 15.0296 → 14.5433 → 14.0160, next-token 9.2594 →
+9.3235 → 9.3363, top-1 1.6% → 2.3% → 4.3%, flips 1.07e-03 → 5.32e-04 → 2.70e-04, MTP top-1
+0.0% (full table: `docs/TESTING.md` §v1.24.0; 0 FATAL). Released as v1.24.0 (release id 498186769,
 build 483, `9d60fa86…`, asset 11,726,100 B).
 
-Open after v1.24.0: the lower rate cut the total EMA (MTP) and raised top-1 in the 256-token
-masked experiment but did not lower the next-token loss (9.2594 at ×1.0 vs 9.3235 at ×0.5 and
-9.3363 at ×0.25), so the automatic default stays 1.0; next measurements: Standard/Long budgets at
-a lower rate (512+ tokens), a rate schedule, a masked Quick run at 0.5 with the new engine;
-experiments other than 13 were not re-run on the new library (1–6, 8–12 unchanged, 7 not run
-in-app); a nonzero masked `MTP top-1` was seen on a device only on the v1.23.0 probe build
-(0.1%); the `arm64-v8a` library not run; no physical phone.
+Open after v1.24.0 (v1.24.0 audit: SPEC 8, DESIGN 7, CORRECTNESS 8, QUALITY 6):
+- Next measurement: experiment 13 at a larger budget (Standard 128×16 = 2,048 tokens per arm) or
+  the masked Dashboard Quick/Standard run at 0.5× with the new engine; the 256-token single run
+  cannot tell whether the lower rate's MTP/top-1 gains survive at a real budget, and that decides
+  whether `AutoPrototype.LEARN_SCALE` stays 1.0. A nonzero masked `MTP top-1` on a device is
+  still unseen (0.0% in all three arms).
+- Training-tab rate vs session: the spinner resets to 1.0× on a tab switch while the native
+  session keeps the applied rate (the config JSON is the source of truth; `modelConfigJson`
+  reports `flipScale`). Read the rate back from the engine config on rebuild (follow-up).
+- Experiment 13 robustness: `streamVocabMask` returns 0 on a read failure, so that arm silently
+  scores all 256,000 ids (the stored `config` is honest, but the row shows no mask note); mark
+  such an arm "not masked" or refuse it. `armSummary` prints the raw mask count (`11259`) while
+  other surfaces use `PrototypeFormat.vocabLabel` (`11,259`). The offered rates live in two
+  places (`TrainingScreen.SCALE_VALUES` and experiment 13's arms) — one owner next to
+  `PrototypeFormat.normalizeScale`. `unseenSummary` can be reduced to one format call. The
+  `jni.cpp` comment still says experiments never pass `vocabMaskHi` (experiment 13 now does).
+- Side notes: experiment 13's note (in the app) quotes the 512-token Dashboard run without
+  naming it as such (docs say it: a different config and mask); the experiment mask (11,259 =
+  stream max id + 1) is a different id set from the Dashboard's vocabulary-size mask (11,262),
+  so the two loss numbers are not directly comparable; experiments 1–12 were not re-run on the
+  new library; the `arm64-v8a` library not run; no physical phone.
 
 Done in v1.22.1: the v1.22.0 audit follow-ups. `Model::mtpForward` records a metric top-1 over
 `vocabLimit()` (`lastMtpMetricTop1_`, reported by `trainStep` as `mtpTop1`; `lastMtpTop1_` stays

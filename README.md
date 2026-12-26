@@ -231,9 +231,12 @@ histogram), foreground training service with notification actions (pause/resume/
   evaluation only over the built vocabulary (11,262 ids in the current data; uniform guess
   9.329), so a fresh Quick run prints next-token about 9.08 and unseen 9.05 against 9.329, top-1
   3.7%, and the samples are word-like but not fluent text (`confoundssleepsoundsavoidhuntsmen…`);
-  use Standard or Long for more training tokens. The Training tab and the experiments still score
-  all 256,000 output ids (uniform guess 12.45), so their loss is about 12 and is not comparable
-  with the automatic run; the Training tab's Live metrics card says so (since v1.22.1). Since v1.23.0 the automatic run
+  use Standard or Long for more training tokens. The Training tab still scores all
+  256,000 output ids (uniform guess 12.45), so its loss is about 12 and is not comparable with
+  the automatic run (its Live metrics card says so since v1.22.1); experiments 1–12 also keep
+  the full head, and experiment 13 (since v1.24.0) masks its loss at run time to the stream's
+  observed id range + 1 (11,259 ids in the emulator run), so its numbers are on the ln(mask)
+  scale. Since v1.23.0 the automatic run
   also records its learning-rate multiplier (`flipScale`, engine `ModelConfig.flipScale`, default
   1.0) and the card detail/report add `· learning rate ×<value>` when it is not 1.0; the default
   stays 1.0 because a fresh Quick run at 0.5 lowered only the auxiliary-head losses (total EMA
@@ -298,7 +301,9 @@ histogram), foreground training service with notification actions (pause/resume/
   (OpenCL kernel build/run/verify attempt; Vulkan probe only), live RAM/load/thermal/frequency
   telemetry, storage budgets. The cached GPU probe text and the last benchmark result stay visible
   after a tab switch.
-* **Experiments**: the 12 required controlled experiments. Each arm starts from a fresh
+* **Experiments**: the 13 controlled experiments (the 12 required ones plus experiment 13, learning
+  rate ×1.0 vs ×0.5 vs ×0.25, since v1.24.0; experiment 13 masks its loss to the stream's observed
+  id range + 1). Each arm starts from a fresh
   deterministic model (same seed). Experiment 7 (binary vs higher-precision reference) is marked
   **not run in-app** because the engine refuses to silently substitute floating-point weights;
   experiment 11 covers the binary KV cache vs the transient FP reference KV path. The token file
@@ -557,9 +562,11 @@ loader availability; the app repeats the same discovery at runtime.
   vocabulary (11,262 ids in the emulator runs), so its loss numbers are not comparable with runs
   saved before v1.22.0 (masked to all 256,000 ids; the report and history name the mask and the
   vs-previous line leaves the loss out when the two runs scored different id sets). The Training
-  tab and in-app experiments still train and evaluate with the full 256,000-id output (the
+  tab and experiments 1–12 still train and evaluate with the full 256,000-id output (the
   Training tab's Live metrics card notes this), and the mask includes the 16 special ids (0–15)
-  as possible targets. Since v1.22.1 `MTP top-1` is scored over the same masked ids as `top-1`
+  as possible targets. Experiment 13 (since v1.24.0) masks each arm at run time to the stream's
+  observed id range + 1 (for example 11,259 ids for the 11,262-id vocabulary — a different id
+  set from the Dashboard run, so the two loss numbers are not directly comparable). Since v1.22.1 `MTP top-1` is scored over the same masked ids as `top-1`
   (the generation draft check keeps the full-head value internally); a target id at or beyond
   the mask scores as the 1e-12 floor (the automatic run masks to the stream's vocabulary size,
   so it cannot hit this).

@@ -485,7 +485,8 @@ picks top-1 over `vocabLimit()`, and `sampleTokens`, `sampledEmbeddingError`, `s
 `backwardMtp` draw their sampled negatives and top-K positives from `[0, limit)`. With mask 0
 the code takes the unchanged full-256,000 path; the weights, the 256,000,000-parameter spec and
 the MTP-head logits are unchanged. `jni.cpp` `applyConfig` reads `vocabMaskHi` (absent key = 0,
-so Training-tab and experiment sessions keep the full-vocab loss) and `modelConfigJson` reports it.
+so Training-tab and experiments 1–12 keep the full-vocab loss; experiment 13 adds `vocabMaskHi` at
+run time) and `modelConfigJson` reports it.
 Since v1.23.0 `ModelConfig.flipScale` (default 1.0; `Model::setConfig` maps non-finite or <= 0
 to 1.0 and clamps to 0.0625..16) multiplies every per-tensor base flip probability:
 `Model::applyLearnRates()` computes the bases from the tensor names (emb.codebook 1/16, emb.up
@@ -596,8 +597,9 @@ Dashboard ──► PrototypeReport.cardState() ──► auto card, checks, sam
   fluent, not a trained model. Since v1.22.0 the automatic run masks the loss and the evaluation
   to the built vocabulary (`vocabMaskHi`), so its uniform reference is ln(vocabSize) = 9.329
   (ln 11,262) and the fresh Quick run measured next-token 9.081 and unseen 9.051; the Training
-  tab and in-app experiments keep the full head (uniform ln 256,000 = 12.453; the Training tab's
-  Live metrics card notes this since v1.22.1). Since v1.22.1 `mtpForward` also records a metric
+  tab and experiments 1–12 keep the full head (uniform ln 256,000 = 12.453; the Training tab's
+  Live metrics card notes this since v1.22.1), while experiment 13 masks at run time to the
+  stream's observed id range + 1 (11,259 in the emulator run, uniform ln 11,259 = 9.329). Since v1.22.1 `mtpForward` also records a metric
   top-1 over `vocabLimit()` (`lastMtpMetricTop1_`) that `trainStep` reports as `mtpTop1`, so
   `MTP top-1` in a masked run is on the masked scale; `lastMtpTop1_` stays the full-head argmax
   for the draft check, which re-picks inside `[lo, hi)` when masked.
