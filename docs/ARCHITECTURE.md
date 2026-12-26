@@ -42,6 +42,8 @@ app/src/main/java/com/iqmax/ima/
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard choices (budget, start mode, Continue checkpoint, manual-check length and boundary switch)
   TrainingForm.kt           saved Training-tab Configuration form: Form (domain values), option lists, clamped, index helpers, toJson/fromJson, configJson (engine keys + flipScale), load/save in prefs key train_form_json (v1.28.0; domain values and configJson since v1.28.1)
+  TrainingExtras.kt         saved Training-tab inputs outside the Configuration form: Form (tokenKey, prompt, scope, domain, maxTokens), clamped, toJson/fromJson, load/save in prefs key train_extras_json (v1.30.0)
+  VocabularyForm.kt         saved Vocabulary-tab inputs: Form (sourceKey, sampleIndex), SAMPLE_MB (8/32/64/128 MB), clamped, toJson/fromJson, load/save in prefs key vocab_form_json (v1.30.0)
   StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
@@ -411,7 +413,7 @@ layout and calls `EncodeProgress.onProgress(read, written)` on the calling threa
 encoded piece (pieces are returned in batches of up to the thread count). It returns `{ok, bytes,
 tokens, ms, threads, file}` and removes the `.tmp` file on failure. SAF documents cannot be passed as paths, so those streams use `tokenizeStreamTo`.
 
-### Training tab Configuration form (TrainingForm.kt)
+### Training tab saved inputs (TrainingForm.kt, TrainingExtras.kt)
 
 Since v1.28.0 the rest of the Configuration form is restored in `TrainingScreen.build()` from
 `TrainingForm.load(act)` and saved on every change (and before a run) in prefs key
@@ -419,6 +421,24 @@ Since v1.28.0 the rest of the Configuration form is restored in `TrainingScreen.
 values, `TrainingForm.configJson(form, flipScale)` is the one builder of the engine config for
 `Apply config` and `Start training`, `Reset defaults` shows and saves the defaults, and the
 max-chunks field saves only a valid number.
+
+Since v1.30.0 the rest of the Training-tab inputs are saved by `TrainingExtras` in prefs key
+`train_extras_json`: the token stream key (file path or SAF URI; `restoreIndex` selects it, else
+the previous position clamped — the first file after a rebuild), the generation prompt (up to
+2048 characters), the scope spinner (0..5), the domain spinner (0..1) and the generation length
+(1..64; the field keeps the last valid number while it is empty and shows the clamped count on
+`Generate`, which saves the clamped inputs again). `TrainingScreen` restores them in `build()`
+under a `loadingExtras` guard and saves on every change; `refreshTokens()` does not save while it
+rebuilds the spinner. Stored invalid values fall back to the defaults (no key, "The quick brown
+fox", Auto, General, 8); a stored length over 64 clamps to 64, below 1 falls back to 8.
+
+### Vocabulary tab saved inputs (VocabularyForm.kt)
+
+Since v1.30.0 `VocabularyForm` saves the Vocabulary-tab inputs in prefs key `vocab_form_json`:
+the raw source key (file path or SAF URI) and the sample-budget spinner position (`SAMPLE_MB` =
+8/32/64/128 MB, default 32 MB, the one owner of the choices). `VocabularyScreen` restores them in
+`build()` under a `loadingForm` guard and saves on every change; `refreshSources()` selects the
+listed source with the saved key, else the previous position clamped (`restoreIndex`).
 
 ### Experiments (ExperimentDefs.kt, Experiments.kt, ExperimentForm.kt)
 

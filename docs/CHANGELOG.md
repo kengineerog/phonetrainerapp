@@ -3,7 +3,40 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0 and v1.29.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1 and v1.30.0 work).
+
+## v1.30.0 — 2026-12-26
+
+**The rest of the Training-tab inputs and the Vocabulary-tab inputs are remembered.** No change
+to the model spec, weights, checkpoints, engine libraries or experiment definitions.
+
+- New `TrainingExtras.kt` (Kotlin, no Android classes; it uses `org.json`): the Training-tab
+  inputs outside the Configuration form — token stream key, generation prompt, scope spinner
+  (0..5), domain spinner (0..1) and generation length — are saved as JSON in `Storage.prefs` key
+  `train_extras_json` at every change and before a generation, and restored in
+  `TrainingScreen.build()` under a `loadingExtras` guard. A stored token-stream key that is still
+  listed wins; a key that is no longer listed falls back to the previous position clamped (the
+  first file after a rebuild; `restoreIndex`). Stored invalid values fall back to the defaults
+  (no key, "The quick brown fox", Auto, General, 8 tokens); a stored length over 64 clamps to
+  64, below 1 falls back to 8; the live field clamps a typed value to 1..64 (0 is shown and used
+  as 1) and `Generate` saves the clamped inputs again. The prompt is kept up to 2048 characters.
+- New `VocabularyForm.kt` (Kotlin, no Android classes; it uses `org.json`): the chosen raw text
+  source key and the sample-budget spinner position (8/32/64/128 MB, default 32 MB) are saved in
+  `Storage.prefs` key `vocab_form_json` and restored under a `loadingForm` guard;
+  `VocabularyForm.SAMPLE_MB` is now the one owner of the sample-budget choices.
+- The Training-tab token stream key is now the file path or SAF URI (before: only the file
+  name), so two files with the same name in different storage no longer collide;
+  `refreshTokens()` does not save while it rebuilds the spinner, and it maps the "prefer this
+  name" argument of a fresh tokenization to the matching key.
+- Tests: new `TrainingExtrasTest` (4 tests: defaults and per-field fallback including non-string
+  values and an intentionally empty prompt, round trip, live clamps, stored bad values) and
+  `VocabularyFormTest` (3 tests: defaults and fallback, round trip, choices and clamp).
+  Total 104 host tests, 0 failed.
+- Compatibility: an app with no stored `train_extras_json` / `vocab_form_json` starts with the
+  old defaults (first token stream, "The quick brown fox", Auto, General, 8; first raw source,
+  32 MB). Existing results, checkpoints, `train_form_json`, `exp_form_json` and engine configs
+  are untouched. APK 11,764,592 bytes, SHA-256
+  `af028b5b1476867cbbba37fe90d29c325f9ed576ecf2664a8ea857d4ba52eb2c`, versionCode 47.
 
 ## v1.29.1 — 2026-12-26
 

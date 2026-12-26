@@ -5,6 +5,68 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.30.0: remembered Training generation inputs, token stream and Vocabulary sample budget
+
+**Problem.** After v1.28 and v1.29 saved the Training Configuration form and the Experiments
+setup, the remaining per-screen inputs were still memory-only: the Training tab's token-stream
+selection, generation prompt, scope, domain and length, and the Vocabulary tab's raw source and
+sample budget. Every tab switch rebuilt the screen and put the first file, "The quick brown fox",
+Auto, General, 8 tokens and 32 MB back; the chosen inputs had to be set again before each run.
+
+**Investigation.** `TrainingScreen` kept `selectedTokenName` (only the file name, so an internal
+file and a microSD file with the same name collided), started the generation widgets with fixed
+values, and clamped the length only at generation time with `(toIntOrNull() ?: 8).coerceIn(1, 64)`.
+`VocabularyScreen` kept `selectedSourceKey`, a private `sampleMB = listOf(8, 32, 64, 128)` and
+selected the spinner at index 1 in `build()`. `TrainingForm`, `ExperimentForm` and `PrototypePrefs`
+gave the existing patterns (pure form class, per-field fallback, `loading…` guard, save on
+change), and `restoreIndex` (v1.29.1) is the shared picker restore rule.
+
+**Changes.**
+- `TrainingExtras.kt` (new): `Form(tokenKey, prompt, scope, domain, maxTokens)`, `clamped`,
+  `toJson`, `fromJson` (per-field fallback; keys only JSON strings, trimmed, ≤1024 characters;
+  prompt ≤2048 and an empty prompt kept; scope 0..5, domain 0..1, length 1..64; stored length
+  over 64 clamps to 64, below 1 falls back to 8), `load`, `save` in prefs key
+  `train_extras_json`.
+- `VocabularyForm.kt` (new): `Form(sourceKey, sampleIndex)`, `SAMPLE_MB` (8/32/64/128 MB, default
+  index 1), `clamped`, `toJson`, `fromJson` (index out of range → 1), `load`, `save` in prefs key
+  `vocab_form_json`.
+- `TrainingScreen.kt`: `TokenPick` gains `key` (path or SAF URI); `selectedTokenKey` replaces
+  `selectedTokenName`; `build()` restores the extras under `loadingExtras` (prompt, scope,
+  domain, length, token key), saves on token-stream, prompt, scope, domain and length changes;
+  the length field keeps `maxValidGenMax` while empty; `Generate` clamps, saves and shows the
+  clamped inputs; `refreshTokens()` guards its spinner rebuild, restores by key and maps the
+  `prefer` name of a fresh tokenization to the matching key.
+- `VocabularyScreen.kt`: restores the source key and sample index in `build()` under a
+  `loadingForm` guard, saves on source or sample changes; `refreshSources()` guards its rebuild;
+  `startBuild()` uses `VocabularyForm.SAMPLE_MB` (private `sampleMB` removed).
+- Tests: `TrainingExtrasTest` (4), `VocabularyFormTest` (3). `app/build.gradle.kts`: 1.30.0 /
+  versionCode 47. No engine, native, model or checkpoint change.
+
+**Why.** Same pattern as the other saved forms: one owner per screen's stored inputs, per-field
+fallback so a damaged JSON never blocks the tab, a loading guard so restoring does not save
+defaults, and the shared `restoreIndex` rule for the pickers. Path/URI keys remove the name
+collision between internal and microSD files. The sample-budget list gets one owner instead of a
+private copy in the screen.
+
+**Checks.** Build 493: BUILD SUCCESSFUL 3m 51s, 0 warnings, 104 tests, 0 failed. Emulator
+(x86_64, API 37, release APK over v1.29.1 data): Vocabulary sample 32 MB → 64 MB, kept after a
+relaunch, back to 32 MB; Training token stream `test.csv_95402.tokens` → `input.txt_82186.tokens`,
+prompt `Hello_IMA_trainer`, Sentence, Code, 12 — kept after a tab switch and a relaunch;
+`Generate` with the restored inputs on the relaunched app returned 12 tokens, scope sentence,
+mask [16, 11262), all ids inside, 12 draft checks, 1536 ms, no error; 0 app crashes (two
+`uiautomator` helper crashes in the crash buffer, not the app). Updater before `Up to date:
+v1.30.0 (latest release: v1.29.1)` (05:27:31), after (05:30:50) `latest release: v1.30.0`.
+
+**Results.** The Training token stream and generation inputs and the Vocabulary source and
+sample budget survive tab switches and relaunches on the emulator; 104 host tests pass; the
+generation probe works from restored inputs.
+
+**Remaining.** Not verified: physical phone, arm64 library, switching the Vocabulary raw source
+on a device (one source listed), deleted-file fallback in the pickers on a device, activity
+recreation, a microSD key missing at launch, the length clamp with a typed value outside 1..64
+on a device (host tests only). The Datasets-tab inspected dataset and selected files stay
+memory-only.
+
 ## 2026-12-26 — v1.29.1: v1.29.0 audit follow-ups (restoreIndex testable, exact docs)
 
 **Problem.** The v1.29.0 audit (SPEC 7, DESIGN 6, CORRECTNESS 7, QUALITY 6) found documentation

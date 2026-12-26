@@ -11,11 +11,11 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Host engine harness | Spec validation, micro-training, checkpoint roundtrip | `g++ -O2 -std=c++17 -I engine/include engine/src/{spec,optimizer,model,model_train,model_infer,checkpoint}.cpp engine/host/host_main.cpp -o ima_host`, then `./ima_host` (or the CMake host build) |
 | Tokenizer host CLI | BPE training, vocabulary info, encode, roundtrip | `cargo run --release --bin ima_tok -- <train/info/encode/roundtrip> ...` in `tokenizer/` |
 | Tokenizer host tests | Formatted parallel encoder stream layout, `.tmp` cleanup | `cargo test --release` in `tokenizer/` (added in v1.10.0) |
-| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer, the prototype store, the stream identity sidecar, the saved Training-tab form, the experiment catalog, the saved Experiments-tab setup and the spinner restore rule (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`, `StreamIdentityTest.kt`, `TrainingFormTest.kt`, `ExperimentDefsTest.kt`, `ExperimentFormTest.kt`, `RestoreIndexTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1; stream identity tests in v1.19.0; training-form tests in v1.28.0; experiment catalog and form tests in v1.29.0; restore-index tests in v1.29.1) |
+| App JVM unit tests | `ConfigSplitIndex` path/config/split resolver, the prototype text layer, the prototype store, the stream identity sidecar, the saved Training-tab form and extra inputs, the Vocabulary-tab inputs, the experiment catalog, the saved Experiments-tab setup and the spinner restore rule (`app/src/test/.../ConfigSplitIndexTest.kt`, `PrototypeTextTest.kt`, `PrototypeStoreTest.kt`, `StreamIdentityTest.kt`, `TrainingFormTest.kt`, `ExperimentDefsTest.kt`, `ExperimentFormTest.kt`, `RestoreIndexTest.kt`, `TrainingExtrasTest.kt`, `VocabularyFormTest.kt`) | `gradle --no-daemon testDebugUnitTest` (added in v1.11.0; prototype text tests in v1.16.0; store tests in v1.16.1; stream identity tests in v1.19.0; training-form tests in v1.28.0; experiment catalog and form tests in v1.29.0; restore-index tests in v1.29.1; training-extras and vocabulary-form tests in v1.30.0) |
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has eight JVM unit-test classes since v1.29.1: `ConfigSplitIndexTest`
+The Android app module has ten JVM unit-test classes since v1.30.0: `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
@@ -30,8 +30,11 @@ JSON round trip, clamping and per-field fallback including non-string file keys 
 1024-character limit, stored experiment ids checked against the catalog) and `RestoreIndexTest`
 (4 tests, added in v1.29.1: a listed key wins over the previous position; a deleted or unknown
 key falls back to the previous position clamped, the first item after a rebuild; a shorter list
-clamps; an empty list gives 0). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure Kotlin;
-the other classes use the real `org.json` classes through
+clamps; an empty list gives 0), `TrainingExtrasTest` (4 tests, added in v1.30.0: defaults and
+per-field fallback including non-string values and an intentionally empty prompt, round trip,
+live clamps, stored bad values) and `VocabularyFormTest` (3 tests, added in v1.30.0: defaults and
+fallback, round trip, choices and clamp). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
+Kotlin; the other classes use the real `org.json` classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest` and use no Android classes.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
@@ -816,6 +819,32 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.30.0 Remembered Training generation inputs, token stream and Vocabulary sample budget (emulator API 37, x86_64, build 493)
+
+* Host build 493: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 3m 51s, 0 warnings, 104 tests (9 + 54 + 10 + 6 + 5 + 5 + 4 + 4 + 4 + 3), 0 failed.
+  APK 11,764,592 bytes, SHA-256 `af028b5b…`, versionCode 47, packaged libs unchanged.
+* Emulator build 493, installed over v1.29.1 data. Vocabulary tab: sample budget showed
+  `32 MB`; set to `64 MB` — kept after a force-stop and relaunch; set back to `32 MB`. (One raw
+  source is listed, so switching the source was not exercised.)
+* Training tab: started with token stream `[internal] test.csv_95402.tokens (204.5 KB · ~52347
+  tokens)`, prompt `The quick brown fox`, scope `Auto`, domain `General`, length `8`. Edited to
+  `[internal] input.txt_82186.tokens (1.8 MB · ~480812 tokens)`, prompt `Hello_IMA_trainer`,
+  `Sentence`, `Code`, `12` — kept after Dashboard → Training and after a force-stop and relaunch.
+* `Generate` on the relaunched app with the restored inputs: completion shown, `tokens:` 12 ids,
+  `vocab mask: [16, 11262) (byte tokens + merges)`, `all ids inside mask: true`, `scope:
+  sentence`, `draft checks: 12 · accepted: 0`, `1536 ms`, no error. Fresh untrained session: the
+  text is not a quality result.
+* 0 app crashes: `logcat -b crash` has no `iqmax` lines; two entries are `uiautomator` helper
+  crashes (03:22:47 and 05:21:01, the second from two UI dumps overlapping), not the app.
+* Updater: before the release, installed v1.30.0 read `Up to date: v1.30.0 (latest release:
+  v1.29.1)` (05:27:31); 27 s after publish (05:30:50) `Up to date: v1.30.0 (latest release:
+  v1.30.0)`.
+* Not verified: a physical phone; the arm64 library; switching the Vocabulary raw source on a
+  device (one source listed); the deleted-file fallback in the pickers on a device (the
+  `restoreIndex` rule is host-tested); activity recreation; a microSD key missing at launch; the
+  generation length clamp with a typed value outside 1..64 on a device (host tests only).
 
 ### v1.29.1 Audit follow-ups (restoreIndex in pure Kotlin, docs made exact) (emulator API 37, x86_64, build 492)
 
