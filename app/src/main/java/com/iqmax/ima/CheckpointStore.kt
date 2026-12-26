@@ -9,7 +9,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -123,60 +122,22 @@ object CheckpointStore {
 
     /** Plain checkpoint name or file name: letters, digits, dot, dash, underscore; no path parts. */
     private val NAME_RE = Regex("[A-Za-z0-9][A-Za-z0-9._-]*")
-    private val HEX64_RE = Regex("[0-9a-f]{64}")
 
     /** Size cap for manifest.sha256 (engine manifests are about 480 bytes). */
     private const val MANIFEST_MAX_BYTES = 64L * 1024
 
-    /** Blobs `Model::loadCheckpoint` reads on load, with the exact byte sizes it requires. */
-    private val BLOB_SIZES = linkedMapOf(
-        "weights.bin" to 32_000_000L,
-        "optimizer.bin" to 32_000_000L,
-        "kv.bin" to 3_096_576L,
-        "engram_index.bin" to 125_008L,
-        "optimizer_meta.bin" to 768L
-    )
-
     /**
      * Checks a checkpoint manifest against the files in [dir] with the same rules the engine's
-     * `Model::loadCheckpoint` (engine/src/checkpoint.cpp) applies on load: each line must be
-     * exactly `"<64 lowercase hex>  <name>"` (the engine reads `line[0..63]` and `line[66..]`),
-     * every listed file must exist with that SHA-256, the five binary blobs must be listed with
-     * their exact sizes, `engram_index.bin` must start with `IMAEIDX1`, and `state.json` must be
-     * listed and non-empty.
+     * `Model::loadCheckpoint` (engine/src/checkpoint.cpp) applies on load. Since v1.36.0 the
+     * rules and the file hashing live in the Rust core (`ima_core::hash::verify_manifest`,
+     * appcore/src/hash.rs): each line is exactly `"<64 lowercase hex>  <name>"`, every listed
+     * file exists with that SHA-256, the five binary blobs are listed with their exact sizes,
+     * `engram_index.bin` starts with `IMAEIDX1`, and `state.json` is listed and non-empty.
      */
     private fun verifyManifest(dir: File, manifest: File) {
         if (manifest.length() > MANIFEST_MAX_BYTES) throw BadArchive("manifest.sha256 is too large")
-        val md = java.security.MessageDigest.getInstance("SHA-256")
-        val lines = manifest.readText().split('\n').map { it.trimEnd('\r') }.filter { it.isNotEmpty() }
-        if (lines.isEmpty()) throw BadArchive("manifest.sha256 is empty")
-        val seen = HashSet<String>()
-        for (line in lines) {
-            if (line.length < 68 || line[64] != ' ' || line[65] != ' ') throw BadArchive("bad manifest line: ${line.take(60)}")
-            val hex = line.substring(0, 64)
-            val name = line.substring(66)
-            if (!HEX64_RE.matches(hex) || !NAME_RE.matches(name)) throw BadArchive("bad manifest line: ${line.take(60)}")
-            if (!seen.add(name)) throw BadArchive("duplicate manifest entry: $name")
-            val f = File(dir, name)
-            if (!f.isFile) throw BadArchive("manifest lists a missing file: $name")
-            md.reset()
-            FileInputStream(f).use { ins ->
-                val buf = ByteArray(1 shl 16)
-                while (true) { val n = ins.read(buf); if (n <= 0) break; md.update(buf, 0, n) }
-            }
-            val got = md.digest().joinToString("") { "%02x".format(it) }
-            if (got != hex) throw BadArchive("manifest mismatch: $name")
-        }
-        for ((name, size) in BLOB_SIZES) {
-            if (name !in seen) throw BadArchive("manifest does not list $name")
-            val len = File(dir, name).length()
-            if (len != size) throw BadArchive("$name is $len bytes, expected $size")
-        }
-        if ("state.json" !in seen) throw BadArchive("manifest does not list state.json")
-        if (File(dir, "state.json").length() == 0L) throw BadArchive("state.json is empty")
-        val magic = ByteArray(8)
-        FileInputStream(File(dir, "engram_index.bin")).use { ins -> if (ins.read(magic) != 8) throw BadArchive("engram_index.bin is too short") }
-        if (String(magic, Charsets.US_ASCII) != "IMAEIDX1") throw BadArchive("engram_index.bin magic mismatch")
+        val bad = CoreNative.verifyManifest(dir.absolutePath, manifest.readText())
+        if (bad.isNotEmpty()) throw BadArchive(bad)
     }
 
     /**

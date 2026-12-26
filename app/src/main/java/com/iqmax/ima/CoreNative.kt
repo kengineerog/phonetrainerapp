@@ -6,6 +6,10 @@ package com.iqmax.ima
  * a thin wrapper over these functions. A `Check` crosses as `String[5]`: title, chip, detail,
  * percent (decimal text), level (ordinal text).
  *
+ * Since v1.36.0 (migration step 2) the core also does the file SHA-256 work (`sha256File`,
+ * `sha256Fd`: result `String[3]` = hex, bytes, error) and the checkpoint manifest check
+ * (`verifyManifest`: empty text = valid, else the message for the user).
+ *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
  * Gradle test task sets (the `buildCoreHost` task runs `cargo build --release --lib`).
@@ -38,7 +42,29 @@ object CoreNative {
     external fun nativeOpencl(loader: Boolean, device: Boolean, deviceName: String, kernelBuild: Boolean, kernelCorrect: Boolean, matvecMs: Double): Array<String>
     external fun nativeCpu(pct: Int, maxTempC: Double): Array<String>
     external fun nativeRam(totalKB: Long, availKB: Long): Array<String>
+    external fun nativeSha256File(path: String): Array<String>
+    external fun nativeSha256Fd(fd: Int): Array<String>
+    external fun nativeVerifyManifest(dir: String, manifest: String): String
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.1.0 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.2.0 (Rust)`. */
     fun version(): String = nativeVersion()
+
+    /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */
+    data class FileHash(val sha256: String, val bytes: Long, val error: String) {
+        val ok: Boolean get() = error.isEmpty()
+    }
+
+    /** Fail-safe parse of the `String[3]` hash result (a broken result becomes an error, never a hash). */
+    private fun fileHash(a: Array<String>?): FileHash = runCatching {
+        FileHash(a!![0], a[1].toLongOrNull() ?: 0L, a[2])
+    }.getOrElse { FileHash("", 0L, it.message ?: "bad hash result") }
+
+    /** SHA-256 of the file at [path], computed by the Rust core. */
+    fun sha256File(path: String): FileHash = fileHash(nativeSha256File(path))
+
+    /** SHA-256 of the open descriptor [fd], computed by the Rust core; the core closes [fd]. */
+    fun sha256Fd(fd: Int): FileHash = fileHash(nativeSha256Fd(fd))
+
+    /** Checks a checkpoint manifest text against the files in [dir]: empty text = valid, else the error message. */
+    fun verifyManifest(dir: String, manifestText: String): String = nativeVerifyManifest(dir, manifestText)
 }

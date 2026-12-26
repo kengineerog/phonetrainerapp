@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import org.json.JSONObject
 import java.io.File
-import java.io.FileInputStream
 import java.io.InputStream
 import java.security.MessageDigest
 
@@ -61,9 +60,11 @@ data class StreamIdentity(val name: String, val bytes: Long, val sha256: String)
             runCatching { File(dir, FILE).writeText(id.toJson() + "\n") }
         }
 
-        /** SHA-256 identity of a stream file; null when the file cannot be read. */
+        /** SHA-256 identity of a stream file; null when the file cannot be read. (v1.36.0: the file hash is computed by the Rust core.) */
         fun hash(file: File, name: String = file.name): StreamIdentity? = runCatching {
-            FileInputStream(file).use { hash(it, name) }
+            val h = CoreNative.sha256File(file.absolutePath)
+            if (!h.ok) throw java.io.IOException(h.error)
+            StreamIdentity(name, h.bytes, h.sha256)
         }.getOrNull()
 
         /** SHA-256 identity of a SAF token document [uri]; null when it cannot be read. */

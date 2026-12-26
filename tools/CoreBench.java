@@ -1,13 +1,22 @@
 import com.iqmax.ima.CoreNative;
 
-/** Host benchmark of the Rust core through JNI (the same host library the JVM unit tests load).
- *  Run from the repository root after a build (see docs/RUST_MIGRATION.md, "Benchmarks"):
- *    JAVAC="$JAVA_HOME/bin/javac"; JAVA="$JAVA_HOME/bin/java"
- *    APP=app/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes
- *    KJ=$(ls ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.2.10/*/kotlin-stdlib-2.2.10.jar)
- *    $JAVAC -cp "$APP:$KJ" -d /tmp tools/CoreBench.java
- *    $JAVA -Dima.core.dir=appcore/target/release -cp "/tmp:$APP:$KJ" CoreBench
- */
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+
+// Host benchmark of the Rust core through JNI (the same host library the JVM unit tests load).
+// Run from the repository root after a build (see docs/RUST_MIGRATION.md, "Benchmarks"):
+//   JAVAC="$JAVA_HOME/bin/javac"; JAVA="$JAVA_HOME/bin/java"
+//   APP=app/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes
+//   KJ=$(ls ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.2.10/*/kotlin-stdlib-2.2.10.jar)
+//   $JAVAC -cp "$APP:$KJ" -d /tmp tools/CoreBench.java
+//   $JAVA -Dima.core.dir=appcore/target/release -cp "/tmp:$APP:$KJ" CoreBench
+//
+// v1.36.0 adds the step 2 workloads: sha256File of the 64 MiB file shared with
+// tools/HashBench.java (the Java MessageDigest baseline) and one verifyManifest of a generated
+// checkpoint folder (67,222,364 bytes in six files). Both print the SHA-256 they used, so the
+// three benchmarks can be compared and the hashes must be equal.
 public class CoreBench {
     interface Op { long run(); }
 
@@ -32,7 +41,70 @@ public class CoreBench {
         return s;
     }
 
-    public static void main(String[] args) {
+    /** Same 64 MiB deterministic file as tools/HashBench.java (xorshift64, little endian). */
+    static File benchFile() throws Exception {
+        long size = 64L * 1024 * 1024;
+        File f = new File(System.getProperty("java.io.tmpdir"), "ima-bench-64m.bin");
+        if (f.isFile() && f.length() == size) return f;
+        byte[] buf = new byte[1 << 16];
+        long x = 0x9E3779B97F4A7C15L;
+        try (OutputStream o = new BufferedOutputStream(new FileOutputStream(f))) {
+            long left = size;
+            while (left > 0) {
+                for (int i = 0; i < buf.length; i += 8) {
+                    x ^= x << 13;
+                    x ^= x >>> 7;
+                    x ^= x << 17;
+                    for (int k = 0; k < 8; k++) buf[i + k] = (byte) (x >>> (8 * k));
+                }
+                int n = (int) Math.min(buf.length, left);
+                o.write(buf, 0, n);
+                left -= n;
+            }
+        }
+        return f;
+    }
+
+    static void writeZeros(File f, int size) throws Exception {
+        byte[] z = new byte[1 << 20];
+        try (OutputStream o = new BufferedOutputStream(new FileOutputStream(f))) {
+            int left = size;
+            while (left > 0) {
+                int n = Math.min(z.length, left);
+                o.write(z, 0, n);
+                left -= n;
+            }
+        }
+    }
+
+    static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        f.delete();
+    }
+
+    /** Creates a valid checkpoint folder and returns its manifest.sha256 text. */
+    static String ckptManifest(CoreNative c, File dir) throws Exception {
+        deleteTree(dir);
+        dir.mkdirs();
+        writeZeros(new File(dir, "weights.bin"), 32_000_000);
+        writeZeros(new File(dir, "optimizer.bin"), 32_000_000);
+        writeZeros(new File(dir, "kv.bin"), 3_096_576);
+        byte[] engram = new byte[125_008];
+        System.arraycopy("IMAEIDX1".getBytes("US-ASCII"), 0, engram, 0, 8);
+        try (OutputStream o = new FileOutputStream(new File(dir, "engram_index.bin"))) { o.write(engram); }
+        writeZeros(new File(dir, "optimizer_meta.bin"), 768);
+        try (OutputStream o = new FileOutputStream(new File(dir, "state.json"))) { o.write("{\"step\": 0}\n".getBytes("UTF-8")); }
+        String[] names = {"weights.bin", "optimizer.bin", "kv.bin", "engram_index.bin", "optimizer_meta.bin", "state.json"};
+        StringBuilder sb = new StringBuilder();
+        for (String n : names) {
+            CoreNative.FileHash h = c.sha256File(new File(dir, n).getAbsolutePath());
+            sb.append(h.getSha256()).append("  ").append(n).append('\n');
+        }
+        return sb.toString();
+    }
+
+    public static void main(String[] args) throws Exception {
         CoreNative c = CoreNative.INSTANCE;
         System.out.println("version: " + c.nativeVersion());
         int n = 100000;
@@ -42,11 +114,43 @@ public class CoreBench {
         bench("JNI storage row", n, () -> c.nativeStorage("microSD (SDCARD)", true, true, true, true, 508600000L, 510000000L, 4, 2469009L, 2, 1200000L)[2].length());
         bench("JNI dataset row", n, () -> c.nativeDataset("Trelis/tiny-shakespeare", 4, 2469009L, 9, 2475039L, "false")[2].length());
         bench("JNI token row", n, () -> c.nativeToken("hf_invalidtoken123", "lmsys/lmsys-chat-1m", "auto")[2].length());
-        bench("JNI withResult", n, () -> c.nativeWithResult("T", "SET", "D", 100, 2, "Access to the gated dataset: no access (HTTP 401).")[2].length());
+        bench("JNI withResult", n, () -> c.nativeWithResult("T", "SET", "D", 100, 0, 2, "Access to the gated dataset: no access (HTTP 401).")[2].length());
         bench("JNI vulkan row", n, () -> c.nativeVulkan(true, 1, "Goldfish GFXStream (SwiftShader Device (LLVM 10.0.0))", false)[2].length());
         bench("JNI opencl row", n, () -> c.nativeOpencl(false, false, "", false, false, -1.0)[2].length());
         bench("JNI cpu row", n, () -> c.nativeCpu(8, 41.26)[2].length());
         bench("JNI ram row", n, () -> c.nativeRam(5700000L, 3000000L)[2].length());
         bench("JNI card (7 rows)", n, () -> card(c));
+
+        // Step 2 workloads (v1.36.0): SHA-256 of a file and checkpoint manifest verification.
+        File f = benchFile();
+        CoreNative.FileHash warm = c.sha256File(f.getAbsolutePath());
+        System.out.println("hash file: " + f + " (" + warm.getBytes() + " bytes) sha256 " + warm.getSha256());
+        if (!warm.getOk()) System.out.println("ERROR " + warm.getError());
+        double best = Double.MAX_VALUE;
+        for (int i = 0; i < 3; i++) {
+            long t = System.nanoTime();
+            CoreNative.FileHash h = c.sha256File(f.getAbsolutePath());
+            double ms = (System.nanoTime() - t) / 1e6;
+            if (!h.getOk()) System.out.println("ERROR " + h.getError());
+            best = Math.min(best, ms);
+            System.out.printf("JNI sha256File 64 MiB: %.1f ms  %.0f MB/s%n", ms, f.length() / 1e6 / (ms / 1000.0));
+        }
+        System.out.printf("JNI sha256File best: %.1f ms  %.0f MB/s%n", best, f.length() / 1e6 / (best / 1000.0));
+
+        File ck = new File(System.getProperty("java.io.tmpdir"), "ima-bench-ckpt-jni");
+        String manifest = ckptManifest(c, ck);
+        String err = c.verifyManifest(ck.getAbsolutePath(), manifest);
+        System.out.println("verifyManifest warm-up: " + (err.isEmpty() ? "valid" : "ERROR " + err));
+        double bestV = Double.MAX_VALUE;
+        for (int i = 0; i < 3; i++) {
+            long t = System.nanoTime();
+            String e = c.verifyManifest(ck.getAbsolutePath(), manifest);
+            double ms = (System.nanoTime() - t) / 1e6;
+            if (!e.isEmpty()) System.out.println("ERROR " + e);
+            bestV = Math.min(bestV, ms);
+            System.out.printf("JNI verifyManifest (67,222,364 B, 6 files): %.1f ms  %.0f MB/s%n", ms, 67.222364 / (ms / 1000.0));
+        }
+        System.out.printf("JNI verifyManifest best: %.1f ms%n", bestV);
+        deleteTree(ck);
     }
 }

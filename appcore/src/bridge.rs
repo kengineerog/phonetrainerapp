@@ -1,7 +1,8 @@
 //! JNI bridge of the Rust core (`com.iqmax.ima.CoreNative`).
 //!
 //! Every function returns plain Java types: `Check` rows cross as `String[5]`
-//! (title, chip, detail, percent decimal text, level ordinal), see `Check::fields`.
+//! (title, chip, detail, percent decimal text, level ordinal), see `Check::fields`; hash
+//! results cross as `String[3]` (sha256 hex, bytes hashed, error text; empty error = ok).
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -18,7 +19,11 @@ fn new_jstr(env: &mut JNIEnv, s: &str) -> jstring {
 }
 
 fn check_array(env: &mut JNIEnv, c: &Check) -> jobjectArray {
-    let fields = c.fields();
+    str_array(env, &c.fields())
+}
+
+/// Java `String[]` of the given strings (null on a JNI allocation failure).
+fn str_array(env: &mut JNIEnv, fields: &[String]) -> jobjectArray {
     let arr = match env.new_object_array(fields.len() as i32, "java/lang/String", JObject::null()) {
         Ok(a) => a,
         Err(_) => return std::ptr::null_mut(),
@@ -35,6 +40,15 @@ fn check_array(env: &mut JNIEnv, c: &Check) -> jobjectArray {
         }
     }
     arr.into_raw()
+}
+
+/// `String[3]`: sha256 hex, bytes hashed (decimal text), error text (empty = ok).
+fn hash_array(env: &mut JNIEnv, r: Result<(String, u64), String>) -> jobjectArray {
+    let fields = match r {
+        Ok((sha, bytes)) => [sha, bytes.to_string(), String::new()],
+        Err(e) => [String::new(), "0".to_string(), e],
+    };
+    str_array(env, &fields)
 }
 
 #[no_mangle]
@@ -199,4 +213,33 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeCpu(_env: JNIEnv, _th
 pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeRam(mut env: JNIEnv, _this: JObject, total_kb: jlong, avail_kb: jlong) -> jobjectArray {
     let c = ram(total_kb, avail_kb);
     check_array(&mut env, &c)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeSha256File(mut env: JNIEnv, _this: JObject, path: JString) -> jobjectArray {
+    let p = jstr(&mut env, &path);
+    let r = hash::sha256_file(std::path::Path::new(&p));
+    hash_array(&mut env, r)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeSha256Fd(mut env: JNIEnv, _this: JObject, fd: jint) -> jobjectArray {
+    #[cfg(unix)]
+    let r = hash::sha256_fd(fd);
+    #[cfg(not(unix))]
+    let r: Result<(String, u64), String> = {
+        let _ = fd;
+        Err("file descriptors are not supported on this host".to_string())
+    };
+    hash_array(&mut env, r)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeVerifyManifest(mut env: JNIEnv, _this: JObject, dir: JString, manifest: JString) -> jstring {
+    let d = jstr(&mut env, &dir);
+    let m = jstr(&mut env, &manifest);
+    match hash::verify_manifest(std::path::Path::new(&d), &m) {
+        Ok(()) => new_jstr(&mut env, ""),
+        Err(e) => new_jstr(&mut env, &e),
+    }
 }

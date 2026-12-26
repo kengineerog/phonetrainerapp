@@ -1,8 +1,8 @@
 [package]
 name = "ima_core"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
-description = "IMA core logic in Rust (libima_core.so): pure application logic behind a thin JNI bridge (first module: Hardware-tab System checks)"
+description = "IMA core logic in Rust (libima_core.so): pure application logic behind a thin JNI bridge (System checks; file SHA-256 and checkpoint manifest verification)"
 
 [lib]
 name = "ima_core"
@@ -14,6 +14,15 @@ path = "examples/bench.rs"
 
 [dependencies]
 jni = { version = "0.21", default-features = false }
+sha2 = "0.10"
+
+# AArch64 hardware SHA-256: the sha2 crate's SHA-2 extension backend (runtime detected, falls
+# back to its software code when the CPU has no SHA-2 extension). Only aarch64 targets enable
+# this feature, so the x86_64 host and emulator builds use sha2's built-in SHA-NI backend and
+# need no C compiler. The aarch64 Android build needs the NDK clang and llvm-ar (see
+# docs/RUST_MIGRATION.md, "Build and test commands").
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+sha2 = { version = "0.10", features = ["asm-aarch64"] }
 
 [profile.release]
 opt-level = 3

@@ -5,13 +5,11 @@ import androidx.documentfile.provider.DocumentFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.security.MessageDigest
 
 /** Hugging Face dataset catalogue, API access, resumable verified downloads and manifest. */
 object Datasets {
@@ -233,18 +231,19 @@ object Datasets {
         return Pair(out, null)
     }
 
+    /** SHA-256 of a file as 64 lowercase hex characters (v1.36.0: computed by the Rust core). */
     fun sha256File(f: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        FileInputStream(f).use { ins ->
-            val buf = ByteArray(1 shl 16)
-            while (true) {
-                val n = ins.read(buf)
-                if (n <= 0) break
-                md.update(buf, 0, n)
-            }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
+        val h = CoreNative.sha256File(f.absolutePath)
+        if (!h.ok) throw IOException("cannot hash ${f.name}: ${h.error}")
+        return h.sha256
     }
+
+    /** SHA-256 of a SAF document: the Rust core reads it through a detached file descriptor. */
+    private fun hashDocument(ctx: Context, uri: android.net.Uri): String? = runCatching {
+        val pfd = ctx.contentResolver.openFileDescriptor(uri, "r") ?: return null
+        val h = CoreNative.sha256Fd(pfd.detachFd())
+        if (h.ok) h.sha256 else null
+    }.getOrNull()
 
     /** Find a manifest entry with the same sha256 (cross-dataset dedup). */
     fun findDuplicate(m: JSONObject, sha: String, selfPath: String, selfId: String): String? {
@@ -358,13 +357,10 @@ object Datasets {
             pfd.close()
             conn.disconnect()
             if (expectedSize > 0 && have != expectedSize) return JSONObject().put("ok", false).put("error", "size mismatch: got $have expected $expectedSize")
-            // Verify SHA-256 by reading the SAF document back.
-            val md = MessageDigest.getInstance("SHA-256")
-            ctx.contentResolver.openInputStream(part.uri)?.use { ins ->
-                val buf = ByteArray(1 shl 16)
-                while (true) { val n = ins.read(buf); if (n <= 0) break; md.update(buf, 0, n) }
-            }
-            val sha = md.digest().joinToString("") { "%02x".format(it) }
+            // Verify SHA-256 by reading the SAF document back: the Rust core hashes the
+            // detached file descriptor (v1.36.0) and closes it.
+            val sha = hashDocument(ctx, part.uri)
+                ?: return JSONObject().put("ok", false).put("error", "cannot read back the SAF file for SHA-256")
             val finalName = safeName
             var finalDoc = dir.findFile(finalName)
             if (finalDoc != null) finalDoc.delete()
