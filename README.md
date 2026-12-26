@@ -238,21 +238,27 @@ histogram), foreground training service with notification actions (pause/resume/
   observed id range + 1 (11,259 ids in the emulator run), so its numbers are on the ln(mask)
   scale. Since v1.23.0 the automatic run
   also records its learning-rate multiplier (`flipScale`, engine `ModelConfig.flipScale`, default
-  1.0) and the card detail/report add `· learning rate ×<value>` when it is not 1.0; the default
-  stays 1.0 because a fresh Quick run at 0.5 lowered only the auxiliary-head losses (total EMA
-  15.495 → 14.842) while next-token did not move (9.081 → 9.084), top-1 fell (3.7% → 2.3%) and
-  the unseen NLL rose (9.051 → 9.183) (see `docs/TESTING.md` §v1.23.0). The automatic run always
-  records 1.0 (its default). Since v1.24.0 the rate is selectable: the Training tab has a
+  1.0) and the card detail/report add `· learning rate ×<value>` when it is not 1.0. Since v1.27.0
+  the automatic rate depends on the budget: Quick (512 tokens) keeps 1.0 because a fresh Quick
+  run at 0.5 lowered only the auxiliary-head losses (total EMA 15.495 → 14.842) while next-token
+  did not move (9.081 → 9.084), top-1 fell (3.7% → 2.3%) and the unseen NLL rose (9.051 →
+  9.183) (see `docs/TESTING.md` §v1.23.0); Standard (2,048 tokens) and Long (8,192 tokens) use
+  0.5, and the Dashboard budget labels show `· learning rate ×0.5` for Standard and Long. Since
+  v1.24.0 the rate is selectable: the Training tab has a
   `Learning-rate scale` spinner and Experiment 13 compares ×1.0, ×0.5 and ×0.25 with the loss
   masked to the stream's observed id range; a 256-token masked run gave total EMA 15.0296 →
-  14.5433 → 14.0160 and top-1 1.6% → 2.3% → 4.3%, but next-token 9.2594 → 9.3235 → 9.3363, and
-  a 512-token masked run (v1.25.0) gave total 15.2047 → 15.0106 → 14.6814, top-1 3.5% → 3.3% →
+  14.5433 → 14.0160 and top-1 1.6% → 2.3% → 4.3%, but next-token 9.2594 → 9.3235 → 9.3363, a
+  512-token masked run (v1.25.0) gave total 15.2047 → 15.0106 → 14.6814, top-1 3.5% → 3.3% →
   5.7%, next-token 9.0706 → 9.1319 → 9.1955 (best at ×1.0), and a 2,048-token (Standard-budget)
   masked run (v1.26.0) gave total 15.7224 → 15.4197 → 15.4928, next-token 9.0803 → 8.8233 →
   8.9681 (×0.5 best: 0.257 below ×1.0 and 0.145 below ×0.25), top-1 3.3% → 2.3% → 5.7% (×0.5
-  lower, ×0.25 best): a lower rate lowers the next-token loss at the Standard budget, so the
-  automatic default stays 1.0 for now and a Dashboard Standard run at 0.5× is the next check
-  (see `docs/TESTING.md` §v1.24.0, §v1.25.0 and §v1.26.0).
+  lower, ×0.25 best). The full Dashboard Standard prototype run at 0.5× (v1.27.0: 128 chunks,
+  2,004 tokens of max 2,048, 659 s) gave EMA 15.318, next-token 8.933, MTP 7.387, top-1 3.0%,
+  unseen NLL 9.016 vs 9.329 (ln 11,262), checks 7/7, and the report prints `learning rate ×0.5`;
+  a fresh Quick run on the same build reproduces the earlier Quick numbers (15.495 / 9.081 /
+  3.7% / 9.051). Quick therefore keeps 1.0 and Standard/Long use 0.5 (a Dashboard Standard run
+  at 1.0 is not measured; experiment 13's ×1.0 arm is the control)
+  (see `docs/TESTING.md` §v1.24.0, §v1.25.0, §v1.26.0 and §v1.27.0).
 
 * **Datasets**: Hugging Face search, metadata/license/revision inspection via the HF API, per-file
   tree listing with real sizes, individual shard selection, resumable HTTP Range downloads
@@ -380,12 +386,12 @@ cp target/aarch64-linux-android/release/libima_tokenizer.so ../app/src/main/jniL
 ./gradlew testDebugUnitTest # host JVM unit tests (ConfigSplitIndexTest, PrototypeTextTest, PrototypeStoreTest, StreamIdentityTest)
 ```
 
-Installable build for the phone: `dist/IMA-Trainer-1.26.0.apk`
+Installable build for the phone: `dist/IMA-Trainer-1.27.0.apk`
 ([download the latest release](https://github.com/kengineerog/phonetrainerapp/releases/latest))
 (release build, signed with APK
-Signature Scheme v2, package `com.iqmax.ima`, version 1.26.0, versionCode 40, minSdk 29, native code for
+Signature Scheme v2, package `com.iqmax.ima`, version 1.27.0, versionCode 41, minSdk 29, native code for
 `arm64-v8a` and `x86_64`). Copy it to the phone, allow install from unknown sources, and open it;
-or run `adb install -r dist/IMA-Trainer-1.26.0.apk`. Version 1.0.1 and later check GitHub Releases
+or run `adb install -r dist/IMA-Trainer-1.27.0.apk`. Version 1.0.1 and later check GitHub Releases
 for updates inside the app (see Releases below). A phone that still runs 1.0.0 must install 1.0.1
 (or a newer release) once by hand, because 1.0.0 has no updater. Uninstall any earlier debug IMA build first: a debug
 APK is signed with a different key, so Android rejects the release APK as an update over it. The signing keystore and `keystore.properties`
@@ -399,6 +405,7 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 
 | Release | APK | Size | SHA-256 |
 |---|---|---:|---|
+| [v1.27.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.27.0) | `IMA-Trainer-1.27.0.apk` | 11,728,128 bytes | `2f9822b5e2c7523eb6c93c66d3099621e6b84ba517f851a538099fe57d661b46` |
 | [v1.26.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.26.0) | `IMA-Trainer-1.26.0.apk` | 11,727,416 bytes | `659a9d8716a4478f1e581b0b148affc689dbcd577fdfd8f03876b4e75a438d2b` |
 | [v1.25.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.25.0) | `IMA-Trainer-1.25.0.apk` | 11,727,092 bytes | `d56493b32a1074d6904f1141b0ad5f13895eee0029290dac2f49e839637b6c1b` |
 | [v1.24.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.24.0) | `IMA-Trainer-1.24.0.apk` | 11,726,100 bytes | `9d60fa86150518775d0d378f4d892758ece795088721ca59d84ff967d13dc985` |
@@ -515,6 +522,7 @@ or `cmake -S engine -B build/host -DIMA_BUILD_HOST=ON && cmake --build build/hos
 | Emulator, v1.17.0 release APK (build 468 `6f6b3e8c…`, versionCode 27) | installed over the build 467 data. Host tests: `ConfigSplitIndexTest` 9 + `PrototypeStoreTest` 10 + `PrototypeTextTest` 26 = 45 tests, 0 failed; build log: 0 compiler warnings. Dashboard restored the build 467 fresh run (`start: fresh weights (same deterministic start every run)`, checkpoint `proto_1225_151401`), checks 7/7, `RUN HISTORY — newest first (6 runs)`; report dialog `app: 1.17.0 (versionCode 27)`, `status: READY`, `RUN HISTORY (newest first, 12 runs)`. Continued Quick run (spinner switched to `Start: continue from a checkpoint`, chosen `proto_1225_110754 · 512 tokens`, 255 s): `READY`, `start: continued from proto_1225_110754 (512 tokens trained before this run)`, `training: 32 chunks · 498 tokens of max 512 (chunks stop at EOS) · 2.26 tok/s · 6971 ms/chunk · starts at token 512`, `loss: EMA 18.849 · next-token 11.760 · MTP 8.473`, `accuracy: top-1 4.0% · MTP top-1 0.0%`, checkpoint `proto_1225_153558`, `unseen: NLL 11.764 (16.97 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks): next-token loss −0.252 · loss EMA +0.321 · top-1 accuracy +2.5% · unseen NLL −0.189 · speed +0.13 tok/s`, checks 7/7, history `#1  12-25 15:39 · Quick 32 chunks · from proto_1225_110754 (512 tokens before) / 498 tokens · EMA 18.849 · next 11.760 · top-1 4.0% · eval 11.764 / 2.26 tok/s · proto_1225_153558`; no app FATAL EXCEPTION. Settings: `Installed: v1.17.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.17.0 (latest release: v1.16.1). / Last check: 2026-12-25 15:34:02`. Not exercised: the pre-training offset error on the emulator (host test only), a fresh-weights run on build 468 (the fresh path keeps offset 0; it was run on build 467), a manual check on build 468, the report of an `error` or `interrupted` result, the report dialog button labels, no physical phone. Published as release `v1.17.0` (id 497838151, tag and `main` at `cebaa3f`); GitHub API `/releases/latest` showed tag `v1.17.0`, asset 11,699,944 bytes, digest `sha256:6f6b3e8c…`; the in-app updater then reported `Up to date: v1.17.0 (latest release: v1.17.0).` (`Last check: 2026-12-25 15:43:39`) |
 | Emulator, v1.17.1 release APK (build 469 `10e63ebf…`, versionCode 28) | installed over the build 468 data. Host tests: `ConfigSplitIndexTest` 9 + `PrototypeStoreTest` 10 + `PrototypeTextTest` 27 = 46 tests, 0 failed; build log: 0 compiler warnings. Dashboard restored the build 468 continued run (`training: 32 chunks · 498 tokens of max 512 (chunks stop at EOS) · 2.26 tok/s · 6971 ms/chunk · starts at token 512`), checks 7/7, `RUN HISTORY — newest first (6 runs)`; report `app: 1.17.1 (versionCode 28)`, `status: READY`, unseen NLL 11.764, `RUN HISTORY (newest first, 12 runs)`. Continued Quick run from the pre-v1.17.0 continued checkpoint `proto_1225_144823` (second spinner list: `Latest valid: proto_1225_153558`, `proto_1225_153558 · 1,010 tokens`, `proto_1225_151401 · 512 tokens`, `proto_1225_144823 · 1,024 tokens`, …; 257 s): `READY`, `start: continued from proto_1225_144823 (1,024 tokens trained before this run)`, `training: 32 chunks · 499 tokens of max 512 (chunks stop at EOS) · 2.20 tok/s · 7166 ms/chunk · starts at token 1,024`, `loss: EMA 18.678 · next-token 11.911 · MTP 8.443`, `accuracy: top-1 1.6%`, checkpoint `proto_1225_155923`, `unseen: NLL 12.348 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks): next-token loss +0.151 · loss EMA −0.171 · top-1 accuracy −2.4% · unseen NLL +0.584 · speed −0.06 tok/s`, checks 7/7, history `#1  12-25 16:03 · Quick 32 chunks · from proto_1225_144823 (1,024 tokens before) / 499 tokens · EMA 18.678 · next 11.911 · top-1 1.6% · eval 12.348 / 2.20 tok/s · proto_1225_155923`; no app FATAL EXCEPTION. Settings: `Installed: v1.17.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.17.1 (latest release: v1.17.0). / Last check: 2026-12-25 15:57:20`. Not exercised: the short-stream and offset refusals on the emulator (host tests only), a continued run on a microSD/SAF token stream, a fresh-weights run on build 469, a manual check on build 469, the report of an `error` or `interrupted` result, the report dialog button labels, no physical phone. Published as release `v1.17.1` (id 497853289, tag and `main` at `916f15c`); GitHub API `/releases/latest` showed tag `v1.17.1`, asset 11,700,452 bytes, digest `sha256:10e63ebf…`; the in-app updater then reported `Up to date: v1.17.1 (latest release: v1.17.1).` (`Last check: 2026-12-25 16:06:23`) |
 | Emulator, v1.22.1 release APK (build 480 `5b28d83b…`, versionCode 36; installed over v1.22.0 data) | Host tests: 69 (`ConfigSplitIndexTest` 9 + `PrototypeStoreTest` 10 + `PrototypeTextTest` 44 + `StreamIdentityTest` 6), 0 failed, 0 warnings. The saved v1.22.0 masked result renders unchanged (EMA 15.349, next-token 9.097, unseen 9.109 with `uniform reference 9.329 (ln 11,262)`). Training tab: the Live metrics card shows `Loss covers all 256,000 output ids (uniform guess ln 256,000 = 12.453)…`; `Start training` (4 chunks × 16, 64 tokens, no mask key) ran on the new library: done in ~30 s, Loss EMA 17.5645, next-token 13.0427 (full 256,000-id scale), MTP 6.7413, top-1 1.56%, MTP top-1 0.00%, 2.7383 tok/s. Dashboard fresh Quick run: READY in 164 s, checkpoint `proto_1225_221907`, same masked numbers as v1.22.0 (EMA 15.495, next-token 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, unseen NLL 9.051 vs 9.329 (ln 11,262)), checks 7/7; vs previous (masked → masked): next-token −0.017, loss EMA +0.146, top-1 −0.5%, unseen NLL −0.058, speed −0.06 tok/s; 0 FATAL. Updater: Up to date: v1.22.1 (latest release: v1.22.1). |
+| Emulator, v1.27.0 release APK (build 486 `2f9822b5…`, versionCode 41; installed over v1.26.0 data) | Host tests: 78 (`ConfigSplitIndexTest` 9 + `PrototypeStoreTest` 10 + `PrototypeTextTest` 53 + `StreamIdentityTest` 6), 0 failed, 0 warnings; engine libraries unchanged from v1.25.0. Dashboard saved result unchanged on build 41: `app: 1.27.0 (versionCode 41)`, EMA 15.495, next-token 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262), no rate note. Fresh Quick run (32 chunks = 512 tokens, rate 1.0, 176 s): EMA 15.495 · next 9.081 · MTP 7.515 · top-1 3.7% · MTP top-1 0.0% · 3.33 cycles · flips 1.11e-03 · unseen 9.051 · 3.18 tok/s · checks 7/7 · `proto_1226_021028` · no rate note · vs previous Quick +0.000. Dashboard budget labels: Quick plain, `Standard: 128 chunks × 16 tokens (2,048 tokens) · learning rate ×0.5`, Long `· learning rate ×0.5`. Fresh Standard run (128 chunks, 2,004 tokens of max 2,048, rate ×0.5, 659 s): EMA 15.318 · next 8.933 · MTP 7.387 · top-1 3.0% · MTP top-1 0.1% · 3.30 cycles · flips 5.56e-04 · engram 0.367 · unseen 9.016 (13.01 bits/token) vs 9.329 · 3.12 tok/s · 5,039 ms/chunk · checks 7/7 · `proto_1226_022006` (64.1 MB, weights 32,000,000 B + manifest ok) · report `learning rate ×0.5` · vs previous Quick: next −0.148 · EMA −0.177 · top-1 −0.7% · unseen −0.035 (3/3 samples inside the mask with readable text, short, boundary stop). Training tab rate cache: 0.5× → `Apply config` → tab switch → 0.5×; restored 1.0× (default). 0 FATAL. Updater: first check 02:37:48 (29 s after publish) still read `latest release: v1.26.0`; second check `Up to date: v1.27.0 (latest release: v1.27.0). / Last check: 2026-12-26 02:38:13`. |
 | Emulator, v1.26.0 release APK (build 485 `659a9d87…`, versionCode 40; installed over v1.25.0 data) | Host tests: 77 (`ConfigSplitIndexTest` 9 + `PrototypeStoreTest` 10 + `PrototypeTextTest` 52 + `StreamIdentityTest` 6), 0 failed, 0 warnings; engine libraries unchanged from v1.25.0. Dashboard saved result unchanged on build 40: `app: 1.26.0 (versionCode 40)`, EMA 15.495, next-token 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262). Experiments tab: experiment 13 `test.csv_9331.tokens` on the virtual SD card, chunks field `128` (accepted by the new 1..256 cap) × 16 tokens = 2,048 tokens per arm (the Standard budget), finished in 1,820 s, loss masked to 11,259 ids (stream max id + 1): ×1.0 loss 15.7224 · next 9.0803 · MTP 7.6410 · cycles 2.75 · 3.595 tok/s · flips 1.11e-03 · top-1 3.3% · scope 0.5% · boundary 0.7%; ×0.5 15.4197 · 8.8233 · 7.6953 · 3.62 · 2.963 · 5.54e-04 · 2.3% · 3.3% · 1.1%; ×0.25 15.4928 · 8.9681 · 7.5488 · 4.00 · 3.468 · 2.79e-04 · 5.7% · 1.4% · 0.9% (MTP top-1 0.0% for all arms, chunks 128×16, each arm row reads `· loss masked to 11,259 ids`, 0 FATAL); at this budget ×0.5 gives the best next-token loss (0.257 below ×1.0) and ×0.25 the best top-1. After a relaunch all three #13 results (128×16, 32×16, 16×16) read correctly with their masked arm lines and old notes; 0 FATAL. Updater: before `Check now` `Up to date: v1.26.0 (latest release: v1.25.0). / Last check: 2026-12-26 01:44:16`, after `Up to date: v1.26.0 (latest release: v1.26.0). / Last check: 2026-12-26 01:47:55`. |
 | Emulator, v1.25.0 release APK (build 484 `d56493b3…`, versionCode 39; installed over v1.24.0 data) | Host tests: 76 (`ConfigSplitIndexTest` 9 + `PrototypeStoreTest` 10 + `PrototypeTextTest` 51 + `StreamIdentityTest` 6), 0 failed, 0 warnings. Dashboard saved result unchanged on build 39: `app: 1.25.0 (versionCode 39)`, EMA 15.495, next-token 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262), no learning-rate note. Training tab: fresh spinner `1.0× (default)` → set `0.5×` → `Apply config` → Dashboard → Training → spinner shows `0.5×`; reset to `1.0× (default)` → `Apply config` → Dashboard → Training → spinner shows `1.0× (default)`. Experiments tab: experiment 13 `test.csv_9331.tokens` on the virtual SD card, 32 chunks × 16 tokens = 512 tokens per arm, finished in 466 s, loss masked to 11,259 ids (stream max id + 1): ×1.0 loss 15.2047 · next 9.0706 · MTP 7.3887 · cycles 3.48 · 3.406 tok/s · flips 1.11e-03 · top-1 3.5%; ×0.5 15.0106 · 9.1319 · 7.3943 · 4.00 · 3.316 · 5.56e-04 · 3.3%; ×0.25 14.6814 · 9.1955 · 7.0138 · 4.00 · 3.406 · 2.78e-04 · 5.7% (MTP top-1 0.0% for all arms, scope 0.2/4.7/2.1%, boundary 2.9/4.3/3.5%, 0 FATAL); arms read `· loss masked to 11,259 ids`; after a relaunch both result cards read correctly (rows with their masked arm lines; the note texts were read in the session that ran the experiment); 0 FATAL. Updater: before `Check now` `Up to date: v1.25.0 (latest release: v1.24.0). / Last check: 2026-12-26 00:49:59`, after `Up to date: v1.25.0 (latest release: v1.25.0). / Last check: 2026-12-26 00:53:43`. |
 | Emulator, v1.24.0 release APK (build 483 `9d60fa86…`, versionCode 38; installed over v1.23.0 data) | Host tests: 75 (`ConfigSplitIndexTest` 9 + `PrototypeStoreTest` 10 + `PrototypeTextTest` 50 + `StreamIdentityTest` 6), 0 failed, 0 warnings. Dashboard saved result unchanged on build 38: `app: 1.24.0 (versionCode 38)`, EMA 15.495, next-token 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, unseen 9.051 vs 9.329 (ln 11,262), no learning-rate note. Training tab: `Learning-rate scale (flipScale; 1.0 = original bases)` spinner shows `1.0× (default)`; set to `0.5×`, `Start training` (4 chunks, 64 tokens): done in 29 s, EMA 17.2416, next-token 13.2228 (full 256,000-id loss), flip rate 3.965e-04 (total flips 3,522,030), 2.3760 tok/s, top-1 0.00%, 0 FATAL. Experiments tab: experiment 13 `Learning rate ×1.0 vs ×0.5 vs ×0.25`, 16 chunks × 16 tokens, token file A `test.csv_9331.tokens` on the virtual SD card (microSD, 52,347 tokens); the loss was masked at run time to 11,259 ids (stream max id + 1): ×1.0 loss 15.0296 · next 9.2594 · MTP 7.1140 · cycles 3.93 · top-1 1.6% · flips 1.07e-03; ×0.5 loss 14.5433 · next 9.3235 · MTP 6.6500 · cycles 4.00 · top-1 2.3% · flips 5.32e-04; ×0.25 loss 14.0160 · next 9.3363 · MTP 6.3971 · cycles 4.00 · top-1 4.3% · flips 2.70e-04 (MTP top-1 0.0% for all arms, 0 FATAL); finished in 327 s. Updater: before `Check now` `Up to date: v1.24.0 (latest release: v1.23.0).`, after `Up to date: v1.24.0 (latest release: v1.24.0). / Last check: 2026-12-26 00:14:02`. |
@@ -585,23 +593,28 @@ loader availability; the app repeats the same discovery at runtime.
   on the host harness's repeating 8-token pattern a lower rate (0.5, 0.25, 0.125) learned below
   the uniform loss in 357 steps where 1.0 did not, and 4 and 16 were worse; on the device's fresh
   Quick run with 0.5 the total EMA fell but the next-token loss did not improve and top-1/unseen
-  were worse, so the automatic default stays 1.0 (see `docs/TESTING.md` §v1.23.0). The Training
-  tab and the experiments default to 1.0. Since v1.24.0 the Training tab has a `Learning-rate
+  were worse (see `docs/TESTING.md` §v1.23.0). Since v1.27.0 the automatic prototype uses 1.0 for
+  Quick (512 tokens) and 0.5 for Standard (2,048 tokens) and Long (8,192 tokens) (`AutoPrototype.
+  learnScale` → `PrototypeFormat.autoLearnScale`, `AUTO_STANDARD_CHUNKS = 128`; see
+  `docs/TESTING.md` §v1.26.0 and §v1.27.0). The Training tab and the other experiments default to
+  1.0. Since v1.24.0 the Training tab has a `Learning-rate
   scale` spinner (1.0× · 0.5× · 0.25× · 0.125× · 2× · 4×; an unapplied choice is not saved
   across tab switches, like the other Training-tab settings; since v1.25.0 the spinner shows
-  the rate the native session holds after a tab switch, read back from the engine config, so an
-  applied 0.5× stays 0.5×) and Experiment 13 runs ×1.0, ×0.5 and ×0.25 with the loss masked
+  the rate the native session holds after a tab switch, read back from the engine session's
+  `flipScale` (since v1.27.0 from the `Engine.liveFlipScale` cache, no JNI call in `build()`), so
+  an applied 0.5× stays 0.5×) and Experiment 13 runs ×1.0, ×0.5 and ×0.25 with the loss masked
   to the stream's observed id range + 1; `Model::setConfig` now re-applies the bases only when
   the optimizer or `flipScale` changes, so a mid-session `Apply config` keeps the adaptive
   threshold. The offered rates live in one place (`PrototypeFormat.RATE_CHOICES`; experiment 13
   uses the subset `RATE_EXPERIMENT`). A stream that cannot be masked (unreadable, or an id
   range outside 2..255,999) leaves the arm on all 256,000 ids and the row says `NOT masked (all
   256,000 ids: …)` (v1.25.0). Since v1.26.0 the Experiments chunks field accepts up to 256 chunks
-  (128×16 = 2,048 tokens per arm, the Standard budget); at that budget ×0.5 lowered the
-  next-token loss by 0.257 nats against ×1.0 (8.8233 vs 9.0803), but the automatic prototype
-  still records 1.0 until a Dashboard Standard run at 0.5× confirms the gain. Meeting the automatic default: the `· learning rate ×` note still
-  appears only for a result with a stored `flipScale` other than 1.0 (not produced by the
-  automatic run).
+  (128×16 = 2,048 tokens per arm, the Standard budget; since v1.27.0 its hint shows `1..256
+  chunks`); at that budget ×0.5 lowered the next-token loss by 0.257 nats against ×1.0 (8.8233
+  vs 9.0803), and since v1.27.0 Standard and Long run at 0.5 in the automatic prototype while
+  Quick keeps 1.0. Meeting the automatic default: the `· learning rate ×` note appears only for
+  a result with a stored `flipScale` other than 1.0 (a fresh Quick run has none; a Standard or
+  Long run shows `· learning rate ×0.5`); a Dashboard Standard run at 1.0 is not measured.
 * The mask makes the loss an honest over-the-vocabulary number, but the model is still far from
   useful text: at 512 trained tokens the fresh run is only slightly better than a uniform guess
   over the 11,262 ids (next-token 9.081 vs 9.329; unseen 9.051 vs 9.329; top-1 3.7% against a

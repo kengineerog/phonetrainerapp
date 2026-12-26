@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has four JVM unit-test classes since v1.19.0: `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (52 tests since v1.26.0, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (53 tests since v1.27.0, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`) and `StreamIdentityTest` (6 tests, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -805,6 +805,69 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.27.0 Budget-dependent automatic learning rate (Quick 1.0, Standard/Long 0.5) and live rate cache (emulator API 37, x86_64, build 486)
+
+* Host build 486: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 4m 7s, 0 warnings, 78 tests (`ConfigSplitIndexTest` 9, `PrototypeTextTest` 53,
+  `PrototypeStoreTest` 10, `StreamIdentityTest` 6), 0 failed. APK 11,728,128 B, sha256
+  `2f9822b5e2c7523eb6c93c66d3099621e6b84ba517f851a538099fe57d661b46`, versionName 1.27.0,
+  versionCode 41, cert `ee3194a2…`; packaged libs 1,243,624 (`x86_64`) / 1,218,008 (`arm64-v8a`)
+  bytes, unchanged from v1.25.0/v1.26.0 (no engine source change; host selftest not re-run);
+  `adb install -r` Success over v1.26.0 data (`versionName=1.27.0`).
+* New unit test `automaticLearnScaleIsOneForQuickAndHalfForStandardAndLong`: `AUTO_STANDARD_CHUNKS
+  == 128`, `autoLearnScale` 1.0 for 0, 32 (Quick) and 64 chunks, 0.5 for 128 (Standard) and 512
+  (Long).
+* Emulator build 486, installed over v1.26.0 data. Dashboard saved result from the earlier
+  version unchanged: `app: 1.27.0 (versionCode 41) · package com.iqmax.ima`, EMA 15.495,
+  next-token 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, 3.33 cycles, flip rate 1.11e-03,
+  unseen 9.051 vs 9.329 (ln 11,262), checks 7/7, checkpoint `proto_1225_231823`, no rate note.
+* Budget spinner labels: `Quick: 32 chunks × 16 tokens (512 tokens)` (no suffix), `Standard: 128
+  chunks × 16 tokens (2,048 tokens) · learning rate ×0.5`, `Long: 512 chunks × 16 tokens (8,192
+  tokens) · learning rate ×0.5`.
+* Fresh Quick run (budget Quick, `Start: fresh weights`, data `test.csv_9331.tokens` on the
+  virtual SD card, vocabulary 11,262 reused, READY at T+176 s): EMA 15.495, next-token 9.081,
+  MTP 7.515, top-1 3.7%, MTP top-1 0.0%, 3.33 cycles, flip rate 1.11e-03, engram confidence
+  0.535, unseen NLL 9.051 vs 9.329 (ln 11,262), 3.18 tok/s, checks 7/7, checkpoint
+  `proto_1226_021028`, loss masked to 11,262 ids, no `learning rate` line in the report; vs
+  previous Quick run: `next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen
+  NLL +0.000 · speed −0.30 tok/s`. Same numbers as the v1.23.0 fresh Quick run: the Quick path
+  keeps 1.0.
+* Fresh Standard run (budget Standard, `Start: fresh weights`, same stream and vocabulary, rate
+  ×0.5, READY at T+659 s): training line `128 chunks · 2,004 tokens of max 2,048 (chunks stop at
+  EOS) · 3.12 tok/s · 5039 ms/chunk · loss masked to 11,262 of 256,000 ids · learning rate ×0.5`;
+  loss `EMA 15.318 · next-token 8.933 · MTP 7.387`; accuracy `top-1 3.0% · MTP top-1 0.1%`;
+  depth `3.30 cycles · flip rate 5.56e-04 · engram confidence 0.367`; unseen `NLL 9.016 (13.01
+  bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`;
+  checks 7/7 (`data`, `vocabulary` 11,262 tokens hash 69afe6f26e40, `training` 128/128 chunks,
+  `checkpoint` `proto_1226_022006` 64.1 MB weights 32,000,000 B + manifest ok, `unseen`, `mask`
+  3/3 prompts inside [16, 11262), `samples` 3/3 readable); vs previous Quick run (32 chunks):
+  `next-token loss −0.148 · loss EMA −0.177 · top-1 accuracy −0.7% · unseen NLL −0.035 · speed
+  −0.07 tok/s`; run history #1 `12-26 02:31 · Standard 128 chunks · fresh weights / 2,004 tokens
+  · EMA 15.318 · next 8.933 · top-1 3.0% · eval 9.016 / 3.12 tok/s · proto_1226_022006 · loss
+  masked to 11,262 ids` above #2 Quick `02:13` (`proto_1226_021028`) and #3 Quick `12-25 23:21`.
+  The flip rate is half of the Quick value (1.11e-03 → 5.56e-04), so the engine applied 0.5; the
+  3 samples are all inside the mask with readable text (short completions stopped by the
+  boundary, e.g. prompt "The " → "successes", 1 token). 0 FATAL.
+* Reading: in the full Dashboard pipeline Standard at ×0.5 is 0.148 nats better than Quick on
+  next-token and 0.035 better on unseen NLL, with a lower EMA and MTP, but top-1 is 3.0% vs 3.7%
+  (one run each; a Dashboard Standard run at 1.0 was not measured — experiment 13's ×1.0 arm at
+  2,048 tokens, next 8.8233 with mask 11,259 ids, is the control).
+* Training-tab rate cache (no JNI read in `build()`): after a relaunch the live session is fresh,
+  so the spinner shows `1.0× (default)`; selecting `0.5×` and pressing `Apply config`, then
+  switching Dashboard → Training, shows `0.5×`; restoring `1.0× (default)` and applying shows
+  `1.0× (default)`. 0 FATAL.
+* Updater: the first `Check now` at 02:37:48 (29 s after the release was published at 02:37:19
+  local / 10:37:19Z) still read `Up to date: v1.27.0 (latest release: v1.26.0)` (the GitHub
+  `releases/latest` endpoint lagged); the next check at 02:38:13 read `Up to date: v1.27.0
+  (latest release: v1.27.0)`; 0 FATAL. GitHub release v1.27.0: id 498298161, created
+  2026-12-26T10:37:02Z, published 2026-12-26T10:37:19Z, asset `IMA-Trainer-1.27.0.apk` 11,728,128
+  bytes, digest `sha256:2f9822b5e2c7523eb6c93c66d3099621e6b84ba517f851a538099fe57d661b46`, state
+  uploaded.
+* Not exercised in this round: a Dashboard Standard run at 1.0 (control is experiment 13); the
+  Long budget (8,192 tokens, about 44 minutes) and `Train more` on Standard; the Experiments
+  chunks hint on screen; the `NOT masked` path on a device; the `arm64-v8a` library on a phone;
+  no physical phone.
 
 ### v1.26.0 Experiment 13 at the Standard budget (128×16 = 2,048 tokens per arm), tested armMaskNote, chunks up to 256 (emulator API 37, x86_64, build 485)
 

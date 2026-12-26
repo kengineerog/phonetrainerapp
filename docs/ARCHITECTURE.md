@@ -107,7 +107,9 @@ destroys the old session. Training start takes the write lock to set `training` 
 pointer, so a reset and a training start never interleave. `refreshStatus()` uses `tryLock()`: if a
 swap is in progress it returns the last saved status instead of waiting.
 
-* `refreshStatus()` / `setConfig()` / `configJson()` call JNI.
+* `refreshStatus()` / `setConfig()` / `configJson()` call JNI. Since v1.27.0 `setConfig` also
+  caches the accepted `flipScale` in `liveFlipScale` (reset to 1.0 by `resetSession()`), which the
+  Training-tab rate spinner reads without a JNI call.
 * `resetSession()` gives the session fresh deterministic weights (used by the prototype "fresh
   weights" start) and returns null on success or a short failure reason. `schedulerJson()` and
   `benchCpu(rows, cols, iters)` serve the Hardware screen.
@@ -254,7 +256,10 @@ values are described in the README; this is the call structure):
    also sets `vocabMaskHi = vocabSize` (the built vocabulary, 11,262 in the current data) in the
    engine config, so the loss, top-1, sampled softmax, MTP sampled loss and evaluation cover only
    ids `[0, vocabSize)`; the run result stores `vocabLossMask`. Since v1.23.0 the same config
-   carries `flipScale` (`AutoPrototype.LEARN_SCALE`, 1.0) and the result stores it as `flipScale`.
+   carries `flipScale` and the result stores it as `flipScale`; since v1.27.0 its value comes from
+   `AutoPrototype.learnScale(maxChunks)` → `PrototypeFormat.autoLearnScale(chunks)` (1.0 for
+   Quick at 32 chunks, 0.5 for Standard at 128 and Long at 512), and the Dashboard budget labels
+   show `· learning rate ×0.5` for Standard and Long.
    `AutoPrototype.train` stores the same start index in `Storage.prefs` as `train_resume_tokens`
    (with `train_max_chunks`, `train_chunk_tokens`, `train_ckpt_every`, `train_ckpt_name`,
    `train_token_file` / `train_token_uri`), which `TrainingService` reads back for its start call.
@@ -413,11 +418,13 @@ through `vocabLabel`, `· NOT masked (all 256,000 ids: <maskError>)` when the ma
 nothing without `vocabMaskHi`) and `armSummary` formats its numbers with `Locale.US`. The
 arm config JSON itself (shown in the description) carries only `flipScale`. Since v1.25.0
 experiment 13's arms come from `PrototypeFormat.RATE_EXPERIMENT` (a subset of `RATE_CHOICES`),
-so the spinner and the experiment share one rate list; the Training-tab spinner starts at
-`rateChoiceIndex(Engine.configJson().optDouble("flipScale", 1.0))`, so it shows the rate the
-native session holds after an `Apply config` and a tab switch. Since v1.26.0 `runExp` accepts
+so the spinner and the experiment share one rate list; since v1.27.0 the Training-tab spinner
+starts at `rateChoiceIndex(Engine.liveFlipScale)` (a cache set by an accepted `Engine.setConfig`
+and reset with a fresh session), so it shows the rate the native session holds after an `Apply
+config` and a tab switch without a JNI read in `build()`. Since v1.26.0 `runExp` accepts
 1..256 chunks (was 1..64), so Standard-size (128×16 = 2,048 tokens per arm) and Long-size
-(256×32 = 8,192) budgets can run as experiments.
+(256×32 = 8,192) budgets can run as experiments; since v1.27.0 the chunks field hint reads
+`1..256 chunks`.
 
 ### CheckpointStore (CheckpointStore.kt)
 

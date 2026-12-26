@@ -5,6 +5,100 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.27.0: budget-dependent automatic learning rate (Quick 1.0, Standard/Long 0.5) and live rate cache
+
+### 1. What problem or opportunity was identified
+
+The v1.26.0 audit's top item: experiment 13 at the Standard budget (2,048 tokens per arm) showed
+×0.5 gave the best next-token loss (8.8233 vs 9.0803 at ×1.0), but the automatic prototype still
+recorded 1.0 for every budget (`AutoPrototype.LEARN_SCALE`). The audit also named three small
+code items: the Training tab did a blocking `Engine.configJson()` JNI read in `build()`; the
+Experiments chunks field clamped silently with no visible limit; and the 0.5× result needed
+confirming in the full Dashboard pipeline (evaluation, unseen NLL, samples).
+
+### 2. What was investigated
+
+Experiment 13 results: at 256 and 512 tokens next-token was best at ×1.0; at 2,048 tokens ×0.5
+was 0.257 below ×1.0 and 0.145 below ×0.25; the fresh Quick probe at 0.5 (v1.23.0) had no
+next-token gain, lower top-1 (2.3% vs 3.7%) and higher unseen NLL (9.183 vs 9.051). Quick
+therefore keeps 1.0 and the longer budgets use 0.5. `AutoPrototype.run()` set `val flipScale =
+LEARN_SCALE`; `TrainingScreen.build()` called `Engine.configJson().optDouble("flipScale", 1.0)`;
+all config changes go through `Engine.setConfig(json)` (Auto.kt, TrainingScreen Apply/Save/Start),
+so a cache in `Engine` updated on an accepted `setConfig` and reset with a fresh session mirrors
+the native session. `AutoPrototype.learnScale` is a pure function → host-testable through
+`PrototypeFormat.autoLearnScale`.
+
+### 3. What changes were implemented
+
+* `PrototypeFormat.kt`: `AUTO_STANDARD_CHUNKS = 128`, `autoLearnScale(budgetChunks)` (1.0 below
+  128 chunks, 0.5 from 128 up).
+* `Auto.kt`: `AutoPrototype.learnScale(maxChunks)` (KDoc with the evidence) replaces
+  `LEARN_SCALE`; `run()` uses `learnScale(maxChunks)`.
+* `DashboardScreen.kt`: spinner labels add `· learning rate ×0.5` for Standard and Long (using
+  `PrototypeFormat.rateLabel`); the card text names the rates.
+* `Engine.kt`: `@Volatile var liveFlipScale` (set in `setConfig` when the engine accepts the
+  config, normalized; reset to 1.0 in `resetSession`).
+* `TrainingScreen.kt`: spinner starts at `PrototypeFormat.rateChoiceIndex(Engine.liveFlipScale)`.
+* `ExperimentsScreen.kt`: chunks hint `1..256 chunks`.
+* `app/build.gradle.kts`: versionName 1.27.0, versionCode 41.
+* `PrototypeTextTest.kt`: new `automaticLearnScaleIsOneForQuickAndHalfForStandardAndLong`.
+* `dist/IMA-Trainer-1.27.0.apk` replaces the v1.26.0 APK; engine libraries unchanged.
+
+### 4. Files and components affected
+
+`PrototypeFormat.kt`, `Auto.kt`, `DashboardScreen.kt`, `Engine.kt`, `TrainingScreen.kt`,
+`ExperimentsScreen.kt`, `PrototypeTextTest.kt`, `app/build.gradle.kts`,
+`dist/IMA-Trainer-1.27.0.apk`; docs `README.md`,
+`docs/{CHANGELOG,FEATURES,ARCHITECTURE,PROJECT_STATUS,TESTING,DEVELOPMENT_LOG}.md`.
+
+### 5. Why the chosen implementation was appropriate
+
+The rate rule lives in pure `PrototypeFormat` next to `RATE_CHOICES` and is unit-tested;
+`AutoPrototype` keeps the policy entry point (`learnScale`) so the reason stays next to the
+budgets. The rate is still recorded in the result and the existing `readyDetail` note handles
+the display. Caching the accepted `flipScale` in `Engine` removes the UI-thread JNI call while
+keeping the spinner truthful (all config writes pass through `setConfig`, a fresh session is
+1.0). Showing the rate in the budget label makes the automatic choice visible before a run.
+
+### 6. What tests or checks were performed
+
+Build: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD SUCCESSFUL in
+4m 7s, 0 warnings, 78 tests (PrototypeTextTest 53), 0 failed; APK 11,728,128 B, sha256
+`2f9822b5…`, versionCode 41, cert `ee3194a2…`; `adb install -r` over v1.26.0 data. Emulator API
+37 x86_64 build 486: saved Dashboard result read on the new build (`app: 1.27.0 (versionCode
+41)`, unchanged numbers, no rate note); fresh Quick run (512 tokens, rate 1.0, READY at T+176
+s): EMA 15.495, next 9.081, MTP 7.515, top-1 3.7%, 3.33 cycles, flips 1.11e-03, unseen 9.051 vs
+9.329, 3.18 tok/s, checks 7/7, `proto_1226_021028`, no rate note, vs previous Quick +0.000;
+fresh Standard run (128 chunks, 2,004 tokens of max 2,048, rate ×0.5, READY at T+659 s): EMA
+15.318, next 8.933, MTP 7.387, top-1 3.0%, MTP top-1 0.1%, 3.30 cycles, flips 5.56e-04, engram
+0.367, unseen 9.016 (13.01 bits/token) vs 9.329, 3.12 tok/s, 5,039 ms/chunk, checks 7/7,
+`proto_1226_022006` (64.1 MB, weights 32,000,000 B + manifest ok), report `learning rate ×0.5`,
+vs previous Quick: next −0.148, EMA −0.177, top-1 −0.7%, unseen −0.035; Training-tab spinner
+0.5× → `Apply config` → tab switch → 0.5×, restored 1.0× (default); 0 FATAL. GitHub release
+v1.27.0 (id 498298161, asset 11,728,128 B, digest `sha256:2f9822b5…`); updater: first check 29 s
+after publish still read `latest release: v1.26.0`, second check `Up to date: v1.27.0 (latest
+release: v1.27.0)`.
+
+### 7. Results
+
+The Standard-budget finding holds in the full Dashboard pipeline: Standard at 0.5× gives EMA
+15.318, next-token 8.933, unseen NLL 9.016 (0.313 below the uniform reference 9.329) and checks
+7/7, better than Quick on next-token (0.148), EMA (0.177) and unseen NLL (0.035); top-1 is lower
+(3.0% vs 3.7%), consistent with experiment 13 where ×0.5 also had the lower top-1 at 2,048
+tokens (2.3% vs 3.3%). The flip rate is half of Quick's, matching the 0.5 multiplier. The Quick
+run reproduces the earlier numbers exactly, so the 1.0 path is unchanged.
+
+### 8. What remains unresolved
+
+A Dashboard Standard run at 1.0 was not measured (the control is experiment 13's ×1.0 arm, with
+a different mask and split); the Long budget at 0.5 is a setting choice and was not run (about
+44 minutes); a nonzero masked MTP top-1 (0.1% here) needs more runs; a rate schedule is
+untested; the Experiments chunks hint was not viewed on screen; `Experiments` still mixes
+static definitions with I/O; the other Training-tab settings are not restored after a tab
+switch; the `arm64-v8a` library was not run; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.26.0: experiment 13 at the Standard budget (2,048 tokens per arm), tested armMaskNote, chunks up to 256
 
 ### 1. What problem or opportunity was identified

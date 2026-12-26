@@ -3,7 +3,45 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0 and v1.26.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0 and v1.27.0 work).
+
+## v1.27.0 — 2026-12-26
+
+**The automatic prototype now uses a budget-dependent learning rate: Quick 1.0, Standard and
+Long 0.5, after experiment 13 showed 0.5 best next-token at 2,048 tokens per arm.** No change
+to the model spec, weights, checkpoints, engine libraries or generation.
+
+- PrototypeFormat: `AUTO_STANDARD_CHUNKS = 128` and `autoLearnScale(budgetChunks)` (1.0 below
+  128 chunks, 0.5 from 128 up; new test `automaticLearnScaleIsOneForQuickAndHalfForStandardAndLong`).
+- Auto.kt: `AutoPrototype.learnScale(maxChunks)` replaces the fixed `LEARN_SCALE` constant;
+  `run()` records the budget's rate in `flipScale` (fresh runs and `Train more`). Quick stays
+  1.0 (the v1.23.0 fresh Quick probe at 0.5 had no next-token gain), Standard and Long use 0.5
+  (experiment 13 at 2,048 tokens: ×0.5 next 8.8233 vs 9.0803 at ×1.0; Long is a setting choice,
+  not measured yet).
+- DashboardScreen: budget spinner labels add `· learning rate ×0.5` for Standard and Long; the
+  card text names the rates.
+- Engine/TrainingScreen: `Engine.liveFlipScale` caches the `flipScale` of the last accepted
+  `setConfig` (reset to 1.0 by `resetSession()`); the rate spinner starts at
+  `rateChoiceIndex(Engine.liveFlipScale)` — `build()` makes no blocking `Engine.configJson()`
+  JNI read on the UI thread.
+- ExperimentsScreen: the chunks field hint shows `1..256 chunks`.
+- Device measurement (emulator API 37 x86_64, build 486, `test.csv_9331.tokens` via the virtual
+  SD card, vocabulary 11,262 reused, loss masked to 11,262 ids, fresh weights, checks 7/7, 0
+  FATAL): fresh Quick (512 tokens, rate 1.0, 176 s): EMA 15.495 · next 9.081 · MTP 7.515 · top-1
+  3.7% · 3.33 cycles · flips 1.11e-03 · unseen 9.051 vs 9.329 · 3.18 tok/s · no rate note (same
+  as v1.23.0); fresh Standard (128 chunks, 2,004 tokens of max 2,048, rate ×0.5, 659 s): EMA
+  15.318 · next 8.933 · MTP 7.387 · top-1 3.0% · MTP top-1 0.1% · 3.30 cycles · flips 5.56e-04 ·
+  unseen 9.016 (13.01 bits/token) vs 9.329 · 3.12 tok/s · report `learning rate ×0.5` · vs
+  previous Quick run: next −0.148 · EMA −0.177 · top-1 −0.7% · unseen −0.035. Training-tab
+  spinner: 0.5× → `Apply config` → tab switch → 0.5×; restored 1.0× (default). Full result:
+  `docs/TESTING.md` §v1.27.0.
+- Tests: 78 JVM tests (`PrototypeTextTest` 53, +1), 0 failed, 0 warnings. APK 11,728,128 B,
+  sha256 `2f9822b5e2c7523eb6c93c66d3099621e6b84ba517f851a538099fe57d661b46`, versionCode 41;
+  engine libraries unchanged (x86_64 1,243,624 / arm64-v8a 1,218,008 bytes packaged). Release
+  v1.27.0 (id 498298161) with asset `IMA-Trainer-1.27.0.apk`.
+- Compatibility: saved results and reports from earlier versions read unchanged; a Quick result
+  has no rate note, a Standard/Long result shows `· learning rate ×0.5`; configs without
+  `flipScale` (Training tab, experiments 1–12, older results) keep 1.0.
 
 ## v1.26.0 — 2026-12-26
 
