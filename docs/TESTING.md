@@ -823,6 +823,38 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.30.2 Honesty cleanup (no-op spinner guard removed, imported stream selected by key) (emulator API 37, x86_64, build 495)
+
+* Host build 495: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
+  SUCCESSFUL in 3m 49s, 0 warnings, 105 tests (10 classes: 9 + 5 + 4 + 10 + 54 + 4 + 6 + 5 + 5 +
+  3), 0 failed. APK 11,765,560 bytes, SHA-256 `c5059273…`, versionCode 49, packaged libs unchanged
+  (x86_64 1,243,624 B, arm64-v8a 1,218,008 B).
+* The v1.30.1 position guard was dead code: `AdapterView.fireOnSelected()` passes
+  `getSelectedItemPosition()` as the position, the same value as `Spinner.selectedItemPosition`.
+  It is removed; the loading guard and `select(idx)` after the adapter swap remain.
+* Emulator build 495, installed over v1.30.1 data. Fresh raw tokenization: a 165-byte raw file
+  `ima_probe.txt` was pushed to `/sdcard/Android/data/com.iqmax.ima/files/raw/`; Training →
+  `Tokenize raw file…` → `[internal] ima_probe.txt (165 B)`; after tokenization the token-stream
+  spinner showed `[microSD] ima_probe.txt_57363.tokens (344 B · ~86 tokens)` (output on the
+  removable storage target, key = SAF URI); it was still selected after a force-stop and
+  relaunch (saved key restored). Stream then set back to `[internal] input.txt_82186.tokens`,
+  kept after a relaunch.
+* Prompt over 2048 characters: prompt field typed up to 2095 characters (`adb shell input text`
+  delivers characters in lossy bursts; the field length was read back between batches: 62 → 139
+  → 224 → ... → 1901 → 2095), `Generate` tapped: the prompt field then showed 2048 characters
+  (clamped write-back; `completion:` text was not captured by the dump because the label sat
+  below the visible area — the write-back runs after the generation call). The prompt was cleared
+  (`input keycombination 113 29` then DEL; length 0) and set back to `Hello_IMA_trainer`.
+* After a relaunch: token stream `[internal] input.txt_82186.tokens`, prompt `Hello_IMA_trainer`,
+  `Sentence`, `Code`, length `12`, max chunks `4`; vocabulary source `[internal] input.txt
+  (1.1 MB)`; probe raw file deleted and `Rescan sources` kept `input.txt`. 0 app crashes (two old
+  `uiautomator` helper crashes, not the app).
+* Updater: before the release, installed v1.30.2 read `Up to date: v1.30.2 (latest release:
+  v1.30.1)` (06:55:57); after `Up to date: v1.30.2 (latest release: v1.30.2). / Last check: 2026-12-26 07:01:41`.
+* Not verified: a physical phone; the arm64 library; `Import .tokens via SAF` selecting the
+  imported stream on a device (import picker not driven); activity recreation; a microSD key
+  missing at launch; malformed stored JSON on a device (host tests only).
+
 ### v1.30.1 Audit follow-ups (token stream key, label owners, clamped write-back, PrefsJson) (emulator API 37, x86_64, build 494)
 
 * Host build 494: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` BUILD
@@ -853,6 +885,8 @@ verified build): 11,625,772 bytes, SHA-256
   fresh raw tokenization was run); the prompt-over-2048 write-back on a device (host clamp test
   only); activity recreation; a microSD key missing at launch; malformed stored JSON on a
   device (host tests only).
+  (The raw tokenization and prompt-over-2048 device gaps were closed in the v1.30.2 run, build
+  495.)
 
 ### v1.30.0 Remembered Training generation inputs, token stream and Vocabulary sample budget (emulator API 37, x86_64, build 493)
 

@@ -5,6 +5,52 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.30.2: remove the no-op spinner guard, select imported streams by key, correct the claims
+
+**Problem.** The v1.30.1 audit found that the position guard added in v1.30.1 to the Training
+token-stream picker and the Vocabulary source picker is dead code: `AdapterView.fireOnSelected()`
+passes `getSelectedItemPosition()` as the `position` argument, the same value as
+`Spinner.selectedItemPosition`, so `pos != spinner.selectedItemPosition` is never true. The docs
+and release notes claimed that a queued position-0 callback is ignored, which was not true. The
+audit also found that `Import .tokens via SAF` called `refreshTokens()` with no key, so a newly
+imported stream stayed unselected; two comments still said "a typed 0 is shown and used as 1";
+the `ExperimentForm.fileKey` alias only forwarded to `PrefsJson.str`; and
+`scopeAndDomainLabelsMatchTheCounts` had tautological asserts.
+
+**Changes.** Removed the two guard blocks. `TrainingScreen.onPick` (import tokens) now calls
+`refreshTokens(dst.absolutePath)`. Comments in `TrainingScreen` / `VocabularyScreen` describe the
+loading guard and `select(idx)`; `TrainingExtras` KDoc and `TrainingExtrasTest` say a typed 0 is
+used as 1 and written back on `Generate`; `ExperimentForm.fromJson` calls `PrefsJson.str`
+directly; the label test keeps the two list-equality asserts. Docs and the v1.30.0 / v1.30.1
+release notes corrected. Version 1.30.2, versionCode 49.
+
+**Files.** `TrainingScreen.kt`, `VocabularyScreen.kt`, `ExperimentForm.kt`, `TrainingExtras.kt`,
+`app/src/test/java/com/iqmax/ima/TrainingExtrasTest.kt`, `app/build.gradle.kts`, docs
+(`CHANGELOG`, `FEATURES`, `ARCHITECTURE`, `PROJECT_STATUS`, `TESTING`, `DEVELOPMENT_LOG`),
+`README.md`, `dist/IMA-Trainer-1.30.2.apk`.
+
+**Checks.** Build 495: BUILD SUCCESSFUL in 3m 49s, 0 warnings, 105 host tests (10 classes), 0
+failed; APK 11,765,560 bytes, SHA-256
+`c505927395e1c7242e3184ec12cffbf31053e87f5fd101fbc7cd91a0bf459aef`, versionCode 49, packaged libs
+unchanged. Emulator API 37 x86_64, build 495 over v1.30.1 data: fresh raw tokenization of a
+165-byte probe `ima_probe.txt` → `[microSD] ima_probe.txt_57363.tokens (344 B · ~86 tokens)`
+selected and kept after a relaunch; prompt filled to 2095 characters showed 2048 after
+`Generate`; restored token stream `[internal] input.txt_82186.tokens`, prompt
+`Hello_IMA_trainer`, Sentence, Code, 12, max chunks 4; Vocabulary source `[internal] input.txt
+(1.1 MB)`; 0 app crashes; updater before `Up to date: v1.30.2 (latest release: v1.30.1)`
+(06:55:57), after `Up to date: v1.30.2 (latest release: v1.30.2). / Last check: 2026-12-26 07:01:41`.
+
+**Why.** Remove a guard that does nothing and the claims that it protects something; select an
+imported stream the same way a fresh tokenization is selected; keep comments and tests exact.
+
+**Open.** The Training tab still keeps two prefs keys (`train_form_json`, `train_extras_json`);
+the adapter-swap + `restoreIndex` + `select(idx)` + key assignment sequence repeats in the
+Training, Vocabulary and Experiments screens; `Import .tokens via SAF` selection was not driven
+on a device; a fresh raw tokenization wrote to the removable-storage target on the emulator, not
+to an internal token file; arm64 library not run; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.30.1: audit follow-ups — token stream key, label owners, clamped write-back, PrefsJson
 
 **Problem.** The v1.30.0 audit named five clean-up items: `refreshTokens()` matched a fresh
@@ -19,8 +65,9 @@ classes use "no Android classes", but they import `android.content.Context` for 
 `outFile.absolutePath` or `outDoc.uri.toString()`. `TrainingExtras.SCOPE_LABELS` and
 `DOMAIN_LABELS` own the label lists, `SCOPE_COUNT` / `DOMAIN_COUNT` follow their sizes, and
 `TrainingScreen` uses them. `Generate` writes the clamped prompt (≤2048 characters) and length
-(1..64) back to the fields. The Training token-stream picker and the Vocabulary source picker
-ignore an `onItemSelected` whose position is not the spinner's current position. New
+(1..64) back to the fields. A position guard was added to the Training token-stream picker and
+the Vocabulary source picker (later found to be a no-op, because `AdapterView.fireOnSelected`
+always passes the spinner's current position; removed in v1.30.2). New
 `PrefsJson.kt` (`load`, `save`, `str`) is used by `TrainingForm`, `TrainingExtras`,
 `ExperimentForm` and `VocabularyForm`; JSON format and prefs keys do not change.
 `TrainingExtrasTest` gets `scopeAndDomainLabelsMatchTheCounts` (5 tests).
@@ -47,7 +94,8 @@ release: v1.30.1)` (06:03:28, 38 s after publish).
 
 **Why.** One key type for token-stream selection removes a name collision; one owner for the
 spinner labels removes a copy that could drift; showing the clamped values makes what was used
-visible; ignoring stale spinner callbacks prevents saving a transient key; one prefs helper
+visible; the spinner guard was meant to prevent saving a transient key (it did nothing; the
+loading guard and `select(idx)` after the adapter swap already did the work); one prefs helper
 keeps the four forms on the same load/save path.
 
 **Open.** The Training tab still keeps two prefs keys (`train_form_json`, `train_extras_json`);

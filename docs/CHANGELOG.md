@@ -3,7 +3,40 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0 and v1.30.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1 and v1.30.2 work).
+
+## v1.30.2 — 2026-12-26
+
+**Honesty cleanup of the v1.30.1 spinner guard, plus two small fixes.** No change to the model
+spec, weights, checkpoints, engine libraries or the saved form formats.
+
+- Removed the position guard added to the Training token-stream picker and the Vocabulary source
+  picker in v1.30.1. It compared the reported position with `Spinner.selectedItemPosition`, but
+  `AdapterView.fireOnSelected()` passes `getSelectedItemPosition()` as the position, so the check
+  was always false and ignored nothing. The saved key stays protected by the code that was
+  already there: the `loadingExtras` / `loadingForm` guard covers the adapter swap and the save
+  calls, and `select(idx)` plus the key assignment right after the swap set the position the
+  spinner reports.
+- `Import .tokens via SAF` now selects the imported file: `onPick` calls
+  `refreshTokens(dst.absolutePath)` (the imported file's key) instead of `refreshTokens()`, which
+  left the old stream selected.
+- Code tidy: comments in `TrainingScreen` / `VocabularyScreen` describe the real rebuild rule; the
+  `TrainingExtras` KDoc and `TrainingExtrasTest` say a typed 0 is used as 1 and written back on
+  `Generate`; the `ExperimentForm.fileKey` alias is removed (`PrefsJson.str` is called directly);
+  `TrainingExtrasTest.scopeAndDomainLabelsMatchTheCounts` keeps the two label-list checks.
+- Documentation and release notes: every sentence that said a queued position-0 spinner callback
+  is ignored is corrected (CHANGELOG, FEATURES, ARCHITECTURE, PROJECT_STATUS, TESTING,
+  DEVELOPMENT_LOG, the v1.30.0 and v1.30.1 release notes).
+- Build 495: BUILD SUCCESSFUL in 3m 49s, 0 warnings; 105 host tests (10 classes), 0 failed. APK
+  11,765,560 bytes, SHA-256 `c505927395e1c7242e3184ec12cffbf31053e87f5fd101fbc7cd91a0bf459aef`,
+  versionCode 49.
+- Emulator (build 495, installed over v1.30.1 data): a fresh raw tokenization of a 165-byte probe
+  `ima_probe.txt` gave `[microSD] ima_probe.txt_57363.tokens (344 B · ~86 tokens)`, selected by
+  the spinner and kept after a relaunch; the prompt field filled to 2095 characters showed 2048
+  after `Generate`; the token stream was set back to `[internal] input.txt_82186.tokens`, the
+  prompt to `Hello_IMA_trainer`; restored after a relaunch with Sentence, Code, length 12 and max
+  chunks 4; Vocabulary source `[internal] input.txt (1.1 MB)`; 0 app crashes; updater before
+  `Up to date: v1.30.2 (latest release: v1.30.1)` (06:55:57), after `Up to date: v1.30.2 (latest release: v1.30.2). / Last check: 2026-12-26 07:01:41`.
 
 ## v1.30.1 — 2026-12-26
 
@@ -22,9 +55,10 @@ libraries or the saved form formats (same prefs keys: `train_form_json`, `train_
   cut to 2048 characters, and a length outside 1..64 is shown as its clamped value. On the
   emulator, a typed 0 generated 1 token (`tokens: 2053`, `draft checks: 1`) and the field then
   showed 1.
-- Spinner callbacks after an adapter rebuild: the Training token-stream picker and the Vocabulary
-  source picker ignore a queued `onItemSelected` from the temporary position 0, so a transient
-  wrong key is never saved.
+- Spinner rebuild safety (corrected in v1.30.2): the saved key is protected by the loading guard
+  while the adapter is swapped and by `select(idx)` right after the swap; a position guard added
+  in v1.30.1 was a no-op (`AdapterView.fireOnSelected` always passes the spinner's current
+  position) and was removed in v1.30.2.
 - New `PrefsJson.kt` (`load`, `save`, `str`): the saved forms (`TrainingForm`, `TrainingExtras`,
   `ExperimentForm`, `VocabularyForm`) share one prefs load/save and one string-field parse; no
   format change.
