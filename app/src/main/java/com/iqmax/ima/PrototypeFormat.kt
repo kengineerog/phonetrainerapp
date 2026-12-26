@@ -5,11 +5,11 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * Pure text helpers of the automatic prototype, shared by the pipeline ([AutoPrototype]) and
- * the result text ([PrototypeReport]): the uniform reference NLL, the `unseen:` summary, the
- * number formatters, the continued-run offset rules and the Dashboard Continue hint. They take
- * JSON values and return strings;
- * no files, no state, no Android calls, so host JVM tests can call them.
+ * Pure text helpers of the automatic prototype, shared by the pipeline ([AutoPrototype]), the
+ * Dashboard and the result text ([PrototypeReport]): the uniform reference NLL, the `unseen:`
+ * summary, the number formatters, the continued-run offset rules and the Continue hint. They take
+ * JSON values or plain fields and return strings; no files, no state, no Android calls, so host
+ * JVM tests can call them.
  */
 object PrototypeFormat {
     /** Uniform-guess cross-entropy over the 256,000 output ids: ln(256,000). */
@@ -79,10 +79,9 @@ object PrototypeFormat {
      */
     fun continueHint(loadName: String, processedTokens: Long?, chosen: Boolean): String {
         val which = if (chosen) "chosen checkpoint" else "latest valid checkpoint"
-        val count = if (processedTokens == null) "trained token count unknown"
-            else String.format(Locale.US, "%,d", processedTokens) + " tokens trained"
-        val start = if (processedTokens == null) "from the checkpoint's processed-token count"
-            else "from token " + String.format(Locale.US, "%,d", processedTokens)
+        val n = processedTokens?.let { String.format(Locale.US, "%,d", it) }
+        val count = if (n == null) "trained token count unknown" else "$n tokens trained"
+        val start = if (n == null) "from the checkpoint's processed-token count" else "from token $n"
         return "Fresh: reset the session to the same deterministic weights before training. " +
             "Continue ($which): load $loadName ($count) first, then train the selected budget on the next part " +
             "of the token stream, $start. A stream that cannot fill the budget from there is refused before training."

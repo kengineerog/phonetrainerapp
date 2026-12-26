@@ -5,6 +5,96 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.18.1: v1.18.0 audit pass (helper tidy, `Latest valid` branch, doc consistency)
+
+### 1. What problem or opportunity was identified
+
+* The v1.18.0 audit (SPEC 8, DESIGN 8, CORRECTNESS 8, QUALITY 7) named small gaps: the
+  `PrototypeFormat` header comment described only the pipeline and the report and said all
+  helpers take JSON values; `continueHint` tested the null count twice and formatted the number
+  twice; the `Latest valid` branch had not been observed on the device; CHANGELOG states UTC
+  dates but v1.18.0 was dated 2026-12-25 while commit `73d2dbe` is 2026-12-26T00:30Z;
+  PROJECT_STATUS still had `PrototypeFormat` 71 lines and `gradle` instead of `./gradlew`; README
+  had one 128-column line; ARCHITECTURE had a double "and"; the comment (ChoiceLabel `tokens
+  unknown` vs hint `trained token count unknown`) and the skipped guard for an unknown stream
+  length (0) were noted.
+
+### 2. What was investigated
+
+* `PrototypeFormat.continueHint` body and header, `DashboardScreen` call site, `Auto.kt` stream
+  length derivation (`streamTokens = length / 4`, 0 when unknown; `offsetError` and
+  `shortStreamError` return null for `streamTokens <= 0`).
+* The spinner popup: it has 14 rows (`Latest valid: <name>` plus 13 checkpoints); the viewport
+  shows 13 rows, so with a chosen checkpoint selected the `Latest valid` row starts scrolled off
+  the top. A swipe down inside the popup (540,1400 → 540,1900, 800 ms) brings it to the top.
+
+### 3. What changes were implemented
+
+* `PrototypeFormat.kt` (90 → 89 lines): header comment names the pipeline, Dashboard and report
+  and says "JSON values or plain fields"; `continueHint` computes
+  `val n = processedTokens?.let { String.format(Locale.US, "%,d", it) }` once, then
+  `count`/`start` branch on `n`. The returned strings are identical.
+* `app/build.gradle.kts`: version 1.18.1, versionCode 30.
+* Docs: README (install 1.18.1/30, v1.18.1 release row, `All thirty`, wrap fix, v1.18.1 measured
+  row, v1.18.0 Latest valid note); ARCHITECTURE (list punctuation); PROJECT_STATUS (header
+  1.18.1/30, `./gradlew`, build 471, known limitation for unknown stream length, line count 89,
+  Done paragraphs); TESTING (§v1.18.1, v1.18.0 Latest valid note); CHANGELOG (UTC date convention,
+  v1.18.0 dated 2026-12-26, v1.18.1 entry); this entry.
+
+### 4. Which files and components were affected
+
+* `PrototypeFormat.kt` (comment and helper body, no output change), version file, docs. No other
+  Kotlin or native file changed.
+
+### 5. Why the chosen implementation was appropriate
+
+* Formatting the count once removes the duplicate null test and number format without changing a
+  single output character, so the existing exact-string host test still guards the text.
+* Correcting the permanent record (dates, line counts, build command, wrap) removes false
+  statements without touching behaviour.
+* Documenting the unknown-length case is more honest than changing the guard semantics, which
+  were designed to skip when the stream length is unknown.
+
+### 6. What tests or checks were performed
+
+* Host tests: 47 tests (9 + 10 + 28), 0 failed; `./gradlew --no-daemon testDebugUnitTest
+  assembleRelease` → BUILD SUCCESSFUL in 3m 11s, 0 `w:` lines.
+* Emulator: AVD `ima_test` cold-booted after the guest shell hung during a UI dump (app data
+  survived); build 471 installed over the build 470 data; chosen hint read, `Latest valid` row
+  reached with one swipe inside the popup and chosen (hint read, kept after relaunch), chosen
+  checkpoint restored (kept after relaunch), report dialog, updater check before the release.
+
+### 7. What results were obtained
+
+* Build 471: APK 11,701,228 bytes, SHA-256
+  `2f8ae75308645c7a881e14f4c89921801cbc2aa0fd5a360a69d764f79b00a976`, versionCode 30, versionName
+  1.18.1, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`; 47 host tests, 0 failed.
+* Emulator: `Continue (latest valid checkpoint): load proto_1225_161931 (1,523 tokens trained)
+  first, then train the selected budget on the next part of the token stream, from token 1,523. A
+  stream that cannot fill the budget from there is refused before training.` with spinner
+  `Latest valid: proto_1225_161931`; back to `proto_1225_144823 · 1,024 tokens` with the chosen
+  hint (`from token 1,024`); report `app: 1.18.1 (versionCode 30)`, `status: READY`, `RUN HISTORY
+  (newest first, 12 runs)`; updater before release `Up to date: v1.18.1 (latest release: v1.18.0).
+  / Last check: 2026-12-25 17:09:20`; no app FATAL EXCEPTION.
+* Not exercised: a training run on build 471 (the changed code is the hint helper text and a
+  comment), the unknown-count branch on a device, a fresh-weights run, the refusals, a SAF
+  continued run, a manual check, error/interrupted reports, report dialog buttons, physical phone.
+
+### 8. What remains unresolved
+
+* Priorities 1–4 of `docs/PROJECT_STATUS.md` stay open: physical-device verification, prototype
+  sample quality (samples stop at the ACL boundary after 1–11 tokens on the measured run; longer
+  samples need a generation-side change), the remaining fixed tensors and the
+  `docs/ARCHITECTURE.md` trim.
+* The checkpoint's processed-token count is not bound to a token stream (documented since
+  v1.17.1); a continued run on a microSD/SAF stream has not been run on a device yet.
+* The two evidence copies per round (README row, TESTING, CHANGELOG, DEVELOPMENT_LOG) remain a
+  maintenance cost; a single canonical block referenced from the others is a possible later
+  cleanup.
+
+---
+
 ## 2026-12-25 — v1.18.0: correct the Dashboard Continue hint (stale since v1.17.0)
 
 ### 1. What problem or opportunity was identified
@@ -88,10 +178,10 @@ files, why, checks, results, and what remains open.
   `73d2dbe`); `/releases/latest` returned the asset `IMA-Trainer-1.18.0.apk` 11,701,240 bytes with
   digest `sha256:20c5243c…`; the in-app updater then reported `Up to date: v1.18.0 (latest release:
   v1.18.0).` (`Last check: 2026-12-25 16:31:36`).
-* Not exercised: the `Latest valid` wording on the emulator (the popup opened on the chosen
-  entry; host test covers the branch), a fresh-weights run on build 470, the short-stream and
-  offset refusals, a continued run on a microSD/SAF token stream, a manual check on build 470,
-  the report of `error` / `interrupted` results, the report dialog button labels, physical phone.
+* Not exercised: a fresh-weights run on build 470, the short-stream and offset refusals, a
+  continued run on a microSD/SAF token stream, a manual check on build 470, the report of
+  `error` / `interrupted` results, the report dialog button labels, physical phone. The `Latest
+  valid` branch was observed on build 471 (see the v1.18.1 entry).
 
 ### 8. What remains unresolved
 

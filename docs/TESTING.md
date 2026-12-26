@@ -712,6 +712,66 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.18.1 audit pass: helper tidy, `Latest valid` branch and doc consistency fixes (emulator API 37, x86_64)
+
+* Why: the v1.18.0 audit named small gaps: the `PrototypeFormat` header comment described only
+  the pipeline and the report and said all helpers take JSON values; `continueHint` tested the
+  null count twice and formatted the number twice; the `Latest valid` branch had not been
+  observed on the device; the CHANGELOG states UTC dates but v1.18.0 was dated 2026-12-25 (commit
+  `73d2dbe` is 2026-12-26T00:30Z); PROJECT_STATUS still had `PrototypeFormat` 71 lines and
+  `gradle` instead of `./gradlew`; README had one 128-column line; `docs/ARCHITECTURE.md` had a
+  double "and"; the guards skip an unknown stream length (0), which the hint does not mention.
+* Code: `PrototypeFormat.kt` (90 → 89 lines): header comment corrected (pipeline, Dashboard and
+  report; JSON values or plain fields); `continueHint` computes
+  `val n = processedTokens?.let { String.format(Locale.US, "%,d", it) }` once and branches on `n`;
+  the returned strings are unchanged. `app/build.gradle.kts`: version 1.18.1, versionCode 30. No
+  other source change.
+* Host JVM tests: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  3m 11s; 0 `w:` lines; `ConfigSplitIndexTest` 9 tests, `PrototypeStoreTest` 10 tests,
+  `PrototypeTextTest` 28 tests (the unchanged exact-string hint test passes with the tidied
+  helper) → 47 tests, 0 skipped, 0 failed, 0 errors.
+* Release build: APK 11,701,228 bytes, SHA-256
+  `2f8ae75308645c7a881e14f4c89921801cbc2aa0fd5a360a69d764f79b00a976`, versionCode 30, versionName
+  1.18.1, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same key (cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`).
+* Emulator environment: after the build 470 checks the emulator guest shell stopped answering (a
+  `uiautomator dump` issued outside the test scripts hung); `adb reboot` and `adb emu kill` timed
+  out, so the emulator process was ended and the AVD `ima_test` was cold-booted (`-no-snapshot`,
+  headless). App data survived: `versionName=1.18.0` before the install, chosen checkpoint,
+  checkpoints and 12-run history intact. The first launch after the cold boot showed a `System UI
+  isn't responding` dialog (dismissed with Wait); the app was not involved.
+* Emulator (API 37, `x86_64`), build 471 installed over the build 470 data
+  (`versionName=1.18.1`):
+  * Dashboard, restored chosen checkpoint `proto_1225_144823 · 1,024 tokens`: hint `Fresh: reset
+    the session to the same deterministic weights before training. Continue (chosen checkpoint):
+    load proto_1225_144823 (1,024 tokens trained) first, then train the selected budget on the
+    next part of the token stream, from token 1,024. A stream that cannot fill the budget from
+    there is refused before training.`
+  * Checkpoint spinner popup: opened showing `proto_1225_161931 · 1,523 tokens` down to
+    `proto_1225_110754 · 512 tokens`; one swipe down inside the popup (540,1400 → 540,1900,
+    800 ms) brought `Latest valid: proto_1225_161931` to the top (bounds 66,1153–882,1245).
+    Chose it: hint `Fresh: reset the session to the same deterministic weights before training.
+    Continue (latest valid checkpoint): load proto_1225_161931 (1,523 tokens trained) first,
+    then train the selected budget on the next part of the token stream, from token 1,523. A
+    stream that cannot fill the budget from there is refused before training.` After a
+    force-stop and relaunch the spinner showed `Latest valid: proto_1225_161931` and the same
+    hint.
+  * Chose `proto_1225_144823 · 1,024 tokens`: spinner `proto_1225_144823 · 1,024 tokens`, hint
+    `Continue (chosen checkpoint): … from token 1,024 …`; after a force-stop and relaunch the
+    same spinner and hint (the saved choice survives).
+  * Report dialog: `app: 1.18.1 (versionCode 30) · package com.iqmax.ima`, `status: READY`,
+    `RUN HISTORY (newest first, 12 runs)`; closed with BACK.
+  * Settings → Check now before the v1.18.1 release was published: `Installed: v1.18.1 · source:
+    github.com/kengineerog/phonetrainerapp / Up to date: v1.18.1 (latest release: v1.18.0). /
+    Last check: 2026-12-25 17:09:20`.
+  * No app FATAL EXCEPTION (`logcat -b crash` has no `FATAL` line); `/sdcard/ui.xml` removed.
+* Not exercised in v1.18.1: a training run on build 471 (the source change is the helper body
+  used by the hint and a comment; the returned hint strings were read on the device and the 47
+  host tests pass), the `(trained token count unknown)` branch on a device (no real checkpoint
+  lacks `processedTokens`), a fresh-weights run, the short-stream and offset refusals, a
+  continued run on a microSD/SAF token stream, a manual check, the report of an `error` or
+  `interrupted` result, the report dialog button labels, and anything on a physical phone.
+
 ### v1.18.0 Dashboard Continue hint corrected and moved to a pure helper (emulator API 37, x86_64)
 
 * Why: the hint under the start-mode spinners still said a continued run trains the selected
@@ -742,9 +802,9 @@ verified build): 11,625,772 bytes, SHA-256
     checkpoint): load proto_1225_161931 (1,523 tokens trained) first, then train the selected
     budget on the next part of the token stream, from token 1,523. A stream that cannot fill the
     budget from there is refused before training.` Choosing `proto_1225_144823 · 1,024 tokens`
-    again restored the first hint. (The `Latest valid:` wording was not shown in the popup on
-    build 470: the popup opened on the chosen entry and listed entries from `proto_1225_161931`
-    down; the host test covers that branch.)
+    again restored the first hint. (On build 470 the popup opened on the chosen entry and listed
+    entries from `proto_1225_161931` down, so the `Latest valid:` entry was not reached in that
+    check; it was reached on build 471 — see §v1.18.1.)
   * Continued Quick run from `proto_1225_144823` (READY after 260 s): `start: continued from
     proto_1225_144823 (1,024 tokens trained before this run)`; `training: 32 chunks · 499 tokens
     of max 512 (chunks stop at EOS) · 2.18 tok/s · 7255 ms/chunk · starts at token 1,024`; `loss:
@@ -766,10 +826,10 @@ verified build): 11,625,772 bytes, SHA-256
     `RUN HISTORY (newest first, 12 runs)`, `#1  12-25 16:23 · Quick 32 chunks · from
     proto_1225_144823 (1,024 tokens before)`; closed with BACK.
   * No app FATAL EXCEPTION (`logcat -b crash` has no `FATAL` line); `/sdcard/ui.xml` removed.
-* Not exercised in v1.18.0: the `Latest valid` wording on the emulator (host test only), a
-  fresh-weights run on build 470, the short-stream and offset refusals, a continued run on a
-  microSD/SAF token stream, a manual check on build 470, the report of an `error` or
-  `interrupted` result, the report dialog button labels, and anything on a physical phone.
+* Not exercised in v1.18.0: a fresh-weights run on build 470, the short-stream and offset
+  refusals, a continued run on a microSD/SAF token stream, a manual check on build 470, the
+  report of an `error` or `interrupted` result, the report dialog button labels, and anything on
+  a physical phone. The `Latest valid` wording was observed on build 471 (see §v1.18.1).
 * Release record: published as GitHub release `v1.18.0` (id 497871980, tag and `main` at commit
   `73d2dbe`). GitHub API `/releases/latest` returned tag `v1.18.0`, draft false, prerelease false,
   asset `IMA-Trainer-1.18.0.apk` 11,701,240 bytes, digest

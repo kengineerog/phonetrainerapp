@@ -2,9 +2,45 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0, v1.17.1 and v1.18.0 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
+2026-12-26 for the v1.18.0 and v1.18.1 work).
 
-## v1.18.0 — 2026-12-25
+## v1.18.1 — 2026-12-26
+
+**v1.18.0 audit pass: helper comment and body tidy, `Latest valid` branch verified, doc consistency**
+
+* What changed: the `PrototypeFormat` header comment now names the Dashboard and plain-field
+  inputs, and `continueHint` formats the processed-token count once (same strings). The remaining
+  v1.18.0 audit items are documentation: the `Latest valid` hint branch was exercised on the
+  emulator (build 471); CHANGELOG dates follow the UTC convention stated at the top (the v1.18.0
+  and v1.18.1 work is 2026-12-26 UTC); PROJECT_STATUS shows `PrototypeFormat` 89 lines and
+  `./gradlew --no-daemon testDebugUnitTest assembleRelease`; one 128-column README line is
+  rewrapped; the double "and" in `docs/ARCHITECTURE.md` is fixed; a known-limitation line records
+  that the two pre-training stream checks are skipped when the stream length is unknown (0), so
+  an empty stream fails inside training instead of before it.
+* Files: `PrototypeFormat.kt` (90 → 89 lines), `app/build.gradle.kts` (version 1.18.1, versionCode
+  30), `README.md`, `docs/ARCHITECTURE.md`, `docs/CHANGELOG.md`, `docs/DEVELOPMENT_LOG.md`,
+  `docs/TESTING.md`, `docs/PROJECT_STATUS.md`.
+* Compatibility: no behaviour change; the hint strings read on the device are the same as v1.18.0.
+* Verified (build 471): BUILD SUCCESSFUL in 3m 11s; 0 `w:` lines; 47 tests (9 + 10 + 28), 0
+  failed; APK 11,701,228 bytes, SHA-256
+  `2f8ae75308645c7a881e14f4c89921801cbc2aa0fd5a360a69d764f79b00a976`, versionCode 30, versionName
+  1.18.1, same key. Emulator API 37 x86_64, build 471 installed over the v1.18.0 data after a cold
+  boot of the AVD (the guest shell had hung during a UI dump; app data survived): chosen hint `…
+  load proto_1225_144823 (1,024 tokens trained) first, then train the selected budget on the next
+  part of the token stream, from token 1,024. …`; one swipe inside the spinner popup brought
+  `Latest valid: proto_1225_161931` to the top; choosing it gave `Continue (latest valid
+  checkpoint): load proto_1225_161931 (1,523 tokens trained) first, … from token 1,523. …` (kept
+  after a relaunch); choosing `proto_1225_144823 · 1,024 tokens` restored the chosen hint (kept
+  after a relaunch); report `app: 1.18.1 (versionCode 30)`, `status: READY`, `RUN HISTORY (newest
+  first, 12 runs)`; updater before this release `Up to date: v1.18.1 (latest release: v1.18.0).`
+  (`Last check: 2026-12-25 17:09:20`); no app FATAL EXCEPTION. Not exercised: a training run on
+  build 471 (helper text only; the hint was read on the device), the unknown-count branch on a
+  device, a fresh-weights run, the refusals, a continued run on a microSD/SAF token stream, a
+  manual check, error/interrupted reports, report dialog buttons, physical phone. See
+  `docs/TESTING.md` §v1.18.1.
+
+## v1.18.0 — 2026-12-26
 
 **Dashboard Continue hint matches the v1.17.0 stream-offset behaviour; hint moved to a pure helper**
 
@@ -45,11 +81,11 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
   `RUN HISTORY (newest first, 12 runs)`; no app FATAL EXCEPTION. Release record: GitHub release
   `v1.18.0` (id 497871980, tag and `main` at `73d2dbe`, asset 11,701,240 bytes, digest
   `sha256:20c5243c…`); the in-app updater then reported `Up to date: v1.18.0 (latest release:
-  v1.18.0).` (`Last check: 2026-12-25 16:31:36`). Not exercised: the `Latest valid` wording on the
-  emulator (host test only), a fresh-weights run on build 470, the short-stream and offset
-  refusals, a continued run on a microSD/SAF token stream, a manual check on build 470, the
-  report of an `error` or `interrupted` result, the report dialog button labels, physical phone.
-  See `docs/TESTING.md` §v1.18.0.
+  v1.18.0).` (`Last check: 2026-12-25 16:31:36`). The `Latest valid` branch was later observed on
+  build 471 (see v1.18.1). Not exercised: a fresh-weights run on build 470, the short-stream and
+  offset refusals, a continued run on a microSD/SAF token stream, a manual check on build 470,
+  the report of an `error` or `interrupted` result, the report dialog button labels, physical
+  phone. See `docs/TESTING.md` §v1.18.0.
 
 ## v1.17.1 — 2026-12-25
 

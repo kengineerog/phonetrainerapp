@@ -167,7 +167,7 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   host JVM tests (`PrototypeStoreTest`, 10 tests in a temporary directory).
 * `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
   `UNIFORM_NLL` (ln 256,000), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
-  (error text when the processed-token count reaches or passes the stream end) and
+  (error text when the processed-token count reaches or passes the stream end),
   `shortStreamError` (error text when fewer than `(budget − 1) × chunkTokens + 2` tokens are left
   from the start position) and `continueHint` (the Dashboard hint under the start-mode spinners:
   the checkpoint Continue will load, its processed-token count as the start token and the
