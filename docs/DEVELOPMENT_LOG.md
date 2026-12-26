@@ -5,6 +5,83 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.34.1: audit fixes for the System checks card
+
+**Problem (audit of v1.34.0).** The audit found: the gated-dataset claim was never tested on
+the device (only Trelis, not gated, was inspected) and `Test token` checked only whoami-v2, so
+a token without access to a gated dataset still showed the green `SET` chip; the storage row
+said `MICROSD` although verified files can live in internal app storage; chips were chosen by
+matching English text prefixes; the first CPU window after returning to the tab could be
+wrong; a token test result could paint over a cleared token; and the v1.34.0 notes that said
+the native 120 ms sampler failed because of the `/proc/stat` block were not proven.
+
+**Changes.**
+- `HfAuth`: typed `Status` (`VALID`, `REJECTED`, `NO_ACCESS`, `NOT_CHECKED`) and
+  `Result(status, text)`; `check(token)` no longer takes a `Context`; new `checkAccess(token,
+  id, sha)`: top-level tree → first file (`firstFile`) → one-byte ranged
+  `resolve/<rev>/<file>` request with no redirects (`get(..., ranged, follow)`);
+  `accessResponse(code)`: 200/206/301/302/303/307/308 = access, 401/403 = no access, other =
+  not checked.
+- `DatasetSummary`: `Meta` (id, gated, sha) saved in `datasets_meta_json` by
+  `DatasetsScreen.renderMeta`; `Stored(files, bytes, appFiles, appBytes)` splits verified
+  manifest bytes by the manifest `storage` field (`saf` / `app`); `verifiedIn`/`allVerified`
+  return `Stored`.
+- `SystemChecks`: title constants; `storage` takes `appFiles`/`appBytes` and returns
+  `PARTLY INTERNAL` / `IN INTERNAL` when internal files exist under a microSD target;
+  `token(token, gatedId, gated)` adds "Inspected dataset <id>: <gated>. Test token checks
+  whether the token can open it."; `tokenTesting(c)`; `withResult(c, HfAuth.Result)` switches
+  on the status; `gated()`; CPU row is `App CPU` with "N% of one core since the last refresh
+  (Android 8+ blocks whole-device CPU load for apps)".
+- `CpuSampler.MAX_WINDOW_MS` 4000 (window over 4 s → -1, row `SAMPLING` until the next tick).
+- `HardwareScreen`: test result kept only when the saved token is still the tested token;
+  `checkAccess` when the inspected dataset is gated; `showTokenRow`, `showGpuNoData`;
+  telemetry text "device CPU load unavailable …".
+- Tests: `HfAuthTest` 4, `DatasetSummaryTest` 3, `SystemChecksTest` 6, `CpuSamplerTest` 2.
+- Docs: reworded the v1.34.0 native 120 ms sampler claim in `TESTING` and `DEVELOPMENT_LOG`.
+
+**Files.** Changed `app/src/main/java/com/iqmax/ima/{HfAuth,DatasetSummary,SystemChecks,
+CpuSampler,HardwareScreen,DatasetsScreen}.kt`, `app/build.gradle.kts` (1.34.1, versionCode
+58); tests `HfAuthTest.kt`, `DatasetSummaryTest.kt`, `SystemChecksTest.kt`,
+`CpuSamplerTest.kt`; docs (`CHANGELOG`, `FEATURES`, `ARCHITECTURE`, `PROJECT_STATUS`,
+`TESTING`, `DEVELOPMENT_LOG`), `README.md`, `dist/IMA-Trainer-1.34.1.apk` (old
+`dist/IMA-Trainer-1.34.0.apk` removed).
+
+**Why.** The card must only claim what it measured: a token that cannot open the gated
+dataset it names must show `NO ACCESS`, files that sit in internal storage must not be
+reported as on the microSD card, and each chip must come from a typed state, not from UI
+text.
+
+**Checks.** Build 504: first run 3m 26s failed one new test expectation only
+(`storageTargets`, permission-lost case with internal files in the test data); rerun BUILD
+SUCCESSFUL in 1m 9s, 0 warnings, 132 host tests in 18 classes (117 + `SystemChecksTest` 6 +
+`HfAuthTest` 4 + `DatasetSummaryTest` 3 + `CpuSamplerTest` 2), 0 failed; APK 11,818,876
+bytes, SHA-256 `366a9cf6b689e13f32498d2772913855ee299c9073aa329ef650c28a5d40a03c`, versionCode
+58; packaged libs unchanged. Emulator API 37 x86_64, build 504 over v1.34.0 data, crash
+buffer cleared: Storage target `PARTLY INTERNAL` 99% ("microSD card: microSD (SDCARD) · free
+508.6 MB of 510.0 MB (99% free) · stored datasets: 4 file(s) · 2.3 MB · 2 file(s) · 1.2 MB
+are in internal app storage (download them again to move them to the microSD card)"); Dataset
+`Dataset: Trelis/tiny-shakespeare` `99%` not gated; token `NOT SET`; `App CPU` `8%` / `7%`;
+RAM `47%`; Datasets → Add by ID `lmsys/lmsys-chat-1m` → "Gated: auto", 8 files (1.39 GB);
+Hardware: Dataset `Dataset: lmsys/lmsys-chat-1m` `0%` ("0 of 8 files on disk · 0 B of 1.39 GB
+verified (0%) · gated: auto (a token may be needed)"), token row adds "Inspected dataset
+lmsys/lmsys-chat-1m: gated: auto (a token may be needed). Test token checks whether the token
+can open it."; dummy token `hf_invalidtoken123` → Save token → `SET` → `Test token` → chip
+`NO ACCESS`, bar empty, detail adds "Access to the gated dataset: no access (HTTP 401). The
+token is invalid, or this account has not accepted the dataset's terms. Check the token, and
+accept the terms on the dataset's huggingface.co page."; Clear token → `NOT SET`; Datasets →
+Add by ID `Trelis/tiny-shakespeare`, tick `.gitignore` → `Selected: 1 files · 8 B`, search
+field back to `fineweb`; Hardware: Dataset Trelis `99%` not gated, token `NOT SET` without
+the gated line; 0 `iqmax` lines in `logcat -b crash`; updater before `Up to date: v1.34.1 (latest release: v1.34.0). / Last check: 2026-12-26 11:15:04`, after
+publish 2026-12-26 11:17:06 still `latest release: v1.34.0` (endpoint lag), then `Up to date: v1.34.1 (latest release: v1.34.1). / Last check: 2026-12-26 11:17:49`.
+
+**Open.** A valid Hugging Face token with accepted terms (the HTTP 200/307 access path is
+host-tested only; the device run proved the 401 NO ACCESS path), GPU compute backends, the
+free-space and dataset bars on a full microSD card, a permission-lost storage folder on the
+device, whole-device CPU load (not available to apps since Android 8); arm64 library not run;
+no physical phone.
+
+---
+
 ## 2026-12-26 — v1.34.0: Hardware tab System checks card with percentage bars
 
 **Opportunity (user request).** The user asked for a way to check several things in one place,
@@ -34,11 +111,11 @@ New pure helper `SystemChecks` holds all row texts and numbers; the Live telemet
 says "unavailable (Android 8+ blocks /proc/stat for apps)".
 
 **Investigation.** The first device run showed CPU load stuck on "SAMPLING". The native
-telemetry sampler takes its two samples only 120 ms apart and the emulator's `/proc/stat` does
-not move in that window; a first Kotlin sampler on `/proc/stat` (1.5 s window) failed too.
-Android 8 (Oreo) blocks `/proc/stat` for apps with SELinux (`dontaudit untrusted_app_all
-proc_stat:file read`, issue 37140047), which also hides the denial from logcat, so no normal app
-can read whole-device CPU load. The app's own CPU time (`Process.getElapsedCpuTime()`) is
+telemetry sampler takes its two samples only 120 ms apart; its own failure cause was not
+isolated, and that window alone can explain it. A first Kotlin sampler on `/proc/stat` (1.5 s
+window) read nothing either: Android 8 (Oreo) blocks `/proc/stat` for apps with SELinux
+(`dontaudit untrusted_app_all proc_stat:file read`, issue 37140047), which also hides the
+denial from logcat, so no normal app can read whole-device CPU load. The app's own CPU time (`Process.getElapsedCpuTime()`) is
 available on every version; the card now shows that and says so in the detail line.
 
 **Files.** New `app/src/main/java/com/iqmax/ima/SystemChecks.kt`, `HfAuth.kt`,

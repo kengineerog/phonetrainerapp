@@ -34,10 +34,10 @@ app/src/main/java/com/iqmax/ima/
   DatasetsResults.kt        saved Datasets-tab search results: Results (query, savedAt, rows), Row (id, downloads, likes), clamped, fromSearch, toJson/fromJson, load/save in prefs key datasets_results_json (v1.32.0)
   DatasetsDownloads.kt      process-wide Datasets download batch state: running, status, attached screen Ui (downloadStatus, downloadDone), begin(text): Boolean (false while running; owns the busy check, v1.33.1), post, finish (v1.33.0)
   DownloadText.kt           pure status lines of a Datasets download batch: IDLE, BUSY, begin, progress, failed, finished (v1.33.0)
-  SystemChecks.kt           pure texts and numbers of the Hardware-tab System checks card: Check(title, chip, detail, percent, level), Level, storage, dataset, gatedNote, token, withResult, gpuNoData, vulkan, opencl, cpu, ram, percentOf, bar, maskToken (v1.34.0)
-  HfAuth.kt                 Hugging Face token check against https://huggingface.co/api/whoami-v2: Result(ok, text), fromResponse, fromError, check(ctx, token) (v1.34.0)
-  DatasetSummary.kt         last inspected dataset summary in prefs key datasets_summary_json (id, files, bytes, gated, savedAt), fromTree, toJson/fromJson, load/save, verifiedIn, allVerified (v1.34.0)
-  CpuSampler.kt             app process CPU percent of one core between two refreshes from Process.getElapsedCpuTime() (v1.34.0)
+  SystemChecks.kt           pure texts and numbers of the Hardware-tab System checks card: Check(title, chip, detail, percent, level), Level, title constants, storage (with the appFiles/appBytes split), dataset, gated, gatedNote, token (with gated dataset note), tokenTesting, withResult(c, HfAuth.Result), gpuNoData, vulkan, opencl, cpu, ram, percentOf, bar, maskToken (v1.34.0; v1.34.1: typed results, access note, storage split)
+  HfAuth.kt                 Hugging Face token checks: Status (VALID, REJECTED, NO_ACCESS, NOT_CHECKED), Result(status, text), fromResponse, fromError, check(token) against https://huggingface.co/api/whoami-v2, checkAccess(token, id, sha) (first tree file, one-byte ranged resolve request, no redirects), accessResponse, accessError, firstFile (v1.34.0; v1.34.1: typed status and gated access check)
+  DatasetSummary.kt         saved Datasets-tab facts for the card: Summary (prefs key datasets_summary_json: id, files, bytes, gated, savedAt), Meta (prefs key datasets_meta_json: id, gated, sha), Stored (verified manifest files in total and the internal-storage part appFiles/appBytes), fromTree, toJson/fromJson, metaOf, verifiedIn, allVerified (v1.34.0; v1.34.1: storage split and meta)
+  CpuSampler.kt             app process CPU percent of one core between two refreshes from Process.getElapsedCpuTime(); MAX_WINDOW_MS 4000 (longer gap gives -1, v1.34.1) (v1.34.0)
   NetError.kt               NetError.TEXT and text(e): one network error text for Datasets requests; pure Kotlin (v1.31.2)
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
   Experiments.kt            TokenSrc, Experiments: runner and file I/O of the controlled experiments (run, streamMask, streamVocabMask, results.json)
@@ -458,15 +458,22 @@ affects the remaining files while the batch line keeps the target named at the s
 
 Since v1.34.0 the Hardware tab starts with a `System checks` card (`HardwareScreen`, values from
 `SystemChecks`): storage target (from `Storage.usage`: `targetLabel`, `targetOk`,
-`targetSaf`, `targetRemovable`, free bytes; bar = free percent), last inspected dataset share
-(the summary saved by `DatasetsScreen` after each successful listing via `DatasetSummary`,
-compared with the verified manifest bytes; bar = verified ÷ all bytes), Hugging Face token
-(`HfAuth` whoami-v2 check from the `Test token` button; 401 → REJECTED, 403 → NO ACCESS,
-network error → NOT CHECKED; the detail names Settings → Hugging Face access), Vulkan stages
+`targetSaf`, `targetRemovable`, free bytes; bar = free percent; verified manifest bytes split
+by the manifest `storage` field: files in internal app storage turn the row to PARTLY
+INTERNAL / IN INTERNAL), last inspected dataset share (the summary saved by `DatasetsScreen`
+after each successful listing via `DatasetSummary`, plus the inspected metadata saved by
+`renderMeta` as `DatasetSummary.Meta` so a gated dataset is known even when its listing
+failed; compared with the verified manifest bytes; bar = verified ÷ all bytes), Hugging Face
+token (`Test token`: for an inspected gated dataset `HfAuth.checkAccess` sends a one-byte
+ranged resolve request for the first tree file — 2xx or a redirect = OK, 401/403 → NO ACCESS;
+otherwise `HfAuth.check` whoami-v2 — 401 → REJECTED, 403 → NO ACCESS, network error → NOT
+CHECKED; a result belongs to the token it was made with; the detail names Settings → Hugging
+Face access and the gated dataset), Vulkan stages
 (loader, devices, compute backend: 0/33/66/100), OpenCL stages (loader, device, kernel build,
 kernel result: 0/25/50/75/100), app CPU (`CpuSampler`: `Process.getElapsedCpuTime()` per wall
-time since the last refresh; Android 8+ blocks `/proc/stat` for apps, so whole-device load is
-not available) and RAM used percent (native telemetry). The card refreshes with the screen
+time since the last refresh, a window over 4 s gives -1 and the row reads `SAMPLING`; Android
+8+ blocks `/proc/stat` for apps, so whole-device load is not available) and RAM used percent
+(native telemetry). The card refreshes with the screen
 tick (about 1.5 s); the GPU rows update when `Native.hardwareJson()` returns.
 
 ### Tokenizer (Tokenizer.kt)

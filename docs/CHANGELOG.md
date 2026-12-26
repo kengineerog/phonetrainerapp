@@ -3,7 +3,69 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1 and v1.34.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0 and v1.34.1 work).
+
+## v1.34.1 — 2026-12-26
+
+**Audit fixes for the v1.34.0 System checks card.** No change to the model spec, weights,
+checkpoints or engine libraries.
+
+- **Gated dataset access is really tested.** `Test token` checks access to the last inspected
+  gated dataset, not only the token: new `HfAuth.checkAccess(token, id, sha)` takes the first
+  file of the top-level dataset tree and sends a one-byte ranged download request
+  (`resolve/<rev>/<file>`, no redirects followed). 200/206 or a redirect (301/302/303/307/308)
+  = access OK; 401/403 = chip `NO ACCESS` (warn, empty bar) with "Access to the gated dataset:
+  no access (HTTP 401). The token is invalid, or this account has not accepted the dataset's
+  terms. Check the token, and accept the terms on the dataset's huggingface.co page." The token
+  row then names the inspected gated dataset ("Inspected dataset lmsys/lmsys-chat-1m: gated:
+  auto (a token may be needed). Test token checks whether the token can open it."). The
+  dataset metadata (id, gated, sha) is saved as `DatasetSummary.Meta` in prefs key
+  `datasets_meta_json` by `DatasetsScreen.renderMeta`, so a gated dataset is known even when
+  its listing fails. Non-gated datasets keep the whoami-v2 check.
+- **Storage target shows where the verified files really are.** `DatasetSummary.Stored` now
+  splits the verified manifest bytes by the manifest `storage` field (`saf` = the chosen SAF
+  folder, `app` = internal app storage). With the microSD card as target and internal files
+  present, the row turns to `PARTLY INTERNAL` / `IN INTERNAL` (warn) and says how many files
+  and bytes are in internal app storage (download them again to move them to the card). On the
+  emulator 2 of the 4 verified Trelis files (1.2 MB) were in internal storage, so v1.34.0's
+  `MICROSD` was not the whole truth and the card now reads `PARTLY INTERNAL`.
+- **Typed token results.** `HfAuth.Result` carries `Status` (`VALID`, `REJECTED`, `NO_ACCESS`,
+  `NOT_CHECKED`); `SystemChecks.withResult(c, result)` maps the status to the chip instead of
+  matching English text. `HfAuth.check(token)` no longer takes an unused `Context`.
+- **CPU window.** `CpuSampler.percent` gives -1 for a window over 4 s (`MAX_WINDOW_MS`) so the
+  row reads `SAMPLING` after the tab or app was away instead of a wrong percentage for one
+  tick; the row title is `App CPU` and the CPU detail is N% of one core since the last
+  refresh. The Live telemetry line says "device CPU load unavailable (Android 8+ blocks
+  /proc/stat for apps)".
+- **Token result race.** A test result is shown only for the token it was made with; a token
+  cleared or changed during the check does not paint a stale row. One owner for the GPU row
+  titles; one no-data helper for the GPU rows.
+- Tests: `HfAuthTest` 4, `DatasetSummaryTest` 3, `SystemChecksTest` 6, `CpuSamplerTest` 2 →
+  132 tests in 18 classes.
+- Build 504: first run 3m 26s failed one new test expectation only (permission-lost storage
+  case with internal files in the test data); rerun after the test-data fix BUILD SUCCESSFUL
+  in 1m 9s, 0 warnings, 132 tests, 0 failed. APK 11,818,876 bytes, SHA-256
+  `366a9cf6b689e13f32498d2772913855ee299c9073aa329ef650c28a5d40a03c`, versionCode 58.
+- Emulator (API 37, x86_64, build 504 over v1.34.0 data; crash buffer cleared): Storage target
+  `PARTLY INTERNAL` 99% ("microSD card: microSD (SDCARD) · free 508.6 MB of 510.0 MB (99%
+  free) · stored datasets: 4 file(s) · 2.3 MB · 2 file(s) · 1.2 MB are in internal app storage
+  (download them again to move them to the microSD card)"), Dataset `Dataset:
+  Trelis/tiny-shakespeare` 99% not gated, token `NOT SET`, Vulkan `PROBE ONLY`, OpenCL `NO
+  LOADER`, `App CPU` `8%` / `7%`, RAM `47%` (`used 1.83 GB of 3.82 GB · available 1.99 GB`).
+  Datasets tab → Add by ID `lmsys/lmsys-chat-1m` → metadata "Revision
+  200748d9d3cd… License: (not declared in cardData) Gated: auto", listing 8 files (1.39 GB);
+  Hardware: Dataset `Dataset: lmsys/lmsys-chat-1m` `0%` ("0 of 8 files on disk · 0 B of 1.39 GB
+  verified (0%) · gated: auto (a token may be needed)"), token row adds "Inspected dataset
+  lmsys/lmsys-chat-1m: gated: auto (a token may be needed). Test token checks whether the token
+  can open it.". Settings → dummy token `hf_invalidtoken123` → Save token → Hardware `SET` with
+  the gated line → `Test token` → chip `NO ACCESS`, bar empty, detail adds "Access to the gated
+  dataset: no access (HTTP 401). The token is invalid, or this account has not accepted the
+  dataset's terms. Check the token, and accept the terms on the dataset's huggingface.co
+  page." Clear token → `NOT SET`; Datasets → Add by ID `Trelis/tiny-shakespeare`, tick
+  `.gitignore` → `Selected: 1 files · 8 B`; search field back to `fineweb`; Hardware: Dataset
+  Trelis `99%` not gated, token `NOT SET` without the gated line; 0 `iqmax` lines in
+  `logcat -b crash`; updater before `Up to date: v1.34.1 (latest release: v1.34.0). / Last check: 2026-12-26 11:15:04`, after publish 2026-12-26 11:17:06 still
+  `latest release: v1.34.0` (endpoint lag), then `Up to date: v1.34.1 (latest release: v1.34.1). / Last check: 2026-12-26 11:17:49`.
 
 ## v1.34.0 — 2026-12-26
 

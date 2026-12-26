@@ -40,7 +40,7 @@ added in v1.31.1: a saved list keeps only listed paths in saved order, trimmed a
 de-duplicated), `NetErrorTest` (2 tests, added in v1.31.2: `UnknownHostException`,
 `ConnectException`, `NoRouteToHostException` and `SocketTimeoutException` give `NetError.TEXT` =
 `network unavailable (no connection or timeout)`; an `IOException` with another message, a
-`RuntimeException` and an exception without a message keep their own text), `DatasetsResultsTest` (3 tests, added in v1.32.0: a search API array becomes the saved rows with trim, dropped empty/repeated ids and bounds; 20-row cap, 200-character id cut and JSON round trip; bad stored values fall back and a 3,000,000,000 count clamps to `MAX_COUNT` instead of wrapping; a row with a missing or numeric id is dropped in `fromSearch` (v1.32.1)), `DownloadTextTest` (2 tests, added in v1.33.0: `begin`, `progress` with the byte sizes, `failed` and `finished` lines; the `IDLE` and `BUSY` texts), `SystemChecksTest` (6 tests, added in v1.34.0: `percentOf`, `bar` and `maskToken`; storage rows for microSD, permission lost, not microSD, internal and unknown free space; dataset rows for none, partial, half, complete, empty, gated / auto / false; token rows, valid and failed results; Vulkan and OpenCL stages with full device names; CPU and RAM rows), `HfAuthTest` (2 tests, added in v1.34.0: 200 answer with user name and role, bare JSON and non-JSON; 401, 403, 503 and network error texts), `DatasetSummaryTest` (2 tests, added in v1.34.0: tree totals, JSON round trip, empty and bad values; verified manifest bytes per dataset and in total, negative sizes clamped) and `CpuSamplerTest` (2 tests, added in v1.34.0: app CPU percent between refreshes, 0 %, 100 % clamp and unusable samples). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
+`RuntimeException` and an exception without a message keep their own text), `DatasetsResultsTest` (3 tests, added in v1.32.0: a search API array becomes the saved rows with trim, dropped empty/repeated ids and bounds; 20-row cap, 200-character id cut and JSON round trip; bad stored values fall back and a 3,000,000,000 count clamps to `MAX_COUNT` instead of wrapping; a row with a missing or numeric id is dropped in `fromSearch` (v1.32.1)), `DownloadTextTest` (2 tests, added in v1.33.0: `begin`, `progress` with the byte sizes, `failed` and `finished` lines; the `IDLE` and `BUSY` texts), `SystemChecksTest` (6 tests, added in v1.34.0: `percentOf`, `bar` and `maskToken`; storage rows for microSD, internal, not microSD and unknown free space, the internal-storage split (`PARTLY INTERNAL` / `IN INTERNAL`) and permission lost; dataset rows for none, partial, half, complete, empty, gated / auto / false; token rows for unset, set, testing, valid, rejected, no access and not checked, the gated-dataset note and typed results; Vulkan and OpenCL stages with full device names; `App CPU` and RAM rows; v1.34.1 adds the provenance chips, the gated note and `withResult(c, HfAuth.Result)`), `HfAuthTest` (4 tests since v1.34.1, added in v1.34.0: 200 answer with user name and role, bare JSON and non-JSON; 401, 403, 503 and network error texts; v1.34.1 adds the `Status` of every answer, the gated access codes 200/206/301/302/303/307/308/401/403/500, `firstFile` on a top-level tree and the empty-token answers before any request), `DatasetSummaryTest` (3 tests since v1.34.1, added in v1.34.0: tree totals, JSON round trip, empty and bad values; verified manifest bytes per dataset and in total, negative sizes clamped, the internal-storage split `appFiles`/`appBytes`; v1.34.1 adds the inspected meta round trip) and `CpuSamplerTest` (2 tests since v1.34.1, added in v1.34.0: app CPU percent between refreshes, 0 %, 100 % clamp and unusable samples; v1.34.1 adds the 4 s window limit). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
 Kotlin; the other classes use the real `org.json` classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest`. The test classes use no Android classes; the form
@@ -831,6 +831,56 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.34.1 Audit fixes for the System checks card (emulator API 37, x86_64, build 504)
+
+* Host build 504 (`./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest`): first
+  run 3m 26s, FAILED — 132 tests, 1 failed: `SystemChecksTest.storageTargets` (the new
+  permission-lost case passed 1 internal file, 8 B in the test data, so the row correctly
+  added " · 1 file(s) · 8 B are in internal app storage"); fixed the test data (0 files);
+  rerun BUILD SUCCESSFUL in 1m 9s, 0 warnings, 132 tests (18 classes), 0 failed. APK
+  11,818,876 bytes, SHA-256
+  `366a9cf6b689e13f32498d2772913855ee299c9073aa329ef650c28a5d40a03c`, versionCode 58;
+  packaged libs unchanged (x86_64 1,243,624 B, arm64-v8a 1,218,008 B).
+* Emulator build 504, installed over v1.34.0 data; `adb logcat -b crash -c` first. State:
+  Trelis/tiny-shakespeare inspected with `.gitignore` selected, manifest 4 verified files
+  (2 on microSD, 2 in internal app storage), microSD SAF folder, online.
+* Fresh process → Hardware → System checks: Storage target `PARTLY INTERNAL` 99% ("microSD
+  card: microSD (SDCARD) · free 508.6 MB of 510.0 MB (99% free) · stored datasets: 4 file(s) ·
+  2.3 MB · 2 file(s) · 1.2 MB are in internal app storage (download them again to move them to
+  the microSD card)") — the v1.34.0 row said `MICROSD`; Dataset `Dataset:
+  Trelis/tiny-shakespeare` `99%` ("4 of 9 files on disk · 2.3 MB of 2.4 MB verified (99%) ·
+  not gated"); Hugging Face token `NOT SET` (no gated line); Vulkan GPU `PROBE ONLY`;
+  OpenCL GPU `NO LOADER`; `App CPU` `8%` / `7%` ("7% of one core since the last refresh
+  (Android 8+ blocks whole-device CPU load for apps)."); RAM `47%` / `47%` ("used 1.83 GB of
+  3.82 GB · available 1.99 GB").
+* Datasets → search field `lmsys/lmsys-chat-1m` → `Add by ID`: metadata "Revision:
+  200748d9d3cddcc9d782887541057aca0b18c5da · License: (not declared in cardData) · Gated:
+  auto", licence warning, listing 8 files (1.39 GB), `Selected: 0 files · 0 B`. Back to
+  Hardware: Dataset `Dataset: lmsys/lmsys-chat-1m` `0%` ("0 of 8 files on disk · 0 B of 1.39 GB
+  verified (0%) · gated: auto (a token may be needed)"); token row `NOT SET` adds "Inspected
+  dataset lmsys/lmsys-chat-1m: gated: auto (a token may be needed). Test token checks whether
+  the token can open it."
+* Settings → dummy token `hf_invalidtoken123` → Save token → Hardware `SET` with "Saved token
+  hf_inva…n123 (app-private preferences, sent only to huggingface.co). Tap Test token to
+  check it." and the same gated line → `Test token` → 2 s later the detail already shows the
+  access result; chip `NO ACCESS` (warn colour), bar empty, detail adds "Access to the gated
+  dataset: no access (HTTP 401). The token is invalid, or this account has not accepted the
+  dataset's terms. Check the token, and accept the terms on the dataset's huggingface.co
+  page." (the dataset tree listing is public; the one-byte ranged download request for
+  `.gitattributes` with the dummy token answered 401).
+* Settings → Clear token → Hardware `NOT SET` with the gated line; Datasets → Add by ID
+  `Trelis/tiny-shakespeare` → listing restored, tick `.gitignore` → `Selected: 1 files · 8 B`;
+  search field back to `fineweb` (saved results caption unchanged); Hardware: Dataset Trelis
+  `99%` not gated, token `NOT SET` without the gated line.
+* 0 `iqmax` lines in `logcat -b crash`.
+* Updater: before the release, installed v1.34.1 read `Up to date: v1.34.1 (latest release: v1.34.0). / Last check: 2026-12-26 11:15:04`; after publish, 2026-12-26 11:17:06 still
+  `latest release: v1.34.0` (endpoint lag); then `Up to date: v1.34.1 (latest release: v1.34.1). / Last check: 2026-12-26 11:17:49`.
+* Not verified: a valid Hugging Face token or accepted dataset terms (the HTTP 200/307 access
+  path is host-tested only; the device run proved the 401 `NO ACCESS` path); a physical
+  phone; the arm64 library; GPU compute backends (emulator has no OpenCL; Vulkan is probe
+  only); the free-space and dataset bars on a full microSD card; a permission-lost storage
+  folder on the device; whole-device CPU load (not available to apps since Android 8).
+
 ### v1.34.0 Hardware System checks card (emulator API 37, x86_64, final build 503)
 
 * Host build 503 (final for v1.34.0; `./gradlew --no-daemon :app:assembleRelease
@@ -863,9 +913,11 @@ verified build): 11,625,772 bytes, SHA-256
 * Settings → Clear token → Hardware row back to `NOT SET`.
 * 0 `iqmax` lines in `logcat -b crash`.
 * Earlier builds of 1.34.0: build (a) 3m 47s showed the Vulkan name cut at 48 characters and
-  CPU load "SAMPLING" for ever — the native telemetry sampler (two samples 120 ms apart) and
-  the first `/proc/stat` sampler both failed because Android 8+ blocks `/proc/stat` for apps
-  with SELinux and hides the denial; build (b) 3m 11s kept `SAMPLING`; build (c) 2m 53s
+  CPU load "SAMPLING" for ever — the native telemetry sampler takes two samples only 120 ms
+  apart (its own failure cause was not isolated), and the first `/proc/stat` sampler (1.5 s
+  window) read nothing because Android 8+ blocks `/proc/stat` for apps with SELinux and hides
+  the denial (`dontaudit untrusted_app_all proc_stat:file read`, issue 37140047; the second
+  sampler showed this on the device); build (b) 3m 11s kept `SAMPLING`; build (c) 2m 53s
   showed `App CPU: 5%` and the dummy-token 401 path but kept the green `SET` chip after a
   rejected token; the final build (d) 2m 58s adds the `REJECTED` chip and was re-checked on the
   device.
