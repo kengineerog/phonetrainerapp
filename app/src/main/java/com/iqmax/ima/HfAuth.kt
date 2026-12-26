@@ -55,7 +55,11 @@ object HfAuth {
 
     fun accessError(message: String): Result = Result(Status.NOT_CHECKED, "Access not checked: $message")
 
-    /** First file path of a tree API array (entries with type "file"); "" when there is none. */
+    /**
+     * First file path of a tree API array (entries with type "file"); "" when there is none.
+     * Computed by the Rust core (`appcore/src/hf.rs`, v1.37.0): trimmed with the Kotlin
+     * `trim()` set, cut to 512 UTF-16 units; a cut surrogate pair ends in U+FFFD (v1.37.1).
+     */
     fun firstFile(body: String): String = CoreNative.firstFile(body)
 
     private fun get(url: String, token: String, ranged: Boolean = false, follow: Boolean = true): Pair<Int, String> {

@@ -1,4 +1,4 @@
-//! Hugging Face dataset JSON parsing (Rust migration step 3a, v1.37.0).
+//! Hugging Face dataset JSON parsing (Rust migration step 3a, v1.37.0; audit fixes v1.37.1).
 //!
 //! Replaces the `org.json` loops of two functions:
 //! - `parse_tree`: one page of the tree API (`/api/datasets/<id>/tree/<rev>?recursive=true`),
@@ -9,12 +9,17 @@
 //!   it (Kotlin `getJSONObject(i)` throws inside `runCatching`); an invalid body or a body that
 //!   is not an array gives no rows.
 //! - `first_file`: the first file path of a tree page (`HfAuth.firstFile`): non-object
-//!   elements are skipped, the path must be a JSON string, it is trimmed like Kotlin
-//!   `String.trim()` and cut to 512 UTF-16 code units.
+//!   elements are skipped, the path must be a JSON string, it is trimmed with the Kotlin
+//!   `String.trim()` whitespace set and cut to 512 UTF-16 code units.
 //!
-//! `encode_tree_row` is the text form that crosses JNI as one `String` per row:
-//! `path \t size \t sha256 \t lfs` (backslash, tab, CR and LF escaped in path and sha256);
-//! `CoreNative.parseTree` decodes it. There are no Android or JNI types here.
+//! `tree_row_fields` is the JNI form of one row: four strings (path, size decimal text, sha256,
+//! `1`/`0`); the bridge returns them flat, four elements per row, so tabs, newlines and
+//! backslashes need no escaping. `CoreNative.parseTree` reads them back.
+//!
+//! Two deliberate differences from the old Kotlin code, both for malformed input only:
+//! serde_json is strict (no single quotes, no trailing commas; HF serves strict JSON), and a
+//! path cut in the middle of a surrogate pair ends in U+FFFD instead of a lone high surrogate.
+//! There are no Android or JNI types here.
 
 use serde_json::Value;
 
@@ -27,6 +32,14 @@ pub struct TreeFile {
     pub lfs: bool,
 }
 
+/// Top-level JSON array of a tree page body; anything else gives `None`.
+fn tree_array(body: &str) -> Option<Vec<Value>> {
+    match serde_json::from_str::<Value>(body) {
+        Ok(Value::Array(a)) => Some(a),
+        _ => None,
+    }
+}
+
 /// JSON number or numeric string to a long, like org.json `optLong` + `JSON.toLong`
 /// (`1.9` → 1, `"12"` → 12, `"1.9"` → 1, `null`/missing/other → `None`).
 fn json_long(v: Option<&Value>) -> Option<i64> {
@@ -37,7 +50,7 @@ fn json_long(v: Option<&Value>) -> Option<i64> {
             } else if let Some(u) = n.as_u64() {
                 Some(if u > i64::MAX as u64 { i64::MAX } else { u as i64 })
             } else {
-                n.as_f64().filter(|f| f.is_finite()).map(|f| f.trunc() as i64)
+                n.as_f64().map(|f| f.trunc() as i64)
             }
         }
         Value::String(s) => {
@@ -66,9 +79,9 @@ fn json_string(v: Option<&Value>) -> String {
 
 /// File rows of one tree API page, in page order. See the module docs for the rules.
 pub fn parse_tree(body: &str) -> Vec<TreeFile> {
-    let arr = match serde_json::from_str::<Value>(body) {
-        Ok(Value::Array(a)) => a,
-        _ => return Vec::new(),
+    let arr = match tree_array(body) {
+        Some(a) => a,
+        None => return Vec::new(),
     };
     let mut out = Vec::new();
     for v in &arr {
@@ -93,16 +106,25 @@ pub fn parse_tree(body: &str) -> Vec<TreeFile> {
     out
 }
 
-/// `Char.isWhitespace()` of Kotlin (the set `String.trim()` uses).
+/// The set of characters that Kotlin `String.trim()` removes (Kotlin `Char.isWhitespace()`,
+/// the same as `Character.isWhitespace` plus the three non-breaking spaces U+00A0, U+2007 and
+/// U+202F; U+2007 lies inside the U+2000..U+200A range). `CoreHfTest` compares this with
+/// Kotlin `trim()` through JNI.
 fn kotlin_ws(c: char) -> bool {
     matches!(c,
-        '\u{9}'..='\u{D}' | '\u{1C}'..='\u{1F}' | ' ' | '\u{1680}' | '\u{2000}'..='\u{200A}'
-        | '\u{2028}' | '\u{2029}' | '\u{205F}' | '\u{3000}')
+        '\u{9}'..='\u{D}' | '\u{1C}'..='\u{1F}' | ' ' | '\u{A0}' | '\u{1680}'
+        | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}'
+        | '\u{205F}' | '\u{3000}')
 }
 
-/// First `max` UTF-16 code units of a string (Kotlin `String.take(max)`); a cut surrogate pair
-/// becomes U+FFFD in the lossy conversion (paths are ASCII in practice).
+/// First `max` UTF-16 code units of a string (Kotlin `String.take(max)`). A cut inside a
+/// surrogate pair becomes U+FFFD in the lossy conversion (the old Kotlin code kept a lone high
+/// surrogate; paths are ASCII in practice).
 fn take_utf16(s: &str, max: usize) -> String {
+    // UTF-16 code units never outnumber UTF-8 bytes, so short and ASCII paths take no copy.
+    if s.len() <= max {
+        return s.to_string();
+    }
     let units: Vec<u16> = s.encode_utf16().collect();
     if units.len() <= max {
         s.to_string()
@@ -115,9 +137,9 @@ fn take_utf16(s: &str, max: usize) -> String {
 /// a string `path`, trimmed; empty paths are skipped; the answer is cut to 512 UTF-16 code
 /// units. An invalid body or a body that is not an array gives "".
 pub fn first_file(body: &str) -> String {
-    let arr = match serde_json::from_str::<Value>(body) {
-        Ok(Value::Array(a)) => a,
-        _ => return String::new(),
+    let arr = match tree_array(body) {
+        Some(a) => a,
+        None => return String::new(),
     };
     for v in &arr {
         let o = match v.as_object() {
@@ -139,24 +161,10 @@ pub fn first_file(body: &str) -> String {
     String::new()
 }
 
-fn escape(s: &str) -> String {
-    let mut o = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => o.push_str("\\\\"),
-            '\t' => o.push_str("\\t"),
-            '\n' => o.push_str("\\n"),
-            '\r' => o.push_str("\\r"),
-            _ => o.push(c),
-        }
-    }
-    o
-}
-
-/// JNI text of one row: `path \t size \t sha256 \t lfs` with `\`, tab, CR and LF escaped in
-/// path and sha256; `lfs` is `1` or `0`. `CoreNative.parseTree` is the matching decoder.
-pub fn encode_tree_row(f: &TreeFile) -> String {
-    format!("{}\t{}\t{}\t{}", escape(&f.path), f.size, escape(&f.sha256), if f.lfs { "1" } else { "0" })
+/// JNI form of one row: path, size decimal text, sha256, `1`/`0`. The bridge returns them
+/// flat, four elements per row; `CoreNative.parseTree` is the matching reader.
+pub fn tree_row_fields(f: &TreeFile) -> [String; 4] {
+    [f.path.clone(), f.size.to_string(), f.sha256.clone(), if f.lfs { "1".to_string() } else { "0".to_string() }]
 }
 
 #[cfg(test)]
@@ -243,20 +251,26 @@ mod tests {
         assert_eq!(first_file(r#"["x",{"type":"file","path":"\ta.txt\n"}]"#), "a.txt");
         // A non-string path is skipped.
         assert_eq!(first_file(r#"[{"type":"file","path":5},{"type":"file","path":"b.txt"}]"#), "b.txt");
+        // Kotlin String.trim() also removes the non-breaking spaces U+00A0, U+2007 and U+202F.
+        assert_eq!(first_file("[{\"type\":\"file\",\"path\":\"\u{A0}a.txt\u{202F}\"}]"), "a.txt");
+        assert_eq!(first_file("[{\"type\":\"file\",\"path\":\"\u{2007}\u{3000}  \"}]"), "");
         // Cut to 512 UTF-16 code units.
         let long = "p".repeat(600);
         let body = format!(r#"[{{"type":"file","path":"{}"}}]"#, long);
         assert_eq!(first_file(&body), "p".repeat(512));
-        // Emoji: 2 UTF-16 code units each; a cut inside a pair becomes U+FFFD.
+        // Emoji: 2 UTF-16 code units each; a cut inside a pair becomes U+FFFD (the old Kotlin
+        // take(512) kept the lone high surrogate here).
         let emoji = format!("{}😀tail", "e".repeat(511));
         let body = format!(r#"[{{"type":"file","path":"{}"}}]"#, emoji);
         assert_eq!(first_file(&body), format!("{}e\u{FFFD}", "e".repeat(510)));
     }
 
     #[test]
-    fn row_text_form_escapes_fields() {
-        assert_eq!(encode_tree_row(&f("a/b.parquet", 42, "deadbeef", true)), "a/b.parquet\t42\tdeadbeef\t1");
-        assert_eq!(encode_tree_row(&f("plain.txt", 0, "", false)), "plain.txt\t0\t\t0");
-        assert_eq!(encode_tree_row(&f("tab\there\nnew\rline\\x", -3, "sha\t\\", false)), "tab\\there\\nnew\\rline\\\\x\t-3\tsha\\t\\\\\t0");
+    fn row_fields_are_flat_and_lossless() {
+        assert_eq!(tree_row_fields(&f("a/b.parquet", 42, "deadbeef", true)), ["a/b.parquet", "42", "deadbeef", "1"]);
+        assert_eq!(tree_row_fields(&f("plain.txt", 0, "", false)), ["plain.txt", "0", "", "0"]);
+        // Tabs, newlines and backslashes pass through JNI strings unchanged: no escaping.
+        let odd = f("tab\there\nnew\rline\\x", -3, "sha\t\\", false);
+        assert_eq!(tree_row_fields(&odd), ["tab\there\nnew\rline\\x", "-3", "sha\t\\", "0"]);
     }
 }

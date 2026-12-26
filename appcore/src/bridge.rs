@@ -3,7 +3,8 @@
 //! Every function returns plain Java types: `Check` rows cross as `String[5]`
 //! (title, chip, detail, percent decimal text, level ordinal), see `Check::fields`; hash
 //! results cross as `String[3]` (sha256 hex, bytes hashed, error text; empty error = ok);
-//! tree rows cross as `String[]`, one `hf::encode_tree_row` text per file (v1.37.0).
+//! tree rows cross as a flat `String[]`, four strings per file (`hf::tree_row_fields`:
+//! path, size decimal text, sha256, `1`/`0`; v1.37.0, flat since v1.37.1).
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -248,7 +249,10 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeVerifyManifest(mut en
 #[no_mangle]
 pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeParseTree(mut env: JNIEnv, _this: JObject, body: JString) -> jobjectArray {
     let b = jstr(&mut env, &body);
-    let rows: Vec<String> = hf::parse_tree(&b).iter().map(hf::encode_tree_row).collect();
+    let mut rows: Vec<String> = Vec::new();
+    for f in &hf::parse_tree(&b) {
+        rows.extend(hf::tree_row_fields(f));
+    }
     str_array(&mut env, &rows)
 }
 
