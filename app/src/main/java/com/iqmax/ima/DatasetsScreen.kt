@@ -345,7 +345,8 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun startDownload() {
-        // v1.33.0: one batch at a time (a second worker would write the same .part files).
+        // v1.33.0: one batch at a time (a second worker would write the same .part files); this
+        // early check only avoids the folder dialog, DatasetsDownloads.begin() owns the rule.
         if (DatasetsDownloads.running) { act.toast(DownloadText.BUSY); return }
         if (selected.isEmpty()) { act.toast("Select at least one file"); return }
         if (Storage.safTree(act) == null) {
@@ -361,7 +362,6 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun beginDownload() {
-        if (DatasetsDownloads.running) { act.toast(DownloadText.BUSY); return }
         val meta = currentMeta ?: return
         val arr = currentFiles ?: return
         if (selected.isEmpty()) { act.toast("Select at least one file"); return }
@@ -380,8 +380,11 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         val id = currentId
         val cs = Datasets.configSplitIndex(meta)
         // v1.33.0: the batch status lives in DatasetsDownloads (DatasetsScreen shows it through
-        // downloadsUi), so it is still right after a tab switch; one batch runs at a time.
-        DatasetsDownloads.begin(DownloadText.begin(files.size, target.label))
+        // downloadsUi), so it is still right after a tab switch; one batch runs at a time and
+        // begin() refuses a second start. v1.33.1: the worker uses the app context, so a recreated
+        // activity is not held by a running batch.
+        if (!DatasetsDownloads.begin(DownloadText.begin(files.size, target.label))) { act.toast(DownloadText.BUSY); return }
+        val app = act.applicationContext
         thread {
             var okCount = 0
             for ((idx, f) in files.withIndex()) {
@@ -389,7 +392,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                 val (cfg, spl) = cs.resolve(path)
                 DatasetsDownloads.post(DownloadText.progress(idx + 1, files.size, target.label, path, 0, f.optLong("size")))
                 var lastPost = 0L
-                val r = Datasets.download(act, id, rev, path, f.optLong("size"), f.optString("sha256"), categoryOf(id), lic, cfg, spl) { have, total ->
+                val r = Datasets.download(app, id, rev, path, f.optLong("size"), f.optString("sha256"), categoryOf(id), lic, cfg, spl) { have, total ->
                     val now = System.currentTimeMillis()
                     if (now - lastPost > 120 || have == total) {
                         lastPost = now

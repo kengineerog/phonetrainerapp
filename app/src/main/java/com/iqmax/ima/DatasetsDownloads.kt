@@ -31,11 +31,16 @@ object DatasetsDownloads {
         fun downloadDone()
     }
 
-    /** Main thread: a batch starts (call before the worker thread starts). */
-    fun begin(text: String) {
+    /**
+     * Main thread: a batch starts (call before the worker thread starts). Returns false when a
+     * batch is already running, so the caller refuses the start (v1.33.1: the check lives here).
+     */
+    fun begin(text: String): Boolean {
+        if (running) return false
         running = true
         status = text
         ui?.downloadStatus(text)
+        return true
     }
 
     /** Thread-safe: a status line change during the batch. */
