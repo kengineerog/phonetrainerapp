@@ -5,6 +5,58 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.35.1: audit fixes for the Rust core step 1
+
+**Problem (audit of v1.35.0).** The audit found: the JNI bridge rebuilt the row with
+`level = OK` in `nativeWithResult`, so a VALID result on a WARN/BAD/INFO base row would lose
+its level (latent parity defect); `mask_token` counted Unicode characters while Kotlin
+counted UTF-16 code units; `SystemChecks.check` trusted the decimal strings and could throw
+on a bad level ordinal; four Kotlin title constants were dead; `buildCoreHost` forced
+`--offline` (fails on a fresh clone without a cargo cache) and decided the native-access flag
+from the Gradle JVM without saying why; the JNI benchmark harness was not in the repository
+and the boundary-cost claim (4–7 µs) did not match the recorded numbers (4.0–8.4 µs); and the
+next migration step was another formatter instead of work with a measurable workload.
+
+**Changes.** `CoreNative.nativeWithResult(title, chip, detail, percent, level, status, text)`
+and `Level::from_ordinal` (0 OK, 1 WARN, 2 BAD, 3 INFO, other → INFO); a VALID result keeps
+chip, percent and level, failed results still turn the row to WARN with percent 0; Rust tests
+for WARN/BAD/INFO bases and `Level::from_ordinal`, Kotlin level assertions added to
+`tokenRowAndResult`. `mask_token` over UTF-16 code units with an emoji test. `SystemChecks.check`
+parses percent and level fail-safe. Dead constants `STORAGE_TITLE`, `TOKEN_TITLE`, `CPU_TITLE`,
+`RAM_TITLE` removed. `buildCoreHost` uses `cargo build --release --locked --lib`; native-access
+comment explains the Gradle-JVM assumption. `tools/CoreBench.java` committed. Docs: boundary
+cost 4–8 µs and roadmap step 2 reordered to dataset data processing (manifest scan/verify +
+SHA-256 hashing with the Kotlin baseline recorded first). `ima_core` 0.1.1; `libima_core.so`
+rebuilt (arm64-v8a 373,336 B, x86_64 408,720 B).
+
+**Files.** Changed `appcore/Cargo.toml`, `appcore/Cargo.lock`, `appcore/src/lib.rs`,
+`appcore/src/bridge.rs`, `app/src/main/java/com/iqmax/ima/CoreNative.kt`,
+`app/src/main/java/com/iqmax/ima/SystemChecks.kt`,
+`app/src/test/java/com/iqmax/ima/SystemChecksTest.kt`, `app/build.gradle.kts`,
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`; new `tools/CoreBench.java`; docs
+(`RUST_MIGRATION`, `CHANGELOG`, `FEATURES`, `ARCHITECTURE`, `PROJECT_STATUS`, `TESTING`,
+`DEVELOPMENT_LOG`), `README.md`, `dist/IMA-Trainer-1.35.1.apk` (old
+`dist/IMA-Trainer-1.35.0.apk` removed).
+
+**Checks.** `cargo test --release` 7 passed. Build 506: BUILD SUCCESSFUL in 3m 24s, 0
+warnings, 132 JVM tests in 18 classes 0 failed (SystemChecksTest through the host Rust
+library built by `cargo build --release --locked --lib`), `cargo test` 7 passed; APK
+12,193,737 bytes, SHA-256
+`a9dbda6406bf60d6c5192549ee155898f12236780f9a2f2054f580793d3e023e`, versionCode 60.
+Emulator API 37 x86_64, build 506 over v1.35.0 data, crash buffer cleared: System checks
+subtitle "Computed by the Rust core: ima_core 0.1.1 (Rust)."; Storage target `PARTLY
+INTERNAL` 99%; Dataset `Dataset: Trelis/tiny-shakespeare` `99%` not gated; token `NOT SET`;
+RAM "used 1.82 GB of 3.82 GB · available 2.00 GB"; dummy token `hf_invalidtoken123` → Save
+token → `SET` → `Test token` → chip `REJECTED` ("Token rejected (HTTP 401). …"); Clear token
+→ `NOT SET`; 0 `iqmax` lines in `logcat -b crash`; updater before `Up to date: v1.35.1 (latest release: v1.35.0). / Last check: 2026-12-26 12:00:16`, after
+publish 2026-12-26 12:01:45 still `latest release: v1.35.0` (endpoint lag), then `Up to date: v1.35.1 (latest release: v1.35.1). / Last check: 2026-12-26 12:03:24`.
+
+**Open.** Benchmarks are host-only; arm64 library not run on a device; no physical phone; a
+valid token / accepted terms on the device (host-tested only); step 2 of the roadmap (dataset
+manifest scan/verify + SHA-256 with a Kotlin baseline) is next.
+
+---
+
 ## 2026-12-26 — v1.35.0: Rust-first migration step 1 (Rust core crate, System checks in Rust)
 
 **Request.** Move IMA Trainer gradually to a Rust-first architecture: core logic in Rust (data

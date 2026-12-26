@@ -486,25 +486,36 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 into it:
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
-  detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3), `version`, `fmt_fixed`
-  (Java-compatible half-up rounding), `fmt_bytes`, `percent_of`, `bar`, `mask_token`,
+  detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
+  Info), `version`, `fmt_fixed` (Java-compatible half-up rounding), `fmt_bytes`, `percent_of`,
+  `bar`, `mask_token` (UTF-16 code units like Kotlin `String.length`/`take`/`takeLast`),
   `gated`, `gated_note`, `storage(label, saf, removable, ok, freeKnown, freeBytes,
   totalBytes, dsFiles, dsBytes, appFiles, appBytes)`, `dataset`, `token(token, gatedId,
   gated)`, `token_testing`, `with_result(c, status, text)` (status 0..3; unknown → NOT
-  CHECKED), `gpu_no_data`, `vulkan`, `opencl`, `cpu`, `ram`; 7 host unit tests.
+  CHECKED; a VALID result keeps the base level and percent), `gpu_no_data`, `vulkan`,
+  `opencl`, `cpu`, `ram`; 7 host unit tests.
 * `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (16 functions); a
   `Check` crosses as `String[5]` (title, chip, detail, percent decimal text, level ordinal
-  text), simple values as primitives, booleans as `jboolean`.
+  text), simple values as primitives, booleans as `jboolean`. `nativeWithResult` takes the
+  base `level` as well, so a VALID result returns the row unchanged (v1.35.1). `nativeWithResult` takes the
+  base `level` as well, so a VALID result returns the row unchanged (v1.35.1). `nativeWithResult` takes the
+  base `level` as well, so a VALID result returns the row unchanged (v1.35.1).
 * `appcore/examples/bench.rs`: host benchmark of the pure functions (no JNI).
 * Kotlin: `CoreNative.kt` (one object, `System.loadLibrary("ima_core")`, fallback to
   `ima.core.dir` + `System.mapLibraryName("ima_core")` for host JVM tests) and the
-  `SystemChecks.kt` wrapper. `withResult` maps `HfAuth.Status` to the number explicitly.
-* Host tests: Gradle task `buildCoreHost` (`cargo build --release --offline --lib` in
-  `appcore/`) runs before `testDebugUnitTest` and sets `ima.core.dir` to
-  `appcore/target/release`; on JDK 24+ the test JVM gets `--enable-native-access=ALL-UNNAMED`.
-  `SystemChecksTest` (6 tests, unchanged) is the parity test of the Rust code.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (372,872 B) and `x86_64`
-  (408,112 B), NDK 28.2.13676358, Android 29. The engine and tokenizer libraries and their
+  `SystemChecks.kt` wrapper. `withResult` maps `HfAuth.Status` to the number explicitly and
+  passes the base level ordinal; the wrapper parses percent and level fail-safe (bad values →
+  0 / INFO). Only the two GPU labels (`VULKAN_TITLE`, `OPENCL_TITLE`) stay in Kotlin for the
+  pre-probe rows.
+* Host tests: Gradle task `buildCoreHost` (`cargo build --release --locked --lib` in
+  `appcore/`; `--locked` since v1.35.1, no `--offline`, so a fresh clone can fetch the crates
+  once and `Cargo.lock` stays exact) runs before `testDebugUnitTest` and sets `ima.core.dir` to
+  `appcore/target/release`; on JDK 24+ the test JVM (the Gradle JVM: no Java toolchain is
+  configured) gets `--enable-native-access=ALL-UNNAMED`. `SystemChecksTest` (6 tests; v1.35.1
+  adds level assertions to `tokenRowAndResult`) is the parity test of the Rust code. The JNI
+  benchmark harness is `tools/CoreBench.java`.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (373,336 B) and `x86_64`
+  (408,720 B), NDK 28.2.13676358, Android 29. The engine and tokenizer libraries and their
   JNI interfaces are unchanged.
 
 ### Tokenizer (Tokenizer.kt)

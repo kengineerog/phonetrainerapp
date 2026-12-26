@@ -40,7 +40,7 @@ added in v1.31.1: a saved list keeps only listed paths in saved order, trimmed a
 de-duplicated), `NetErrorTest` (2 tests, added in v1.31.2: `UnknownHostException`,
 `ConnectException`, `NoRouteToHostException` and `SocketTimeoutException` give `NetError.TEXT` =
 `network unavailable (no connection or timeout)`; an `IOException` with another message, a
-`RuntimeException` and an exception without a message keep their own text), `DatasetsResultsTest` (3 tests, added in v1.32.0: a search API array becomes the saved rows with trim, dropped empty/repeated ids and bounds; 20-row cap, 200-character id cut and JSON round trip; bad stored values fall back and a 3,000,000,000 count clamps to `MAX_COUNT` instead of wrapping; a row with a missing or numeric id is dropped in `fromSearch` (v1.32.1)), `DownloadTextTest` (2 tests, added in v1.33.0: `begin`, `progress` with the byte sizes, `failed` and `finished` lines; the `IDLE` and `BUSY` texts), `SystemChecksTest` (6 tests, added in v1.34.0; since v1.35.0 these six tests call the Rust core through JNI — the host build of `libima_core.so` built by the Gradle task `buildCoreHost` — so they are the parity tests of the Rust port: `percentOf`, `bar` and `maskToken`; storage rows for microSD, internal, not microSD and unknown free space, the internal-storage split (`PARTLY INTERNAL` / `IN INTERNAL`) and permission lost; dataset rows for none, partial, half, complete, empty, gated / auto / false; token rows for unset, set, testing, valid, rejected, no access and not checked, the gated-dataset note and typed results; Vulkan and OpenCL stages with full device names; `App CPU` and RAM rows; v1.34.1 adds the provenance chips, the gated note and `withResult(c, HfAuth.Result)`), `HfAuthTest` (4 tests since v1.34.1, added in v1.34.0: 200 answer with user name and role, bare JSON and non-JSON; 401, 403, 503 and network error texts; v1.34.1 adds the `Status` of every answer, the gated access codes 200/206/301/302/303/307/308/401/403/500, `firstFile` on a top-level tree and the empty-token answers before any request), `DatasetSummaryTest` (3 tests since v1.34.1, added in v1.34.0: tree totals, JSON round trip, empty and bad values; verified manifest bytes per dataset and in total, negative sizes clamped, the internal-storage split `appFiles`/`appBytes`; v1.34.1 adds the inspected meta round trip) and `CpuSamplerTest` (2 tests since v1.34.1, added in v1.34.0: app CPU percent between refreshes, 0 %, 100 % clamp and unusable samples; v1.34.1 adds the 4 s window limit). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
+`RuntimeException` and an exception without a message keep their own text), `DatasetsResultsTest` (3 tests, added in v1.32.0: a search API array becomes the saved rows with trim, dropped empty/repeated ids and bounds; 20-row cap, 200-character id cut and JSON round trip; bad stored values fall back and a 3,000,000,000 count clamps to `MAX_COUNT` instead of wrapping; a row with a missing or numeric id is dropped in `fromSearch` (v1.32.1)), `DownloadTextTest` (2 tests, added in v1.33.0: `begin`, `progress` with the byte sizes, `failed` and `finished` lines; the `IDLE` and `BUSY` texts), `SystemChecksTest` (6 tests, added in v1.34.0; since v1.35.0 these six tests call the Rust core through JNI — the host build of `libima_core.so` built by the Gradle task `buildCoreHost` (`cargo build --release --locked --lib` since v1.35.1) — so they are the parity tests of the Rust port; v1.35.1 adds level assertions for `withResult` on WARN/INFO base rows: `percentOf`, `bar` and `maskToken`; storage rows for microSD, internal, not microSD and unknown free space, the internal-storage split (`PARTLY INTERNAL` / `IN INTERNAL`) and permission lost; dataset rows for none, partial, half, complete, empty, gated / auto / false; token rows for unset, set, testing, valid, rejected, no access and not checked, the gated-dataset note and typed results; Vulkan and OpenCL stages with full device names; `App CPU` and RAM rows; v1.34.1 adds the provenance chips, the gated note and `withResult(c, HfAuth.Result)`), `HfAuthTest` (4 tests since v1.34.1, added in v1.34.0: 200 answer with user name and role, bare JSON and non-JSON; 401, 403, 503 and network error texts; v1.34.1 adds the `Status` of every answer, the gated access codes 200/206/301/302/303/307/308/401/403/500, `firstFile` on a top-level tree and the empty-token answers before any request), `DatasetSummaryTest` (3 tests since v1.34.1, added in v1.34.0: tree totals, JSON round trip, empty and bad values; verified manifest bytes per dataset and in total, negative sizes clamped, the internal-storage split `appFiles`/`appBytes`; v1.34.1 adds the inspected meta round trip) and `CpuSamplerTest` (2 tests since v1.34.1, added in v1.34.0: app CPU percent between refreshes, 0 %, 100 % clamp and unusable samples; v1.34.1 adds the 4 s window limit). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
 Kotlin; the other classes use the real `org.json` classes through
 `testImplementation("org.json:json:20240303")`. All run with
 `gradle --no-daemon testDebugUnitTest`. The test classes use no Android classes; the form
@@ -51,7 +51,8 @@ classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `Vocabul
 Since v1.35.0 the Rust core crate `appcore/` has 7 host unit tests (`cargo test --release` in
 `appcore/`: numbers and mask, storage targets, dataset share, token row and result, GPU stages,
 CPU and RAM, JNI field order). The Gradle task `buildCoreHost` builds the host library before
-`testDebugUnitTest`; the host benchmark is `cargo run --release --example bench` in `appcore/`.
+`testDebugUnitTest`; the host benchmarks are `cargo run --release --example bench` in `appcore/`
+(pure Rust) and `tools/CoreBench.java` (through JNI; commands in its header).
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
 other verification relies on the build, the host harness/CLI, and emulator runs.
 
@@ -834,6 +835,43 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.35.1 Audit fixes for the Rust core step 1 (emulator API 37, x86_64, build 506)
+
+* Host: `cargo test --release` in `appcore/` → 7 passed, 0 failed (two `mask_token` assertions
+  with emoji UTF-16 units and `version()` 0.1.1 added to `numbers_and_mask`; WARN/BAD/INFO base
+  rows, `Level::from_ordinal`, `with_result` level/percent checks and unknown-status handling
+  added to `token_row_and_result`). Android libraries `libima_core.so` rebuilt for
+  `aarch64-linux-android` and `x86_64-linux-android` (NDK 28.2.13676358, Android 29, stripped):
+  arm64-v8a 373,336 B, x86_64 408,720 B.
+* Host build 506 (`./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest`): BUILD
+  SUCCESSFUL in 3m 24s, 0 warnings, 132 JVM tests (18 classes), 0 failed; `buildCoreHost` ran
+  `cargo build --release --locked --lib`; `SystemChecksTest` passed through the host DLL
+  (including the new `withResult` level assertions in `tokenRowAndResult`). APK 12,193,737
+  bytes, SHA-256
+  `a9dbda6406bf60d6c5192549ee155898f12236780f9a2f2054f580793d3e023e`, versionCode 60;
+  packaged libs: core 373,336 / 408,720 B, engine 1,218,008 / 1,243,624 B and tokenizer
+  548,896 / 605,584 B unchanged.
+* Emulator build 506, installed over v1.35.0 data; `adb logcat -b crash -c` first. State:
+  Trelis/tiny-shakespeare inspected with `.gitignore` selected, manifest 4 verified files
+  (2 on microSD, 2 in internal app storage), microSD SAF folder, online.
+* Hardware → System checks subtitle "Computed by the Rust core: ima_core 0.1.1 (Rust)." (new
+  library loaded on the device); rows: Storage target `PARTLY INTERNAL` 99% ("microSD card:
+  microSD (SDCARD) · free 508.6 MB of 510.0 MB (99% free) · stored datasets: 4 file(s) ·
+  2.3 MB · 2 file(s) · 1.2 MB are in internal app storage (download them again to move them to
+  the microSD card)"), Dataset `Dataset: Trelis/tiny-shakespeare` `99%` ("4 of 9 files on disk
+  · 2.3 MB of 2.4 MB verified (99%) · not gated"), token `NOT SET` ("No token saved. …"),
+  RAM "used 1.82 GB of 3.82 GB · available 2.00 GB".
+* Settings → dummy token `hf_invalidtoken123` → Save token → Hardware `SET` → `Test token` →
+  chip `REJECTED`, detail adds "Token rejected (HTTP 401). Check the token, or make a new read
+  token on huggingface.co/settings/tokens." (base level now crosses into Rust `withResult`);
+  Clear token → `NOT SET` without the gated line.
+* 0 `iqmax` lines in `logcat -b crash`.
+* Updater: before the release, installed v1.35.1 read `Up to date: v1.35.1 (latest release: v1.35.0). / Last check: 2026-12-26 12:00:16`; after publish, 2026-12-26 12:01:45 still
+  `latest release: v1.35.0` (endpoint lag); then `Up to date: v1.35.1 (latest release: v1.35.1). / Last check: 2026-12-26 12:03:24`.
+* Not verified: benchmarks on the phone (host only); the arm64 library on a device; a physical
+  phone; a valid Hugging Face token / accepted dataset terms on the device (host-tested only);
+  steps 2–5 of the migration.
 
 ### v1.35.0 Rust-first step 1: System checks in Rust (emulator API 37, x86_64, build 505)
 
