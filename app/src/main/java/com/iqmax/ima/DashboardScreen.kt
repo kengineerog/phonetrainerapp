@@ -12,7 +12,6 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import org.json.JSONObject
-import java.util.Locale
 import kotlin.concurrent.thread
 
 class DashboardScreen(act: MainActivity) : Screen(act) {
@@ -353,9 +352,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             autoStartHint.text = if (load == null)
                 "Fresh: reset the session to the same deterministic weights before training. Continue: no valid checkpoint yet, so run once with fresh weights first."
             else {
-                val which = if (chosen != null) "chosen checkpoint" else "latest valid checkpoint"
-                val toks = if (load.summary.has("processedTokens")) String.format(Locale.US, "%,d", load.summary.optLong("processedTokens")) + " tokens trained" else "trained token count unknown"
-                "Fresh: reset the session to the same deterministic weights before training. Continue ($which): load ${load.name} ($toks) first, then train the selected budget again from the start of the token stream."
+                val processed = if (load.summary.has("processedTokens")) load.summary.optLong("processedTokens") else null
+                PrototypeFormat.continueHint(load.name, processed, chosen != null)
             }
         }
         val sSig = cs.samples.joinToString("|") { "${it.best}:${it.prompt}:${it.text}:${it.meta}" }

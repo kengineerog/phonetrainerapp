@@ -7,7 +7,8 @@ import java.util.Locale
 /**
  * Pure text helpers of the automatic prototype, shared by the pipeline ([AutoPrototype]) and
  * the result text ([PrototypeReport]): the uniform reference NLL, the `unseen:` summary, the
- * number formatters and the continued-run offset rule. They take JSON values and return strings;
+ * number formatters, the continued-run offset rules and the Dashboard Continue hint. They take
+ * JSON values and return strings;
  * no files, no state, no Android calls, so host JVM tests can call them.
  */
 object PrototypeFormat {
@@ -67,5 +68,23 @@ object PrototypeFormat {
             " tokens left from token " + String.format(Locale.US, "%,d", startToken) +
             "; the $budgetChunks-chunk budget needs at least " + String.format(Locale.US, "%,d", minTokens) +
             " tokens. Pick another token stream or checkpoint, or use a larger dataset."
+    }
+
+    /**
+     * Hint under the Dashboard start-mode spinners. [loadName] is the checkpoint Continue will
+     * load and [processedTokens] its processed-token count (null when its summary has none).
+     * Since v1.17.0 a continued run trains the next part of the token stream from that count, so
+     * the hint names the start token and says that a stream too short from there is refused
+     * before training. Shared by the Dashboard and the host tests.
+     */
+    fun continueHint(loadName: String, processedTokens: Long?, chosen: Boolean): String {
+        val which = if (chosen) "chosen checkpoint" else "latest valid checkpoint"
+        val count = if (processedTokens == null) "trained token count unknown"
+            else String.format(Locale.US, "%,d", processedTokens) + " tokens trained"
+        val start = if (processedTokens == null) "from the checkpoint's processed-token count"
+            else "from token " + String.format(Locale.US, "%,d", processedTokens)
+        return "Fresh: reset the session to the same deterministic weights before training. " +
+            "Continue ($which): load $loadName ($count) first, then train the selected budget on the next part " +
+            "of the token stream, $start. A stream that cannot fill the budget from there is refused before training."
     }
 }

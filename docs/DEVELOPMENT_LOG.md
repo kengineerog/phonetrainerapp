@@ -5,6 +5,102 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-25 — v1.18.0: correct the Dashboard Continue hint (stale since v1.17.0)
+
+### 1. What problem or opportunity was identified
+
+* A full text dump of the Dashboard on the emulator showed the hint under the start-mode
+  spinners: `Continue (chosen checkpoint): load proto_1225_144823 (1,024 tokens trained) first,
+  then train the selected budget again from the start of the token stream.` Since v1.17.0 a
+  continued run trains the next part of the stream from the checkpoint's processed-token count,
+  so the last clause was false. The v1.17.0 and v1.17.1 rounds checked the result lines, checks,
+  history and report but not this hint text.
+* The hint text was built inline in `DashboardScreen` with no host test, unlike the other
+  prototype text.
+
+### 2. What was investigated
+
+* `AutoPrototype.run`: for a continued run the stream offset is the loaded model's
+  `modelProcessedTokens`; `offsetError` and `shortStreamError` refuse a stream that ends there
+  or cannot fill the budget (v1.17.0, v1.17.1). `AutoPrototype.checkpointChoiceLabel` shows the
+  same count in the spinner.
+* `DashboardScreen` built the hint from `CheckpointStore.Info.summary` (`processedTokens`) when
+  the state, checkpoint directory or selection changed.
+* The other UI strings and the story text on the card (`make 3 sample completions (best first),
+  score the model on unseen tokens that follow the trained part`) were checked and are correct.
+
+### 3. What changes were implemented
+
+* `PrototypeFormat.kt` (90 lines): new `continueHint(loadName, processedTokens, chosen)`; the
+  header comment names the Dashboard hint. Known count: `… load <name> (<n> tokens trained)
+  first, then train the selected budget on the next part of the token stream, from token <n>. A
+  stream that cannot fill the budget from there is refused before training.` Unknown count:
+  `(trained token count unknown)` and `from the checkpoint's processed-token count`.
+* `DashboardScreen.kt` (491 lines): the else branch calls the helper; the local `Locale`
+  formatting and import are gone.
+* `PrototypeTextTest.kt` (420 lines): `continueHintNamesTheStartTokenAndTheShortStreamRefusal`
+  (chosen 1,024, latest-valid unknown, 0 tokens, 8,192 tokens).
+* `app/build.gradle.kts`: version 1.18.0, versionCode 29.
+* Docs: README hint paragraph, ARCHITECTURE file map and bullets, FEATURES row 47,
+  PROJECT_STATUS header (stale `Updated … (v1.16.1)`, `Current version 1.16.1 (versionCode 26)`
+  and the build 467 test line brought to v1.18.0 / build 470), CHANGELOG, this entry, TESTING
+  §v1.18.0.
+
+### 4. Which files and components were affected
+
+* Dashboard hint (`DashboardScreen.kt`), pure helper (`PrototypeFormat.kt`), host tests
+  (`PrototypeTextTest.kt`), version. No pipeline, JSON key, check, store or native change.
+
+### 5. Why the chosen implementation was appropriate
+
+* One pure function returns the whole hint, so the host test checks the exact text the user
+  reads, exactly like `unseenSummary`, `offsetError` and `shortStreamError`.
+* The hint keeps the old sentence shape (Fresh … Continue … load … first, then train …) so it
+  stays familiar, and adds the start token and the short-stream refusal.
+
+### 6. What tests or checks were performed
+
+* Host tests in `PrototypeTextTest`; full suite 47 tests.
+* `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in 3m 12s, 0 `w:`
+  lines, 47 tests (9 + 10 + 28), 0 skipped, 0 failed, 0 errors.
+* Emulator API 37 x86_64: build 470 installed over the build 469 data; hint checked for the
+  chosen checkpoint, after choosing another checkpoint (`proto_1225_161931 · 1,523 tokens`) and
+  after choosing the first one again; a continued Quick run from `proto_1225_144823` (260 s);
+  report dialog. Details in `docs/TESTING.md` §v1.18.0.
+
+### 7. What results were obtained
+
+* Build 470: APK 11,701,240 bytes, SHA-256
+  `20c5243c199733ee4629ecc5128d942266845c6ee936bba2b910d363c2ffd02c`, versionCode 29, versionName
+  1.18.0, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`; 47 host tests, 0 failed.
+* Emulator: hint `… load proto_1225_144823 (1,024 tokens trained) first, then train the selected
+  budget on the next part of the token stream, from token 1,024. A stream that cannot fill the
+  budget from there is refused before training.`; choosing `proto_1225_161931 · 1,523 tokens`
+  gave `… from token 1,523`; choosing `proto_1225_144823` again restored `from token 1,024`.
+  Continued run: READY 260 s, `training: 32 chunks · 499 tokens of max 512 (chunks stop at EOS) ·
+  2.18 tok/s · 7255 ms/chunk · starts at token 1,024`, checkpoint `proto_1225_161931`, `unseen:
+  NLL 12.348 (17.81 bits/token)`, top-1 1.6%, 7/7 checks, history `#1 12-25 16:23 … proto_1225_161931`;
+  vs previous run all metric deltas `+0.000` and speed `−0.02 tok/s` (same deterministic start
+  and training path as the 16:03 run from the same checkpoint); report `app: 1.18.0 (versionCode
+  29)`, `RUN HISTORY (newest first, 12 runs)`; no app FATAL EXCEPTION.
+* Not exercised: the `Latest valid` wording on the emulator (the popup opened on the chosen
+  entry; host test covers the branch), a fresh-weights run on build 470, the short-stream and
+  offset refusals, a continued run on a microSD/SAF token stream, a manual check on build 470,
+  the report of `error` / `interrupted` results, the report dialog button labels, physical phone.
+
+### 8. What remains unresolved
+
+* Priorities 1–4 of `docs/PROJECT_STATUS.md` stay open: physical-device verification, prototype
+  sample quality (the samples stop at the ACL boundary after 1–11 tokens on the measured run,
+  so longer samples need a generation-side change, not only a larger `SAMPLE_TOKENS`), the
+  remaining fixed tensors and the `docs/ARCHITECTURE.md` trim.
+* The checkpoint's processed-token count is not bound to a token stream (documented since
+  v1.17.1).
+* A continued run on a microSD/SAF stream has not been run on a device yet.
+
+---
+
 ## 2026-12-25 — v1.17.1: short-stream refusal before training and v1.17.0 documentation fixes
 
 ### 1. What problem or opportunity was identified

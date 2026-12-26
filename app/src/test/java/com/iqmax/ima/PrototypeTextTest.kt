@@ -271,6 +271,25 @@ class PrototypeTextTest {
         assertNull(PrototypeFormat.shortStreamError("s.tokens", 0, 10, 32, 0))
     }
 
+    @Test fun continueHintNamesTheStartTokenAndTheShortStreamRefusal() {
+        assertEquals("Fresh: reset the session to the same deterministic weights before training. " +
+            "Continue (chosen checkpoint): load proto_1225_144823 (1,024 tokens trained) first, then train " +
+            "the selected budget on the next part of the token stream, from token 1,024. A stream that cannot " +
+            "fill the budget from there is refused before training.",
+            PrototypeFormat.continueHint("proto_1225_144823", 1024L, true))
+        assertEquals("Fresh: reset the session to the same deterministic weights before training. " +
+            "Continue (latest valid checkpoint): load run_x (trained token count unknown) first, then train " +
+            "the selected budget on the next part of the token stream, from the checkpoint's processed-token " +
+            "count. A stream that cannot fill the budget from there is refused before training.",
+            PrototypeFormat.continueHint("run_x", null, false))
+        assertEquals("Fresh: reset the session to the same deterministic weights before training. " +
+            "Continue (latest valid checkpoint): load proto_a (0 tokens trained) first, then train the selected " +
+            "budget on the next part of the token stream, from token 0. A stream that cannot fill the budget from " +
+            "there is refused before training.",
+            PrototypeFormat.continueHint("proto_a", 0L, false))
+        assertTrue(PrototypeFormat.continueHint("proto_b", 8192L, true).contains("(8,192 tokens trained) first"))
+    }
+
     // ---- PrototypeReport: checks and samples ----
 
     @Test fun checkRowsKeepNameOkAndDetail() {

@@ -2,7 +2,51 @@
 
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
-v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work).
+v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0, v1.17.1 and v1.18.0 work).
+
+## v1.18.0 — 2026-12-25
+
+**Dashboard Continue hint matches the v1.17.0 stream-offset behaviour; hint moved to a pure helper**
+
+* What changed: the hint under the Dashboard start-mode spinners still said a continued run trains
+  the selected budget "again from the start of the token stream". Since v1.17.0 it trains the next
+  part of the stream from the checkpoint's processed-token count, so the hint was wrong. The text
+  is now built by the new pure helper `PrototypeFormat.continueHint(loadName, processedTokens,
+  chosen)` (used by `DashboardScreen`), names the checkpoint Continue will load, its
+  processed-token count as the start token (`from token N`), and says that a stream that cannot
+  fill the budget from there is refused before training (v1.17.1). With an unknown count it says
+  `trained token count unknown` and `from the checkpoint's processed-token count`.
+  `DashboardScreen.kt` 493 → 491 lines (the local formatting code moved to the helper);
+  `PrototypeFormat.kt` 71 → 90 lines; `PrototypeTextTest.kt` 401 → 420 lines (one new test, 28 in
+  the class).
+* Why: user-visible text contradicted the actual training behaviour and the v1.17.1 short-stream
+  refusal; moving it to `PrototypeFormat` makes it host-testable like the other prototype text.
+* Files: `PrototypeFormat.kt`, `DashboardScreen.kt`, `PrototypeTextTest.kt`,
+  `app/build.gradle.kts` (version 1.18.0, versionCode 29), `README.md`,
+  `docs/ARCHITECTURE.md`, `docs/FEATURES.md`, `docs/CHANGELOG.md`, `docs/DEVELOPMENT_LOG.md`,
+  `docs/TESTING.md`, `docs/PROJECT_STATUS.md` (also brings the stale header back to the current
+  version and build).
+* Compatibility: text only; no pipeline, JSON key, check, file format or native change. Old saved
+  results and history are unchanged.
+* Verified (build 470): `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD
+  SUCCESSFUL in 3m 12s; 0 `w:` lines; 47 tests (9 + 10 + 28), 0 failed; APK 11,701,240 bytes,
+  SHA-256 `20c5243c199733ee4629ecc5128d942266845c6ee936bba2b910d363c2ffd02c`, versionCode 29,
+  versionName 1.18.0, native code `arm64-v8a` + `x86_64`, same key. Emulator API 37 x86_64, build
+  470 installed over the build 469 data: the hint for the chosen checkpoint `proto_1225_144823`
+  reads `… Continue (chosen checkpoint): load proto_1225_144823 (1,024 tokens trained) first,
+  then train the selected budget on the next part of the token stream, from token 1,024. A stream
+  that cannot fill the budget from there is refused before training.`; choosing `proto_1225_161931
+  · 1,523 tokens` changed it to `from token 1,523`, and choosing `proto_1225_144823` again
+  restored it. A continued Quick run from `proto_1225_144823` (260 s) ended `READY` with
+  `training: 32 chunks · 499 tokens of max 512 (chunks stop at EOS) · 2.18 tok/s · 7255
+  ms/chunk · starts at token 1,024`, checkpoint `proto_1225_161931`, `unseen: NLL 12.348`, 7/7
+  checks, history `#1 12-25 16:23` and the same numbers as the 16:03 run from that checkpoint
+  (`vs previous Quick run: … +0.000 … speed −0.02 tok/s`); report `app: 1.18.0 (versionCode 29)`,
+  `RUN HISTORY (newest first, 12 runs)`; no app FATAL EXCEPTION. Not exercised: the `Latest
+  valid` wording on the emulator (host test only), a fresh-weights run on build 470, the
+  short-stream and offset refusals, a continued run on a microSD/SAF token stream, a manual check
+  on build 470, the report of an `error` or `interrupted` result, the report dialog button
+  labels, physical phone. See `docs/TESTING.md` §v1.18.0.
 
 ## v1.17.1 — 2026-12-25
 

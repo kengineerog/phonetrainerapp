@@ -46,7 +46,7 @@ app/src/main/java/com/iqmax/ima/
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
-  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError)
+  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, continueHint)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard prototype choices (budget, start mode, Continue checkpoint)
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
@@ -169,8 +169,10 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   `UNIFORM_NLL` (ln 256,000), `unseenSummary`, `f3`, `pct`, `fmtEta`, `floats`, `offsetError`
   (error text when the processed-token count reaches or passes the stream end) and
   `shortStreamError` (error text when fewer than `(budget − 1) × chunkTokens + 2` tokens are left
-  from the start position). Shared by the pipeline (`unseen` check text, train progress numbers,
-  `evalUniformNll`, the stream checks) and the report text.
+  from the start position) and `continueHint` (the Dashboard hint under the start-mode spinners:
+  the checkpoint Continue will load, its processed-token count as the start token and the
+  short-stream refusal). Shared by the pipeline (`unseen` check text, train progress numbers,
+  `evalUniformNll`, the stream checks), the Dashboard and the report text.
 * `PrototypeReport` (`PrototypeReport.kt`): the Dashboard card state (`cardState` with its cache,
   `CardState`, `SampleRow`, `CheckRow`), the plain-text report (`report`), `specSummary`, the
   detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `previousLine`,
@@ -214,7 +216,9 @@ The pipeline steps of `AutoPrototype`:
    activity recreation and a new app process keep them; the listeners write only when a value
    differs from the saved one. A chosen checkpoint that is not in the valid list is cleared
    (with its saved name) and the selector falls back to `Latest valid`. The hint under the
-   spinners names the checkpoint Continue will load.
+   spinners (`PrototypeFormat.continueHint`) names the checkpoint Continue will load, its
+   processed-token count as the start token of the next run, and that a stream too short from
+   there is refused before training.
 5. **Train**: configure the engine (optimizer diode, recurrent depth, adaptive depth, Engram with
    n-gram and associative memory, MTP, ACL, binary KV), run `Engine.startTraining` with chunk 16
    and the selected budget (Quick 32 / Standard 128 / Long 512 chunks) from stream token

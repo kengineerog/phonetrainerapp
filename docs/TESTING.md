@@ -712,6 +712,65 @@ badging`: native-code `arm64-v8a` + `x86_64`. `dist/` holds only this APK. Build
 verified build): 11,625,772 bytes, SHA-256
 `d2f2dcdaa54bcf579aa89894fec106ccc47cc5948be54bb6661945b90b640bab`. Build 35: compile failed.
 
+### v1.18.0 Dashboard Continue hint corrected and moved to a pure helper (emulator API 37, x86_64)
+
+* Why: the hint under the start-mode spinners still said a continued run trains the selected
+  budget "again from the start of the token stream". Since v1.17.0 a continued run trains the
+  next part of the stream from the checkpoint's processed-token count, so the hint was wrong. It
+  is now built by `PrototypeFormat.continueHint(loadName, processedTokens, chosen)` and names the
+  start token and the short-stream refusal.
+* Host JVM tests: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  3m 12s; 0 `w:` lines; `ConfigSplitIndexTest` 9 tests, `PrototypeStoreTest` 10 tests,
+  `PrototypeTextTest` 28 tests (one new: `continueHintNamesTheStartTokenAndTheShortStreamRefusal`
+  covers the chosen checkpoint with 1,024 tokens, the latest-valid branch with an unknown count,
+  0 tokens and 8,192 tokens) → 47 tests, 0 skipped, 0 failed, 0 errors.
+* Release build: APK 11,701,240 bytes, SHA-256
+  `20c5243c199733ee4629ecc5128d942266845c6ee936bba2b910d363c2ffd02c`, versionCode 29, versionName
+  1.18.0, native code `arm64-v8a` + `x86_64`, target SDK 36, min SDK 29, same key (cert SHA-256
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`). No native or tokenizer
+  source changed.
+* Emulator (API 37, `x86_64`), build 470 installed over the build 469 data (`adb install -r` →
+  `Success`, `versionName=1.18.0`):
+  * Dashboard, restored chosen checkpoint `proto_1225_144823 · 1,024 tokens`; hint: `Fresh: reset
+    the session to the same deterministic weights before training. Continue (chosen checkpoint):
+    load proto_1225_144823 (1,024 tokens trained) first, then train the selected budget on the
+    next part of the token stream, from token 1,024. A stream that cannot fill the budget from
+    there is refused before training.`
+  * Checkpoint spinner popup (build 470): `proto_1225_161931 · 1,523 tokens`, `proto_1225_155923
+    · 1,523 tokens`, `proto_1225_153558 · 1,010 tokens`, `proto_1225_151401 · 512 tokens`, ….
+    Choosing `proto_1225_161931 · 1,523 tokens`: spinner showed it, hint `Continue (chosen
+    checkpoint): load proto_1225_161931 (1,523 tokens trained) first, then train the selected
+    budget on the next part of the token stream, from token 1,523. A stream that cannot fill the
+    budget from there is refused before training.` Choosing `proto_1225_144823 · 1,024 tokens`
+    again restored the first hint. (The `Latest valid:` wording was not shown in the popup on
+    build 470: the popup opened on the chosen entry and listed entries from `proto_1225_161931`
+    down; the host test covers that branch.)
+  * Continued Quick run from `proto_1225_144823` (READY after 260 s): `start: continued from
+    proto_1225_144823 (1,024 tokens trained before this run)`; `training: 32 chunks · 499 tokens
+    of max 512 (chunks stop at EOS) · 2.18 tok/s · 7255 ms/chunk · starts at token 1,024`; `loss:
+    EMA 18.678 · next-token 11.911 · MTP 8.443`; `accuracy: top-1 1.6%`; `checkpoint:
+    proto_1225_161931 (see Checkpoints)`; `unseen: NLL 12.348 (17.81 bits/token) on 128 tokens
+    after the trained part · uniform reference 12.453 (ln 256,000)`; `vs previous Quick run (32
+    chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL +0.000
+    · speed −0.02 tok/s` (same values as the 16:03 run from the same checkpoint: the fresh start
+    and the training path are deterministic; only the speed differs); `AUTOMATIC CHECKS  7 / 7
+    passed` (`✓ training: 32 / 32 chunks · 499 tokens of max 512 (chunks stop at EOS)`, `✓
+    checkpoint: proto_1225_161931 · 64.1 MB · weights 32,000,000 B + manifest ok`, `✓ unseen: NLL
+    12.348 …`, `✓ samples: 3 / 3 prompts returned tokens · readable text: 3 / 3`); `RUN HISTORY —
+    newest first (6 runs)`: `#1  12-25 16:23 · Quick 32 chunks · from proto_1225_144823 (1,024
+    tokens before) / 499 tokens · EMA 18.678 · next 11.911 · top-1 1.6% · eval 12.348 / 2.18
+    tok/s · proto_1225_161931`, `#2` the 16:03 run. The hint after the run still names `from
+    token 1,024`.
+  * Report dialog: `app: 1.18.0 (versionCode 29) · package com.iqmax.ima`, `status: READY`,
+    `AUTOMATIC CHECKS (7 / 7 passed)`, `LAST MANUAL CHECK (not part of the automatic result)`,
+    `RUN HISTORY (newest first, 12 runs)`, `#1  12-25 16:23 · Quick 32 chunks · from
+    proto_1225_144823 (1,024 tokens before)`; closed with BACK.
+  * No app FATAL EXCEPTION (`logcat -b crash` has no `FATAL` line); `/sdcard/ui.xml` removed.
+* Not exercised in v1.18.0: the `Latest valid` wording on the emulator (host test only), a
+  fresh-weights run on build 470, the short-stream and offset refusals, a continued run on a
+  microSD/SAF token stream, a manual check on build 470, the report of an `error` or
+  `interrupted` result, the report dialog button labels, and anything on a physical phone.
+
 ### v1.17.1 short-stream refusal and audit doc fixes (emulator API 37, x86_64)
 
 * Host JVM tests: `gradle --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
