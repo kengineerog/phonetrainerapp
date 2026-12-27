@@ -784,15 +784,35 @@ class PrototypeTextTest {
         // The product is computed in Long (v1.47.2): no Int overflow for extreme Int values.
         assertEquals(2L, PrototypeFormat.minStreamTokens(Int.MIN_VALUE, 16))
         assertEquals(34359738338L, PrototypeFormat.minStreamTokens(Int.MAX_VALUE, 16))
-        // pickStream takes stream token counts newest first: the newest stream that fits wins.
+        // pickStream takes stream token counts newest first: the newest stream that fits wins;
+        // -1 since v1.48.0 when no stream fits (the run then falls back to a raw file).
         assertEquals(0, PrototypeFormat.pickStream(listOf(480812L, 86L), 2162L))       // newest fits -> newest
         assertEquals(1, PrototypeFormat.pickStream(listOf(86L, 480812L), 2162L))       // newest too short -> next
         assertEquals(2, PrototypeFormat.pickStream(listOf(86L, 2033L, 480812L), 2034L)) // 2,033 is one short
         assertEquals(0, PrototypeFormat.pickStream(listOf(498L), 498L))                 // exact fit
-        assertEquals(0, PrototypeFormat.pickStream(listOf(86L, 60L), 2162L))            // none fits -> newest (refusal names it)
-        assertEquals(0, PrototypeFormat.pickStream(listOf(86L), 242L))                  // the emulator probe stream vs 16 chunks
+        assertEquals(-1, PrototypeFormat.pickStream(listOf(86L, 60L), 2162L))           // none fits -> no fit (raw fallback)
+        assertEquals(-1, PrototypeFormat.pickStream(listOf(86L), 242L))                 // the emulator probe stream vs 16 chunks
         assertEquals(1, PrototypeFormat.pickStream(listOf(86L, 480812L), 242L))         // 16 chunks skip the probe stream
         assertEquals(-1, PrototypeFormat.pickStream(emptyList(), 498L))
+    }
+
+    @Test fun continuedRunPrefersTheCheckpointStream() {
+        // v1.48.0: a continued run takes the stream its checkpoint recorded when it is present.
+        val sha = "69afe6f26e40aaaa"
+        // The checkpoint records a SHA-256: the same bytes match, also under another name.
+        assertTrue(PrototypeFormat.isCheckpointStream(sha, "input.txt_32010.tokens", sha, "input.txt_32010.tokens"))
+        assertTrue(PrototypeFormat.isCheckpointStream(sha, "renamed.tokens", sha, "input.txt_32010.tokens"))
+        assertFalse(PrototypeFormat.isCheckpointStream("other", "input.txt_32010.tokens", sha, "input.txt_32010.tokens"))
+        assertFalse(PrototypeFormat.isCheckpointStream("", "input.txt_32010.tokens", sha, "input.txt_32010.tokens")) // unreadable candidate
+        // Same name but different bytes is a different stream.
+        assertFalse(PrototypeFormat.isCheckpointStream("other", "input.txt_32010.tokens", sha, "input.txt_32010.tokens"))
+        // No SHA-256 in the checkpoint (older sidecar): the recorded name decides.
+        assertTrue(PrototypeFormat.isCheckpointStream("anything", "input.txt_32010.tokens", "", "input.txt_32010.tokens"))
+        assertTrue(PrototypeFormat.isCheckpointStream("", "input.txt_32010.tokens", "", "input.txt_32010.tokens"))
+        assertFalse(PrototypeFormat.isCheckpointStream("anything", "other.tokens", "", "input.txt_32010.tokens"))
+        // Neither recorded: no candidate matches, the normal newest-fit rule applies.
+        assertFalse(PrototypeFormat.isCheckpointStream(sha, "input.txt_32010.tokens", "", ""))
+        assertFalse(PrototypeFormat.isCheckpointStream("", "", "", ""))
     }
 
     @Test fun armMaskNoteCoversAllArmKinds() {

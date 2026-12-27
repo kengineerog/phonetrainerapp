@@ -281,14 +281,21 @@ object PrototypeFormat {
     fun minStreamTokens(chunks: Int, chunkTokens: Int): Long = (chunks.toLong() - 1).coerceAtLeast(0) * chunkTokens + 2
 
     /**
-     * Chooses the token stream for an automatic run from streams listed newest first (v1.47.1):
-     * the first (newest) stream with at least [need] tokens ([minStreamTokens]); when no stream has
-     * enough, 0 (the newest stream, so the short-stream refusal names it); -1 for an empty list.
+     * Chooses the token stream for an automatic run from stream token counts listed newest first:
+     * the first (newest) stream with at least [need] tokens ([minStreamTokens]); -1 when no
+     * stream has enough, or for an empty list. Since v1.48.0 -1 means "no fit": the caller falls
+     * back to a raw file (or reuses the newest stream for the short-stream refusal); before, the
+     * newest stream was returned as that fallback.
      */
-    fun pickStream(tokens: List<Long>, need: Long): Int {
-        if (tokens.isEmpty()) return -1
-        return tokens.indexOfFirst { it >= need }.let { if (it >= 0) it else 0 }
-    }
+    fun pickStream(tokens: List<Long>, need: Long): Int = tokens.indexOfFirst { it >= need }
+
+    /**
+     * True when a stream candidate is the stream recorded by a checkpoint (v1.48.0): the same
+     * SHA-256 when the checkpoint records one (the same bytes, also under another name), else the
+     * same name when the checkpoint has no SHA-256; false when the checkpoint has neither.
+     */
+    fun isCheckpointStream(candSha: String, candName: String, savedSha: String, savedName: String): Boolean =
+        if (savedSha.isNotEmpty()) candSha == savedSha else if (savedName.isNotEmpty()) candName == savedName else false
 
     /**
      * Error text when a token stream is too short for the budget from [startToken] on: null when

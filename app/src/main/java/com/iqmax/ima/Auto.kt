@@ -113,8 +113,13 @@ object AutoPrototype {
         // 1. Data: reuse an existing token stream (when a vocabulary already exists), else an existing
         //    raw file, else download the small public default dataset. Since v1.47.1 the newest
         //    stream that can fill the budget is used (a newer but too-short stream is skipped).
+        //    Since v1.48.0 a continued run prefers the stream its checkpoint recorded (the
+        //    checkpoint's processed-token position is valid in that stream only), and when no
+        //    existing stream can fill the budget an existing raw file is tokenized instead.
+        val contInfo: CheckpointStore.Info? = if (continueFromCheckpoint) continueCheckpoint(ctx, fromCheckpoint) else null
         var hasVocab = Tokenizer.load(ctx)
-        var token: Src? = if (hasVocab) findTokenStream(ctx, PrototypeFormat.minStreamTokens(maxChunks, CHUNK_TOKENS)) else null
+        val need = PrototypeFormat.minStreamTokens(maxChunks, CHUNK_TOKENS)
+        var token: Src? = if (hasVocab) findTokenStream(ctx, need, contInfo?.stream) else null
         var raw: Src? = null
         if (token != null) {
             res.put("tokenReused", true).put("dataSource", token.name)
@@ -126,12 +131,20 @@ object AutoPrototype {
                 res.put("dataSource", raw.name)
                 setStep("data", "Using existing raw file ${raw.name}")
             } else {
-                setStep("data", "No data yet: downloading $DATASET_ID/$DATASET_FILE from Hugging Face…")
-                val src = downloadDefault(ctx) { have, total ->
-                    progress = "Downloading $DATASET_ID/$DATASET_FILE: ${fmtBytes(have)} / ${fmtBytes(total)}"
+                // No raw file to tokenize: when streams exist but none fits the budget, reuse the
+                // newest stream so the short-stream refusal names it and its token counts.
+                token = if (hasVocab) newestTokenStream(ctx) else null
+                if (token != null) {
+                    res.put("tokenReused", true).put("dataSource", token.name)
+                    setStep("data", "Using existing token stream ${token.name}")
+                } else {
+                    setStep("data", "No data yet: downloading $DATASET_ID/$DATASET_FILE from Hugging Face…")
+                    val src = downloadDefault(ctx) { have, total ->
+                        progress = "Downloading $DATASET_ID/$DATASET_FILE: ${fmtBytes(have)} / ${fmtBytes(total)}"
+                    }
+                    raw = src
+                    res.put("dataSource", src.name).put("dataset", DATASET_ID)
                 }
-                raw = src
-                res.put("dataSource", src.name).put("dataset", DATASET_ID)
             }
         }
         checkCancel()
@@ -185,14 +198,9 @@ object AutoPrototype {
         // count for a continued run, so a continued run trains the next part of the stream.
         var streamOffset = 0L
         if (continueFromCheckpoint) {
-            val valid = validCheckpoints(ctx)
-            val chosen: CheckpointStore.Info = if (fromCheckpoint == null) {
-                valid.firstOrNull()
-                    ?: throw RuntimeException("Continue from checkpoint was selected, but no valid checkpoint exists yet. Use fresh weights for the first run.")
-            } else {
-                valid.firstOrNull { it.name == fromCheckpoint }
-                    ?: throw RuntimeException("The chosen checkpoint $fromCheckpoint is not valid or no longer exists. Pick another checkpoint or use fresh weights.")
-            }
+            // Resolved at the data step since v1.48.0, so the run can prefer the checkpoint's stream.
+            val chosen: CheckpointStore.Info = contInfo
+                ?: throw RuntimeException("Continue from checkpoint was selected, but no checkpoint was resolved.")
             val vhash = vinfo.optString("hash")
             if (chosen.vocabLock.isNotEmpty() && vhash.isNotEmpty() && chosen.vocabLock != vhash)
                 throw RuntimeException("The checkpoint ${chosen.name} was saved with a different vocabulary. Pick another checkpoint or use fresh weights.")
@@ -351,31 +359,67 @@ object AutoPrototype {
         return out
     }
 
+    /** One existing token stream (v1.48.0): source, modification time, token count and whether it is on the microSD card (SAF). */
+    private class StreamFile(val src: Src, val modified: Long, val tokens: Long, val isSaf: Boolean)
+
     /**
-     * Existing tokenized stream for an automatic run that needs [needTokens] tokens or more, newest
-     * first; only positive-length streams count. Since v1.47.1 the newest stream that can fill the
-     * budget is chosen (a newer but too-short stream is skipped, [PrototypeFormat.pickStream]); when
-     * no stream has enough, the newest stream is returned so the short-stream refusal names it and
-     * its token counts. Internal storage and the microSD (SAF) folder are merged by modification
-     * time, the microSD file first on a tie (the v1.30.0 rule; an explicit sort key since v1.47.2).
+     * Token stream for an automatic run that needs [needTokens] tokens or more; only positive-length
+     * streams count. A continued run (v1.48.0) first takes the stream its checkpoint recorded
+     * ([saved]: the same SHA-256, else the same name; [PrototypeFormat.isCheckpointStream]) when it
+     * is present, whether or not it fits, so the checkpoint's token position stays valid and a too
+     * short stream is refused by name. Otherwise the newest stream that can fill the budget is
+     * chosen ([PrototypeFormat.pickStream], v1.47.1); null when no stream fits, so the caller can
+     * fall back to a raw file (v1.48.0).
      */
-    private fun findTokenStream(ctx: Context, needTokens: Long): Src? {
-        class Cand(val src: Src, val modified: Long, val tokens: Long, val isSaf: Boolean)
-        val cands = ArrayList<Cand>()
+    private fun findTokenStream(ctx: Context, needTokens: Long, saved: StreamIdentity? = null): Src? {
+        val cands = tokenStreams(ctx)
+        if (saved != null && (saved.sha256.isNotEmpty() || saved.name.isNotEmpty())) {
+            for (c in cands) {
+                val sha = if (saved.sha256.isNotEmpty()) streamSha(ctx, c.src) else ""
+                if (PrototypeFormat.isCheckpointStream(sha, c.src.name, saved.sha256, saved.name)) return c.src
+            }
+        }
+        val i = PrototypeFormat.pickStream(cands.map { it.tokens }, needTokens)
+        return if (i >= 0) cands[i].src else null
+    }
+
+    /** Newest existing token stream, for the short-stream refusal when no stream fits and no raw file exists (v1.48.0). */
+    private fun newestTokenStream(ctx: Context): Src? = tokenStreams(ctx).firstOrNull()?.src
+
+    /** SHA-256 of a stream file or SAF document; "" when it cannot be read. */
+    private fun streamSha(ctx: Context, s: Src): String {
+        val id = if (s.file != null) StreamIdentity.hash(s.file, s.name) else StreamIdentity.hash(ctx, s.uri!!, s.name)
+        return id?.sha256 ?: ""
+    }
+
+    /**
+     * Existing token streams (internal `.tokens` files and microSD SAF `.tokens` documents, positive
+     * length; tokens = bytes / 4), newest first; the microSD stream first on a tie (v1.30.0; an
+     * explicit sort key since v1.47.2).
+     */
+    private fun tokenStreams(ctx: Context): List<StreamFile> {
+        val cands = ArrayList<StreamFile>()
         val t = Storage.target(ctx)
         if (t.saf && t.ok) {
             for (d in Storage.safTokenDocs(ctx)) {
-                if (d.length() > 0) cands.add(Cand(Src(d.name ?: "tokens", null, d.uri), d.lastModified(), d.length() / 4, true))
+                if (d.length() > 0) cands.add(StreamFile(Src(d.name ?: "tokens", null, d.uri), d.lastModified(), d.length() / 4, true))
             }
         }
         Engine.tokenizedDir().listFiles()
             ?.filter { it.name.endsWith(".tokens") && it.length() > 0 }
-            ?.forEach { cands.add(Cand(Src(it.name, it, null), it.lastModified(), it.length() / 4, false)) }
-        if (cands.isEmpty()) return null
+            ?.forEach { cands.add(StreamFile(Src(it.name, it, null), it.lastModified(), it.length() / 4, false)) }
         // Newest first; the microSD (SAF) stream first on a tie, as an explicit sort key (v1.47.2).
-        cands.sortWith(compareByDescending<Cand> { it.modified }.thenBy { if (it.isSaf) 0 else 1 })
-        val i = PrototypeFormat.pickStream(cands.map { it.tokens }, needTokens)
-        return if (i >= 0) cands[i].src else null
+        cands.sortWith(compareByDescending<StreamFile> { it.modified }.thenBy { if (it.isSaf) 0 else 1 })
+        return cands
+    }
+
+    /** The valid checkpoint a continued run starts from: [fromCheckpoint] by name, or the latest valid one (v1.48.0). */
+    private fun continueCheckpoint(ctx: Context, fromCheckpoint: String?): CheckpointStore.Info {
+        val valid = validCheckpoints(ctx)
+        return if (fromCheckpoint == null) valid.firstOrNull()
+            ?: throw RuntimeException("Continue from checkpoint was selected, but no valid checkpoint exists yet. Use fresh weights for the first run.")
+        else valid.firstOrNull { it.name == fromCheckpoint }
+            ?: throw RuntimeException("The chosen checkpoint $fromCheckpoint is not valid or no longer exists. Pick another checkpoint or use fresh weights.")
     }
 
     /** Existing raw file: plain-text-like files first, then the largest; internal and microSD (SAF). */
