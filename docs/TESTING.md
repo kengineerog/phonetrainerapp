@@ -15,7 +15,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has twenty-two JVM unit-test classes since v1.39.0 (twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
+The Android app module has twenty-three JVM unit-test classes since v1.40.0 (twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
@@ -49,24 +49,25 @@ classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `Vocabul
 `android.content.Context` for `load`/`save` only, and since v1.30.1 these call `PrefsJson`
 (`Storage.prefs`); the parse, clamp and JSON code they test runs on the host JVM.
 Since v1.35.0 the Rust core crate `appcore/` has host unit tests (`cargo test --release` in
-`appcore/`): 27 since v1.39.1 (26 since v1.39.0, 23 since v1.38.1, 22 since v1.38.0, 19 since v1.37.1, 14 since v1.36.0) — numbers
+`appcore/`): 35 since v1.40.0 (27 since v1.39.1, 26 since v1.39.0, 23 since v1.38.1, 22 since v1.38.0, 19 since v1.37.1, 14 since v1.36.0) — numbers
 and mask, storage targets, dataset share, token row and result, GPU stages, CPU and RAM, JNI
-field order, 7 hash and manifest, 5 HF tree, 4 HF metadata/search and 4 saved Datasets JSON tests
-(`hash.rs`, `hf.rs`, `hfmeta.rs`, `prefs.rs`)
+field order, 7 hash and manifest, 5 HF tree, 4 HF metadata/search, 4 saved Datasets JSON tests
+and 8 saved screen-form tests (`hash.rs`, `hf.rs`, `hfmeta.rs`, `prefs.rs`, `forms.rs`)
 (known SHA-256 vectors, trickling and interrupted readers, error results, descriptor ownership,
 valid/CRLF manifest, bad lines, duplicates, missing file, hash mismatch, blob sizes, empty
 `state.json`, engram magic). The Gradle task `buildCoreHost` builds the host library before
 `testDebugUnitTest`; the host benchmarks are `cargo run --release --example bench` in `appcore/`
 (pure Rust, including the 64 MiB SHA-256 and `verify_manifest` workloads, the tree bench with
 `IMA_TREE_BENCH`, the metadata/search bench with `IMA_META_BENCH` and the saved-results bench
-with `IMA_SAVED_BENCH`), `tools/HashBench.java`
+with `IMA_SAVED_BENCH` and the saved-forms bench with `IMA_FORMS_BENCH=1`), `tools/HashBench.java`
 (Java `MessageDigest` baseline), `tools/TreeBench.java` (org.json baseline of the tree parse
 replaced in v1.37.0), `tools/MetaBench.java` (org.json baseline of the search rows and
 metadata replaced in v1.38.0), `tools/SavedBench.java` (org.json baseline of the saved
-results, summary and metadata JSON replaced in v1.39.0) and `tools/CoreBench.java` (through
-JNI, `-Dima.tree=`, `-Dima.meta=`, `-Dima.saved=`; commands in its header; fixed in v1.36.0 for the 7-argument
+results, summary and metadata JSON replaced in v1.39.0), `tools/FormsBench.java` (org.json
+baseline of the five saved screen forms replaced in v1.40.0) and `tools/CoreBench.java` (through
+JNI, `-Dima.tree=`, `-Dima.meta=`, `-Dima.saved=`, `-Dima.forms=1`; commands in its header; fixed in v1.36.0 for the 7-argument
 `nativeWithResult`). Since v1.36.0 `CoreHashTest`
-(3 tests, in the twenty-two classes: known SHA-256 values, error results, a generated checkpoint
+(3 tests, in the twenty-three classes: known SHA-256 values, error results, a generated checkpoint
 folder verified with fault messages) calls `sha256File` and `verifyManifest` through
 `CoreNative`; since v1.37.0 `CoreHfTest` (3 tests: parity with the replaced `fetchTree` loop,
 flat row layout, `firstFile` against the replaced Kotlin oracle incl. non-breaking spaces and
@@ -79,7 +80,10 @@ v1.39.1 (numeric ids, numeric-string counts, non-object stop) on 10 search bodie
 `resultsJson` and `resultsFromJson` against the replaced Kotlin code with org.json on stored
 results JSON, `summaryFromJson` / `summaryJson` / `metaSavedFromJson` / `metaSavedJson` on
 stored summary and metadata cases, invalid bodies and stored values) calls the saved-JSON
-functions; and `StreamIdentityTest.hashFile*` runs
+functions; since v1.40.0 `CoreFormsTest` (7 tests: the five saved screen forms, the Training
+engine config JSON and clamps against the v1.39.1 org.json code as the oracle over a corpus
+of tricky stored bodies, non-finite scale → 1.0, duplicate keys keep the last value, `null`
+input) calls the form functions; and `StreamIdentityTest.hashFile*` runs
 the Rust file hash.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
 other verification relies on the build, the host harness/CLI, and emulator runs.
@@ -863,6 +867,65 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.40.0 Rust migration step 3d: saved screen-form JSON (emulator API 37, x86_64, build 515)
+
+- Rust host tests: `cargo test --release --offline --locked` → 35 passed on Windows (36 on
+  Unix hosts; 8 new in `forms.rs`: old rules and round trips of each form, engine config keys
+  and gating, org.json number/string rules pinned incl. `1e30` → 1073741824, `1e32` → 0,
+  `1e400` → fallback, `5000000000` wrap, `4294967297` wrap, `"4"` / `" 4"` / `"+4"`, `4.9`,
+  `"TRUE"`, UTF-16 cut ending in U+FFFD).
+- org.json 20240303 probe (real jar, host): `optInt` on numeric strings and decimals follows
+  `BigDecimal.intValue()` (truncate toward zero, low 32 bits), no trim and no `+`; booleans
+  accept `"true"` / `"false"` ignoring case; `JSONObject` throws on a duplicate key.
+- Host JVM tests: 151 in 23 classes, 0 failed (run 2; run 1 failed 2 `CoreFormsTest` parity
+  cases: `1e30` low bits and the duplicate-key body). New `CoreFormsTest` (7 tests): v1.39.1
+  org.json code as oracle for all five forms over a corpus of tricky stored bodies (numbers,
+  numeric strings, exponents, booleans, wrong types, 600-character strings), stored-text field
+  equality (numbers by value; key order alphabetical in the core), `clamped` = stored round
+  trip, catalog ids 1..13, scales 1.0 / 0.5 / 0.0625 / 16.0 / 3.3 / 0.25, non-finite scale →
+  1.0, duplicate-key difference, `null` input. The five form test classes are unchanged and
+  pass through the JNI wrappers.
+- Build 515: first run `:app:assembleRelease :app:testDebugUnitTest` → BUILD FAILED (2 tests,
+  5m 52s); after the fix (`serde_json` `arbitrary_precision`, exact `decimal_int`,
+  `hf::parse_finite`, corpus update) second run BUILD SUCCESSFUL in 10m 32s (low free memory),
+  0 warnings, 151 tests. Android libraries rebuilt with NDK 28.2.13676358 (41 exports each):
+  649,176 B arm64-v8a, 725,616 B x86_64; `:app:assembleRelease` again → BUILD SUCCESSFUL in
+  40s, 0 warnings.
+- APK: 12,468,985 B, SHA-256 `5b3eca7c9a321ba5d24ffc2612e8fbd1a71c258de1056c250ae998d5e2daa1a0`,
+  versionName 1.40.0, versionCode 69, cert `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`,
+  ABIs arm64-v8a + x86_64, packaged `libima_core.so` sizes 649,176 / 725,616 B.
+- Benchmarks (host Windows x86_64, one session, 200 runs after 40 warm-up): fixed five-form
+  workload (`fromJson` → `toJson` → `fromJson` per form plus `trainingConfigJson(form, 0.5)`):
+  Java org.json 1.649 / 0.901 ms (mean / best), Rust pure 0.067 / 0.058 ms, JNI through the
+  `CoreNative` wrappers 0.582 / 0.282 ms (16 calls per run); digest
+  `159e8f754ded6f926e248474b5e61cfe084caf1fd3d9852aa04fc995fc7b509c` equal in
+  `tools/FormsBench.java`, `examples/bench.rs` and `tools/CoreBench.java -Dima.forms=1`.
+- Emulator (v1.40.0 over v1.39.1 data; crash buffer cleared): install Success, `dumpsys
+  package` versionName 1.40.0 / versionCode 69; Hardware subtitle "Vulkan and OpenCL GPU, CPU
+  load and RAM. Computed by the Rust core: ima_core 0.6.0 (Rust)."; stored forms saved by
+  v1.39.1 load through the Rust core: Datasets query `fineweb` with the saved caption
+  `Saved results for "fineweb" · 2026-12-26 17:08 — tap Search to refresh`, Training
+  `IMA-Diode`, `16`, `4`, `2`, `2` and six switches; Vocabulary `[internal] input.txt (1.1 MB)`,
+  `32 MB`; Experiments `12. IMA-Diode vs IMA-PBF vs IMA-SGDAT`, chunks `1`, tokens `8`, files
+  `[internal] input.txt_82186.tokens (480812 tokens)` and `[internal] test.csv_95402.tokens
+  (52347 tokens)`.
+- Saved form JSON written by the Rust core (each change saved at once, value read back from a
+  rebuilt screen): Training max chunks `4` → `7`; after Dashboard → Training `7`; after
+  force-stop and relaunch `7` (restored `4`). Training `Engram hashed n-grams (48M)` switch
+  on → off (after tap checked=false, other five switches unchanged); after Dashboard →
+  Training off; after relaunch off (restored on). Vocabulary sample spinner `32 MB` → `64 MB`;
+  after Dashboard → Vocabulary `64 MB` (restored `32 MB`). Experiments chunks `1` → `3`; after
+  Dashboard → Experiments `3` (restored `1`). Datasets query `fineweb` → `wikitext`; after
+  Dashboard → Datasets `wikitext` (restored `fineweb`).
+- Settings → Check now before the release (18:06:16): `Installed: v1.40.0 · source:
+  github.com/kengineerog/phonetrainerapp / Up to date: v1.40.0 (latest release: v1.39.1). /
+  Last check: 2026-12-26 18:06:16`.
+- Settings → Check now after publish: attempt 0 (18:08:40) still `latest release: v1.39.1`
+  (GitHub publish lag); attempt 1: `Up to date: v1.40.0 (latest release: v1.40.0). / Last
+  check: 2026-12-26 18:09:08`.
+- Crash buffer: 0 `iqmax` / `FATAL` lines (`logcat -b crash`) after every check.
+- Not checked: arm64 device, physical phone, phone benchmark, gated-access path.
 
 ### v1.39.1 Audit fixes for Rust core step 3c (emulator API 37, x86_64, build 514)
 

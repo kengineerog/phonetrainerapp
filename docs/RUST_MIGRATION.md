@@ -1,19 +1,19 @@
-# Rust-first migration: evaluation, plan and step record (steps 1–3c, audit fixes)
+# Rust-first migration: evaluation, plan and step record (steps 1–3d, audit fixes)
 
-Updated: 2026-12-26 (v1.39.1: step 3c audit fixes — saved search rows use the display-row parser `hfmeta::search_rows`).
+Updated: 2026-12-26 (v1.40.0: step 3d — saved screen-form JSON of five forms in `appcore/src/forms.rs`).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.39.1)
+## Where the code is (v1.40.0)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,649 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 22 files, 2,882 lines, 144 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` Java baselines) | Rust | 3,144 lines + 358-line bench, 317/86/84/191/146-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,615 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,197 lines, 151 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 3,916 lines + 420-line bench, 396/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 563,224 B | 629,720 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1) |
+| `libima_core.so` | 649,176 B | 725,616 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -42,7 +42,7 @@ It stays Kotlin when it needs Android APIs (Activity, Views, SAF `DocumentFile`,
 `SharedPreferences`, `NotificationManager`, `Service`, `Process.getElapsedCpuTime()`), when it
 is the thin JNI wrapper, or when moving it would add JNI calls for no measurable benefit.
 
-## Component evaluation (v1.35.0, updated in v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.39.0 and v1.39.1)
+## Component evaluation (v1.35.0, updated in v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.39.0, v1.39.1 and v1.40.0)
 
 | Component | Where | Decision | Reason / step |
 |---|---|---|---|
@@ -54,7 +54,8 @@ is the thin JNI wrapper, or when moving it would add JNI calls for no measurable
 | HF tree JSON parsing (`Datasets.fetchTree` page rows, `HfAuth.firstFile`) | **Rust since v1.37.0** | **Moved (step 3a; audit fixes v1.37.1)** | `appcore/src/hf.rs` with `serde_json`: rules of the replaced Kotlin loops (trim set incl. non-breaking spaces since v1.37.1), flat 4-string row array per file; one JNI call per page; host, same session: fineweb page 2 21.97 ms (org.json) vs 4.05 ms pure, 7.70 ms through JNI (excl. JSONObject build); equal row checksums |
 | HF metadata and search JSON parsing (`Datasets.fetchMeta` pure part, `Datasets.search` rows) | **Rust since v1.38.0** | **Moved (step 3b)** | `appcore/src/hfmeta.rs` (`serde_json`): cardData configs/data_files, dataset_info object or array, served splits first, license/sha/gated/lastModified/downloads rules; search rows id/downloads/likes; baseline recorded first (org.json 20240303): search 8.38 ms → 0.49 ms pure / 1.14 ms JNI, wikitext metadata 1.63 → 0.15 / 0.14 ms, github-code 8.65 → 1.17 / 1.69 ms (host, same session); equal digests |
 | Saved Datasets JSON (`DatasetsResults` from the search body and stored JSON, stored dataset summary and metadata facts) | **Rust since v1.39.0; audit fixes v1.39.1** | **Moved (step 3c)** | `appcore/src/prefs.rs` (`serde_json`): results from a raw search body through `hfmeta::search_rows` (id as JSON text when not a string, counts via the 64-bit reader, non-object stops the page; v1.39.1 — v1.39.0 parsed the body itself), counts clamped 0..1e9, dedupe, 20 rows; stored results JSON (query and ids trimmed and cut, `savedAt` integer), summary (`id`, `files`, `bytes`, `gated`, `savedAt`) and metadata (`id`, `gated`, `sha`), old clamps; baseline recorded first (`tools/SavedBench.java`, org.json 20240303): saved `fineweb` response 2.325 ms → 0.395 ms pure / 0.731 ms JNI (v1.39.0 session), v1.39.1 session 2.810 → 0.565 / 0.822 ms; digest equal in all three |
-| Form and remaining prefs JSON (`DatasetsForm`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`, `PrefsJson`, `PrototypePrefs`) and the `JSONObject(text)` read of the metadata text | Kotlin + `org.json` | Candidate, later step | Small shapes read once per action; the Datasets results/summary JSON moved in step 3c |
+| Saved screen-form JSON (`DatasetsForm`, `TrainingForm` incl. engine `configJson`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`) | **Rust since v1.40.0** | **Moved (step 3d)** | `appcore/src/forms.rs` (`serde_json` 1.0.157 with `arbitrary_precision`): clamps, defaults, `from_json` / `to_json` and the Training engine config with the old org.json 20240303 field rules (`optInt` = `BigDecimal.intValue()`: `1e30` → 1073741824, `1e32` → 0; numeric strings strict, no spaces or `+`; `optBoolean` strings `"true"`/`"false"`); baseline recorded first (`tools/FormsBench.java`, org.json 20240303): fixed five-form workload host one session 1.649 / 0.901 ms → 0.067 / 0.058 ms pure / 0.582 / 0.282 ms JNI; digest `159e8f75…` equal in all three |
+| Remaining prefs and JSON glue (`PrefsJson` load/save, `PrototypePrefs` primitives, the `JSONObject(text)` read of the metadata text) | Kotlin + `org.json` | Candidate, later step | Small shapes read once per action; `PrefsJson.str` is gone since v1.40.0; `DatasetsResults` / `DatasetSummary` JSON moved in step 3c |
 | Manifest verification and file SHA-256 (`Datasets.sha256File`, SAF verify step of `Datasets.download`, `CheckpointStore.verifyManifest`, `StreamIdentity.hash(File)`) | **Rust since v1.36.0** | **Moved (step 2)** | Streaming `sha2` hashing of files and detached SAF descriptors plus the checkpoint manifest rules in `appcore/src/hash.rs`; Java baseline recorded first (124–134 ms vs 85–96 ms per 64 MiB, host); `MessageDigest` remains in `StreamIdentity.hash(InputStream)` and in `Update.kt` (see its row) |
 | Checkpoint archive manifest check (`CheckpointStore.verifyManifest`) | **Rust since v1.36.0** | **Moved (step 2)** | Rules and hashing of `manifest.sha256` (same messages as before) in `appcore/src/hash.rs`; the 64 KiB cap is enforced in Rust since v1.36.1 too; Kotlin keeps its own cap as the first check, the manifest read, zip extraction and `BadArchive` |
 | APK update hash (`Update.kt`: `MessageDigest` while downloading and `sha256Hex(File)`) | Kotlin | Candidate, step 3 | One update download per release; the size and SHA-256 check of the downloaded APK is security-relevant and cannot be triggered on the emulator without a newer version. Listed in the inventory since the v1.36.1 audit; move only with a testable update path |
@@ -432,6 +433,73 @@ The independent audit found one behavioural difference and smaller gaps; all wer
 * Left optional (audit design notes, no behaviour gain): dropping the test-only
   `DatasetsResults.clamped` round-trip wrapper; removing the double clamp in `results_json`.
 
+## Step 3d (v1.40.0): saved screen-form JSON (Datasets, Training, Training extras, Vocabulary, Experiments)
+
+The last org.json form code of step 3. New file `appcore/src/forms.rs` (1,142 lines, same
+`serde_json` 1.0.157 now with the `arbitrary_precision` feature; no new crate):
+
+* `DatasetsForm` (`query`, `dataset_id`, `selected`), `TrainingForm` (`optimizer`,
+  `chunk_tokens`, `max_chunks`, `fixed_cycles`, `ckpt_every`, the eight raw switches),
+  `TrainingExtras` (`token_key`, `prompt`, `scope`, `domain`, `max_tokens`), `VocabularyForm`
+  (`source_key`, `sample_index`) and `ExperimentForm` (`exp_id`, `chunks`, `chunk_tokens`,
+  `file_a`, `file_b`): each has `clamped`, `from_json`, `to_json` and the flat JNI
+  `*_fields` / `*_from_fields`. Clamps and defaults are those of the v1.39.1 Kotlin objects:
+  Datasets query / id 200, paths 512, empty dropped, de-duplicated in order, at most 200,
+  only JSON strings; Training offered optimizer / chunk tokens / cycles / checkpoint interval,
+  `maxChunks` 0..1,000,000 (a stored negative falls back to 4), switch keys: the raw name
+  first and the v1.28.0 engine-like key only when the raw key is absent; Training extras key
+  trimmed and cut to 1,024, prompt only cut to 2,048 (spaces stay, an empty stored prompt
+  stays empty), scope 0..5, domain 0..1, stored length below 1 → 8, over 64 → 64, live 1..64;
+  Vocabulary key 1,024, sample index 0..3 else 1; Experiment id in 1..13 (an exact mirror of
+  `ExperimentDefs.DEFS`, pinned by `ExperimentFormTest.storedIdsMatchTheCatalog`), chunks
+  1..256 (stored below 1 → 4), chunk tokens 8/16/24/32, file keys JSON strings only, trimmed
+  and cut to 1,024. `training_config_json(form, flip_scale)` is the one owner of the engine
+  config keys of `Apply config` / `Start training`: `optimizer`, `flipScale` (a JSON number;
+  1.0 is written `1.0`, read by the engine's `strtod`; a non-finite value becomes 1.0 — the
+  old org.json call threw), `recurrentEnabled`, `adaptiveDepth`, `fixedCycles`, `maxCycles` 4,
+  `engramEnabled`, `engramNgramEnabled = engram && ngram`,
+  `engramAssocEnabled = engram && ngram && assoc`, `mtpEnabled`, `aclEnabled`, `binaryKvCache`.
+* org.json 20240303 field rules, probed against the real jar: `optInt` reads a number as
+  `BigDecimal.intValue()` (integer part truncated toward zero, low 32 bits: `16.9` → 16,
+  `5000000000` → 705032704, `1e30` → 1073741824, `1e32` and larger → 0; negative like
+  `-16.9` → -16), a numeric string after a strict JSON-number check (`"4"` → 4; `" 4"`,
+  `"+4"`, `"0x1"`, `"64 MB"`, `"NaN"` → fallback), so `opt_int` reads `Number::as_str()`
+  (available with `arbitrary_precision`) through the same `decimal_int`; `optBoolean` takes a
+  boolean or the strings `"true"` / `"false"` ignoring case; only an exact optimizer name
+  string counts. `hf::parse_finite` (new) restores the old rule of `hf.rs`, `hfmeta.rs` and
+  `prefs.rs` that a number outside the finite `f64` range (`1e400`) makes the body invalid:
+  enabling `arbitrary_precision` makes serde_json accept such numbers, so those three modules
+  call `parse_finite` and keep their behavior (their 27 earlier tests pass unchanged).
+* Deliberate differences (as in steps 3a-3c): serde_json is strict on malformed JSON; an
+  object with a duplicate key keeps the last value here while org.json 20240303 throws (the
+  old code gave the defaults). A numeric string with an exponent that does not fit an `i64`
+  falls back here (org.json gives 0). No form the app writes has duplicate keys. Stored JSON
+  shapes and prefs keys (`datasets_form_json`, `train_form_json`, `train_extras_json`,
+  `vocab_form_json`, `exp_form_json`) are unchanged; keys are written in alphabetical order by
+  the serde map and read by name; JSON written by v1.39.1 loads in the core (emulator check).
+* Bridge: 11 new functions (41 in total): `nativeDatasetsFormFromJson`,
+  `nativeDatasetsFormJson`, `nativeTrainingFormFromJson`, `nativeTrainingFormJson`,
+  `nativeTrainingConfigJson(fields, flipScale)`, `nativeTrainingExtrasFromJson`,
+  `nativeTrainingExtrasJson`, `nativeVocabularyFormFromJson`, `nativeVocabularyFormJson`,
+  `nativeExperimentFormFromJson`, `nativeExperimentFormJson`; forms cross as flat
+  `String[]`, switches as `1` / `0`. `CoreNative.kt` adds fail-safe wrappers.
+* Kotlin callers: the five form objects keep their data classes, constants, spinner helpers
+  (`TrainingForm.*Index`), `DatasetsForm.keepListed` and prefs glue `load` / `save`; `toJson`
+  and `fromJson` call the core, `TrainingForm.configJson` calls `trainingConfigJson`,
+  `clamped(f)` is `fromJson(toJson(f))`; org.json was removed from all five files;
+  `PrefsJson.str` is removed (`PrefsJson` keeps `load` / `save`). `PrototypePrefs` stays
+  Kotlin (primitives, not JSON).
+* Tests: 8 Rust tests in `forms.rs` (35 host tests on Windows: 7 System checks + 7 hash +
+  5 hf + 4 hfmeta + 4 prefs + 8 forms; 36 on Unix hosts): old rules and round trips per form,
+  engine config keys and gating, org.json number/string rules pinned, UTF-16 cut test. New
+  host JVM test `CoreFormsTest` (7 tests): the v1.39.1 org.json code is the oracle over a
+  corpus of tricky stored bodies, stored-text field equality (numbers by value), round trips,
+  `clamped`, catalog ids, non-finite scale, duplicate-key difference, `null` input. 151 JVM
+  tests in 23 classes; the five existing form test classes are unchanged.
+* Benchmarks: `tools/FormsBench.java` (new; org.json 20240303, the replaced Kotlin code),
+  `tools/CoreBench.java` (`-Dima.forms=1`; JNI through the `CoreNative` wrappers, 16 calls per
+  run), `appcore/examples/bench.rs` (`IMA_FORMS_BENCH=1`) — numbers below.
+
 ## Benchmarks
 
 ### Step 1 (System checks)
@@ -581,6 +649,26 @@ the UTF-8 size, 50,198 bytes. The JNI time covers three calls and the
 Kotlin mapping; the step is for one core in Rust, not for speed — this JSON is read once per
 tab open or screen refresh. No phone benchmark exists.
 
+### Step 3d (saved screen forms, v1.40.0)
+
+Host only: Windows x86_64, Rust 1.100.1 release, JDK 25, org.json 20240303; one session, 200
+runs after 40 warm-up, all three tools with the same fixed realistic stored set of the five
+forms. Workload per run: `fromJson` → `toJson` → `fromJson` of each form plus
+`trainingConfigJson(form, 0.5)`; `tools/FormsBench.java` reproduces the replaced Kotlin
+org.json code, `examples/bench.rs` (`IMA_FORMS_BENCH=1`) the pure Rust core,
+`tools/CoreBench.java` (`-Dima.forms=1`) the JNI path through the `CoreNative` wrappers (16
+calls per run, flat-array conversions and Kotlin list decode included). Mean / best:
+
+| Workload | Java org.json (replaced Kotlin), mean / best | Rust pure, mean / best | JNI `CoreNative`, mean / best | Digest check |
+|---|---:|---:|---:|---|
+| five saved forms + engine config JSON | 1.649 / 0.901 ms | 0.067 / 0.058 ms | 0.582 / 0.282 ms | `159e8f75…7b509c` equal in all three |
+
+The digest is SHA-256 over six canonical field lines (datasets, training, engine config,
+extras, vocabulary, experiment). Reading: about 24× faster pure and 2.8× through JNI in this
+session (single small workload, noisy; not a speed claim — the step is for one core in Rust).
+The JNI time covers 16 calls; each form is read and written once per action. No phone
+benchmark exists.
+
 ## Roadmap (each step is one release: code, build, emulator check, docs, push)
 
 1. **v1.35.0 (done)** — Rust core crate, JNI bridge, `SystemChecks` in Rust, host test path,
@@ -601,7 +689,10 @@ tab open or screen refresh. No phone benchmark exists.
    digest), 30 JNI functions, `CoreSavedTest`, 144 JVM tests; emulator verified; audit fixes
    **v1.39.1**: saved rows use `hfmeta::search_rows` (one parser, v1.38.1 output restored),
    U+FFFD cut test, 4 `prefs.rs` tests (27 Rust tests on Windows), libraries 563,224 / 629,720
-   B, APK 12,391,577 B; **next**: form modules and the remaining prefs JSON.
+   B, APK 12,391,577 B. Step 3d **v1.40.0**: saved screen-form JSON in `forms.rs` (11 JNI
+   functions, 41 in total, 8 Rust tests — 35 on Windows —, `CoreFormsTest`, 151 JVM tests,
+   `ima_core` 0.6.0, libraries 649,176 / 725,616 B, APK 12,468,985 B; emulator verified).
+   **Next**: the remaining prefs/JSON glue and small pure modules.
 3. **v1.37.0 (done, step 3a)** — Hugging Face tree JSON parsing in `ima_core`
    (`appcore/src/hf.rs`): page rows for `Datasets.fetchTree` and `firstFile` for
    `HfAuth.firstFile`, one JNI call per page; baseline recorded first (v1.37.0 host: 29.5–29.0 ms
@@ -615,9 +706,10 @@ tab open or screen refresh. No phone benchmark exists.
    144 JVM tests; emulator verified); audit fixes **v1.39.1** (composed `hfmeta::search_rows`
    saved rows, 4 `prefs.rs` tests — 27 on Windows —, `ima_core` 0.5.1). **Next**: form modules and
    the remaining prefs JSON (`datasets_form_json`, the metadata `JSONObject` read).
-4. **Pure parsing and form modules** — `DownloadText`, `ConfigSplit`, `RestoreIndex`, the
-   remaining prefs JSON, `DatasetsForm` and the remaining form modules one at a time
-   (`DatasetsResults` and `DatasetSummary` JSON moved in step 3c), keeping
+4. **Pure parsing and small prefs modules** — `DownloadText`, `ConfigSplit`, `RestoreIndex`
+   and the `Datasets.metaFromBodies` `JSONObject(text)` read one at a time
+   (`DatasetsResults` and `DatasetSummary` JSON moved in step 3c; all five screen forms moved
+   in step 3d; `PrototypePrefs` stays Kotlin because it stores primitives, not JSON), keeping
    their JUnit tests as the parity oracle through the host library; these small modules move
    for one core in Rust, not for speed.
 5. **C++ engine evaluation by module** — start with `spec.cpp` (golden JSON vectors) and
@@ -629,10 +721,11 @@ tab open or screen refresh. No phone benchmark exists.
 
 * minSdk 29 (Android 10), `arm64-v8a` and `x86_64` only, unchanged.
 * Data formats unchanged: vocabulary `IMAVOCAB1`, manifest JSON, prefs keys (`datasets_*`,
-  `hf_token`, `datasets_form_json`, `datasets_summary_json`, `datasets_meta_json`), checkpoints.
+  `hf_token`, `datasets_form_json`, `datasets_summary_json`, `datasets_meta_json`,
+  `train_form_json`, `train_extras_json`, `vocab_form_json`, `exp_form_json`), checkpoints.
 * JNI interfaces unchanged: `Native.*` (engine, 21 functions) and `TokNative.*` (tokenizer).
   New interface: `CoreNative.*` in `libima_core.so`.
-* The APK carries one new library (`libima_core.so`: 563,224 B arm64-v8a, 629,720 B x86_64 in v1.39.1; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157).
+* The APK carries one new library (`libima_core.so`: 649,176 B arm64-v8a, 725,616 B x86_64 in v1.40.0, 41 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface
   depends on the Rust library. Each later step is similarly reversible because the Kotlin
@@ -649,9 +742,12 @@ tab open or screen refresh. No phone benchmark exists.
   (reproduced in `CoreSavedTest` and `tools/SavedBench.java`); the stored JSON shapes and prefs
   keys are unchanged, so the Rust library can stay. v1.39.1 only changes `results_from_search`
   to the composed `hfmeta::search_rows` path; rolling back step 3c also restores the v1.38.1
-  Kotlin path.
+  Kotlin path. Step 3d rollback: restore the Kotlin org.json code of the five form objects
+  (reproduced in `CoreFormsTest` and `tools/FormsBench.java`); stored JSON shapes and prefs
+  keys are unchanged, so the Rust library can stay. `hf::parse_finite` and the
+  `arbitrary_precision` feature can stay for the other modules (their behavior is unchanged).
 
-## Build and test commands (steps 1–3c)
+## Build and test commands (steps 1–3d)
 
 ```bash
 # host unit tests + benchmarks of the Rust core (in appcore/)
@@ -660,6 +756,7 @@ cargo run --release --example bench        # System checks rows + 64 MiB SHA-256
 # IMA_TREE_BENCH=<tree.json>[;<tree.json>] adds the HF tree parse bench
 # IMA_META_BENCH="search|<search.json>;meta|<id>|<meta.json>|<splits.json>;..." adds the step 3b bench
 # IMA_SAVED_BENCH=<search.json> adds the step 3c saved-results bench
+# IMA_FORMS_BENCH=1 adds the step 3d saved-forms bench
 
 # Java baseline of the replaced tree JSON parse (saved tree API pages; see tools/TreeBench.java)
 JSON=$(ls ~/.gradle/caches/modules-2/files-2.1/org.json/json/20240303/*/json-20240303.jar)
@@ -673,6 +770,10 @@ JSON=$(ls ~/.gradle/caches/modules-2/files-2.1/org.json/json/20240303/*/json-202
 # Java baseline of the replaced saved Datasets JSON code (saved search response; tools/SavedBench.java)
 "$JAVA_HOME/bin/javac" -cp "$JSON" -d /tmp/imatest/bench tools/SavedBench.java
 "$JAVA_HOME/bin/java" -cp "/tmp/imatest/bench;$JSON" SavedBench <search.json>
+
+# Java baseline of the replaced screen-form JSON code (tools/FormsBench.java)
+"$JAVA_HOME/bin/javac" -cp "$JSON" -d /tmp/imatest/bench tools/FormsBench.java
+"$JAVA_HOME/bin/java" -cp "/tmp/imatest/bench;$JSON" FormsBench
 
 # Java baseline (same 64 MiB file as the Rust benchmark, <temp>/ima-bench-64m.bin)
 "$JAVA_HOME/bin/javac" -d /tmp/imatest/bench tools/HashBench.java

@@ -5,6 +5,136 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.40.0: Rust core step 3d (saved screen-form JSON: five forms)
+
+### 1. What problem or opportunity was identified
+
+Step 3d of the Rust migration plan: the last org.json readers and writers of the saved screen
+forms. `DatasetsForm`, `TrainingForm` (stored form and engine config JSON), `TrainingExtras`,
+`VocabularyForm` and `ExperimentForm` each kept clamp rules, defaults and org.json parsing in
+Kotlin; the roadmap named "form modules and the remaining prefs JSON" as the next step. Moving
+them gives one owner for the form rules (live clamp, stored read, stored write, engine config)
+and removes org.json from five more files. The five existing form test classes
+(`DatasetsFormTest`, `TrainingFormTest`, `TrainingExtrasTest`, `VocabularyFormTest`,
+`ExperimentFormTest`) stay as behavior tests through the host JNI library.
+
+### 2. What was investigated
+
+- Re-read the v1.39.1 form objects and their tests, `PrefsJson`, `ExperimentDefs.DEFS`
+  (ids 1..13), `TrainingScreen` (`configJson` use, `Engine.setConfig`), the engine's
+  `jsonFloat` (`strtod`, so `1.0` is read) and the existing `appcore` helpers
+  (`hf::trim_kotlin`, `hf::take_utf16`, `bridge::jstrs`).
+- Probed the real org.json 20240303 jar (host test dependency) for the exact `optInt`,
+  `optLong`, `optBoolean` and `optString` behavior: numeric strings with spaces or `+` give
+  the fallback, decimals are read as `BigDecimal` and truncated toward zero with low-32-bit
+  wrap (`16.9` → 16, `1e10` → 1410065408, `1e30` → 1073741824, `1e32` → 0, `1e400` → 0),
+  booleans accept `"true"` / `"false"` ignoring case, `null` gives the fallback; and that
+  `JSONObject(text)` throws on a duplicate key.
+- Checked `serde_json` 1.0.157: `arbitrary_precision` keeps the number text and offers
+  `Number::as_str()`, so JSON numbers can follow the BigDecimal rule exactly; without it the
+  first `CoreFormsTest` run found two gaps (`1e30` through `f64` gave the wrong low bits, and
+  the duplicate-key body differed because org.json throws).
+
+### 3. What changes were implemented
+
+- New `appcore/src/forms.rs` (1,142 lines, no new crate): structs `DatasetsForm`,
+  `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm` with `clamped`,
+  `from_json`, `to_json`, `config_json` (Training), flat JNI `*_fields` / `*_from_fields`.
+  Helpers: `cut` (`trim_kotlin` + `take_utf16`), `str_field`, `decimal_int` (strict JSON
+  number text → integer part low 32 bits), `opt_int`, `opt_bool`, `parse_object`. 8 Rust
+  tests: old rules and round trips per form, engine config keys and gating, org.json
+  number/string rules pinned (`1e30`, `1e32`, `1e400`, `5000000000`, `4294967297`, `"4"`,
+  `" 4"`, `"+4"`, `4.9`, `"TRUE"`), UTF-16 cut ending in U+FFFD.
+- `serde_json` 1.0 (`arbitrary_precision`) in `appcore/Cargo.toml`; new
+  `hf::parse_finite` (restores the old rule that a number outside the finite `f64` range makes
+  the whole body invalid) used by `hf.rs`, `hfmeta.rs` and `prefs.rs`; `prefs.rs` updated for
+  the `Option` result. Their behavior is unchanged (27 earlier Rust tests still pass).
+- `appcore/src/bridge.rs`: 11 new exports (41 total): `nativeDatasetsFormFromJson`,
+  `nativeDatasetsFormJson`, `nativeTrainingFormFromJson`, `nativeTrainingFormJson`,
+  `nativeTrainingConfigJson`, `nativeTrainingExtrasFromJson`, `nativeTrainingExtrasJson`,
+  `nativeVocabularyFormFromJson`, `nativeVocabularyFormJson`, `nativeExperimentFormFromJson`,
+  `nativeExperimentFormJson`.
+- `CoreNative.kt`: fail-safe list/text wrappers for the 11 functions.
+- Kotlin forms rewritten: data classes, constants, spinner helpers (`TrainingForm.*Index`),
+  `DatasetsForm.keepListed`, prefs glue `load` / `save` stay; `toJson` / `fromJson` /
+  `configJson` call the core; `clamped(f)` = `fromJson(toJson(f))`; org.json imports removed;
+  `PrefsJson.str` removed (no users left). `TrainingForm.configJson` keeps its signature.
+- `ima_core` 0.6.0 (`Cargo.toml`, `Cargo.lock`, `lib.rs` version test); app 1.40.0 /
+  versionCode 69; Android libraries rebuilt for both ABIs.
+- Tests: new `CoreFormsTest` (7 tests, 307 lines): the v1.39.1 org.json code is the oracle
+  (`oldStr`, `old*FromJson`, `old*ToJson`, `oldConfigJson`) over a corpus of tricky stored
+  bodies, plus round trips, `clamped`, every catalog id, scales 1.0 / 0.5 / 0.0625 / 16.0 /
+  3.3 / 0.25, non-finite scales → 1.0, the duplicate-key difference documented, `null` input.
+- Benchmarks: `tools/FormsBench.java` (old org.json code), `appcore/examples/bench.rs`
+  `bench_forms` (`IMA_FORMS_BENCH=1`), `tools/CoreBench.java` `-Dima.forms=1`; same digest.
+
+### 4. Which files and components were affected
+
+`appcore/src/forms.rs` (new), `appcore/src/bridge.rs`, `appcore/src/lib.rs`,
+`appcore/src/hf.rs`, `appcore/src/hfmeta.rs`, `appcore/src/prefs.rs`, `appcore/Cargo.toml`,
+`appcore/Cargo.lock`, `appcore/examples/bench.rs`, `CoreNative.kt`, `DatasetsForm.kt`,
+`TrainingForm.kt`, `TrainingExtras.kt`, `VocabularyForm.kt`, `ExperimentForm.kt`,
+`PrefsJson.kt`, `app/build.gradle.kts`, `app/src/main/jniLibs/*/libima_core.so`,
+`CoreFormsTest.kt` (new), `tools/FormsBench.java` (new), `tools/CoreBench.java`, `dist/`,
+docs.
+
+### 5. Why the chosen implementation was appropriate
+
+The form rules are pure string and number logic with existing tests; a flat `String[]`
+crossing keeps the JNI surface small (one call per read or write, 16 calls per bench run) and
+matches steps 3a-3c. `arbitrary_precision` is the only way to read JSON decimals exactly like
+org.json's `BigDecimal`; it is a feature of the existing crate (no new dependency), and
+`hf::parse_finite` restores the earlier modules' documented rule without touching them.
+`clamped` as the stored-form round trip makes the live and stored rules one code path, as
+`DatasetsResults.clamped` did in step 3c.
+
+### 6. What tests or checks were performed
+
+- `cargo test --release --offline --locked` in `appcore/`: 35 passed on Windows (36 on Unix
+  hosts). First run: 1 failure (a test expectation for a 1024-unit cut used a 200-unit input),
+  fixed.
+- `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` (build 515): first run
+  failed 2 `CoreFormsTest` parity cases (`1e30`, duplicate key); fixed with
+  `arbitrary_precision` + exact `decimal_int` + `parse_finite` and the corpus change; second
+  run BUILD SUCCESSFUL in 10m 32s (low free memory), 0 warnings, 151 JVM tests in 23 classes,
+  0 failed. Build log `/tmp/imatest/g1400b.log`.
+- Android libraries: `cargo build --release --locked --lib --target <abi>` with NDK
+  28.2.13676358 clang linkers, `llvm-strip --strip-unneeded`; 41 exports each; then
+  `:app:assembleRelease` again (40s).
+- Benchmarks (host Windows x86_64, one session): Java org.json 1.649 / 0.901 ms, pure Rust
+  0.067 / 0.058 ms, JNI 0.582 / 0.282 ms; digest
+  `159e8f754ded6f926e248474b5e61cfe084caf1fd3d9852aa04fc995fc7b509c` in all three.
+- APK checks: 12,468,985 B, SHA-256 `5b3eca7c…a1a0`, cert `ee3194a2…40853`, versionCode 69 /
+  1.40.0, ABIs arm64-v8a + x86_64, packaged libima_core.so sizes match the new libraries.
+- Emulator (API 37, x86_64, v1.40.0 over v1.39.1 data, crash buffer cleared): install
+  Success, versionName 1.40.0 / versionCode 69; subtitle `ima_core 0.6.0 (Rust)`; the v1.39.1
+  stored forms load through the Rust core; saved-form round trips: Training max chunks 4 → 7
+  survives a tab switch and a relaunch, ngram switch on → off survives a tab switch and a
+  relaunch, Vocabulary spinner 32 MB → 64 MB survives a tab switch, Experiments chunks 1 → 3
+  survives a tab switch, Datasets query fineweb → wikitext survives a tab switch (each
+  restored afterwards); updater before `latest release: v1.39.1`, after publish attempt 0
+  lagged, attempt 1 `latest release: v1.40.0`; 0 crash lines.
+- Release: v1.40.0 (id 499081414), asset digest `sha256:5b3eca7c…a1a0`; body PATCHed with the
+  updater line; docs commit follows this log.
+
+### 7. What the results were
+
+All checks passed after the two fixes. The port is 24× faster pure and 2.8× faster through
+JNI than the replaced org.json code on this small fixed workload (single host session, noisy;
+the step is for one core in Rust, not a speed claim). 151 JVM tests, 35 Rust tests, 0
+warnings, 0 emulator crash lines.
+
+### 8. What remains unresolved
+
+- No arm64 device or physical phone; no phone-side benchmark; gated-access path not exercised.
+- Deliberate differences kept: serde_json strictness; duplicate keys keep the last value
+  (org.json throws); a numeric string with an exponent beyond `i64` falls back here while
+  org.json gives 0 (no form stores such a value).
+- Later steps of the plan: the remaining prefs JSON (`PrototypePrefs` stays Kotlin because it
+  stores primitives, not JSON; `Datasets.metaFromBodies` `JSONObject(text)` read), other pure
+  prefs modules (`DownloadText`, `ConfigSplit`, `RestoreIndex`), `Update.kt` APK hashing,
+  then the C++ engine evaluation by module.
+
 ## 2026-12-26 — v1.39.1: audit fixes for Rust core step 3c
 
 ### 1. What problem or opportunity was identified

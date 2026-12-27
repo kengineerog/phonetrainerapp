@@ -481,13 +481,15 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.5.1, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.6.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
 tree JSON parsing); step 3b (v1.38.0) added `src/hfmeta.rs` (Hugging Face search rows and
 dataset metadata JSON); step 3c (v1.39.0, audit fixes v1.39.1) added `src/prefs.rs` (saved Datasets
-results, summary and metadata JSON):
+results, summary and metadata JSON); step 3d (v1.40.0) added `src/forms.rs` (saved screen-form
+JSON: DatasetsForm, TrainingForm with its engine config JSON, TrainingExtras, VocabularyForm,
+ExperimentForm):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -546,7 +548,41 @@ results, summary and metadata JSON):
   4 host unit tests (v1.39.1 adds the U+FFFD surrogate cut and stored edge cases). Kotlin callers: `DatasetsResults.fromSearch` / `toJson` / `fromJson` and
   `DatasetSummary.toJson` / `fromJson` / `metaToJson` / `metaFromJson` (`fromTree`, `metaOf` and
   `countVerified` stay in Kotlin). Deliberate difference: serde_json is strict on malformed JSON.
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (30 functions since
+* `appcore/src/forms.rs` (v1.40.0, step 3d; `serde_json` 1.0.157 with `arbitrary_precision`):
+  `DatasetsForm` (`query`, `dataset_id`, `selected`), `TrainingForm` (`optimizer`,
+  `chunk_tokens`, `max_chunks`, `fixed_cycles`, `ckpt_every`, eight switches), `TrainingExtras`
+  (`token_key`, `prompt`, `scope`, `domain`, `max_tokens`), `VocabularyForm` (`source_key`,
+  `sample_index`), `ExperimentForm` (`exp_id`, `chunks`, `chunk_tokens`, `file_a`, `file_b`),
+  each with `clamped`, `from_json`, `to_json` and flat JNI `*_fields` / `*_from_fields`;
+  `training_config_json(form, flip_scale)` builds the engine config keys (`optimizer`,
+  `flipScale` written as a JSON number, 1.0 → `1.0`, non-finite → 1.0, `recurrentEnabled`,
+  `adaptiveDepth`, `fixedCycles`, `maxCycles` 4, `engramEnabled`, gated `engramNgramEnabled` /
+  `engramAssocEnabled`, `mtpEnabled`, `aclEnabled`, `binaryKvCache`). Clamps and defaults of
+  the v1.39.1 Kotlin objects (Datasets 200/200/512/200, Training offered values and
+  `maxChunks` 0..1,000,000 with stored negative → 4, raw switch keys first and the v1.28.0
+  keys as the fallback when the raw key is absent, extras key 1,024 / prompt 2,048 not trimmed /
+  scope 0..5 / domain 0..1 / length 1..64 with stored below 1 → 8, Vocabulary key 1,024 /
+  index 0..3 else 1, Experiment ids 1..13 mirroring `ExperimentDefs.DEFS`, chunks 1..256 with
+  stored below 1 → 4, chunk tokens 8/16/24/32, file keys 1,024). Field readers follow org.json
+  20240303 as the old code used it: `str_field` (JSON string only, trimmed and cut with
+  `hf::trim_kotlin` / `hf::take_utf16`), `opt_int` (number text read like
+  `BigDecimal.intValue()`: integer part truncated toward zero, low 32 bits, `16.9` → 16,
+  `5000000000` → 705032704, `1e30` → 1073741824, `1e32` → 0; a numeric string after a strict
+  JSON-number check with no spaces or `+`; a huge exponent beyond `i64` → fallback), `opt_bool`
+  (a boolean, or `"true"` / `"false"` ignoring case). `hf::parse_finite` keeps the rule of
+  `hf.rs` / `hfmeta.rs` / `prefs.rs` that a number outside the finite `f64` range (`1e400`)
+  makes the body invalid (they call it since v1.40.0). Deliberate differences: serde_json is
+  strict on malformed JSON; an object with a duplicate key keeps the last value while org.json
+  20240303 throws (the old code gave the defaults). 8 host unit tests. Kotlin callers:
+  `DatasetsForm`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`
+  (`toJson` / `fromJson` / `configJson` call the core; `clamped` = `fromJson(toJson(f))`;
+  data classes, constants, spinner helpers, `DatasetsForm.keepListed` and prefs glue stay).
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (41 functions since
+  v1.40.0: `nativeDatasetsFormFromJson`, `nativeDatasetsFormJson`,
+  `nativeTrainingFormFromJson`, `nativeTrainingFormJson`, `nativeTrainingConfigJson`,
+  `nativeTrainingExtrasFromJson`, `nativeTrainingExtrasJson`, `nativeVocabularyFormFromJson`,
+  `nativeVocabularyFormJson`, `nativeExperimentFormFromJson`, `nativeExperimentFormJson` with
+  flat `String[]` fields, switches as `1`/`0`; 30 since
   v1.39.0: `nativeResultsFromJson`, `nativeResultsFromSearch`, `nativeResultsJson`,
   `nativeSummaryFromJson`, `nativeSummaryJson`, `nativeMetaSavedFromJson`, `nativeMetaSavedJson`
   with flat `String[]` rows; 23 since
@@ -562,9 +598,10 @@ results, summary and metadata JSON):
 * `appcore/examples/bench.rs`: host benchmark of the pure functions (no JNI) and of the
   step 2 workloads (64 MiB SHA-256, one `verify_manifest`) and the step 3a tree bench
   (`IMA_TREE_BENCH`) and the step 3b workloads (`IMA_META_BENCH`: search rows and metadata) and the step 3c saved
-  results (`IMA_SAVED_BENCH`); `tools/HashBench.java`, `tools/TreeBench.java`,
-  `tools/MetaBench.java` and `tools/SavedBench.java` are the Java baselines,
-  `tools/CoreBench.java` the JNI harness (`-Dima.tree=`, `-Dima.meta=`, `-Dima.saved=`).
+  results (`IMA_SAVED_BENCH`) and the step 3d saved screen forms (`IMA_FORMS_BENCH=1`);
+  `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`
+  and `tools/FormsBench.java` are the Java baselines, `tools/CoreBench.java` the JNI harness
+  (`-Dima.tree=`, `-Dima.meta=`, `-Dima.saved=`, `-Dima.forms=1`).
 * Kotlin: `CoreNative.kt` (one object, `System.loadLibrary("ima_core")`, fallback to
   `ima.core.dir` + `System.mapLibraryName("ima_core")` for host JVM tests) and the
   `SystemChecks.kt` wrapper. `withResult` maps `HfAuth.Status` to the number explicitly and
@@ -574,7 +611,10 @@ results, summary and metadata JSON):
   `sha256File`, `sha256Fd` and `verifyManifest`; since v1.37.0 `TreeFile`, fail-safe `parseTree`
   and `firstFile`; since v1.38.0 `SearchRow`, fail-safe `searchRows` and `metaJson`; since v1.39.0 fail-safe
   `resultsFromJson`, `resultsFromSearch`, `resultsJson`, `summaryFromJson`, `summaryJson`,
-  `metaSavedFromJson` and `metaSavedJson`.
+  `metaSavedFromJson` and `metaSavedJson`; since v1.40.0 the fail-safe `datasetsFormFromJson` /
+  `datasetsFormJson`, `trainingFormFromJson` / `trainingFormJson` / `trainingConfigJson`,
+  `trainingExtrasFromJson` / `trainingExtrasJson`, `vocabularyFormFromJson` /
+  `vocabularyFormJson`, `experimentFormFromJson` / `experimentFormJson`.
 * Host tests: Gradle task `buildCoreHost` (`cargo build --release --locked --lib` in
   `appcore/`; `--locked` since v1.35.1, no `--offline`, so a fresh clone can fetch the crates
   once and `Cargo.lock` stays exact) runs before `testDebugUnitTest` and sets `ima.core.dir` to
@@ -590,13 +630,17 @@ results, summary and metadata JSON):
   metadata read by `configSplitIndex`) calls `searchRows` and `metaJson`; since v1.39.0
   `CoreSavedTest` (3 tests: saved results from search bodies and stored JSON, summary and
   metadata JSON against the replaced Kotlin oracles, invalid bodies and stored values) calls
-  the saved-JSON functions; `StreamIdentityTest.hashFile*` runs
-  the Rust file hash. 144 JVM tests in 22 classes (since v1.39.1 `CoreSavedTest` compares the
-  saved rows with the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
-  `tools/TreeBench.java`, `tools/MetaBench.java` and `tools/SavedBench.java` are the Java baselines of steps 2, 3a, 3b and 3c.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (563,224 B) and `x86_64`
-  (629,720 B), NDK 28.2.13676358, Android 29. Dependencies `jni` 0.21, `sha2` 0.10.9 and
-  `serde_json` 1.0.157 (with serde 1.0.230); the
+  the saved-JSON functions; since v1.40.0 `CoreFormsTest` (7 tests: the five saved screen forms,
+  the engine config JSON and clamps against the v1.39.1 org.json code, duplicate-key
+  difference, `null` input) calls the form functions; `StreamIdentityTest.hashFile*` runs
+  the Rust file hash. 151 JVM tests in 23 classes (since v1.40.0 `CoreFormsTest` compares the
+  five saved forms with the v1.39.1 org.json code; `CoreSavedTest` compares the saved rows with
+  the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
+  `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (649,176 B) and `x86_64`
+  (725,616 B), NDK 28.2.13676358, Android 29, 41 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+  `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
+  exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
   fallback, built with NDK clang/llvm-ar), x86_64 uses the built-in SHA-NI backend. The engine
   and tokenizer libraries and their JNI interfaces are unchanged.

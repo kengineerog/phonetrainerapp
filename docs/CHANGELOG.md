@@ -3,7 +3,75 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0 and v1.39.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0, v1.39.1 and v1.40.0 work).
+
+## v1.40.0 — 2026-12-26
+
+**Rust-first migration step 3d: the saved JSON of the five screen forms moves to the Rust
+core.** `DatasetsForm`, `TrainingForm` (stored form and the engine config JSON),
+`TrainingExtras`, `VocabularyForm` and `ExperimentForm` keep their data classes, constants,
+spinner helpers and prefs glue in Kotlin; the clamps, defaults, readers and writers are in the
+new `appcore/src/forms.rs`. `ima_core` 0.6.0, versionCode 69. No change to the model
+specification, weights, checkpoints, stored JSON shapes, prefs keys or the engine/tokenizer
+JNI names.
+
+- **One owner for the form rules.** For each form the core has `clamped`, `from_json`,
+  `to_json` and the flat JNI `fields` / `from_fields`, with every rule of the v1.39.1 Kotlin
+  code: Datasets query / id cut to 200, paths cut to 512, empty dropped, de-duplicated in
+  order, at most 200; Training offered values, `maxChunks` 0..1,000,000 (a stored negative
+  falls back to 4), raw switch keys first and the v1.28.0 engine-like keys only as the
+  fallback when the raw key is absent, `training_config_json(form, flipScale)` as the one owner
+  of the engine config keys with the gating `engramNgramEnabled = engram && ngram`,
+  `engramAssocEnabled = engram && ngram && assoc`; Training extras key trimmed and cut to
+  1,024, prompt only cut to 2,048 (spaces stay, an empty stored prompt stays empty), scope
+  0..5, domain 0..1, length 1..64 (stored below 1 → 8, over 64 → 64); Vocabulary key 1,024,
+  sample index 0..3 else 1; Experiment id in `ExperimentDefs.DEFS` (1..13), chunks 1..256
+  (stored below 1 → 4), chunk tokens 8/16/24/32, file keys JSON strings only, trimmed and cut
+  to 1,024. A non-finite `flipScale` becomes 1.0 (the old org.json call threw); `1.0` is
+  written `1.0` (the engine reads it with `strtod`).
+- **org.json 20240303 field rules kept and probed against the real jar.** `optInt` reads a
+  number like `BigDecimal.intValue()`: integer part truncated toward zero, low 32 bits
+  (`16.9` → 16, `5000000000` → 705032704, `1e30` → 1073741824, `1e32` and larger → 0), a
+  numeric string after a strict JSON-number check (`"4"` → 4; `" 4"`, `"+4"`, `"0x1"`,
+  `"64 MB"` → fallback); `optBoolean` takes a boolean or the strings `"true"` / `"false"`
+  ignoring case; only an exact optimizer name string counts. `serde_json` now enables
+  `arbitrary_precision` so JSON decimals keep their text (exact, not `f64`). The new
+  `hf::parse_finite` restores the old finite-number rule of `hf.rs`, `hfmeta.rs` and
+  `prefs.rs` (a number outside the finite `f64` range, `1e400`, invalidates the body), so
+  their behavior is unchanged.
+- **Deliberate differences:** serde_json is strict on malformed JSON (no single quotes,
+  trailing commas or trailing text); an object with a duplicate key keeps the last value here
+  while org.json 20240303 throws (the old code gave the defaults). No form the app writes has
+  duplicate keys.
+- **Bridge and Kotlin:** 11 new JNI functions (41 in total): `nativeDatasetsFormFromJson` /
+  `nativeDatasetsFormJson`, `nativeTrainingFormFromJson` / `nativeTrainingFormJson` /
+  `nativeTrainingConfigJson(fields, flipScale)`, `nativeTrainingExtrasFromJson` /
+  `nativeTrainingExtrasJson`, `nativeVocabularyFormFromJson` / `nativeVocabularyFormJson`,
+  `nativeExperimentFormFromJson` / `nativeExperimentFormJson`; forms cross as flat `String[]`,
+  switches as `1` / `0`. `CoreNative.kt` adds fail-safe wrappers; `clamped(f)` is the round
+  trip `fromJson(toJson(f))`; `PrefsJson.str` is removed; org.json was removed from all five
+  form files. Stored JSON shapes and prefs keys are unchanged; keys are written in
+  alphabetical order and read by name; JSON written by v1.39.1 loads in the Rust core.
+- **Tests:** 8 new Rust tests in `forms.rs` (35 on Windows, 36 on Unix hosts); new
+  `CoreFormsTest` (7 tests) keeps the v1.39.1 org.json code as the parity oracle over a corpus
+  of tricky stored bodies, round trips, `clamped`, catalog ids and the duplicate-key
+  difference; 151 JVM tests in 23 classes; the five existing form test classes are unchanged
+  and pass through the host JNI library.
+- **Benchmarks (one host session, mean / best):** Java org.json 1.649 / 0.901 ms, pure Rust
+  0.067 / 0.058 ms, JNI 0.582 / 0.282 ms (16 calls per run); digest `159e8f75…` equal in
+  `tools/FormsBench.java`, `bench.rs` (`IMA_FORMS_BENCH=1`) and `CoreBench.java`
+  (`-Dima.forms=1`). Small workload, noisy; not a speed claim.
+- **Build and emulator:** build 515, 0 warnings; libraries 649,176 B (arm64-v8a) / 725,616 B
+  (x86_64), 41 JNI exports each; APK 12,468,985 B
+  `5b3eca7c9a321ba5d24ffc2612e8fbd1a71c258de1056c250ae998d5e2daa1a0`, versionCode 69; emulator
+  (API 37, x86_64, over v1.39.1 data): `ima_core 0.6.0 (Rust)`, the stored forms load through
+  the Rust core, saved form JSON survives tab switches and a force-stop relaunch (Training max
+  chunks and the n-gram switch, Vocabulary spinner, Experiments chunks, Datasets query), 0
+  crash lines; updater before `latest release: v1.39.1`, after publish attempt 1 (attempt 0
+  lagged) `latest release: v1.40.0`.
+
+Compatibility: stored form JSON shapes and prefs keys unchanged; model spec, weights,
+checkpoints, engine/tokenizer JNI names unchanged.
 
 ## v1.39.1 — 2026-12-26
 
