@@ -238,8 +238,8 @@ object PrototypeFormat {
     /** Settings key of budget spinner [index] (0..AUTO_BUDGETS.size, clamped); an out-of-range index gives the last key (Custom). */
     fun budgetPrefKey(index: Int): String = AUTO_BUDGET_PREF_KEYS[index.coerceIn(0, AUTO_BUDGETS.size)]
 
-    /** Budget spinner index of a saved settings key; 0 (Quick) when the key is null or unknown. */
-    fun budgetPrefIndex(key: String?): Int = AUTO_BUDGET_PREF_KEYS.indexOf(key).coerceAtLeast(0)
+    /** Budget spinner index of a saved settings key; -1 when the key is null or unknown, so the caller falls back to the old index key (v1.49.1). */
+    fun budgetPrefIndex(key: String?): Int = AUTO_BUDGET_PREF_KEYS.indexOf(key)
 
     /**
      * Custom budget chunk count after editing ends (v1.49.0): the typed number clamped to
@@ -254,9 +254,11 @@ object PrototypeFormat {
         val n = t.toLongOrNull() ?: run {
             // Not a Long: a digit string that overflows gives the limit on its side of the range;
             // any other text (letters, punctuation) keeps the last valid count.
-            val digits = if (t.startsWith("-")) t.substring(1) else t
-            if (digits.isEmpty() || !digits.all { it in '0'..'9' }) return clampCustomChunks(lastValid)
-            return if (t.startsWith("-")) CUSTOM_CHUNKS_MIN else CUSTOM_CHUNKS_MAX
+            // A leading sign is accepted as by toLongOrNull; Unicode digits count (v1.49.1).
+            val negative = t.startsWith("-")
+            val digits = if (negative || t.startsWith("+")) t.substring(1) else t
+            if (digits.isEmpty() || !digits.all { it.isDigit() }) return clampCustomChunks(lastValid)
+            return if (negative) CUSTOM_CHUNKS_MIN else CUSTOM_CHUNKS_MAX
         }
         return when {
             n < CUSTOM_CHUNKS_MIN -> CUSTOM_CHUNKS_MIN

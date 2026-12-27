@@ -771,7 +771,7 @@ class PrototypeTextTest {
         assertEquals("Quick", PrototypeFormat.autoBudgetName(32))
     }
 
-    @Test fun budgetPrefKeysAreStableAndUnknownKeysGiveQuick() {
+    @Test fun budgetPrefKeysAreStableAndUnknownKeysGiveMinusOne() {
         // v1.49.0: the saved budget choice is a stable key, not the spinner index.
         assertEquals(listOf("quick", "standard", "long", "custom"), PrototypeFormat.AUTO_BUDGET_PREF_KEYS)
         assertEquals("quick", PrototypeFormat.budgetPrefKey(0))
@@ -784,11 +784,11 @@ class PrototypeTextTest {
         assertEquals("custom", PrototypeFormat.budgetPrefKey(Int.MAX_VALUE))
         // Round trip for every spinner entry.
         for (i in 0..PrototypeFormat.AUTO_BUDGETS.size) assertEquals(i, PrototypeFormat.budgetPrefIndex(PrototypeFormat.budgetPrefKey(i)))
-        // Null, empty or unknown keys give Quick (0).
-        assertEquals(0, PrototypeFormat.budgetPrefIndex(null))
-        assertEquals(0, PrototypeFormat.budgetPrefIndex(""))
-        assertEquals(0, PrototypeFormat.budgetPrefIndex("Standard"))
-        assertEquals(0, PrototypeFormat.budgetPrefIndex("custom "))
+        // Null, empty or unknown keys give -1 (v1.49.1), so PrototypePrefs.budget falls back to the old index key.
+        assertEquals(-1, PrototypeFormat.budgetPrefIndex(null))
+        assertEquals(-1, PrototypeFormat.budgetPrefIndex(""))
+        assertEquals(-1, PrototypeFormat.budgetPrefIndex("Standard"))
+        assertEquals(-1, PrototypeFormat.budgetPrefIndex("custom "))
     }
 
     @Test fun customFieldAfterEditClampsAndKeepsLastValidOnNonNumbers() {
@@ -804,6 +804,9 @@ class PrototypeTextTest {
         assertEquals(4096, PrototypeFormat.customChunksFromTyped("9223372036854775807", 1024)) // Long.MAX_VALUE
         assertEquals(4096, PrototypeFormat.customChunksFromTyped("9223372036854775808", 1024)) // one above Long.MAX_VALUE
         assertEquals(4096, PrototypeFormat.customChunksFromTyped("99999999999999999999999999", 1024))
+        assertEquals(4096, PrototypeFormat.customChunksFromTyped("+99999999999999999999", 1024)) // plus sign, above Long.MAX_VALUE (v1.49.1)
+        assertEquals(16, PrototypeFormat.customChunksFromTyped("+16", 1024))
+        assertEquals(123, PrototypeFormat.customChunksFromTyped("١٢٣", 1024)) // Unicode digits, as toLongOrNull accepts them
         assertEquals(1, PrototypeFormat.customChunksFromTyped("-99999999999999999999", 1024)) // below Long.MIN_VALUE
         assertEquals(1, PrototypeFormat.customChunksFromTyped("-5", 1024))
         assertEquals(1024, PrototypeFormat.customChunksFromTyped("-12a", 1024))

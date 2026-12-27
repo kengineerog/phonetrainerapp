@@ -111,18 +111,11 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) {
-                // Only a number is saved and shown in the info line; an empty or partial edit
-                // (field cleared while typing) keeps the last valid count instead of the default.
-                // Any number is clamped (Long-safe, so a very long digit string gives 4,096); the
-                // field text itself is normalized when editing ends (normalizeCustomEdit, v1.49.0).
+                // Any typed text gives a clamped count (Long-safe) or, when empty or not a number,
+                // the last valid count (customChunksFromTyped); the field text itself is
+                // normalized when editing ends (normalizeCustomEdit, v1.49.0).
                 val t = s?.toString() ?: return
-                if (t.isBlank() || t.trim().toLongOrNull() == null) return
-                val c = PrototypeFormat.customChunksFromTyped(t, customChunksValid)
-                if (c != customChunksValid) {
-                    customChunksValid = c
-                    PrototypePrefs.setCustomChunks(act, c)
-                    autoCustomInfo.text = PrototypeFormat.autoCustomLabel(c, AutoPrototype.CHUNK_TOKENS)
-                }
+                applyCustomChunks(PrototypeFormat.customChunksFromTyped(t, customChunksValid))
             }
         })
         // When editing ends (focus moves to another field or control, or the edit is confirmed),
@@ -411,8 +404,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         // (no per-tick walk over every checkpoint file).
         val hintKey = cs.state + "|" + Engine.checkpointsDir().lastModified() +
             "|" + (if (cs.state == "running") "" else cs.detail.hashCode()) +
-            "|" + autoStartSpinner.selectedItemPosition + "|" + (selectedCkpt ?: "-") +
-            "|" + currentBudgetChunks()
+            "|" + autoStartSpinner.selectedItemPosition + "|" + (selectedCkpt ?: "-")
         if (hintKey != startHintKey) {
             startHintKey = hintKey
             val valid = AutoPrototype.validCheckpoints(act)
@@ -426,10 +418,14 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 val processed = if (load.summary.has("processedTokens")) load.summary.optLong("processedTokens") else null
                 PrototypeFormat.continueHint(load.name, processed, chosen != null, load.stream != null)
             }
-            if (::autoMoreBtn.isInitialized) {
-                autoMoreBtn.text = PrototypeFormat.trainMoreLabel(currentBudgetChunks())
-                autoMoreBtn.visibility = if (valid.isEmpty() || cs.state == "running") View.GONE else View.VISIBLE
-            }
+            if (::autoMoreBtn.isInitialized) autoMoreBtn.visibility =
+                if (valid.isEmpty() || cs.state == "running") View.GONE else View.VISIBLE
+        }
+        // The button label follows the budget without a checkpoint scan: a text compare per tick
+        // (the chunk count is not part of the scan key; v1.49.1).
+        if (::autoMoreBtn.isInitialized) {
+            val moreLabel = PrototypeFormat.trainMoreLabel(currentBudgetChunks())
+            if (autoMoreBtn.text.toString() != moreLabel) autoMoreBtn.text = moreLabel
         }
         val lrow = cs.longSample
         val sSig = cs.samples.joinToString("|") { "${it.best}:${it.prompt}:${it.text}:${it.meta}" } +
@@ -582,13 +578,19 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
      */
     private fun normalizeCustomEdit() {
         val typed = autoCustomEdit.text.toString()
-        val c = PrototypeFormat.customChunksFromTyped(typed, customChunksValid)
-        if (c != customChunksValid) {
-            customChunksValid = c
-            PrototypePrefs.setCustomChunks(act, c)
-            autoCustomInfo.text = PrototypeFormat.autoCustomLabel(c, AutoPrototype.CHUNK_TOKENS)
-        }
+        val c = applyCustomChunks(PrototypeFormat.customChunksFromTyped(typed, customChunksValid))
         if (typed != c.toString()) autoCustomEdit.setText(c.toString())
+    }
+
+    /** Saves a clamped Custom chunk count and updates the info line; the one writer of customChunksValid (v1.49.1). */
+    private fun applyCustomChunks(c: Int): Int {
+        val v = PrototypeFormat.clampCustomChunks(c)
+        if (v != customChunksValid) {
+            customChunksValid = v
+            PrototypePrefs.setCustomChunks(act, v)
+            autoCustomInfo.text = PrototypeFormat.autoCustomLabel(v, AutoPrototype.CHUNK_TOKENS)
+        }
+        return v
     }
 
     /** Rebuild the Continue checkpoint selector: "Latest valid: <name>" plus one line per valid checkpoint. */

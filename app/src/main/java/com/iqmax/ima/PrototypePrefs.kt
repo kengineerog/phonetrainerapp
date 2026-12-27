@@ -25,13 +25,14 @@ object PrototypePrefs {
      * Budget spinner index (0 = Quick, 1 = Standard, 2 = Long, 3 = Custom, which follows Long).
      * Since v1.49.0 the choice is saved as the stable key `proto_budget_key` ("quick",
      * "standard", "long", "custom"); the old index key `proto_budget` is still written for older
-     * versions and is read when no key exists (an install from v1.47.0–v1.48.0). 0 when unset or
-     * out of range.
+     * versions and is read when no key exists (an install from v1.47.0–v1.48.0) or the key is
+     * unknown (a key written by a newer version, after a downgrade; v1.49.1). 0 when unset or out
+     * of range.
      */
     fun budget(ctx: Context): Int {
         val all = Storage.prefs(ctx).all
-        val key = all[KEY_BUDGET_KEY] as? String
-        if (key != null) return PrototypeFormat.budgetPrefIndex(key)
+        val idx = PrototypeFormat.budgetPrefIndex(all[KEY_BUDGET_KEY] as? String)
+        if (idx >= 0) return idx
         return (all[KEY_BUDGET] as? Int ?: 0).coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size)
     }
     fun setBudget(ctx: Context, index: Int) {
