@@ -7,11 +7,14 @@
 //! path, size decimal text, sha256, `1`/`0`; v1.37.0, flat since v1.37.1); search rows cross
 //! as a flat `String[]`, three strings per row (`hfmeta::search_row_fields`: id, downloads,
 //! likes), and the metadata object as its JSON text (`hfmeta::meta_json`, empty = parse
-//! error; v1.38.0, step 3b).
+//! error; v1.38.0, step 3b); saved Datasets results cross as a flat `String[]` (query, savedAt,
+//! row count, then id, downloads, likes per row: `prefs::results_fields`), saved summary and
+//! metadata facts as `String[5]` / `String[3]`, and the stored prefs JSON is built from those
+//! fields (`prefs.rs`; v1.39.0, step 3c).
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
-use jni::objects::{JObject, JString};
+use jni::objects::{JObject, JObjectArray, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jobjectArray, jstring};
 use jni::JNIEnv;
 
@@ -45,6 +48,20 @@ fn str_array(env: &mut JNIEnv, fields: &[String]) -> jobjectArray {
         }
     }
     arr.into_raw()
+}
+
+/// A Java `String[]` as a vector; a missing or unreadable element becomes "" so positions stay
+/// aligned with the array the caller passed.
+fn jstrs(env: &mut JNIEnv, arr: &JObjectArray) -> Vec<String> {
+    let n = env.get_array_length(arr).unwrap_or(0).max(0);
+    let mut out = Vec::with_capacity(n as usize);
+    for i in 0..n {
+        match env.get_object_array_element(arr, i) {
+            Ok(o) => out.push(jstr(env, &JString::from(o))),
+            Err(_) => out.push(String::new()),
+        }
+    }
+    out
 }
 
 /// `String[3]`: sha256 hex, bytes hashed (decimal text), error text (empty = ok).
@@ -281,4 +298,79 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeMetaJson(mut env: JNI
     let b = jstr(&mut env, &body);
     let s = jstr(&mut env, &splits_body);
     new_jstr(&mut env, &hfmeta::meta_json(&id, &b, &s))
+}
+
+// ---- Step 3c (v1.39.0): saved Datasets-tab JSON (`prefs.rs`) ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeResultsFromJson(mut env: JNIEnv, _this: JObject, json: JString) -> jobjectArray {
+    let j = jstr(&mut env, &json);
+    str_array(&mut env, &prefs::results_fields(&prefs::results_from_json(&j)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeResultsFromSearch(
+    mut env: JNIEnv,
+    _this: JObject,
+    query: JString,
+    body: JString,
+    saved_at: jlong,
+) -> jobjectArray {
+    let q = jstr(&mut env, &query);
+    let b = jstr(&mut env, &body);
+    str_array(&mut env, &prefs::results_fields(&prefs::results_from_search(&q, &b, saved_at)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeResultsJson(
+    mut env: JNIEnv,
+    _this: JObject,
+    query: JString,
+    saved_at: jlong,
+    rows: JObjectArray,
+) -> jstring {
+    let q = jstr(&mut env, &query);
+    let flat = jstrs(&mut env, &rows);
+    new_jstr(&mut env, &prefs::results_json(&q, saved_at, &flat))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeSummaryFromJson(mut env: JNIEnv, _this: JObject, json: JString) -> jobjectArray {
+    let j = jstr(&mut env, &json);
+    str_array(&mut env, &prefs::summary_fields(&prefs::summary_from_json(&j)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeSummaryJson(
+    mut env: JNIEnv,
+    _this: JObject,
+    id: JString,
+    files: jint,
+    bytes: jlong,
+    gated: JString,
+    saved_at: jlong,
+) -> jstring {
+    let id = jstr(&mut env, &id);
+    let g = jstr(&mut env, &gated);
+    new_jstr(&mut env, &prefs::summary_json(&id, files, bytes, &g, saved_at))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeMetaSavedFromJson(mut env: JNIEnv, _this: JObject, json: JString) -> jobjectArray {
+    let j = jstr(&mut env, &json);
+    str_array(&mut env, &prefs::meta_fields(&prefs::meta_from_json(&j)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeMetaSavedJson(
+    mut env: JNIEnv,
+    _this: JObject,
+    id: JString,
+    gated: JString,
+    sha: JString,
+) -> jstring {
+    let id = jstr(&mut env, &id);
+    let g = jstr(&mut env, &gated);
+    let s = jstr(&mut env, &sha);
+    new_jstr(&mut env, &prefs::meta_json(&id, &g, &s))
 }

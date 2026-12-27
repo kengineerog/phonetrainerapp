@@ -4,7 +4,8 @@
 //! `<temp>/ima-bench-64m.bin`) and one checkpoint manifest verification (67,222,352 bytes in
 //! six files), the step 3a workload (v1.37.0): parsing real Hugging Face tree API pages, and
 //! the step 3b workload (v1.38.0): the catalogue search response and the dataset metadata with
-//! the datasets-server splits response.
+//! the datasets-server splits response, and the step 3c workload (v1.39.0): the saved
+//! Datasets results (`IMA_SAVED_BENCH=<search.json>`; fromSearch -> toJson -> fromJson).
 //! Run: `cargo run --release --example bench` in `appcore/`. The tree pages are given with
 //! `IMA_TREE_BENCH=<file>[;<file>...]` (for example the saved fineweb page 1 and page 2, see
 //! tools/TreeBench.java); the printed checksum must equal the one from tools/TreeBench.java
@@ -276,6 +277,49 @@ fn bench_meta() {
     }
 }
 
+/// Step 3c bench: saved Datasets results built from a real search API body: `fromSearch` ->
+/// `results_to_json` -> `results_from_json`. Files named in `IMA_SAVED_BENCH` (semicolon
+/// separated). Prints the same field digest as tools/SavedBench.java and tools/CoreBench.java
+/// (`-Dima.saved=`).
+fn bench_saved() {
+    use sha2::{Digest, Sha256};
+    let list = std::env::var("IMA_SAVED_BENCH").unwrap_or_default();
+    if list.trim().is_empty() {
+        println!("saved JSON: set IMA_SAVED_BENCH=<search.json> to time real search results");
+        return;
+    }
+    let runs = 15;
+    let query = " fineweb ";
+    let saved_at = 1_700_000_000_000i64;
+    for path in list.split(';').filter(|p| !p.trim().is_empty()) {
+        let body = std::fs::read_to_string(path).unwrap();
+        let mut r = ima_core::prefs::results_from_search(query, &body, saved_at);
+        for _ in 0..3 {
+            r = ima_core::prefs::results_from_json(&ima_core::prefs::results_to_json(&r));
+        }
+        let mut best = f64::MAX;
+        let mut sum = 0.0;
+        for _ in 0..runs {
+            let t = Instant::now();
+            let text = ima_core::prefs::results_to_json(&ima_core::prefs::results_from_search(query, &body, saved_at));
+            r = ima_core::prefs::results_from_json(&text);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            best = best.min(ms);
+            sum += ms;
+        }
+        let mut h = Sha256::new();
+        h.update(format!("{}\n{}\n{}\n", r.query, r.saved_at, r.rows.len()).as_bytes());
+        for (i, row) in r.rows.iter().enumerate() {
+            if i > 0 { h.update(b"\n"); }
+            h.update(format!("{}|{}|{}", row.id, row.downloads, row.likes).as_bytes());
+        }
+        let sha: String = h.finalize().iter().map(|b| format!("{:02x}", b)).collect();
+        let name = Path::new(path).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
+        println!("Rust saved results {}: {} bytes, {} rows, mean {:.3} ms, best {:.3} ms", name, body.len(), r.rows.len(), sum / runs as f64, best);
+        println!("  digest {}", sha);
+    }
+}
+
 fn main() {
     println!("{}", ima_core::version());
     let n = 1_000_000u32;
@@ -310,4 +354,5 @@ fn main() {
     bench_hash();
     bench_tree();
     bench_meta();
+    bench_saved();
 }

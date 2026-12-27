@@ -1,38 +1,40 @@
 package com.iqmax.ima
 
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DatasetsResultsTest {
     @Test fun fromSearchMapsRowsAndClamps() {
         // v1.32.0: a search API array becomes the saved result rows (trim, drop bad ids, de-duplicate, bounds).
-        val arr = JSONArray()
-            .put(JSONObject().put("id", "  HuggingFaceFW/fineweb  ").put("downloads", 123).put("likes", 4))
-            .put(JSONObject().put("id", "HuggingFaceFW/fineweb").put("downloads", 9).put("likes", 9))
-            .put(JSONObject().put("id", "   ").put("downloads", 5))
-            .put(JSONObject().put("downloads", 7))
-            .put(JSONObject().put("id", 5).put("downloads", 9))
-            .put(JSONObject().put("id", "a/b").put("downloads", -3).put("likes", 2_500_000_000L))
-        val r = DatasetsResults.fromSearch(" fineweb ", arr, 1_700_000_000_000L)
+        // Since v1.39.0 DatasetsResults.fromSearch takes the raw search body (Rust core).
+        val body = """
+            [
+              {"id":"  HuggingFaceFW/fineweb  ","downloads":123,"likes":4},
+              {"id":"HuggingFaceFW/fineweb","downloads":9,"likes":9},
+              {"id":"   ","downloads":5},
+              {"downloads":7},
+              {"id":5,"downloads":9},
+              {"id":"a/b","downloads":-3,"likes":2500000000}
+            ]
+        """.trimIndent()
+        val r = DatasetsResults.fromSearch(" fineweb ", body, 1_700_000_000_000L)
         assertEquals("fineweb", r.query)
         assertEquals(1_700_000_000_000L, r.savedAt)
         assertEquals(
             listOf(DatasetsResults.Row("HuggingFaceFW/fineweb", 123, 4), DatasetsResults.Row("a/b", 0, DatasetsResults.MAX_COUNT)),
             r.rows
         )
-        assertEquals(DatasetsResults.Results(query = "x", savedAt = 5L, rows = emptyList()), DatasetsResults.fromSearch("x", JSONArray(), 5L))
+        assertEquals(DatasetsResults.Results(query = "x", savedAt = 5L, rows = emptyList()), DatasetsResults.fromSearch("x", "[]", 5L))
+        assertEquals(DatasetsResults.Results(query = "x", savedAt = 5L, rows = emptyList()), DatasetsResults.fromSearch("x", "garbage", 5L))
     }
 
     @Test fun rowsAreCappedAtTwentyAndRoundTrip() {
-        val arr = JSONArray()
-        for (i in 0 until 25) arr.put(JSONObject().put("id", "org/ds-$i").put("downloads", i).put("likes", 25 - i))
-        val r = DatasetsResults.fromSearch("q", arr, 42L)
+        val body = (0 until 25).joinToString(",", "[", "]") { """{"id":"org/ds-$it","downloads":$it,"likes":${25 - it}}""" }
+        val r = DatasetsResults.fromSearch("q", body, 42L)
         assertEquals(20, r.rows.size)
         assertEquals("org/ds-0", r.rows.first().id)
         assertEquals("org/ds-19", r.rows.last().id)
-        val long = DatasetsResults.fromSearch("q", JSONArray().put(JSONObject().put("id", "x".repeat(260))), 0L)
+        val long = DatasetsResults.fromSearch("q", """[{"id":"${"x".repeat(260)}"}]""", 0L)
         assertEquals(200, long.rows[0].id.length)
         val back = DatasetsResults.fromJson(DatasetsResults.toJson(r))
         assertEquals(r, back)
@@ -50,5 +52,10 @@ class DatasetsResultsTest {
         assertEquals(listOf(DatasetsResults.Row("a", 1, 0)), bad.rows)
         val big = DatasetsResults.fromJson("""{"rows": [{"id": "big", "downloads": 3000000000, "likes": 7}]}""")
         assertEquals(listOf(DatasetsResults.Row("big", DatasetsResults.MAX_COUNT, 7)), big.rows)
+        // clamped() goes through the Rust round trip: unclamped input comes back clamped.
+        val c = DatasetsResults.clamped(
+            DatasetsResults.Results("  q  ", -9L, listOf(DatasetsResults.Row(" a ", -1, 2_000_000_000), DatasetsResults.Row("a", 5, 5), DatasetsResults.Row("  ", 1, 1)))
+        )
+        assertEquals(DatasetsResults.Results("q", 0L, listOf(DatasetsResults.Row("a", 0, DatasetsResults.MAX_COUNT))), c)
     }
 }

@@ -10,7 +10,10 @@
 //!   (`HfAuth.firstFile`);
 //! - Hugging Face metadata and search JSON parsing (`hfmeta.rs`, v1.38.0, migration step 3b):
 //!   the catalogue search rows (`Datasets.search`) and the metadata object of
-//!   `Datasets.fetchMeta` (card configs, `data_files` patterns, `dataset_info`, served splits).
+//!   `Datasets.fetchMeta` (card configs, `data_files` patterns, `dataset_info`, served splits);
+//! - saved Datasets-tab JSON (`prefs.rs`, v1.39.0, migration step 3c): the stored search
+//!   results (`DatasetsResults`) and the saved dataset summary and metadata facts
+//!   (`DatasetSummary`).
 //!
 //! The crate has no Android or JNI types; the JNI bridge is `bridge.rs` and the Kotlin side is
 //! `CoreNative.kt` plus the existing callers (`SystemChecks.kt`, `Datasets.kt`,
@@ -21,6 +24,7 @@ mod bridge;
 pub mod hash;
 pub mod hf;
 pub mod hfmeta;
+pub mod prefs;
 
 pub const STORAGE_TITLE: &str = "Storage target";
 pub const TOKEN_TITLE: &str = "Hugging Face token";
@@ -442,7 +446,7 @@ mod tests {
         assert_eq!(fmt_bytes(1_932_735_283), "1.80 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.4.0 (Rust)");
+        assert_eq!(version(), "ima_core 0.5.0 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }

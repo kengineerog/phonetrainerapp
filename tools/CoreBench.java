@@ -26,6 +26,10 @@ import java.security.MessageDigest;
 // (CoreNative.parseTree: nativeParseTree plus the row text decode). Give the saved tree
 // pages with -Dima.tree=<file>[;<file>...] (same files as tools/TreeBench.java); the printed
 // row checksum must equal the Java baseline and the Rust bench.
+//
+// v1.38.0 adds -Dima.meta= (search|<file>;meta|<id>|<meta.json>|<splits.json>) and v1.39.0
+// adds -Dima.saved=<search.json> (saved Datasets results: resultsFromSearch -> resultsJson ->
+// resultsFromJson; digest compared with tools/SavedBench.java and IMA_SAVED_BENCH).
 public class CoreBench {
     interface Op { long run(); }
 
@@ -263,6 +267,50 @@ public class CoreBench {
                 } else {
                     System.out.println("meta parse: bad -Dima.meta entry: " + entry);
                 }
+            }
+        }
+
+        // Step 3c workload (v1.39.0): saved Datasets results through JNI on a saved search API
+        // body: CoreNative.resultsFromSearch -> resultsJson -> resultsFromJson. Give the files
+        // with -Dima.saved=<search.json>[;<search.json>...] (same file as SavedBench.java); the
+        // printed digest must equal the Java baseline and the Rust bench (IMA_SAVED_BENCH).
+        String saveds = System.getProperty("ima.saved", "");
+        if (saveds.trim().isEmpty()) {
+            System.out.println("saved JSON: set -Dima.saved=<search.json> to time real search results");
+        } else {
+            for (String sp : saveds.split(";")) {
+                if (sp.trim().isEmpty()) continue;
+                String body = new String(Files.readAllBytes(Paths.get(sp)), StandardCharsets.UTF_8);
+                String query = " fineweb ";
+                long savedAt = 1_700_000_000_000L;
+                java.util.List<String> sf = c.resultsFromSearch(query, body, savedAt);
+                for (int i = 0; i < 3; i++) sf = c.resultsFromSearch(query, body, savedAt);
+                double bestS = Double.MAX_VALUE, sumS = 0;
+                int runs = 15;
+                for (int i = 0; i < runs; i++) {
+                    long t = System.nanoTime();
+                    java.util.List<String> a = c.resultsFromSearch(query, body, savedAt);
+                    String[] flat = new String[Math.max(0, a.size() - 3)];
+                    for (int k = 0; k < flat.length; k++) flat[k] = a.get(k + 3);
+                    String text = c.resultsJson(a.get(0), Long.parseLong(a.get(1)), flat);
+                    sf = c.resultsFromJson(text);
+                    double ms = (System.nanoTime() - t) / 1e6;
+                    bestS = Math.min(bestS, ms);
+                    sumS += ms;
+                }
+                int rows = sf.size() >= 3 ? Integer.parseInt(sf.get(2)) : 0;
+                StringBuilder sb = new StringBuilder();
+                if (sf.size() >= 3) {
+                    sb.append(sf.get(0)).append('\n').append(sf.get(1)).append('\n').append(rows).append('\n');
+                    for (int i = 0; i < rows && 3 + 3 * i + 2 < sf.size(); i++) {
+                        if (i > 0) sb.append('\n');
+                        sb.append(sf.get(3 + 3 * i)).append('|').append(sf.get(4 + 3 * i)).append('|').append(sf.get(5 + 3 * i));
+                    }
+                }
+                String name = Paths.get(sp).getFileName().toString();
+                System.out.printf("JNI saved results %s: %d bytes, %d rows, mean %.3f ms, best %.3f ms%n",
+                        name, body.getBytes(StandardCharsets.UTF_8).length, rows, sumS / runs, bestS);
+                System.out.println("  digest " + hexDigest(MessageDigest.getInstance("SHA-256").digest(sb.toString().getBytes(StandardCharsets.UTF_8))));
             }
         }
     }

@@ -139,4 +139,45 @@ object CoreNative {
      */
     fun metaJson(id: String, body: String, splitsBody: String): String =
         runCatching { nativeMetaJson(id, body, splitsBody) ?: "" }.getOrElse { "" }
+
+    // ---- Step 3c (v1.39.0): saved Datasets-tab JSON (appcore/src/prefs.rs) ----
+
+    /**
+     * Saved search results as flat fields: query, savedAt, row count, then id, downloads, likes
+     * per row. Null or failure → empty list (the caller keeps the defaults).
+     */
+    fun resultsFromJson(json: String): List<String> =
+        runCatching { nativeResultsFromJson(json)?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
+    /** Results of a search API body, mapped and clamped (query, savedAt, rows); see [resultsFromJson]. */
+    fun resultsFromSearch(query: String, body: String, savedAt: Long): List<String> =
+        runCatching { nativeResultsFromSearch(query, body, savedAt)?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
+    /** Stored JSON text of the results built from a flat row array (id, downloads, likes per row); "" on failure. */
+    fun resultsJson(query: String, savedAt: Long, rows: Array<String>): String =
+        runCatching { nativeResultsJson(query, savedAt, rows) ?: "" }.getOrElse { "" }
+
+    /** Saved dataset facts as 5 flat fields: id, files, bytes, gated, savedAt; failure → empty list. */
+    fun summaryFromJson(json: String): List<String> =
+        runCatching { nativeSummaryFromJson(json)?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
+    /** Stored JSON text of clamped dataset facts; "" on failure. */
+    fun summaryJson(id: String, files: Int, bytes: Long, gated: String, savedAt: Long): String =
+        runCatching { nativeSummaryJson(id, files, bytes, gated, savedAt) ?: "" }.getOrElse { "" }
+
+    /** Saved metadata facts as 3 flat fields: id, gated, sha; failure → empty list. */
+    fun metaSavedFromJson(json: String): List<String> =
+        runCatching { nativeMetaSavedFromJson(json)?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
+    /** Stored JSON text of clamped metadata facts; "" on failure. */
+    fun metaSavedJson(id: String, gated: String, sha: String): String =
+        runCatching { nativeMetaSavedJson(id, gated, sha) ?: "" }.getOrElse { "" }
+
+    private external fun nativeResultsFromJson(json: String): Array<String>?
+    private external fun nativeResultsFromSearch(query: String, body: String, savedAt: Long): Array<String>?
+    private external fun nativeResultsJson(query: String, savedAt: Long, rows: Array<String>): String?
+    private external fun nativeSummaryFromJson(json: String): Array<String>?
+    private external fun nativeSummaryJson(id: String, files: Int, bytes: Long, gated: String, savedAt: Long): String?
+    private external fun nativeMetaSavedFromJson(json: String): Array<String>?
+    private external fun nativeMetaSavedJson(id: String, gated: String, sha: String): String?
 }

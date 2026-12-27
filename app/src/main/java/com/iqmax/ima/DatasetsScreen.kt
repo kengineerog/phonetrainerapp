@@ -211,9 +211,10 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         if (q.isEmpty()) return
         statusText.text = "Searching…"
         thread {
-            val arr = Datasets.search(act, q)
+            val body = Datasets.search(act, q)
             main.post {
-                val res = DatasetsResults.fromSearch(q, arr, System.currentTimeMillis())
+                val arr = Datasets.searchRowsOf(body)
+                val res = DatasetsResults.fromSearch(q, body, System.currentTimeMillis())
                 renderResults(res, saved = false)
                 // A search with rows replaces the saved results (v1.32.0); no rows (no hits or offline) keeps them.
                 if (res.rows.isNotEmpty()) DatasetsResults.save(act, res)

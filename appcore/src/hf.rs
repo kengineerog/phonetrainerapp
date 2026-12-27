@@ -157,10 +157,15 @@ fn kotlin_ws(c: char) -> bool {
         | '\u{205F}' | '\u{3000}')
 }
 
+/// Trims the Kotlin `String.trim()` whitespace set (see `kotlin_ws`).
+pub(crate) fn trim_kotlin(s: &str) -> &str {
+    s.trim_matches(kotlin_ws)
+}
+
 /// First `max` UTF-16 code units of a string (Kotlin `String.take(max)`). A cut inside a
 /// surrogate pair becomes U+FFFD in the lossy conversion (the old Kotlin code kept a lone high
 /// surrogate; paths are ASCII in practice).
-fn take_utf16(s: &str, max: usize) -> String {
+pub(crate) fn take_utf16(s: &str, max: usize) -> String {
     // UTF-16 code units never outnumber UTF-8 bytes, so short and ASCII paths take no copy.
     if s.len() <= max {
         return s.to_string();
@@ -193,7 +198,7 @@ pub fn first_file(body: &str) -> String {
             Some(Value::String(s)) => s.as_str(),
             _ => continue,
         };
-        let p = p.trim_matches(kotlin_ws);
+        let p = trim_kotlin(p);
         if !p.is_empty() {
             return take_utf16(p, 512);
         }

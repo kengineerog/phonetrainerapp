@@ -37,15 +37,17 @@ object DatasetSummary {
         return Summary(id.trim().take(200), tree.length(), bytes, gated.trim().take(20), savedAt.coerceAtLeast(0L))
     }
 
-    fun toJson(s: Summary): String =
-        JSONObject().put("id", s.id).put("files", s.files).put("bytes", s.bytes).put("gated", s.gated).put("savedAt", s.savedAt).toString()
+    // Since v1.39.0 (Rust migration step 3c) the stored JSON of Summary and Meta is read and
+    // written by the Rust core (appcore/src/prefs.rs); the clamps live there.
 
-    fun fromJson(text: String): Summary = runCatching {
-        val o = JSONObject(text)
-        val id = o.opt("id") as? String ?: return Summary()
-        val gated = o.opt("gated") as? String ?: ""
-        Summary(id.trim().take(200), o.optInt("files", 0).coerceAtLeast(0), o.optLong("bytes", 0L).coerceAtLeast(0L), gated.trim().take(20), o.optLong("savedAt", 0L).coerceAtLeast(0L))
-    }.getOrElse { Summary() }
+    fun toJson(s: Summary): String = CoreNative.summaryJson(s.id, s.files, s.bytes, s.gated, s.savedAt)
+
+    /** Reads the flat core answer: id, files, bytes, gated, savedAt (defaults on failure). */
+    fun fromJson(text: String): Summary {
+        val f = CoreNative.summaryFromJson(text)
+        if (f.size < 5) return Summary()
+        return Summary(f[0], f[1].toIntOrNull() ?: 0, f[2].toLongOrNull() ?: 0L, f[3], f[4].toLongOrNull() ?: 0L)
+    }
 
     /** The saved summary, or an empty one (id "") when nothing was saved or the value is bad. */
     fun load(ctx: Context): Summary = fromJson(PrefsJson.load(ctx, KEY))
@@ -56,15 +58,14 @@ object DatasetSummary {
     fun metaOf(id: String, meta: JSONObject): Meta =
         Meta(id.trim().take(200), meta.optString("gated", "false").trim().take(20), meta.optString("sha", "").trim().take(64))
 
-    fun metaToJson(m: Meta): String = JSONObject().put("id", m.id).put("gated", m.gated).put("sha", m.sha).toString()
+    fun metaToJson(m: Meta): String = CoreNative.metaSavedJson(m.id, m.gated, m.sha)
 
-    fun metaFromJson(text: String): Meta = runCatching {
-        val o = JSONObject(text)
-        val id = o.opt("id") as? String ?: return Meta()
-        val gated = o.opt("gated") as? String ?: ""
-        val sha = o.opt("sha") as? String ?: ""
-        Meta(id.trim().take(200), gated.trim().take(20), sha.trim().take(64))
-    }.getOrElse { Meta() }
+    /** Reads the flat core answer: id, gated, sha (defaults on failure). */
+    fun metaFromJson(text: String): Meta {
+        val f = CoreNative.metaSavedFromJson(text)
+        if (f.size < 3) return Meta()
+        return Meta(f[0], f[1], f[2])
+    }
 
     fun metaLoad(ctx: Context): Meta = metaFromJson(PrefsJson.load(ctx, META_KEY))
 

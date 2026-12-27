@@ -102,9 +102,14 @@ object Datasets {
         }
     }
 
-    fun search(ctx: Context, query: String): JSONArray {
+    /**
+     * Raw search API body for [query] ("" on a non-200 answer; v1.39.0). The screen builds the
+     * row array with [searchRowsOf] and the saved results with `DatasetsResults.fromSearch`,
+     * both from this one body.
+     */
+    fun search(ctx: Context, query: String): String {
         val (code, body, _) = get(ctx, "https://huggingface.co/api/datasets?search=" + URLEncoder.encode(query, "UTF-8") + "&limit=20&sort=downloads&direction=-1")
-        return if (code == 200) searchRowsOf(body) else JSONArray()
+        return if (code == 200) body else ""
     }
 
     /**
