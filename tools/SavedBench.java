@@ -140,7 +140,7 @@ public final class SavedBench {
             best = Math.min(best, ns); sum += ns;
         }
         System.out.printf("Java org.json saved-results %s: %d bytes, %d rows, mean %.3f ms, best %.3f ms%n",
-                Paths.get(args[0]).getFileName().toString(), body.length(), r.rows.size(), sum / runs / 1e6, best / 1e6);
+                Paths.get(args[0]).getFileName().toString(), body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length, r.rows.size(), sum / runs / 1e6, best / 1e6);
         System.out.println("  digest " + digest(r));
     }
 }

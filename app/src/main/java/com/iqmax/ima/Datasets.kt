@@ -119,7 +119,7 @@ object Datasets {
     internal fun searchRowsOf(body: String): JSONArray {
         val out = JSONArray()
         for (r in CoreNative.searchRows(body)) {
-            // v1.32.1: raw counts as Long so DatasetsResults.intOf clamps big values instead of wrapping.
+            // v1.32.1: raw counts as Long; the saved-row clamp in prefs.rs reads the full i64 value.
             out.put(JSONObject().put("id", r.id).put("downloads", r.downloads).put("likes", r.likes))
         }
         return out

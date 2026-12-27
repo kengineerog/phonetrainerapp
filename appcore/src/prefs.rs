@@ -4,10 +4,12 @@
 //! - `DatasetsResults` (prefs key `datasets_results_json`): `results_clamped` (query trimmed and
 //!   cut to 200 UTF-16 units, `saved_at` at least 0, row ids trimmed and cut to 200, empty ids
 //!   dropped, duplicate ids keep their first place, counts clamped to `0..1_000_000_000`, at
-//!   most 20 rows), `results_from_search` (rows of a search API array: a row needs a JSON
-//!   string `id`; counts count only as JSON numbers, go through a double and are clamped, so
-//!   string, boolean or missing counts are 0; non-object elements and rows without a string id
-//!   are skipped; an invalid body gives no rows), `results_from_json` and `results_to_json` (the
+//!   most 20 rows), `results_from_search` (rows of a raw search API body through the same
+//!   parser as the display rows, `hfmeta::search_rows`: id as text when not a string, counts
+//!   through the 64-bit reader with numeric strings, a non-object element stops the page; then
+//!   counts are clamped through a double to `0..MAX_COUNT` like the old `intOf` on the `Long`
+//!   value, and the result clamps apply; an invalid body gives no rows; composed path since
+//!   v1.39.1), `results_from_json` and `results_to_json` (the
 //!   stored object `query`, `savedAt`, `rows`). Keys are written in alphabetical order by the
 //!   serde map (`query`, `rows`, `savedAt`); readers use names.
 //! - `DatasetSummary` stored facts (prefs keys `datasets_summary_json` and
@@ -30,6 +32,7 @@
 //! There are no Android or JNI types here.
 
 use crate::hf::{json_int, json_long, take_utf16, trim_kotlin};
+use crate::hfmeta;
 use serde_json::{Map, Value};
 
 pub const MAX_QUERY_LEN: usize = 200;
@@ -91,6 +94,13 @@ fn count_of(v: Option<&Value>) -> i32 {
     0
 }
 
+/// A search count of the old composed path: `hfmeta::search_rows` gives an `i64`, and the old
+/// `DatasetsResults.intOf` took that `Long` through a double, clamped to `0..MAX_COUNT` and
+/// truncated. Negative values become 0, large values `MAX_COUNT`.
+fn count_long(v: i64) -> i32 {
+    (v as f64).clamp(0.0, MAX_COUNT as f64) as i32
+}
+
 /// Clamps a result set: trimmed and bounded query and ids, counts in range, empty and repeated
 /// ids dropped, at most 20 rows.
 pub fn results_clamped(query: &str, saved_at: i64, rows: &[Row]) -> Results {
@@ -108,22 +118,14 @@ pub fn results_clamped(query: &str, saved_at: i64, rows: &[Row]) -> Results {
     Results { query: cut(query, MAX_QUERY_LEN), saved_at: saved_at.max(0), rows: out }
 }
 
-/// Results of a search API body (`/api/datasets?search=...`): see the module docs.
+/// Results of a search API body (`/api/datasets?search=...`): the rows of
+/// `hfmeta::search_rows` (the same parser as the display rows, so shown and saved rows always
+/// agree) with the old count clamp, then the result clamps. See the module docs.
 pub fn results_from_search(query: &str, body: &str, saved_at: i64) -> Results {
-    let mut rows: Vec<Row> = Vec::new();
-    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(body) {
-        for v in &arr {
-            let o = match v.as_object() {
-                Some(o) => o,
-                None => continue,
-            };
-            let id = match o.get("id") {
-                Some(Value::String(s)) => s.clone(),
-                _ => continue,
-            };
-            rows.push(Row { id, downloads: count_of(o.get("downloads")), likes: count_of(o.get("likes")) });
-        }
-    }
+    let rows: Vec<Row> = hfmeta::search_rows(body)
+        .into_iter()
+        .map(|r| Row { id: r.id, downloads: count_long(r.downloads), likes: count_long(r.likes) })
+        .collect();
     results_clamped(query, saved_at, &rows)
 }
 
@@ -342,6 +344,9 @@ mod tests {
 
     #[test]
     fn results_from_search_follows_the_old_row_rules() {
+        // The old composed path: hfmeta::search_rows gave the rows (id as JSON text when not a
+        // string, counts as i64 including numeric strings, a non-object stops the page), then
+        // the old DatasetsResults.fromSearch clamped them.
         let body = r#"[
             {"id":"  HuggingFaceFW/fineweb  ","downloads":123,"likes":4},
             {"id":"HuggingFaceFW/fineweb","downloads":9,"likes":9},
@@ -360,12 +365,15 @@ mod tests {
                 saved_at: 1_700_000_000_000,
                 rows: vec![
                     row("HuggingFaceFW/fineweb", 123, 4),
+                    row("5", 9, 0),
                     row("a/b", 0, MAX_COUNT),
-                    row("c/d", 0, 1),
+                    row("c/d", 12, 1),
                     row("e/f", MAX_COUNT, 0),
                 ],
             }
         );
+        // A non-object element stops the page (keeps the rows before it), like search_rows.
+        assert_eq!(results_from_search("q", r#"[{"id":"a"}, 42, {"id":"b"}]"#, 1).rows, vec![row("a", 0, 0)]);
         // Invalid or non-array bodies keep no rows but still clamp query and time.
         assert_eq!(results_from_search(" q ", "garbage", -5), Results { query: "q".to_string(), saved_at: 0, rows: vec![] });
         assert_eq!(results_from_search("q", "{}", 5).rows, vec![]);
@@ -373,6 +381,24 @@ mod tests {
         let r = results_from_search("q", &format!("[{}]", many), 42);
         assert_eq!(r.rows.len(), MAX_ROWS);
         assert_eq!(r.rows[19].id, "org/ds-19");
+    }
+
+    #[test]
+    fn utf16_cuts_end_in_replacement_char() {
+        // 200 UTF-16 units cut the emoji after its high surrogate: U+FFFD, like hf::first_file
+        // (the old Kotlin take() kept a lone high surrogate).
+        let long = format!("{}😀", "x".repeat(199));
+        let r = results_from_search(&long, &format!(r#"[{{"id":"{}"}}]"#, long), 0);
+        assert_eq!(r.query.encode_utf16().count(), MAX_QUERY_LEN);
+        assert!(r.query.ends_with('\u{FFFD}'));
+        assert_eq!(r.query.chars().count(), MAX_QUERY_LEN);
+        assert_eq!(r.rows[0].id.encode_utf16().count(), MAX_ID_LEN);
+        assert!(r.rows[0].id.ends_with('\u{FFFD}'));
+        assert_eq!(r.rows[0].id.chars().count(), MAX_ID_LEN);
+        // A shorter emoji string is not cut and keeps its pair.
+        let r = results_from_search("q😀", r#"[{"id":"a😀"}]"#, 0);
+        assert_eq!(r.query, "q😀");
+        assert_eq!(r.rows[0].id, "a😀");
     }
 
     #[test]
@@ -397,6 +423,9 @@ mod tests {
         assert_eq!(r, Results { query: "q".to_string(), saved_at: 0, rows: vec![row("a", 1, 0)] });
         assert_eq!(results_from_json(r#"{"savedAt":5000000000,"rows":[]}"#).saved_at, 5_000_000_000);
         assert_eq!(results_from_json(r#"{"savedAt":5.5,"rows":[]}"#).saved_at, 0);
+        // A stored savedAt outside i64 gives 0; a stored rows value that is not an array gives no rows.
+        assert_eq!(results_from_json(r#"{"savedAt":9223372036854775808,"rows":[]}"#).saved_at, 0);
+        assert_eq!(results_from_json(r#"{"query":"q","rows":5}"#), Results { query: "q".to_string(), saved_at: 0, rows: vec![] });
         // 3000000000 counts clamp to MAX_COUNT; the JNI flat writer rounds back through text.
         assert_eq!(results_from_json(r#"{"rows":[{"id":"big","downloads":3000000000,"likes":7}]}"#).rows, vec![row("big", MAX_COUNT, 7)]);
         let flat = vec![" a ".to_string(), "3000000000".to_string(), "7".to_string(), "b".to_string(), "x".to_string(), "".to_string()];

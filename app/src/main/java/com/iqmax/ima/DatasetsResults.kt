@@ -15,10 +15,11 @@ import android.content.Context
  * `0..MAX_COUNT`; at most 20 rows are kept. Missing or invalid stored fields fall back to the
  * defaults (empty query, time 0, no rows) and a non-object row is skipped.
  *
- * Since v1.39.0 (Rust migration step 3c) the clamp rules, the search row mapping and the
- * stored JSON text live in the Rust core (`appcore/src/prefs.rs`, through `CoreNative`); this
- * object keeps the data classes and the prefs glue. The constants below match `prefs.rs`
- * (pinned by `CoreSavedTest`).
+ * Since v1.39.0 (Rust migration step 3c) the clamp rules, the saved-row mapping and the
+ * stored JSON text live in the Rust core (`appcore/src/prefs.rs`, through `CoreNative`); since
+ * v1.39.1 `results_from_search` reads a raw search body through the same parser as the
+ * display rows (`hfmeta::search_rows`). This object keeps the data classes and the prefs glue.
+ * The constants below match `prefs.rs` (pinned by `CoreSavedTest` and `DatasetsResultsTest`).
  */
 object DatasetsResults {
     const val KEY = "datasets_results_json"
@@ -47,7 +48,7 @@ object DatasetsResults {
     /** Live clamp through the Rust core: every field is trimmed and bounded; rows are de-duplicated by id in order. */
     fun clamped(r: Results): Results = fromJson(toJson(r))
 
-    /** Rows of a search API body (`Datasets.search` output), mapped and clamped by the Rust core (a row needs a string id). */
+    /** Rows of a raw search API body (`Datasets.search` output) through the same parser as the display rows (`hfmeta::search_rows`), clamped by the Rust core. */
     fun fromSearch(query: String, body: String, savedAt: Long): Results = resultsOf(CoreNative.resultsFromSearch(query, body, savedAt))
 
     fun toJson(r: Results): String =

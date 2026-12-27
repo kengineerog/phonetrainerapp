@@ -55,7 +55,7 @@ object CoreNative {
     external fun nativeSearchRows(body: String): Array<String>
     external fun nativeMetaJson(id: String, body: String, splitsBody: String): String
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.4.0 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.5.1 (Rust)`. */
     fun version(): String = nativeVersion()
 
     /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */

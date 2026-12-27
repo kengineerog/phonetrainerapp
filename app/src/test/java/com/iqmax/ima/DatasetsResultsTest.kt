@@ -6,7 +6,9 @@ import org.junit.Test
 class DatasetsResultsTest {
     @Test fun fromSearchMapsRowsAndClamps() {
         // v1.32.0: a search API array becomes the saved result rows (trim, drop bad ids, de-duplicate, bounds).
-        // Since v1.39.0 DatasetsResults.fromSearch takes the raw search body (Rust core).
+        // Since v1.39.0 DatasetsResults.fromSearch takes the raw search body (Rust core); since
+        // v1.39.1 it uses the display-row parser hfmeta::search_rows (a numeric id becomes "5",
+        // numeric-string counts are read).
         val body = """
             [
               {"id":"  HuggingFaceFW/fineweb  ","downloads":123,"likes":4},
@@ -21,7 +23,7 @@ class DatasetsResultsTest {
         assertEquals("fineweb", r.query)
         assertEquals(1_700_000_000_000L, r.savedAt)
         assertEquals(
-            listOf(DatasetsResults.Row("HuggingFaceFW/fineweb", 123, 4), DatasetsResults.Row("a/b", 0, DatasetsResults.MAX_COUNT)),
+            listOf(DatasetsResults.Row("HuggingFaceFW/fineweb", 123, 4), DatasetsResults.Row("5", 9, 0), DatasetsResults.Row("a/b", 0, DatasetsResults.MAX_COUNT)),
             r.rows
         )
         assertEquals(DatasetsResults.Results(query = "x", savedAt = 5L, rows = emptyList()), DatasetsResults.fromSearch("x", "[]", 5L))

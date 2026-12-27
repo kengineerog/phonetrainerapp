@@ -114,17 +114,23 @@ class CoreSavedTest {
             """[{"id":"q","downloads":9223372036854775807,"likes":-9223372036854775808}]"""
         )
         for (body in bodies) {
-            val arr = runCatching { JSONArray(body) }.getOrElse { JSONArray() }
+            // The v1.38.1 composed path: Datasets.search = searchRowsOf(body) (Rust hfmeta since
+            // v1.38.0, pinned against the old org.json loop by CoreMetaTest), then fromSearch.
+            val arr = Datasets.searchRowsOf(body)
             for (q in listOf("", " fineweb ", "q".repeat(260))) {
                 val want = oldFromSearch(q, arr, 1_700_000_000_000L)
                 val got = DatasetsResults.fromSearch(q, body, 1_700_000_000_000L)
                 assertEquals("body=${body.take(40)} q=${q.take(10)}", want, got)
             }
         }
-        // String counts are not numbers for the old reader either; decimals truncate toward zero.
-        val body = """[{"id":"a","downloads":"12","likes":" 3 "},{"id":"b","downloads":1.9,"likes":-0.5}]"""
-        assertEquals(oldFromSearch("q", JSONArray(body), 9L), DatasetsResults.fromSearch("q", body, 9L))
-        assertEquals(listOf(DatasetsResults.Row("a", 0, 0), DatasetsResults.Row("b", 1, 0)), DatasetsResults.fromSearch("q", body, 9L).rows)
+        // Numeric-string counts are read by the 64-bit reader (hfmeta::search_rows), decimals
+        // truncate toward zero; a numeric id becomes its JSON text.
+        val body = """[{"id":"a","downloads":"12","likes":" 3 "},{"id":"b","downloads":1.9,"likes":-0.5},{"id":7,"downloads":"x"}]"""
+        assertEquals(oldFromSearch("q", Datasets.searchRowsOf(body), 9L), DatasetsResults.fromSearch("q", body, 9L))
+        assertEquals(
+            listOf(DatasetsResults.Row("a", 12, 3), DatasetsResults.Row("b", 1, 0), DatasetsResults.Row("7", 0, 0)),
+            DatasetsResults.fromSearch("q", body, 9L).rows
+        )
     }
 
     @Test fun resultsJsonMatchesTheOldKotlin() {
