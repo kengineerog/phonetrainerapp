@@ -380,6 +380,18 @@ object PrototypeFormat {
     }
 
     /**
+     * Error text when the selected token stream cannot be read (v1.49.2): its identity is unknown
+     * and training cannot read it either, so the run stops before a checkpoint is loaded. Names
+     * the stream and the likely causes; a blank name gives "The selected token stream".
+     */
+    fun unreadableStreamError(streamName: String): String {
+        val n = streamName.trim()
+        return (if (n.isEmpty()) "The selected token stream" else "The token stream $n") +
+            " cannot be read (no read permission, or the file or document is missing). " +
+            "The run cannot train on it: restore read access, tokenize the file again, or pick another stream."
+    }
+
+    /**
      * Hint under the Dashboard start-mode spinners. [loadName] is the checkpoint Continue will
      * load and [processedTokens] its processed-token count (null when its summary has none).
      * Since v1.17.0 a continued run trains the next part of the token stream from that count, so

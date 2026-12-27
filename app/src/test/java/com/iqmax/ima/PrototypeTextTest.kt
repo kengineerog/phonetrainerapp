@@ -326,6 +326,17 @@ class PrototypeTextTest {
         assertTrue(PrototypeFormat.streamMismatchError("proto_b", "one.tokens", shaA, "two.tokens", shaB)!!.contains("is a different stream"))
     }
 
+    @Test fun unreadableStreamErrorNamesTheStream() {
+        // v1.49.2: a token stream that cannot be read stops the run with a message that names it.
+        val m = PrototypeFormat.unreadableStreamError("auto_1227_050340.tokens")
+        assertTrue(m.startsWith("The token stream auto_1227_050340.tokens cannot be read (no read permission, or the file or document is missing)."))
+        assertTrue(m.endsWith("The run cannot train on it: restore read access, tokenize the file again, or pick another stream."))
+        assertEquals(m, PrototypeFormat.unreadableStreamError("auto_1227_050340.tokens"))
+        // A blank name still gives a readable message; spaces around a name are trimmed.
+        assertTrue(PrototypeFormat.unreadableStreamError("  ").startsWith("The selected token stream cannot be read"))
+        assertTrue(PrototypeFormat.unreadableStreamError(" a.tokens ").startsWith("The token stream a.tokens cannot be read"))
+    }
+
     // ---- PrototypeReport: checks and samples ----
 
     @Test fun checkRowsKeepNameOkAndDetail() {
