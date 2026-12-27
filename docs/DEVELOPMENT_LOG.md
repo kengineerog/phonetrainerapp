@@ -5,6 +5,97 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.40.1: audit fixes for Rust core step 3d (numeric-string rule, oracle, list pin)
+
+### 1. What problem or opportunity was identified
+
+The v1.40.0 audit (one run, after the code and docs were pushed) scored spec 7, design 7,
+correctness 7, quality 7. It confirmed the end-to-end work (41 JNI exports match `CoreNative.kt`,
+151 JVM tests pass, build 515 has no warnings, APK hash equals the release asset, emulator
+persistence, updater) and named these gaps: the docs commit was not yet on the remote (fixed by
+the push of `63be9dd` before this patch); `decimal_int` numeric-string rules differed from the
+real org.json 20240303 jar; `CoreFormsTest`'s `old*ToJson` oracle called the new `clamped`
+functions for four forms; the Kotlin spinner lists and defaults had no pin against the Rust
+constants; `docs/PROJECT_STATUS.md` line 11 still showed 144 tests / build 514; and the docs
+said "strict JSON-number check" and overstated the oracle. Design notes (a clamp-only JNI
+export instead of `fromJson(toJson())`, `fromJson` re-validation in Kotlin, repetition in
+`forms.rs`) were left as they are: no behavior risk, small cost, and a patch should stay small.
+
+### 2. Investigation
+
+A Java probe of the real org.json 20240303 jar (`JSONObject.stringToValue` and
+`optInt("k", -777)` on 44 string values) showed that a string value first goes through
+`stringToValue`: plain integer strings must be JSON integers (leading zeros stay strings:
+`"04"`, `"00"`, `"-04"`, `"-00"`, `"01"`, `"00000000000000000005"` → fallback), strings with
+`.` or `e`/`E` (or `"-0"`) are parsed by `BigDecimal` (leading zeros and trailing dot allowed:
+`"5."` → 5, `"4.e1"` → 40, `"04.5"` → 4, `"-04.5"` → -4, `"01e1"` → 10, `"004e1"` → 40,
+`"45.e-1"` → 4, `"0."` → 0, `"1e02"` → 100, `"1e000000000000000000000000002"` → 100), and
+when `BigDecimal` fails (scale = frac - exp does not fit an `i32`) it retries `Double.valueOf`:
+a non-zero huge positive exponent becomes Infinity (fallback: `"1e3000000000"`,
+`"4.0e3000000000"`, `"1e2147483649"`, `"1e99999999999999999999"`), a huge negative exponent
+underflows to 0 (`"1e-3000000000"`, `"4e-3000000000"`, `"1e-2147483648"`,
+`"1e-99999999999999999999"`), a zero mantissa stays 0 (`"0e3000000000"`), while
+`"1e2147483648"` still fits the scale and gives 0. Invalid text (`" 4"`, `"+4"`, `"0x4"`,
+`".4"`, `"4.e"`, `"4e+"`, `"64 MB"`) gives the fallback.
+
+### 3. Changes
+
+- `appcore/src/forms.rs`: `decimal_int` → `decimal_int_ex(text, string_value)` with the
+  string gate (`string_value = true`, plain integer strings `-?(0|[1-9][0-9]*)`), trailing-dot
+  fractions, exponent leading-zero stripping, clamping an exponent too large for `i64`, the
+  `i32` scale check and the `Double` fallback (Infinity → `None`, underflow → 0, zero
+  mantissa → 0). Module docs and the function doc corrected. 35 new assertions in
+  `org_json_number_and_string_rules_are_pinned` (on `maxChunks`, default 4).
+- `app/src/test/java/com/iqmax/ima/CoreFormsTest.kt` (402 lines, 8 tests): inlined
+  `oldTrainingClamped`, `oldExtrasClamped`, `oldVocabClamped`, `oldExperimentClamped`;
+  `old*ToJson` and `oldConfigJson` call them; 32 new corpus bodies (numeric-string cases);
+  new test `kotlinChoiceListsAndDefaultsArePinnedByTheCore`; KDoc updated.
+- Version: `ima_core` 0.6.0 → 0.6.1 (`Cargo.toml`, `Cargo.lock`, lib.rs version test), app
+  1.40.0 → 1.40.1, versionCode 69 → 70 (`app/build.gradle.kts`). Android libraries rebuilt
+  (both ABIs, stripped): `649,848` / `726,320` B, 41 exports each. APK rebuilt to
+  `dist/IMA-Trainer-1.40.1.apk` (old APK removed).
+- Docs: README, CHANGELOG, DEVELOPMENT_LOG, PROJECT_STATUS (incl. the stale top row),
+  TESTING, ARCHITECTURE, FEATURES, RUST_MIGRATION (step 3d audit-fix note, roadmap, sizes).
+
+### 4. Checks and results
+
+- Rust: `cargo test --release --offline --locked` → 35 passed on Windows (36 on Unix hosts).
+- The first Gradle run failed the new test at `CoreFormsTest.kt:351`: the test expected
+  `VocabularyForm.DEFAULT_SAMPLE_INDEX` for `sampleIndex = SAMPLE_MB.size`, but the v1.39.1
+  clamp is `coerceIn(0, size - 1)` → 3; the expectation was corrected to `size - 1`. The run
+  was stopped after it hung in the test task and restarted incrementally.
+- Second run `:app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL in 1m 27s,
+  0 warnings, 152 tests in 23 classes, 0 failed (`CoreFormsTest` 8).
+- APK 12,469,809 B, SHA-256 `04fa17d1882338d5eccc825786613114f7c1e25927f9e1e3fdd836081255dab7`,
+  versionCode 70 / versionName 1.40.1, cert SHA-256 `ee3194a2…40853`, both ABIs, packaged
+  `libima_core.so` 649,848 / 726,320 B.
+- Benchmarks: not re-run; JSON numbers and stored forms are unchanged, the v1.40.0 numbers
+  (digest `159e8f75…`) stay the reference, and the module doc now records why.
+- Emulator (API 37, x86_64, over the v1.40.0 data, crash buffer cleared): install Success;
+  `dumpsys package` versionCode 70 / versionName 1.40.1; Hardware subtitle `Computed by the
+  Rust core: ima_core 0.6.1 (Rust).`; stored forms load through the Rust core: Training
+  `TRAINING ENGINE`, `IMA-Diode`, 16, 4, 2, 2 and the switches; Vocabulary 32 MB + `[internal]
+  input.txt`; Experiments experiment 12 with chunks 1; Datasets query `fineweb`. Saved form
+  JSON: Training max chunks 4 → 6 → tab switch 6 → force-stop relaunch 6 (restored 4) → tab
+  switch 4. Crash buffer: 0 `iqmax` / `FATAL` lines. (The first script's Hardware tap and some
+  early dumps returned no subtitle because the screen had not settled; a direct check showed
+  the subtitle and the Training form fields.)
+- Updater: before the release, Settings → Check now at 18:49:10: `Installed: v1.40.1 ·
+  source: github.com/kengineerog/phonetrainerapp / Up to date: v1.40.1 (latest release:
+  v1.40.0). / Last check: 2026-12-26 18:49:10`. After publishing: attempt 0 (18:51:17) still
+  `latest release: v1.40.0` (publish lag); attempt 1 (18:51:44): `Up to date: v1.40.1 (latest
+  release: v1.40.1). / Last check: 2026-12-26 18:51:44`, 0 crash lines.
+- Release: v1.40.1, id `499110033`, tag `v1.40.1`, asset `IMA-Trainer-1.40.1.apk` 12,469,809 B
+  digest `sha256:04fa17d1…255dab7`; body PATCHed with the updater line (len 6381, starts with
+  `rel_1401.md`). Commit `b14f418` (code) and the docs commit; remote main verified.
+
+### 5. What remains open
+
+The remaining prefs/JSON glue (`PrototypePrefs` stays Kotlin, `Datasets.metaFromBodies`
+`JSONObject(text)` read) and the small pure modules (`DownloadText`, `ConfigSplit`,
+`RestoreIndex`, roadmap item 4); arm64 device check, phone benchmark and gated-access path are
+still not covered. No second audit of this patch (one audit per round).
+
 ## 2026-12-26 — v1.40.0: Rust core step 3d (saved screen-form JSON: five forms)
 
 ### 1. What problem or opportunity was identified

@@ -5,6 +5,58 @@ history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0, v1.39.1 and v1.40.0 work).
 
+## v1.40.1 — 2026-12-27
+
+**Audit fixes for Rust core step 3d: exact org.json numeric-string rule, independent form
+oracle, pinned Kotlin choice lists, docs corrections.** `ima_core` 0.6.1, versionCode 70. No
+change to the model specification, weights, checkpoints, stored JSON shapes, prefs keys or the
+engine/tokenizer JNI names; JSON numbers and every form the app writes behave as in v1.40.0.
+
+- **`forms.rs` numeric strings in `optInt`.** org.json 20240303 converts a string value with
+  `JSONObject.stringToValue` before `optInt` reads it. New `decimal_int_ex(text, string_value)`
+  (JSON numbers pass `false`) adds the probed jar rules: a plain integer string (no `.`, `e`,
+  `E`, not `"-0"`) must be `-?(0|[1-9][0-9]*)`, so `"04"`, `"00"`, `"-04"`, `"-00"`, `"01"`,
+  `"00000000000000000005"` stay strings and give the fallback; a string with `.` or an
+  exponent is a decimal with leading zeros and a trailing dot allowed (`"5."` → 5, `"4.e1"` →
+  40, `"04.5"` → 4, `"-04.5"` → -4, `"01e1"` → 10, `"004e1"` → 40, `"45.e-1"` → 4, `"0."` → 0,
+  `"-0"` → 0, `"1e02"` → 100); when the decimal scale (`frac - exp`) does not fit an `i32`
+  (exponent beyond about 2.1 billion) org.json retries `Double.valueOf`, so a non-zero value
+  with a huge positive exponent gives the fallback (`"1e3000000000"`, `"4.0e3000000000"`,
+  `"1e2147483649"`, `"1e99999999999999999999"`), a huge negative exponent underflows to 0
+  (`"1e-3000000000"`, `"4e-3000000000"`, `"1e-2147483648"`, `"1e-99999999999999999999"`), and a
+  zero mantissa stays 0 (`"0e3000000000"`, `"1e2147483648"` → 0). The v1.40.0 text ("strict
+  JSON-number check") and the "numeric string with an exponent beyond `i64` falls back"
+  difference were wrong; both are corrected in the module docs. 35 new pinned string
+  assertions in the existing `forms.rs` rules test, 32 new `CoreFormsTest` corpus bodies.
+- **`CoreFormsTest` oracle made independent.** `oldTrainingToJson`, `oldExtrasToJson`,
+  `oldVocabToJson`, `oldExperimentToJson` and `oldConfigJson` called the new `clamped`
+  functions; the four v1.39.1 clamp bodies are now inlined as `old*Clamped`, so `toJson` and
+  `clamped(f)` = `fromJson(toJson(f))` are checked against `oldFromJson(oldToJson(f))`.
+- **Kotlin choice lists and defaults pinned.** New test
+  `kotlinChoiceListsAndDefaultsArePinnedByTheCore` round-trips every spinner value and default
+  through the core: optimizers, chunk tokens, cycles, checkpoint intervals, `maxChunks` 0 /
+  1,000,000 / limit + 1, scope and domain counts, lengths 1 / 8 / 64 / 65, sample-budget
+  indices, catalog experiment ids and 14, experiment chunk tokens and 20, chunks 0 / 257,
+  `DatasetsForm` limits 200 / 200 / 512 / 200. `CoreFormsTest` now has 8 tests (152 JVM tests
+  in 23 classes).
+- **Docs.** Removed "strict JSON-number check" and the overstated oracle wording from
+  `README.md`, `docs/ARCHITECTURE.md`, `docs/RUST_MIGRATION.md`, `docs/TESTING.md` and
+  `docs/FEATURES.md`; `docs/PROJECT_STATUS.md` current rows now show v1.40.1 / versionCode 70 /
+  152 tests / build 516 (the top row still showed 144 tests and build 514). The v1.40.0 entries
+  stay as the release record.
+- **Checks and build.** Rust `cargo test --release --offline --locked` → 35 passed on Windows
+  (36 on Unix hosts); 152 JVM tests in 23 classes, 0 failed (the first run failed the new test
+  on a wrong expectation of the test itself: `VocabularyForm.clamped(sampleIndex = size)`
+  clamps to `size - 1`); build 516 `:app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 1m 27s (incremental), 0 warnings; libraries 649,848 B / 726,320 B (41 exports);
+  APK 12,469,809 B `04fa17d1882338d5eccc825786613114f7c1e25927f9e1e3fdd836081255dab7`,
+  versionCode 70, cert unchanged; emulator (API 37, x86_64, over v1.40.0 data): install
+  Success, `ima_core 0.6.1 (Rust)`, stored forms load, Training max chunks 4 → 6 survives a tab
+  switch and a relaunch (restored 4), 0 crash lines; updater before `latest release: v1.40.0`
+  (18:49:10), after publish attempt 0 lagged (18:51:17), attempt 1 `latest release: v1.40.1`
+  (18:51:44); release 499110033, body PATCHed with the updater line. Benchmarks were not re-run
+  (JSON-number and stored-form paths are unchanged).
+
 ## v1.40.0 — 2026-12-26
 
 **Rust-first migration step 3d: the saved JSON of the five screen forms moves to the Rust

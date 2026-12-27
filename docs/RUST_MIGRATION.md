@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 649,176 B | 725,616 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0) |
+| `libima_core.so` | 649,848 B | 726,320 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -433,9 +433,10 @@ The independent audit found one behavioural difference and smaller gaps; all wer
 * Left optional (audit design notes, no behaviour gain): dropping the test-only
   `DatasetsResults.clamped` round-trip wrapper; removing the double clamp in `results_json`.
 
-## Step 3d (v1.40.0): saved screen-form JSON (Datasets, Training, Training extras, Vocabulary, Experiments)
+## Step 3d (v1.40.0, audit fixes v1.40.1): saved screen-form JSON (Datasets, Training, Training extras, Vocabulary, Experiments)
 
-The last org.json form code of step 3. New file `appcore/src/forms.rs` (1,142 lines, same
+The last org.json form code of step 3. New file `appcore/src/forms.rs` (1,142 lines in v1.40.0,
+1,215 lines in v1.40.1, same
 `serde_json` 1.0.157 now with the `arbitrary_precision` feature; no new crate):
 
 * `DatasetsForm` (`query`, `dataset_id`, `selected`), `TrainingForm` (`optimizer`,
@@ -462,18 +463,29 @@ The last org.json form code of step 3. New file `appcore/src/forms.rs` (1,142 li
 * org.json 20240303 field rules, probed against the real jar: `optInt` reads a number as
   `BigDecimal.intValue()` (integer part truncated toward zero, low 32 bits: `16.9` → 16,
   `5000000000` → 705032704, `1e30` → 1073741824, `1e32` and larger → 0; negative like
-  `-16.9` → -16), a numeric string after a strict JSON-number check (`"4"` → 4; `" 4"`,
-  `"+4"`, `"0x1"`, `"64 MB"`, `"NaN"` → fallback), so `opt_int` reads `Number::as_str()`
-  (available with `arbitrary_precision`) through the same `decimal_int`; `optBoolean` takes a
-  boolean or the strings `"true"` / `"false"` ignoring case; only an exact optimizer name
-  string counts. `hf::parse_finite` (new) restores the old rule of `hf.rs`, `hfmeta.rs` and
+  `-16.9` → -16). A string value follows org.json 20240303 `JSONObject.stringToValue`
+  (corrected in v1.40.1; the v1.40.0 text claimed a strict JSON-number check): a plain
+  integer string (no `.`, `e`, `E`, not `"-0"`) must be `-?(0|[1-9][0-9]*)`, so `"04"`,
+  `"00"`, `"-04"` and `"-00"` stay strings and give the fallback; a string with `.` or an
+  exponent is read as a decimal, including `"5."` → 5, `"4.e1"` → 40, `"04.5"` → 4,
+  `"-04.5"` → -4, `"01e1"` → 10, `"004e1"` → 40, `"45.e-1"` → 4, `"0."` → 0, `"-0"` → 0,
+  `"1e02"` → 100, `"1e000000000000000000000000002"` → 100. When `BigDecimal` fails because
+  the scale (`frac - exp`) does not fit an `i32` (exponent beyond about 2.1 billion),
+  org.json retries `Double.valueOf`: a non-zero value with a huge positive exponent becomes
+  Infinity and gives the fallback (`"1e3000000000"`, `"1e2147483649"`), a huge negative
+  exponent underflows to 0 (`"1e-3000000000"`, `"4e-3000000000"`, `"1e-2147483648"`,
+  `"1e-99999999999999999999"`), a zero mantissa stays 0 (`"0e3000000000"`); `"1e2147483648"`
+  still fits the scale and gives 0. `" 4"`, `"+4"`, `"0x1"`, `".4"`, `"4.e"`, `"4e+"`,
+  `"64 MB"`, `"NaN"` give the fallback. `decimal_int_ex(text, string_value)` implements both
+  paths; `opt_int` reads `Number::as_str()` (available with `arbitrary_precision`) and
+  string values through it; `optBoolean` takes a boolean or the strings `"true"` / `"false"`
+  ignoring case; only an exact optimizer name string counts. `hf::parse_finite` (new) restores the old rule of `hf.rs`, `hfmeta.rs` and
   `prefs.rs` that a number outside the finite `f64` range (`1e400`) makes the body invalid:
   enabling `arbitrary_precision` makes serde_json accept such numbers, so those three modules
   call `parse_finite` and keep their behavior (their 27 earlier tests pass unchanged).
 * Deliberate differences (as in steps 3a-3c): serde_json is strict on malformed JSON; an
   object with a duplicate key keeps the last value here while org.json 20240303 throws (the
-  old code gave the defaults). A numeric string with an exponent that does not fit an `i64`
-  falls back here (org.json gives 0). No form the app writes has duplicate keys. Stored JSON
+  old code gave the defaults). No form the app writes has duplicate keys. Stored JSON
   shapes and prefs keys (`datasets_form_json`, `train_form_json`, `train_extras_json`,
   `vocab_form_json`, `exp_form_json`) are unchanged; keys are written in alphabetical order by
   the serde map and read by name; JSON written by v1.39.1 loads in the core (emulator check).
@@ -492,13 +504,30 @@ The last org.json form code of step 3. New file `appcore/src/forms.rs` (1,142 li
 * Tests: 8 Rust tests in `forms.rs` (35 host tests on Windows: 7 System checks + 7 hash +
   5 hf + 4 hfmeta + 4 prefs + 8 forms; 36 on Unix hosts): old rules and round trips per form,
   engine config keys and gating, org.json number/string rules pinned, UTF-16 cut test. New
-  host JVM test `CoreFormsTest` (7 tests): the v1.39.1 org.json code is the oracle over a
-  corpus of tricky stored bodies, stored-text field equality (numbers by value), round trips,
-  `clamped`, catalog ids, non-finite scale, duplicate-key difference, `null` input. 151 JVM
+  host JVM test `CoreFormsTest` (7 tests in v1.40.0, 8 since v1.40.1): the v1.39.1 org.json
+  code is the oracle over a corpus of tricky stored bodies (with the v1.40.1 numeric-string
+  bodies added), stored-text field equality (numbers by value), round trips, `clamped`,
+  catalog ids, non-finite scale, duplicate-key difference, `null` input; since v1.40.1 the
+  old clamp bodies are inlined in the oracle (`old*Clamped`, so `toJson` and `clamped` are
+  checked against independent code) and `kotlinChoiceListsAndDefaultsArePinnedByTheCore`
+  round-trips every Kotlin optimizer, chunk-token, cycle, checkpoint-interval, scope, domain,
+  sample-index, experiment-id and chunk-token choice and default through the core. 152 JVM
   tests in 23 classes; the five existing form test classes are unchanged.
 * Benchmarks: `tools/FormsBench.java` (new; org.json 20240303, the replaced Kotlin code),
   `tools/CoreBench.java` (`-Dima.forms=1`; JNI through the `CoreNative` wrappers, 16 calls per
   run), `appcore/examples/bench.rs` (`IMA_FORMS_BENCH=1`) — numbers below.
+* v1.40.1 audit fixes (found by the v1.40.0 audit): (1) the org.json numeric-string rule
+  above (leading-zero integer strings stay strings; trailing-dot/leading-zero decimals and
+  the `i32` scale overflow → `Double` path were missing); `forms.rs` test asserts 35 new
+  pinned string cases, `CoreFormsTest` corpus adds 32 bodies; (2) the `CoreFormsTest` oracle
+  was partly circular for four forms (`old*ToJson` called the new `clamped`), now it calls
+  inlined v1.39.1 clamp bodies; (3) the Kotlin spinner lists and defaults had no pin against
+  the core constants — the new test covers them; (4) docs wording ("strict JSON-number
+  check", oracle claim, stale `PROJECT_STATUS.md` status row) corrected. 152 JVM tests in 23
+  classes, 35 Rust tests on Windows, `ima_core` 0.6.1, libraries 649,848 / 726,320 B (41
+  exports), APK 12,469,809 B `04fa17d1…255dab7`, build 516 (1m 27s incremental after the
+  failed first run, 0 warnings). No behavior change for JSON numbers or for any JSON the app
+  writes.
 
 ## Benchmarks
 
@@ -692,6 +721,10 @@ benchmark exists.
    B, APK 12,391,577 B. Step 3d **v1.40.0**: saved screen-form JSON in `forms.rs` (11 JNI
    functions, 41 in total, 8 Rust tests — 35 on Windows —, `CoreFormsTest`, 151 JVM tests,
    `ima_core` 0.6.0, libraries 649,176 / 725,616 B, APK 12,468,985 B; emulator verified).
+   Audit fixes **v1.40.1**: org.json numeric-string gate (leading zeros, trailing dot, `i32`
+   scale → `Double`), `CoreFormsTest` oracle clamps inlined, Kotlin choice lists pinned
+   through the core, docs wording; 8 `CoreFormsTest` tests, 152 JVM tests, `ima_core` 0.6.1,
+   libraries 649,848 / 726,320 B, APK 12,469,809 B.
    **Next**: the remaining prefs/JSON glue and small pure modules.
 3. **v1.37.0 (done, step 3a)** — Hugging Face tree JSON parsing in `ima_core`
    (`appcore/src/hf.rs`): page rows for `Datasets.fetchTree` and `firstFile` for
@@ -725,7 +758,7 @@ benchmark exists.
   `train_form_json`, `train_extras_json`, `vocab_form_json`, `exp_form_json`), checkpoints.
 * JNI interfaces unchanged: `Native.*` (engine, 21 functions) and `TokNative.*` (tokenizer).
   New interface: `CoreNative.*` in `libima_core.so`.
-* The APK carries one new library (`libima_core.so`: 649,176 B arm64-v8a, 725,616 B x86_64 in v1.40.0, 41 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
+* The APK carries one new library (`libima_core.so`: 649,848 B arm64-v8a, 726,320 B x86_64 in v1.40.1 (649,176 / 725,616 B in v1.40.0), 41 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface
   depends on the Rust library. Each later step is similarly reversible because the Kotlin

@@ -481,7 +481,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.6.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.6.1, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -567,8 +567,11 @@ ExperimentForm):
   20240303 as the old code used it: `str_field` (JSON string only, trimmed and cut with
   `hf::trim_kotlin` / `hf::take_utf16`), `opt_int` (number text read like
   `BigDecimal.intValue()`: integer part truncated toward zero, low 32 bits, `16.9` → 16,
-  `5000000000` → 705032704, `1e30` → 1073741824, `1e32` → 0; a numeric string after a strict
-  JSON-number check with no spaces or `+`; a huge exponent beyond `i64` → fallback), `opt_bool`
+  `5000000000` → 705032704, `1e30` → 1073741824, `1e32` → 0; a string value follows
+  org.json's string-to-number rule since v1.40.1: a plain integer string must be
+  `-?(0|[1-9][0-9]*)`, a string with `.` or an exponent is a decimal (trailing dot and
+  leading zeros allowed), and a decimal scale beyond an `i32` retries `Double`: a huge
+  negative exponent → 0, a huge positive exponent → fallback), `opt_bool`
   (a boolean, or `"true"` / `"false"` ignoring case). `hf::parse_finite` keeps the rule of
   `hf.rs` / `hfmeta.rs` / `prefs.rs` that a number outside the finite `f64` range (`1e400`)
   makes the body invalid (they call it since v1.40.0). Deliberate differences: serde_json is
@@ -630,15 +633,18 @@ ExperimentForm):
   metadata read by `configSplitIndex`) calls `searchRows` and `metaJson`; since v1.39.0
   `CoreSavedTest` (3 tests: saved results from search bodies and stored JSON, summary and
   metadata JSON against the replaced Kotlin oracles, invalid bodies and stored values) calls
-  the saved-JSON functions; since v1.40.0 `CoreFormsTest` (7 tests: the five saved screen forms,
-  the engine config JSON and clamps against the v1.39.1 org.json code, duplicate-key
-  difference, `null` input) calls the form functions; `StreamIdentityTest.hashFile*` runs
-  the Rust file hash. 151 JVM tests in 23 classes (since v1.40.0 `CoreFormsTest` compares the
-  five saved forms with the v1.39.1 org.json code; `CoreSavedTest` compares the saved rows with
+  the saved-JSON functions; since v1.40.0 `CoreFormsTest` (8 tests since v1.40.1: the five
+  saved screen forms, the engine config JSON and clamps against the v1.39.1 org.json code
+  with its clamp bodies inlined, every Kotlin choice list and default pinned through the
+  core, numeric-string rules, duplicate-key difference, `null` input) calls the form
+  functions; `StreamIdentityTest.hashFile*` runs
+  the Rust file hash. 152 JVM tests in 23 classes (since v1.40.0 `CoreFormsTest` compares the
+  five saved forms with the v1.39.1 org.json code; v1.40.1 inlines the old clamp bodies in
+  the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (649,176 B) and `x86_64`
-  (725,616 B), NDK 28.2.13676358, Android 29, 41 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (649,848 B) and `x86_64`
+  (726,320 B), NDK 28.2.13676358, Android 29, 41 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software

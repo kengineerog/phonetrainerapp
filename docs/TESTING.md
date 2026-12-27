@@ -52,7 +52,8 @@ Since v1.35.0 the Rust core crate `appcore/` has host unit tests (`cargo test --
 `appcore/`): 35 since v1.40.0 (27 since v1.39.1, 26 since v1.39.0, 23 since v1.38.1, 22 since v1.38.0, 19 since v1.37.1, 14 since v1.36.0) — numbers
 and mask, storage targets, dataset share, token row and result, GPU stages, CPU and RAM, JNI
 field order, 7 hash and manifest, 5 HF tree, 4 HF metadata/search, 4 saved Datasets JSON tests
-and 8 saved screen-form tests (`hash.rs`, `hf.rs`, `hfmeta.rs`, `prefs.rs`, `forms.rs`)
+and 8 saved screen-form tests (`hash.rs`, `hf.rs`, `hfmeta.rs`, `prefs.rs`, `forms.rs`); the
+`forms.rs` tests add the org.json numeric-string gate cases in v1.40.1
 (known SHA-256 vectors, trickling and interrupted readers, error results, descriptor ownership,
 valid/CRLF manifest, bad lines, duplicates, missing file, hash mismatch, blob sizes, empty
 `state.json`, engram magic). The Gradle task `buildCoreHost` builds the host library before
@@ -80,10 +81,12 @@ v1.39.1 (numeric ids, numeric-string counts, non-object stop) on 10 search bodie
 `resultsJson` and `resultsFromJson` against the replaced Kotlin code with org.json on stored
 results JSON, `summaryFromJson` / `summaryJson` / `metaSavedFromJson` / `metaSavedJson` on
 stored summary and metadata cases, invalid bodies and stored values) calls the saved-JSON
-functions; since v1.40.0 `CoreFormsTest` (7 tests: the five saved screen forms, the Training
-engine config JSON and clamps against the v1.39.1 org.json code as the oracle over a corpus
-of tricky stored bodies, non-finite scale → 1.0, duplicate keys keep the last value, `null`
-input) calls the form functions; and `StreamIdentityTest.hashFile*` runs
+functions; since v1.40.0 `CoreFormsTest` (8 tests since v1.40.1: the five saved screen forms,
+the Training engine config JSON and clamps against the v1.39.1 org.json code with its clamp
+bodies inlined in the oracle, a corpus of tricky stored bodies incl. the numeric-string
+rules, every Kotlin choice list and default pinned through the core, non-finite scale → 1.0,
+duplicate keys keep the last value, `null` input) calls the form functions; and
+`StreamIdentityTest.hashFile*` runs
 the Rust file hash.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
 other verification relies on the build, the host harness/CLI, and emulator runs.
@@ -867,6 +870,64 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.40.1 Audit fixes for Rust core step 3d (emulator API 37, x86_64, build 516)
+
+- What the audit found: the docs commit was not yet on the remote (pushed before this patch:
+  `63be9dd`); `optInt` on string values differed from the real org.json 20240303 jar
+  (`JSONObject.stringToValue`); the `CoreFormsTest` `old*ToJson` oracle called the new
+  `clamped` functions for four forms; the Kotlin spinner lists and defaults had no pin against
+  the core constants; `docs/PROJECT_STATUS.md` line 11 still showed 144 tests / build 514; the
+  docs said "strict JSON-number check" and overstated the oracle.
+- org.json 20240303 probe (`JSONObject.stringToValue` + `optInt("k", -777)`, real jar, 44
+  strings): plain integer strings with leading zeros stay strings (`"04"`, `"00"`, `"-04"`,
+  `"-00"`, `"01"`, `"00000000000000000005"`); strings with `.` or `e`/`E` (or `"-0"`) use
+  `BigDecimal` (`"5."` → 5, `"4.e1"` → 40, `"04.5"` → 4, `"-04.5"` → -4, `"01e1"` → 10,
+  `"004e1"` → 40, `"45.e-1"` → 4, `"0."` → 0, `"-0"` → 0, `"1e02"` → 100,
+  `"1e000000000000000000000000002"` → 100); when the scale (`frac - exp`) does not fit an
+  `i32` it retries `Double.valueOf`: `"1e3000000000"`, `"4.0e3000000000"`, `"1e2147483649"`,
+  `"1e99999999999999999999"` → fallback (Infinity), `"1e-3000000000"`, `"4e-3000000000"`,
+  `"1e-2147483648"`, `"1e-99999999999999999999"` → 0 (underflow), `"0e3000000000"` → 0,
+  `"1e2147483648"` → 0 (scale still fits); `" 4"`, `"+4"`, `"0x4"`, `".4"`, `"4.e"`, `"4e+"`,
+  `"64 MB"` → fallback.
+- Rust host tests: `cargo test --release --offline --locked` → 35 passed on Windows (36 on
+  Unix hosts); `forms.rs` still 8 tests, the rules test now has 35 new pinned string
+  assertions (`decimal_int_ex` with the string gate, trailing-dot fractions, exponent
+  overflow clamp, `i32` scale check, `Double` fallback).
+- Host JVM tests: 152 in 23 classes, 0 failed. `CoreFormsTest` now 8 tests: v1.39.1 clamp
+  bodies inlined (`old*Clamped`) for the four forms, `clamped(f)` checked as
+  `oldFromJson(oldToJson(f))`, 32 new corpus bodies, new
+  `kotlinChoiceListsAndDefaultsArePinnedByTheCore` (optimizers, chunk tokens, cycles,
+  checkpoint intervals, `maxChunks` 0 / 1,000,000 / limit + 1, scope and domain counts,
+  lengths 1 / 8 / 64 / 65, sample-budget indices and index = size, catalog experiment ids
+  and 14, experiment chunk tokens and 20, chunks 0 / 257, Datasets limits 200 / 200 / 512 /
+  200).
+- Build 516: first run (test before assemble) failed the new test at `CoreFormsTest.kt:351`
+  (`VocabularyForm.clamped(sampleIndex = SAMPLE_MB.size)` is `coerceIn(0, size - 1)` → 3, not
+  the default 1); the test was corrected and the hung run stopped. Second run
+  `:app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL in 1m 27s (incremental),
+  0 warnings, 152 tests. Android libraries rebuilt (NDK 28.2.13676358, 41 exports each):
+  649,848 B arm64-v8a, 726,320 B x86_64.
+- APK: 12,469,809 B, SHA-256
+  `04fa17d1882338d5eccc825786613114f7c1e25927f9e1e3fdd836081255dab7`, versionName 1.40.1,
+  versionCode 70, cert `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`,
+  ABIs arm64-v8a + x86_64, packaged `libima_core.so` 649,848 / 726,320 B.
+- Emulator (v1.40.1 over v1.40.0 data; crash buffer cleared): install Success, `dumpsys
+  package` versionName 1.40.1 / versionCode 70; Hardware subtitle "Computed by the Rust
+  core: ima_core 0.6.1 (Rust)."; stored forms load through the Rust core: Training
+  `TRAINING ENGINE`, Optimizer `IMA-Diode`, Chunk tokens `16`, Max chunks `4`, Fixed cycles
+  `2`, Checkpoint every `2`, switches listed; Vocabulary `32 MB` and `[internal] input.txt
+  (1.1 MB)`; Experiments experiment 12 `12. IMA-Diode vs IMA-PBF vs IMA-SGDAT` with chunks
+  `1`; Datasets query `fineweb`. Saved form JSON written by the Rust core: Training max
+  chunks `4` → `6` → tab switch `6` → force-stop relaunch `6` (restored `4`) → tab switch
+  `4`. Crash buffer: 0 `iqmax` / `FATAL` lines.
+- Benchmarks: not re-run (JSON numbers and stored forms unchanged; the v1.40.0 numbers and
+  digest stay the reference).
+- Updater: before the release (18:49:10) `Installed: v1.40.1 · Up to date: v1.40.1 (latest
+  release: v1.40.0). / Last check: 2026-12-26 18:49:10`; after publish attempt 0 (18:51:17)
+  still `latest release: v1.40.0` (publish lag), attempt 1 `Up to date: v1.40.1 (latest
+  release: v1.40.1). / Last check: 2026-12-26 18:51:44`; 0 crash lines.
+- Not checked: arm64 device, physical phone, phone benchmark, gated-access path.
 
 ### v1.40.0 Rust migration step 3d: saved screen-form JSON (emulator API 37, x86_64, build 515)
 
