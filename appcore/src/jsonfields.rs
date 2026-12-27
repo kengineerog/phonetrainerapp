@@ -24,15 +24,10 @@
 //! - `opt_string` (`optString`): a JSON string as is, `null`/missing → fallback, other JSON
 //!   values as their text (a number `5` → `"5"`, an array → its compact JSON text, an object
 //!   with sorted keys).
-//! - `opt_double` (`optDouble`, v1.49.8): a JSON number as `f64` (`BigDecimal.doubleValue()`:
-//!   `1e400` → Infinity, `1e-400` → 0, a huge integer rounds to the nearest double); a JSON
-//!   string through org.json 20240303 `stringToNumber` (first character an ASCII digit or `-`;
-//!   decimal notation → Java `BigDecimal(String)` when its syntax and exponent fit, else Java
-//!   `Double.valueOf` with a finite result: one trailing `d`/`f`/`D`/`F` suffix and trailing
-//!   spaces up to U+0020 are accepted; integer notation → org.json's leading-zero rule then
-//!   digits only, read as the nearest double); every other value gives the fallback. A
-//!   hexadecimal float string such as `"0x1.8p1"` (which org.json reads through
-//!   `Double.valueOf` only) gives the fallback here: deliberate difference.
+//! - `opt_double` (`optDouble`, v1.49.8): a JSON number as `f64` (`BigDecimal.doubleValue()`),
+//!   or a JSON string through org.json 20240303 `stringToNumber`; every other value gives the
+//!   fallback. The rules, examples and the deliberate hex-float difference are documented at
+//!   `opt_double` and `string_to_number_f64`.
 //!
 //! There are no Android or JNI types here.
 
@@ -335,7 +330,8 @@ fn string_to_number_f64(s: &str) -> Option<f64> {
 /// 9.223372036854776e18); a JSON string through `string_to_number_f64` (`"18.7"` → 18.7,
 /// `"18.7 "` and `"18.7d"` → 18.7, `"1e2"` → 100, `"-0"` → -0.0, `"04"`, `" 18.7"`,
 /// `"+5.5"`, `"NaN"`, `"Infinity"` → fallback); every other value (boolean, array, object,
-/// null, missing) gives the fallback.
+/// null, missing) gives the fallback. A hexadecimal float string such as `"0x1.8p1"` (which
+/// org.json reads through `Double.valueOf` as 3.0) gives the fallback here: deliberate difference.
 pub(crate) fn opt_double(o: &Map<String, Value>, key: &str, fallback: f64) -> f64 {
     match o.get(key) {
         Some(Value::Number(n)) => n.as_str().parse::<f64>().unwrap_or(fallback),

@@ -14,7 +14,8 @@ import java.nio.file.Files
 /**
  * Host JVM tests for the run-history rules in the Rust core (`appcore/src/protohistory.rs`,
  * v1.49.8, migration step 4h): `CoreNative.historyEntry`, `historyAppend` and `historySeed`
- * against the replaced org.json code of `PrototypeStore.historyEntry`, `appendHistory` and the
+ * against the replaced org.json code of the old `PrototypeStore.historyEntry` (removed in
+ * v1.49.9; the tests call `CoreNative.historyEntry` directly), `appendHistory` and the
  * `loadHistory` seeding, kept here as the reference (`refEntry`, `refSeed`). Pure Kotlin plus the
  * host Rust library; no Android calls.
  */

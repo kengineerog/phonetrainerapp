@@ -8,10 +8,10 @@ import java.io.File
 
 /**
  * Host JVM tests for the cached update APK rule ([cachedApkHit], [cachedApkNeedsHash],
- * [cachedApkVerified], v1.49.7; named hit codes and `cachedApkNeedsHash` since v1.49.8): the
- * reuse decision moved out of `Updates.check` into pure functions, and the hash comes from the
- * Rust core (`CoreNative.sha256File`, v1.49.6). Pure Kotlin plus the host Rust library; no
- * Android calls.
+ * [cachedApkDecision], [cachedApkVerified], v1.49.7; named hit codes and `cachedApkNeedsHash`
+ * since v1.49.8; `cachedApkDecision` with the lazy hash since v1.49.9): the reuse decision moved
+ * out of `Updates.check` into pure functions, and the hash comes from the Rust core
+ * (`CoreNative.sha256File`, v1.49.6). Pure Kotlin plus the host Rust library; no Android calls.
  */
 class UpdateCacheTest {
     private val sha = "76c41e1ace489bd4ec5599259ff6a4a1c8e5af30195cb1b2c098220417fee408"
@@ -65,6 +65,43 @@ class UpdateCacheTest {
                     assertEquals(CACHE_MISS, cachedApkHit(size, asset, "00" + sha.substring(2), sha))
                 } else {
                     assertTrue(cachedApkHit(size, asset, sha, sha) != CACHE_SHA256_VERIFIED)
+                }
+            }
+        }
+    }
+
+    @Test fun decisionHashesOnlyWhenTheHashCanDecide() {
+        var calls = 0
+        val counting = { calls++; sha }
+        assertEquals(CACHE_SHA256_VERIFIED, cachedApkDecision(12545861L, 12545861L, sha, counting)) // size matches, digest listed
+        assertEquals(1, calls)
+        calls = 0
+        assertEquals(CACHE_MISS, cachedApkDecision(12545860L, 12545861L, sha, counting)) // wrong size: miss without a hash
+        assertEquals(CACHE_MISS, cachedApkDecision(0L, 12545861L, sha, counting)) // no cached file
+        assertEquals(CACHE_MISS, cachedApkDecision(-1L, 0L, sha, counting))
+        assertEquals(0, calls)
+        assertEquals(CACHE_SIZE_VERIFIED, cachedApkDecision(100L, 100L, "", counting)) // no release digest: size is enough
+        assertEquals(0, calls)
+        assertEquals(CACHE_SHA256_VERIFIED, cachedApkDecision(100L, 0L, sha, counting)) // unknown asset size: the digest decides
+        assertEquals(1, calls)
+    }
+
+    @Test fun decisionFollowsTheHashOutcome() {
+        assertEquals(CACHE_MISS, cachedApkDecision(100L, 100L, sha) { null }) // unreadable cache
+        assertEquals(CACHE_MISS, cachedApkDecision(100L, 100L, sha) { "" })
+        assertEquals(CACHE_MISS, cachedApkDecision(100L, 100L, sha) { "00" + sha.substring(2) }) // other digest
+        assertEquals(CACHE_SHA256_VERIFIED, cachedApkDecision(100L, 100L, sha) { sha.uppercase() }) // hex case is ignored
+        var calls = 0
+        assertEquals(CACHE_MISS, cachedApkDecision(100L, 0L, "f".repeat(64)) { calls++; null }) // unknown asset size, digest listed
+        assertEquals(1, calls)
+        // Every size/digest combination gives the same code as cachedApkHit with the hash read on demand.
+        for (size in listOf(0L, 99L, 100L)) {
+            for (asset in listOf(0L, 100L)) {
+                for (digest in listOf("", sha)) {
+                    var n = 0
+                    val hit = cachedApkDecision(size, asset, digest) { n++; sha }
+                    assertEquals(cachedApkHit(size, asset, if (cachedApkNeedsHash(size, asset, digest)) sha else null, digest), hit)
+                    assertEquals(if (cachedApkNeedsHash(size, asset, digest)) 1 else 0, n)
                 }
             }
         }

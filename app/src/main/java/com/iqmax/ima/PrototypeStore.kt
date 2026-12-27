@@ -61,18 +61,6 @@ object PrototypeStore {
     fun historyFile(ctx: Context): File = File(Engine.logsDir(), HISTORY_NAME)
 
     /**
-     * Key numbers of one finished run, kept in the history file and shown in the RUN HISTORY list.
-     * The entry rule is in the Rust core (`protohistory.rs`, v1.49.8): the 13 fields, `time` =
-     * optLong("finishedAt", [finishedAt]); a non-finite double throws JSONException like the old
-     * `JSONObject.put`.
-     */
-    internal fun historyEntry(r: JSONObject, finishedAt: Long): JSONObject {
-        val text = CoreNative.historyEntry(r.toString(), finishedAt)
-            ?: throw JSONException("JSON does not allow non-finite numbers.")
-        return JSONObject(text)
-    }
-
-    /**
      * Saved run history, newest first. On first use (no history file yet) it holds the saved finished
      * result, so an existing result is not lost; nothing is invented.
      */

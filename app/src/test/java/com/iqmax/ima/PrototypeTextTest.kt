@@ -1,6 +1,7 @@
 package com.iqmax.ima
 
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -14,8 +15,8 @@ import java.util.TimeZone
 
 /**
  * Host JVM tests for the prototype text layer: [PrototypeFormat] helpers, the JSON-to-text
- * formatters of [PrototypeReport] and the history entry of [PrototypeStore]. Uses the real
- * org.json classes (`testImplementation("org.json:json")`) and no Android classes:
+ * formatters of [PrototypeReport] and the history entry from the core (`CoreNative.historyEntry`).
+ * Uses the real org.json classes (`testImplementation("org.json:json")`) and no Android classes:
  * `gradle --no-daemon testDebugUnitTest`.
  */
 class PrototypeTextTest {
@@ -23,6 +24,10 @@ class PrototypeTextTest {
     private lateinit var locale: Locale
     // 2026-12-25 14:04 UTC, the finish time used in the history tests.
     private val t1404 = 1798207440000L
+
+    /** The history entry from the Rust core (`CoreNative.historyEntry`), wrapped as Kotlin did. */
+    private fun historyEntry(r: JSONObject, fallback: Long): JSONObject =
+        JSONObject(CoreNative.historyEntry(r.toString(), fallback) ?: throw JSONException("JSON does not allow non-finite numbers."))
 
     @Before fun fixTimeZone() {
         zone = TimeZone.getDefault()
@@ -470,7 +475,7 @@ class PrototypeTextTest {
             .put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512).put("trainedTokens", 512)
             .put("loss", 18.719).put("lossNext", 12.041).put("top1Acc", 0.021).put("tokensPerSec", 2.39)
             .put("evalNll", 12.344).put("checkpoint", "proto_1225_140008")
-        val h = PrototypeStore.historyEntry(r, t1404)
+        val h = historyEntry(r, t1404)
         assertEquals(t1404, h.getLong("time"))
         assertEquals(32, h.getInt("budgetChunks"))
         assertEquals("checkpoint", h.getString("startWeights"))
@@ -483,7 +488,7 @@ class PrototypeTextTest {
         assertEquals(2.39, h.getDouble("tokensPerSec"), 0.0)
         assertEquals(12.344, h.getDouble("evalNll"), 0.0)
         assertEquals("proto_1225_140008", h.getString("checkpoint"))
-        val old = PrototypeStore.historyEntry(JSONObject(), 1000L)
+        val old = historyEntry(JSONObject(), 1000L)
         assertEquals(-1.0, old.getDouble("loss"), 0.0)
         assertEquals(-1.0, old.getDouble("lossNext"), 0.0)
         assertEquals(-1.0, old.getDouble("top1Acc"), 0.0)
@@ -546,9 +551,9 @@ class PrototypeTextTest {
     }
 
     @Test fun historyKeepsAndPrintsTheMaskedLossRange() {
-        val h = PrototypeStore.historyEntry(JSONObject().put("vocabLossMask", 11262), 1000L)
+        val h = historyEntry(JSONObject().put("vocabLossMask", 11262), 1000L)
         assertEquals(11262, h.getInt("vocabLossMask"))
-        assertEquals(0, PrototypeStore.historyEntry(JSONObject(), 1000L).getInt("vocabLossMask"))
+        assertEquals(0, historyEntry(JSONObject(), 1000L).getInt("vocabLossMask"))
         val arr = JSONArray().put(JSONObject().put("time", t1404).put("budgetChunks", 32).put("startWeights", "fresh")
             .put("trainedTokens", 512).put("loss", 18.0).put("lossNext", 9.5).put("top1Acc", 0.02)
             .put("tokensPerSec", 2.39).put("evalNll", 9.4).put("checkpoint", "proto_x").put("vocabLossMask", 11262))
