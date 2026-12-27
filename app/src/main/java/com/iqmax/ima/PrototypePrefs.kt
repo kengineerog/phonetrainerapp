@@ -5,12 +5,13 @@ import android.content.Context
 /**
  * Dashboard Automatic prototype and manual-check choices saved in the app settings
  * (`ima_settings`), so a tab switch, an activity recreation or a new app process keeps the
- * selected budget, start mode, Continue checkpoint, manual-check length and manual-check
- * boundary switch. Missing keys give the old defaults: Quick, fresh weights, latest valid,
- * 24 tokens, stop at the ACL boundary.
+ * selected budget, the Custom budget chunk count, start mode, Continue checkpoint, manual-check
+ * length and manual-check boundary switch. Missing keys give the old defaults: Quick, 1,024
+ * custom chunks, fresh weights, latest valid, 24 tokens, stop at the ACL boundary.
  */
 object PrototypePrefs {
     private const val KEY_BUDGET = "proto_budget"
+    private const val KEY_CUSTOM_CHUNKS = "proto_custom_chunks"
     private const val KEY_START_MODE = "proto_start_mode"
     private const val KEY_CHECKPOINT = "proto_continue_ckpt"
     private const val KEY_MANUAL_LEN = "proto_manual_len"
@@ -19,10 +20,17 @@ object PrototypePrefs {
     /** Manual-check length choices in tokens (spinner order; index 0 is also the sample length). */
     val MANUAL_LENGTHS = intArrayOf(AutoPrototype.SAMPLE_TOKENS, 64, AutoPrototype.MAX_CHECK_TOKENS)
 
-    /** Budget spinner index (0 = Quick, 1 = Standard, 2 = Long); 0 when unset. */
-    fun budget(ctx: Context): Int = Storage.prefs(ctx).getInt(KEY_BUDGET, 0)
+    /** Budget spinner index (0 = Quick, 1 = Standard, 2 = Long, 3 = Custom, which follows Long); 0 when unset or out of range. */
+    fun budget(ctx: Context): Int = Storage.prefs(ctx).getInt(KEY_BUDGET, 0).coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size)
     fun setBudget(ctx: Context, index: Int) {
-        Storage.prefs(ctx).edit().putInt(KEY_BUDGET, index).apply()
+        Storage.prefs(ctx).edit().putInt(KEY_BUDGET, index.coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size)).apply()
+    }
+
+    /** Last valid Custom budget chunk count (1..4,096), saved while typing; 1,024 when unset. */
+    fun customChunks(ctx: Context): Int = PrototypeFormat.clampCustomChunks(
+        Storage.prefs(ctx).getInt(KEY_CUSTOM_CHUNKS, PrototypeFormat.CUSTOM_CHUNKS_DEFAULT))
+    fun setCustomChunks(ctx: Context, chunks: Int) {
+        Storage.prefs(ctx).edit().putInt(KEY_CUSTOM_CHUNKS, PrototypeFormat.clampCustomChunks(chunks)).apply()
     }
 
     /** True when the start mode is "continue from a checkpoint"; false (fresh weights) when unset. */

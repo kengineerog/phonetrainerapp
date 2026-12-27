@@ -200,6 +200,33 @@ object PrototypeFormat {
         (AUTO_BUDGETS.lastOrNull { it.chunks <= budgetChunks } ?: AUTO_BUDGETS.first()).rate
 
     /**
+     * Custom budget limits of the Automatic prototype (v1.47.0): 1..4,096 chunks of 16 tokens
+     * (16..65,536 tokens), the bounds of the chunk field on the Dashboard. 4,096 chunks take
+     * about six hours at 3 tokens per second, a practical ceiling for one phone run.
+     */
+    const val CUSTOM_CHUNKS_MIN = 1
+    const val CUSTOM_CHUNKS_MAX = 4096
+
+    /** Chunk count shown in the Custom budget field when none was typed yet (1,024 chunks = 16,384 tokens). */
+    const val CUSTOM_CHUNKS_DEFAULT = 1024
+
+    /** Clamps a Custom budget chunk count to [CUSTOM_CHUNKS_MIN]..[CUSTOM_CHUNKS_MAX]. */
+    fun clampCustomChunks(chunks: Int): Int = chunks.coerceIn(CUSTOM_CHUNKS_MIN, CUSTOM_CHUNKS_MAX)
+
+    /**
+     * Label of the Custom budget for [chunks] chunks with [chunkTokens] tokens per chunk (v1.47.0):
+     * "Custom: 1024 chunks × 16 tokens (16,384 tokens)" (chunk counts are not grouped, only the
+     * token total is) plus the rate note of [autoLearnScale]
+     * (" · learning rate ×0.5" from 128 chunks up, no note at 1.0). The value is clamped with
+     * [clampCustomChunks]. A custom chunk count has no preset name, so saved results, history and
+     * the report show it as "N chunks".
+     */
+    fun autoCustomLabel(chunks: Int, chunkTokens: Int): String {
+        val c = clampCustomChunks(chunks)
+        return autoBudgetLabel(AutoBudget("Custom", c, autoLearnScale(c)), chunkTokens) + rateNote(autoLearnScale(c))
+    }
+
+    /**
      * Mask note of one experiment arm result (v1.26.0; one owner, shared with the arm row):
      * "" when the arm has no `vocabMaskHi` (experiments 1-12, and failed arms saved before
      * v1.25.0), " · loss masked to 11,259 ids" when the mask is applied (through [vocabLabel]),

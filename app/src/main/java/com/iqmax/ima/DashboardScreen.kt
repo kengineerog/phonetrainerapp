@@ -33,6 +33,11 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private lateinit var kStorage: TextView
     private lateinit var kExperiments: TextView
     private lateinit var autoSpinner: Spinner
+    private lateinit var autoCustomRow: LinearLayout
+    private lateinit var autoCustomEdit: EditText
+    private lateinit var autoCustomInfo: TextView
+    /** Last valid Custom budget chunk count (1..4,096); saved in the app settings at once. */
+    private var customChunksValid = PrototypeFormat.CUSTOM_CHUNKS_DEFAULT
     private lateinit var autoStartSpinner: Spinner
     private lateinit var autoCkptSpinner: Spinner
     private lateinit var autoStartHint: TextView
@@ -82,19 +87,50 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 "It uses an existing token stream or raw file first; if none exist it downloads Trelis/tiny-shakespeare/input.txt (1.1 MB, public) from Hugging Face. " +
                 "Train more continues from the newest valid checkpoint with the same budget, so each run trains the next tokens and the vs-previous line shows the change. " +
                 "Samples are masked to the built vocabulary, so the text decodes. You can also type a prompt and press Check now for a manual check; the length and boundary choice are saved. " +
-                "Standard and Long use learning rate ×0.5 (the best next-token loss at 2,048 tokens in experiment 13); Quick keeps ×1.0. " +
-                "This makes a small working prototype (512–8,192 tokens), not the 256B-token pretraining run.")
+                "Standard, Long and a custom budget of 128 chunks or more use learning rate ×0.5 (the best next-token loss at 2,048 tokens in experiment 13); Quick and smaller custom budgets keep ×1.0. " +
+                "Choose Custom to set another budget: 1–4,096 chunks (16–65,536 tokens); a large custom run can take hours on the phone. " +
+                "This makes a small working prototype (512–8,192 tokens with the presets), not the 256B-token pretraining run.")
         // Label and rate come from the one budget table (v1.28.0; used directly since v1.28.1):
         // AutoPrototype.BUDGETS was removed. The rate note text comes from PrototypeFormat.rateNote.
-        autoSpinner = act.darkSpinner(PrototypeFormat.AUTO_BUDGETS.map { b ->
+        // Since v1.47.0 the spinner has a fourth entry, Custom: its chunk count comes from a number
+        // field (1..4,096), saved while typing, and its label and rate note follow autoLearnScale.
+        val customIdx = PrototypeFormat.AUTO_BUDGETS.size
+        val budgetItems = PrototypeFormat.AUTO_BUDGETS.map { b ->
             PrototypeFormat.autoBudgetLabel(b, AutoPrototype.CHUNK_TOKENS) + PrototypeFormat.rateNote(b.rate)
+        } + "Custom budget (set chunks below)"
+        autoSpinner = act.darkSpinner(budgetItems)
+        customChunksValid = PrototypePrefs.customChunks(act)
+        autoSpinner.setSelection(PrototypePrefs.budget(act).coerceIn(0, customIdx), false)
+        autoCustomRow = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        autoCustomRow.addView(act.label("Custom budget: chunks (1..4,096; 16 tokens per chunk)", 11f, Palette.dim))
+        autoCustomEdit = act.edit(customChunksValid.toString(), "1..4096 chunks", numeric = true)
+        autoCustomRow.addView(autoCustomEdit)
+        autoCustomInfo = act.label(PrototypeFormat.autoCustomLabel(customChunksValid, AutoPrototype.CHUNK_TOKENS), 11f, Palette.text, mono = true)
+        autoCustomRow.addView(autoCustomInfo)
+        autoCustomEdit.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                // Only a valid number is saved and shown in the info line; an empty or partial edit
+                // (field cleared while typing) keeps the last valid count instead of the default.
+                // The clamped value is written back into the field on Start (budgetChunks()).
+                val v = s?.toString()?.toIntOrNull() ?: return
+                val c = PrototypeFormat.clampCustomChunks(v)
+                if (c != customChunksValid) {
+                    customChunksValid = c
+                    PrototypePrefs.setCustomChunks(act, c)
+                    autoCustomInfo.text = PrototypeFormat.autoCustomLabel(c, AutoPrototype.CHUNK_TOKENS)
+                }
+            }
         })
-        autoSpinner.setSelection(PrototypePrefs.budget(act).coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size - 1), false)
+        autoCustomRow.visibility = if (PrototypePrefs.budget(act) == customIdx) View.VISIBLE else View.GONE
         autoSpinner.onSelect { pos ->
-            val i = pos.coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size - 1)
+            val i = pos.coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size)
             if (i != PrototypePrefs.budget(act)) PrototypePrefs.setBudget(act, i)
+            autoCustomRow.visibility = if (i == customIdx) View.VISIBLE else View.GONE
         }
         auto.addV(autoSpinner)
+        auto.addV(autoCustomRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = act.dp(4f) })
         autoStartSpinner = act.darkSpinner(listOf("Start: fresh weights", "Start: continue from a checkpoint"))
         val startCont = PrototypePrefs.continueFromCheckpoint(act)
         autoStartSpinner.setSelection(if (startCont) 1 else 0, false)
@@ -480,7 +516,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     private fun startAuto() {
         if (AutoPrototype.running) { act.toast("Automatic run already active"); return }
         if (Engine.training) { act.toast("A training run is already active. Stop it first."); return }
-        val chunks = PrototypeFormat.AUTO_BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size - 1)].chunks
+        val chunks = budgetChunks()
         val cont = autoStartSpinner.selectedItemPosition == 1
         AutoPrototype.start(act, chunks, cont, if (cont) selectedCkpt else null)
         refreshAuto()
@@ -507,9 +543,22 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         PrototypePrefs.setContinueFromCheckpoint(act, true)
         startHintKey = ""
         // Start directly as a Continue run from "latest valid", independent of spinner callback timing.
-        val chunks = PrototypeFormat.AUTO_BUDGETS[autoSpinner.selectedItemPosition.coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size - 1)].chunks
+        val chunks = budgetChunks()
         AutoPrototype.start(act, chunks, true, null)
         refreshAuto()
+    }
+
+    /**
+     * Chunk budget of the Automatic spinner: a preset's chunk count, or the Custom field value
+     * clamped to 1..4,096 (written back into the field when the typed text is missing or out of range).
+     */
+    private fun budgetChunks(): Int {
+        val i = autoSpinner.selectedItemPosition.coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size)
+        if (i < PrototypeFormat.AUTO_BUDGETS.size) return PrototypeFormat.AUTO_BUDGETS[i].chunks
+        val chunks = PrototypeFormat.clampCustomChunks(customChunksValid)
+        customChunksValid = chunks
+        if (autoCustomEdit.text.toString().toIntOrNull() != chunks) autoCustomEdit.setText(chunks.toString())
+        return chunks
     }
 
     /** Rebuild the Continue checkpoint selector: "Latest valid: <name>" plus one line per valid checkpoint. */

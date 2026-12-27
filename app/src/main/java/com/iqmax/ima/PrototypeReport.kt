@@ -181,7 +181,9 @@ object PrototypeReport {
         for (i in 0 until minOf(arr.length(), max)) {
             val h = arr.optJSONObject(i) ?: continue
             val chunks = h.optInt("budgetChunks", 0)
-            val name = budgetName(chunks).ifEmpty { "$chunks chunks" }
+            val name = budgetName(chunks)
+            // "Quick 32 chunks", or "64 chunks" for a count without a preset name (custom or older runs).
+            val budgetText = if (name.isEmpty()) "$chunks chunks" else "$name $chunks chunks"
             val start = when (h.optString("startWeights")) {
                 "fresh" -> "fresh weights"
                 "checkpoint" -> "from ${h.optString("resumedFrom")} (" + String.format(Locale.US, "%,d", h.optLong("resumedTokens", 0)) + " tokens before)"
@@ -190,7 +192,7 @@ object PrototypeReport {
             val top1 = h.optDouble("top1Acc", -1.0)
             val sb = StringBuilder()
             sb.append("#").append(i + 1).append("  ").append(date.format(java.util.Date(h.optLong("time", 0L))))
-                .append(" · ").append(name).append(" ").append(chunks).append(" chunks · ").append(start).append("\n")
+                .append(" · ").append(budgetText).append(" · ").append(start).append("\n")
             sb.append("    ").append(String.format(Locale.US, "%,d", h.optLong("trainedTokens", 0))).append(" tokens · EMA ")
                 .append(PrototypeFormat.f3(h.optDouble("loss", -1.0))).append(" · next ").append(PrototypeFormat.f3(h.optDouble("lossNext", -1.0)))
                 .append(" · top-1 ").append(if (top1 >= 0) PrototypeFormat.pct(top1) else "–")

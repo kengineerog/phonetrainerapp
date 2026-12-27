@@ -495,7 +495,7 @@ class PrototypeTextTest {
         assertEquals("#1  12-25 14:04 · Quick 32 chunks · from proto_1225_110754 (512 tokens before)\n" +
             "    512 tokens · EMA 18.719 · next 12.041 · top-1 2.1% · eval 12.344\n" +
             "    2.39 tok/s · proto_1225_140008", lines[0])
-        assertEquals("#2  12-25 14:04 · 64 chunks 64 chunks · start not recorded\n" +
+        assertEquals("#2  12-25 14:04 · 64 chunks · start not recorded\n" +
             "    0 tokens · EMA – · next – · top-1 – · eval –\n" +
             "    0.00 tok/s · no checkpoint", lines[1])
         assertEquals(1, PrototypeReport.formatHistory(arr, 1).size)
@@ -733,6 +733,39 @@ class PrototypeTextTest {
         assertEquals(1.0, PrototypeFormat.autoLearnScale(64), 0.0)  // 64 chunks: largest budget <= 64 is Quick (v1.23.0 probe: no gain at 0.5)
         assertEquals(1.0, PrototypeFormat.autoLearnScale(127), 0.0)
         assertEquals(0.5, PrototypeFormat.autoLearnScale(256), 0.0) // between Standard and Long -> Standard rate
+    }
+
+    @Test fun customBudgetLimitsLabelAndRateRule() {
+        // v1.47.0: the Custom budget entry on the Dashboard (1..4,096 chunks of 16 tokens) adds no
+        // entry to AUTO_BUDGETS: the three presets and their names stay unchanged.
+        assertEquals(1, PrototypeFormat.CUSTOM_CHUNKS_MIN)
+        assertEquals(4096, PrototypeFormat.CUSTOM_CHUNKS_MAX)
+        assertEquals(1024, PrototypeFormat.CUSTOM_CHUNKS_DEFAULT)
+        assertEquals(3, PrototypeFormat.AUTO_BUDGETS.size)
+        assertEquals(1, PrototypeFormat.clampCustomChunks(0))
+        assertEquals(1, PrototypeFormat.clampCustomChunks(-500))
+        assertEquals(1, PrototypeFormat.clampCustomChunks(Int.MIN_VALUE))
+        assertEquals(24, PrototypeFormat.clampCustomChunks(24))
+        assertEquals(4096, PrototypeFormat.clampCustomChunks(4097))
+        assertEquals(4096, PrototypeFormat.clampCustomChunks(Int.MAX_VALUE))
+        // The rate of a custom budget follows the preset rule: 1.0 below 128 chunks (Quick's rate), 0.5 from 128 chunks up.
+        assertEquals(1.0, PrototypeFormat.autoLearnScale(1), 0.0)
+        assertEquals(1.0, PrototypeFormat.autoLearnScale(24), 0.0)
+        assertEquals(1.0, PrototypeFormat.autoLearnScale(127), 0.0)
+        assertEquals(0.5, PrototypeFormat.autoLearnScale(128), 0.0)
+        assertEquals(0.5, PrototypeFormat.autoLearnScale(4096), 0.0)
+        // Label: the preset shape with the name "Custom", the rate note only when the rate is not 1.0.
+        assertEquals("Custom: 24 chunks × 16 tokens (384 tokens)", PrototypeFormat.autoCustomLabel(24, 16))
+        assertEquals("Custom: 127 chunks × 16 tokens (2,032 tokens)", PrototypeFormat.autoCustomLabel(127, 16))
+        assertEquals("Custom: 128 chunks × 16 tokens (2,048 tokens) · learning rate ×0.5", PrototypeFormat.autoCustomLabel(128, 16))
+        assertEquals("Custom: 1024 chunks × 16 tokens (16,384 tokens) · learning rate ×0.5", PrototypeFormat.autoCustomLabel(1024, 16))
+        assertEquals("Custom: 4096 chunks × 16 tokens (65,536 tokens) · learning rate ×0.5", PrototypeFormat.autoCustomLabel(99999, 16))
+        assertEquals("Custom: 1 chunks × 16 tokens (16 tokens)", PrototypeFormat.autoCustomLabel(0, 16)) // clamped to 1
+        // A custom chunk count has no preset name: history, detail, report and comparison keep "N chunks".
+        assertEquals("", PrototypeFormat.autoBudgetName(24))
+        assertEquals("", PrototypeFormat.autoBudgetName(1024))
+        assertEquals("", PrototypeFormat.autoBudgetName(4096))
+        assertNull(PrototypeFormat.autoBudget(1024))
     }
 
     @Test fun armMaskNoteCoversAllArmKinds() {
