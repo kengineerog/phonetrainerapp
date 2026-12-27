@@ -957,7 +957,9 @@ package installer from Settings. Since v1.49.6 the version comparison runs in th
 `CoreNative.sha256File` (`Updates.cachedSha256`); a cached APK that cannot be read is a cache miss
 (the check succeeds and offers the download again). Since v1.49.7 the reuse decision is the pure
 helper `cachedApkHit` / `cachedApkVerified` (`UpdateCache.kt`): 2 = size and SHA-256 match, 1 = size
-only (release lists no digest), 0 = miss; the hash is read only when the release lists a digest.
+only (release lists no digest), 0 = miss; the hash is read only when the release lists a digest
+(with no digest an unreadable cached file with the right size shows `size verified`; before
+v1.49.7 the always-computed hash failed the check there).
 
 ## Native engine
 

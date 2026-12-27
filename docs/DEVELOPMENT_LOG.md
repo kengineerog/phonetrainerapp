@@ -30,7 +30,8 @@ v1.49.6 was installed.
 - `appcore/src/lib.rs`, `Cargo.toml`, `Cargo.lock`: `ima_core` 0.14.0.
 - `app/src/main/java/com/iqmax/ima/UpdateCache.kt` (new): `cachedApkHit`, `cachedApkVerified`.
   `Update.kt`: the cached branch uses them; the hash is computed only when the release lists a
-  digest and the size matches.
+  digest and the size matches (with no release digest an unreadable cached file with the right size
+  now shows `size verified`; v1.49.6 failed the check there because the hash was always computed).
 - Tests: `UpdateCacheTest` (6 tests), `UpdateVersionTest.trimMatchesKotlinStringTrimForEveryBmpChar`
   (parity over all BMP characters against the replaced Kotlin rule). Version 93 / "1.49.7".
 - `CoreNative.kt`: doc example `ima_core 0.14.0 (Rust)` and a note on the v1.49.7 trim rule.
@@ -74,6 +75,15 @@ audit gaps are closed and the update path was verified on the device through the
 - Tapping `Install update` through the Android system installer was not exercised.
 - A cached update APK that becomes unreadable on the device (cache-miss branch) was not
   provoked; the rule is covered by `UpdateCacheTest` on the host.
+- The `cachedApkHit` wiring inside `Updates.check` (v1.49.7) was not run on the device: the cached
+  check in the emulator run was served by the v1.49.6 app, and v1.49.7 only saw `Up to date`. The
+  next release's update flow runs it in the installed v1.49.7 app.
+- With no release digest an unreadable cached file of the right size now shows `size verified`
+  (v1.49.6 failed the check there, because the hash was always computed); recorded in CHANGELOG.
+- Follow-ups for v1.49.8: fold the `sizeOk` guard in `Updates.check` into `UpdateCache.kt` (one
+  owner for the size rule), name the hit codes, add multi-digit cases to the BMP parity test, and
+  fix the two comments in `netupdate.rs` that name the test `trimMatchesKotlinStringTrim` (the
+  real name is `trimMatchesKotlinStringTrimForEveryBmpChar`).
 - arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
 
 ---
