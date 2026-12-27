@@ -852,12 +852,20 @@ classification stays in Kotlin (it needs the Java exception types).
   failing with the hash error.
 - Tests: new `UpdateVersionTest` (4 tests); `NetErrorTest` 2 tests unchanged; 189 JVM tests in
   25 classes, 0 failed.
+- Known difference (found by the v1.49.6 audit): the core trims with `c.is_whitespace() &&
+  c != '\u{00A0}'` (Unicode White_Space minus NBSP) while Kotlin `trim()` uses
+  `Character.isWhitespace || Character.isSpaceChar`: NBSP and U+001C–U+001F are trimmed by Kotlin
+  and kept by the core, U+0085 is trimmed by the core and kept by Kotlin. No real tag or version
+  name uses these characters. Fix planned for v1.49.7 (Kotlin-exact predicate and boundary tests).
 - No new parity probe: the Rust tests cover the rules, and `UpdateVersionTest` / `NetErrorTest`
   call the core through JNI on the host. No benchmark: the rules run once per update check.
 - Checks: build 538 (2m 31s, 0 warnings, 189 JVM tests), 54 Rust tests on Windows (55 on Unix
   hosts), libraries 692,168 / 774,640 B (56 exports each), APK 12,545,861 B `76c41e1a…`,
   `ima_core` 0.13.0, versionCode 92; emulator: release APK over v1.49.5 data: versionCode 92 / 1.49.6; fresh Custom 1 chunk → READY 20 s → `proto_1227_074544` (16 tokens, 3.08 tok/s, 6,640 ms/chunk, EMA 13.866; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); System checks card `Computed by the Rust core: ima_core 0.13.0 (Rust).`; Settings → Check now before the release was published: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.5).` / `Last check: 2026-12-27 07:47:58`; saved test token, airplane mode on, Hardware → Test token: `Token not checked: network unavailable (no connection or timeout)`; token cleared, airplane mode off, reset to Quick/fresh; crash buffer 0 lines;
-  update path with the published v1.49.6: the platform refuses a release-APK downgrade (`-d` is debuggable-only), so the app was uninstalled on the main AVD (this removed the test AVD's app data) and v1.49.5 installed fresh; first launch 07:56:53: `Installed: v1.49.5 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.6 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`; Check now again 07:56:58: the same ready text in 2.4 s with no download phase (cached APK hash from `CoreNative.sha256File`); `adb install -r` of the v1.49.6 release APK over v1.49.5 (versionCode 92), Check now: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.6).` / `Last check: 2026-12-27 08:02:24`; reset to Quick/fresh; crash buffer 0 lines.
+  installed over 1.49.5: `Up to date: v1.49.6 (latest release: v1.49.6).`; the update download and
+  cached-APK flow on the device ran in the v1.49.5 app (installed fresh after an uninstall; its
+  Kotlin code), so the core's newer-release (true) branch and `cachedSha256` were not exercised on
+  the device.
 
 ## Benchmarks
 
@@ -1134,10 +1142,11 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    network-error text in `netupdate.rs`, cached update APK hash via the core `sha256File` (2 JNI
    exports, 56 in total, 4 new Rust tests, 54 Rust tests on Windows (55 on Unix hosts), 189 JVM
    tests in 25 classes, `ima_core` 0.13.0, libraries 692,168 / 774,640 B, APK 12,545,861 B
-   `76c41e1a…`, versionCode 92; emulator verified; update path 1.49.5 → 1.49.6 verified on the
-   emulator: downloaded with SHA-256 verified, cached check through the core hash, up to date
-   after the reinstall). Next candidates: `PrototypeFormat` text formatting (64 host tests as the
-   parity oracle, but a large JNI surface), `PrototypeStore` history JSON; `PrefsJson` and
+   `76c41e1a…`, versionCode 92; emulator verified: the v1.49.6 app compared versions through the
+   core and showed the core error text; the download/cached flow on the device ran in the v1.49.5
+   app). Next candidates: audit follow-up v1.49.7 (Kotlin-exact trim in `netupdate.rs`, pure
+   cached-APK decision helper with host tests), `PrototypeFormat` text formatting (64 host tests as
+   the parity oracle, but a large JNI surface), `PrototypeStore` history JSON; `PrefsJson` and
    `PrototypePrefs` stay Kotlin (SharedPreferences calls without JSON or rule logic). These
    small modules move for one core in Rust, not for speed.
 5. **C++ engine evaluation by module** — start with `spec.cpp` (golden JSON vectors) and

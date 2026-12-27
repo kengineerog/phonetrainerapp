@@ -67,18 +67,26 @@ and 774,640 B (x86_64), 56 Java exports each. Build 538: `./gradlew --no-daemon
 25 classes, 0 failed, `grep -c '^w: '` = 0, no `warning` lines. APK 12,545,861 B
 `76c41e1a…17fee408`, versionCode 92 / 1.49.6, cert unchanged, packaged `libima_core.so`
 692,168 / 774,640 B. Emulator, release APK over v1.49.5 data (main AVD `ima_test`, versionCode 92 /
-1.49.6): versionCode 92 / 1.49.6; fresh Custom 1 chunk → READY 20 s → `proto_1227_074544` (16 tokens, 3.08 tok/s, 6,640 ms/chunk, EMA 13.866; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); System checks card `Computed by the Rust core: ima_core 0.13.0 (Rust).`; Settings → Check now before the release was published: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.5).` / `Last check: 2026-12-27 07:47:58`; saved test token, airplane mode on, Hardware → Test token: `Token not checked: network unavailable (no connection or timeout)`; token cleared, airplane mode off, reset to Quick/fresh; crash buffer 0 lines. Update path with the published v1.49.6: the platform refuses a release-APK downgrade (`-d` is debuggable-only), so the app was uninstalled on the main AVD (this removed the test AVD's app data) and v1.49.5 installed fresh; first launch 07:56:53: `Installed: v1.49.5 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.6 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`; Check now again 07:56:58: the same ready text in 2.4 s with no download phase (cached APK hash from `CoreNative.sha256File`); `adb install -r` of the v1.49.6 release APK over v1.49.5 (versionCode 92), Check now: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.6).` / `Last check: 2026-12-27 08:02:24`; reset to Quick/fresh; crash buffer 0 lines.
+1.49.6): versionCode 92 / 1.49.6; fresh Custom 1 chunk → READY 20 s → `proto_1227_074544` (16 tokens, 3.08 tok/s, 6,640 ms/chunk, EMA 13.866; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); System checks card `Computed by the Rust core: ima_core 0.13.0 (Rust).`; Settings → Check now before the release was published: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.5).` / `Last check: 2026-12-27 07:47:58`; saved test token, airplane mode on, Hardware → Test token: `Token not checked: network unavailable (no connection or timeout)`; token cleared, airplane mode off, reset to Quick/fresh; crash buffer 0 lines. `adb install -r` of the v1.49.6 release APK over 1.49.5, Check now: `Up to date: v1.49.6 (latest release: v1.49.6).`; reset to Quick/fresh; crash buffer 0 lines. The update path with the published v1.49.6 (fresh v1.49.5 install after an uninstall, since the platform refuses a release-APK downgrade) was run by the v1.49.5 app (old Kotlin `isNewer` / `sha256Hex`), not by v1.49.6: the platform refuses a release-APK downgrade (`-d` is debuggable-only), so the app was uninstalled on the main AVD (this removed the test AVD's app data) and v1.49.5 installed fresh; first launch 07:56:53: `Installed: v1.49.5 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.6 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`; Check now again 07:56:58: the same ready text in 2.4 s with no download phase (cached APK, v1.49.5 Kotlin `sha256Hex`); `adb install -r` of the v1.49.6 release APK over v1.49.5 (versionCode 92), Check now: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.6).` / `Last check: 2026-12-27 08:02:24`; reset to Quick/fresh; crash buffer 0 lines. The v1.49.6 app on the device therefore exercised the core version compare (false cases only) and the core error text; `cachedSha256` and the newer-release (true) branch were not exercised on the device.
 
 ### 7. Results
 v1.49.6 released: commit `23a684c`, tag `v1.49.6`, release id `499720169`. Two roadmap candidates
-(`NetError`, the `Update` hash) are closed together with the version compare; the next candidates
-are `PrototypeFormat` text formatting and `PrototypeStore` history JSON.
+(`NetError`, the `Update` hash) are closed together with the version compare. After the v1.49.6
+audit the record was corrected (the device update flow ran in the v1.49.5 app, not in the core);
+the trim difference and the untested cache-miss branch go into v1.49.7.
 
 ### 8. What remains unresolved
-- Tapping `Install update` through the Android system installer was not exercised this round (the
-  flow was exercised up to the ready text with SHA-256 verified).
-- The cache-miss branch (cached APK present with the right size but unreadable) has host tests
-  for the core hash error path only; it was not provoked on the device.
+- The device run of the update flow (available → downloaded with SHA-256 verified → cached check)
+  was made by the v1.49.5 app, installed fresh after an uninstall (the platform refuses a
+  release-APK downgrade); the v1.49.6 app on the device only answered `Up to date` (older and
+  equal releases through the core compare). The core's newer-release (true) branch is covered by
+  `UpdateVersionTest` through JNI on the host; `Updates.cachedSha256` has no host test yet.
+- The cache-miss branch (cached APK present with the right size but unreadable) has no test; it
+  was not provoked on the device. A pure decision helper with host tests is planned for v1.49.7.
+- The core trim predicate (`is_whitespace` minus NBSP) differs from Kotlin `trim()`
+  (`isWhitespace || isSpaceChar`) for NBSP, U+001C–U+001F and U+0085 (found by the v1.49.6
+  audit); fix planned for v1.49.7.
+- Tapping `Install update` through the Android system installer was not exercised.
 - arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
 
 ---
