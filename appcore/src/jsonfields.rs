@@ -1,6 +1,7 @@
 //! org.json 20240303-compatible JSON field readers shared by the core modules (v1.45.1).
 //!
-//! `forms.rs`, `hf.rs`, `hfmeta.rs`, `streamidentity.rs` and (since v1.49.8) `protohistory.rs`
+//! `forms.rs`, `hf.rs`, `hfmeta.rs`, `streamidentity.rs`, (since v1.49.8) `protohistory.rs` and
+//! (since v1.49.10) `protoeval.rs`
 //! replaced `org.json` code that read fields from a `JSONObject`. Their generic field readers lived in feature modules
 //! (`opt_int`, `opt_long` and `opt_bool` in `forms.rs`, `opt_string` in `hf.rs`); since v1.45.1
 //! they live here with no behavior change, so one module owns the org.json 20240303 rules:

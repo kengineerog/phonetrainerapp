@@ -10,7 +10,9 @@ import java.util.Locale
  * through [CoreNative]. The replaced Kotlin rules are kept here as the parity oracle: the mask
  * rule, the uniform-reference label parsing (`idsFromLabel`), the org.json mask reads and the
  * reference choice of the held-out line (`unseenSummary`). The number text of that line stays
- * Kotlin `String.format`, so it is not part of the core.
+ * Kotlin `String.format`, so it is not part of the core. Since v1.49.11 `evalReference` returns
+ * the value as a JNI `double`; the spec constants are locked to the core rules and the `ln`
+ * text is compared with `Math.log` for every id from 2 to 256,000.
  */
 class CoreEvalTest {
     private fun oldNormalizeMask(mask: Int): Int = if (mask in 2..256000) mask else 0
@@ -137,14 +139,28 @@ class CoreEvalTest {
             "uniform reference 9.329 (ln 11,262)", PrototypeFormat.unseenSummary(r))
     }
 
-    @Test fun uniformReferenceMatchesJavaMathLogOnSampledIds() {
-        val ids = (2..300) + (301..256000 step 997) + listOf(11262, 256000, 255999, 100000, 123456)
-        for (id in ids) {
+    @Test fun specConstantsMatchTheCoreRules() {
+        assertEquals(PrototypeFormat.VOCAB_SIZE, CoreNative.evalNormalizeMask(PrototypeFormat.VOCAB_SIZE))
+        assertEquals(PrototypeFormat.MASK_MIN, CoreNative.evalNormalizeMask(PrototypeFormat.MASK_MIN))
+        assertEquals(0, CoreNative.evalNormalizeMask(PrototypeFormat.MASK_MIN - 1))
+        assertEquals(0, CoreNative.evalNormalizeMask(PrototypeFormat.VOCAB_SIZE + 1))
+        assertEquals(PrototypeFormat.VOCAB_LABEL, CoreNative.evalVocabLabel(0))
+        assertEquals(PrototypeFormat.VOCAB_SIZE, CoreNative.evalIdsFromLabel(PrototypeFormat.VOCAB_LABEL))
+        assertEquals(PrototypeFormat.VOCAB_SIZE - 1, CoreNative.evalVocabMask(PrototypeFormat.VOCAB_SIZE - 1, 16))
+        assertEquals(0, CoreNative.evalVocabMask(PrototypeFormat.VOCAB_SIZE, 16))
+        val ref = CoreNative.evalReference("{}")!!
+        assertEquals(PrototypeFormat.UNIFORM_NLL.toBits(), ref.first.toBits())
+        assertEquals(Math.log(PrototypeFormat.VOCAB_SIZE.toDouble()).toBits(), ref.first.toBits())
+        assertEquals(PrototypeFormat.VOCAB_LABEL, ref.second)
+    }
+
+    @Test fun uniformReferenceFormatsLikeMathLogForEveryId() {
+        for (id in 2..256000) {
             val got = CoreNative.evalReference("""{"evalUniformLabel":"$id"}""")!!
-            assertEquals("id $id", id, CoreNative.evalIdsFromLabel(id.toString()))
-            assertEquals("id $id", String.format(Locale.US, "%.3f", Math.log(id.toDouble())),
+            assertEquals("label $id", id.toString(), got.second)
+            assertEquals("ln text $id", String.format(Locale.US, "%.3f", Math.log(id.toDouble())),
                 String.format(Locale.US, "%.3f", got.first))
-            assertEquals("id $id", id.toString(), got.second)
+            if (id % 4096 == 0) assertEquals("ids $id", id, CoreNative.evalIdsFromLabel(got.second))
         }
     }
 }

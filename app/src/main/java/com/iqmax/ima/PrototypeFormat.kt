@@ -94,9 +94,9 @@ object PrototypeFormat {
      * label is printed without an "(ln …)" suffix (no guessed id count). Shared by the `unseen`
      * check and the `unseen:` line of the card detail and report. Since v1.49.10 the reference
      * choice (label → ln ids, stored NLL fallbacks) runs in the Rust core
-     * (`CoreNative.evalReference`); this function formats the numbers with
-     * `String.format(Locale.US, ...)`, because the rounding of `%.3f` / `%.2f` at a tie belongs
-     * to the platform `Formatter`.
+     * (`CoreNative.evalReference`; since v1.49.11 the value arrives as a JNI `double` and the
+     * label as text); this function formats the numbers with `String.format(Locale.US, ...)`,
+     * because the rounding of `%.3f` / `%.2f` at a tie belongs to the platform `Formatter`.
      */
     fun unseenSummary(r: JSONObject): String {
         val nll = r.optDouble("evalNll", -1.0)

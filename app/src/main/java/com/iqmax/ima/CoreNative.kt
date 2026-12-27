@@ -34,7 +34,9 @@ package com.iqmax.ima
  * (`historyEntry`, `historyAppend`, `historySeed`; `appcore/src/protohistory.rs`; the JNI
  * surface is 59 functions).
  * Since v1.49.10 (step 4i) the mask and evaluation rules of the automatic prototype are built
- * in the core (`eval*`; `appcore/src/protoeval.rs`; the JNI surface is 66 functions).
+ * in the core (`eval*`; `appcore/src/protoeval.rs`); since v1.49.11 (step 4i audit follow-up)
+ * `evalReference` gets the value as a JNI `double` and the label as a string (the JNI surface
+ * is 67 functions).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -76,7 +78,7 @@ object CoreNative {
     external fun nativeSearchRows(body: String): Array<String>
     external fun nativeMetaFields(id: String, body: String, splitsBody: String): Array<String>?
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.15.0 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.17.0 (Rust)`. */
     fun version(): String = nativeVersion()
 
     /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */
@@ -405,13 +407,13 @@ object CoreNative {
      * Uniform reference of the held-out line from a result JSON text as (uniform value, ln label):
      * a valid `evalUniformLabel` gives ln(ids) with the label text; else a stored `evalUniformNll`
      * within 5e-4 of ln 256,000 gives the full head; else a positive stored value alone (label "");
-     * else the full head. null on failure.
+     * else the full head. The value crosses as a JNI `double` (exact IEEE-754) and the label as a
+     * string; null on failure.
      */
     fun evalReference(resultJson: String): Pair<Double, String>? = runCatching {
-        val a = nativeEvalReference(resultJson) ?: return null
-        if (a.size != 2) return null
-        val bits = a[0]?.toLongOrNull() ?: return null
-        Double.fromBits(bits) to (a[1] ?: "")
+        val value = nativeEvalReferenceValue(resultJson)
+        val label = nativeEvalReferenceLabel(resultJson) ?: return null
+        value to label
     }.getOrNull()
 
     private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
@@ -449,5 +451,6 @@ object CoreNative {
     private external fun nativeEvalIdsFromLabel(label: String): Int
     private external fun nativeEvalLossMask(resultJson: String): Int
     private external fun nativeEvalMask(evalJson: String): Int
-    private external fun nativeEvalReference(resultJson: String): Array<String>?
+    private external fun nativeEvalReferenceValue(resultJson: String): Double
+    private external fun nativeEvalReferenceLabel(resultJson: String): String?
 }
