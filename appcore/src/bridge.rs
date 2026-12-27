@@ -21,7 +21,9 @@
 //! the normalized lists as flat fields (`[config count, configs…, split count, splits…]`),
 //! `nativeConfigSplitResolve` takes the lists, flat pattern triples (path, config, split) and one
 //! path and returns `String[2]` = config, split, `nativeConfigSplitLabel` / `nativeConfigSplitTag`
-//! return the display texts, and `nativeConfigSplitIsDataName` tests a file name.
+//! return the display texts, and `nativeConfigSplitIsDataName` tests a file name. Spinner index
+//! restore (`restoreindex.rs`; v1.44.0, step 4d): `nativeRestoreIndex` takes the item keys, the
+//! stored key (null = none) and the previous position and returns the index to select.
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -585,4 +587,20 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeConfigSplitIsDataName
 ) -> jboolean {
     let b = jstr(&mut env, &base);
     if configsplit::is_data_name(&b) { 1 } else { 0 }
+}
+
+// ---- Step 4d (v1.44.0): spinner index restore (appcore/src/restoreindex.rs) ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeRestoreIndex(
+    mut env: JNIEnv,
+    _this: JObject,
+    keys: JObjectArray,
+    prev_key: JString,
+    prev_pos: jint,
+) -> jint {
+    let k = jstrs(&mut env, &keys);
+    // A null stored key never searches (Kotlin `prevKey: String?`); an empty key is a key.
+    let pk = if prev_key.as_raw().is_null() { None } else { Some(jstr(&mut env, &prev_key)) };
+    restoreindex::restore_index(&k, pk.as_deref(), prev_pos as i64) as jint
 }

@@ -21,7 +21,8 @@ package com.iqmax.ima
  * `vocabularyForm*`, `experimentForm*`; `appcore/src/forms.rs`). Since v1.42.0 (step 4b) it
  * builds the Datasets-tab download status lines (`download*`; `appcore/src/download.rs`).
  * Since v1.43.0 (step 4c) it resolves the dataset config and split of a repository file path
- * (`configSplit*`; `appcore/src/configsplit.rs`).
+ * (`configSplit*`; `appcore/src/configsplit.rs`). Since v1.44.0 (step 4d) it restores the
+ * spinner index after a list rebuild or a Rescan (`restoreIndex`; `appcore/src/restoreindex.rs`).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -63,7 +64,7 @@ object CoreNative {
     external fun nativeSearchRows(body: String): Array<String>
     external fun nativeMetaFields(id: String, body: String, splitsBody: String): Array<String>?
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.9.1 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.10.0 (Rust)`. */
     fun version(): String = nativeVersion()
 
     /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */
@@ -288,6 +289,16 @@ object CoreNative {
     fun configSplitIsDataName(base: String): Boolean =
         runCatching { nativeConfigSplitIsDataName(base) }.getOrElse { false }
 
+    // ---- Step 4d (v1.44.0): spinner index restore (appcore/src/restoreindex.rs) ----
+
+    /**
+     * Index to select in a list of item keys: the first item whose key equals [prevKey], else
+     * [prevPos] clamped to the list (0 when the list is empty). Failure → 0.
+     */
+    fun restoreIndex(keys: Array<String>, prevKey: String?, prevPos: Int): Int =
+        runCatching { nativeRestoreIndex(keys, prevKey, prevPos) }.getOrElse { -1 }
+            .let { if (it in keys.indices) it else 0 }
+
     private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
     private external fun nativeDatasetsFormJson(fields: Array<String>): String?
     private external fun nativeTrainingFormFromJson(json: String): Array<String>?
@@ -309,4 +320,5 @@ object CoreNative {
     private external fun nativeConfigSplitLabel(config: String, split: String): String?
     private external fun nativeConfigSplitTag(config: String, split: String): String?
     private external fun nativeConfigSplitIsDataName(base: String): Boolean
+    private external fun nativeRestoreIndex(keys: Array<String>, prevKey: String?, prevPos: Int): Int
 }

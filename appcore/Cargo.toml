@@ -1,8 +1,8 @@
 [package]
 name = "ima_core"
-version = "0.9.1"
+version = "0.10.0"
 edition = "2021"
-description = "IMA core logic in Rust (libima_core.so): pure application logic behind a thin JNI bridge (System checks; file SHA-256 and checkpoint manifest verification; Hugging Face tree parsing, search rows and typed dataset metadata; saved Datasets JSON; saved screen forms; download status lines; dataset config/split resolution)"
+description = "IMA core logic in Rust (libima_core.so): pure application logic behind a thin JNI bridge (System checks; file SHA-256 and checkpoint manifest verification; Hugging Face tree parsing, search rows and typed dataset metadata; saved Datasets JSON; saved screen forms; download status lines; dataset config/split resolution; spinner index restore)"
 
 [lib]
 name = "ima_core"

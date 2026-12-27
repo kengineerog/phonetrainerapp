@@ -21,7 +21,9 @@
 //!   begin, progress, failed and finished texts with the UI byte sizes;
 //! - dataset config/split resolution (`configsplit.rs`, v1.43.0, migration step 4c): the
 //!   `ConfigSplitIndex` rules (card path globs, split names in file names and folders, config
-//!   folders and the single-config rule), data-file names, and the label and tag texts.
+//!   folders and the single-config rule), data-file names, and the label and tag texts;
+//! - spinner index restore (`restoreindex.rs`, v1.44.0, migration step 4d): the `restoreIndex`
+//!   rule (the stored key match wins, else the previous position clamped).
 //!
 //! The crate has no Android or JNI types; the JNI bridge is `bridge.rs` and the Kotlin side is
 //! `CoreNative.kt` plus the existing callers (`SystemChecks.kt`, `Datasets.kt`,
@@ -36,6 +38,7 @@ pub mod hash;
 pub mod hf;
 pub mod hfmeta;
 pub mod prefs;
+pub mod restoreindex;
 
 pub const STORAGE_TITLE: &str = "Storage target";
 pub const TOKEN_TITLE: &str = "Hugging Face token";
@@ -457,7 +460,7 @@ mod tests {
         assert_eq!(fmt_bytes(1_932_735_283), "1.80 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.9.1 (Rust)");
+        assert_eq!(version(), "ima_core 0.10.0 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }
