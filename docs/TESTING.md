@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has twenty-four JVM unit-test classes since v1.46.0 (twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (60 tests since v1.49.0, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (61 tests since v1.49.2, added in v1.16.0),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
 with metrics, mask notes and error arms; since v1.46.1: saved arm config line, non-object arm
@@ -886,6 +886,43 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.2 unreadable stream error and stream-sidecar edge cases, build 534
+
+- Host JVM: 182 tests in 24 classes, 0 failed; `PrototypeTextTest` 61 tests (new
+  `unreadableStreamErrorNamesTheStream`: message names the stream, blank name → `The selected token
+  stream`, spaces trimmed).
+- Build 534: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 11s, 0 warnings, 182 tests. Debug build (`assembleDebug`): BUILD SUCCESSFUL
+  in 46 s, 0 warnings (rebuilt in 2m after the change); `application-debuggable`.
+- Rust unchanged: `cargo test --release --offline --locked` in `appcore/` → 50 passed on
+  Windows (51 on Unix hosts).
+- APK: 12,539,301 B, SHA-256 `f85bf5b7dff04e98c6233140e678269f06da2d35c775d4769c479097e3d2a698`,
+  versionCode 88 / 1.49.2, cert unchanged, packaged `libima_core.so` 688,008 / 770,216 B.
+- Emulator debug build (`ima_test2`, API 37, installed after `adb uninstall`; `tiny.txt` 401 B
+  copied to `files/imported` with `run-as`): fresh Custom 1-chunk run → READY in 20 s: vocabulary
+  357 tokens (`target 256,000 not reached: corpus exhausted`), stream `auto_1227_050340.tokens`
+  (163 tokens, internal), `loss masked to 357 of 256,000 ids`, checkpoint `proto_1227_050341`,
+  `stream.json` `{"bytes":652,"name":"auto_1227_050340.tokens","sha256":"1ed1021fab05…","tokens":163,"version":1}`;
+  Checkpoints card `stream: auto_1227_050340.tokens · 1ed1021fab05… · 163 tokens`, Continue hint
+  with `, or is not the stream the checkpoint trained on,`. Corrupted `stream.json` → card
+  `stream: not recorded`, hint without the clause, Continue READY in 25 s (`starts at token 16`)
+  → `proto_1227_050704` with a valid sidecar. Oversized `stream.json` (valid JSON padded to
+  4,348 bytes) → `stream: not recorded`, Continue READY in 19 s → `proto_1227_050953`. Stream
+  `chmod 000` (checkpoint `proto_1227_050953`): card still shows the recorded stream (sidecar
+  readable); the pre-fix flow accepted the unknown identity (no different-stream refusal) and
+  ended `ERROR — Last automatic run failed: open failed: EACCES (Permission denied)`, leaving the
+  empty directory `proto_1227_051154` (INCOMPLETE card); `chmod 644` → Continue READY in 26 s
+  (`starts at token 48`) → `proto_1227_051258`. Rebuilt debug APK (88 / 1.49.2, `install -r`)
+  with `chmod 000` again: `ERROR — Last automatic run failed: The token stream
+  auto_1227_050340.tokens cannot be read (no read permission, or the file or document is missing).
+  The run cannot train on it: restore read access, tokenize the file again, or pick another
+  stream.`, no new checkpoint directory; `chmod 644` → Continue READY in 19 s (`starts at token
+  64`) → `proto_1227_052003`, its card shows the stream. 0 crash lines.
+- Release APK (main AVD `ima_test`, over v1.49.1 data): installed over v1.49.1 data (versionCode 88 / 1.49.2); Custom 1 chunk, Continue from `proto_1227_040716` (256 tokens trained) → READY in 26 s → `proto_1227_054155` (272 tokens, `starts at token 256`, 2.86 tok/s, 7,512 ms/chunk, EMA 14.936, next-token 8.721; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); spinners reset to Quick / fresh weights; crash buffer: 1 `uiautomator` FATAL (`UiAutomationService already registered`, overlapping dumps while a System UI ANR dialog was up on the slow AVD), no app crash lines.
+- Not exercised: the unreadable-stream error on the release APK (needs a permission change in
+  private app storage), a SAF/microSD stream that becomes unreadable, a Custom run with
+  `Train more`, arm64, a physical phone.
 
 ### v1.49.1 audit follow-up, build 533
 

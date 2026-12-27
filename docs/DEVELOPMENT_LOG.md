@@ -5,6 +5,67 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.2: unreadable stream error, and the last stream-sidecar edge cases on a debuggable test build
+
+### 1. What problem or opportunity was identified
+Priority 4 in PROJECT_STATUS asked to cover the last two checkpoint/stream edge cases on a
+device, because app storage is private on the release build: a corrupted or oversized
+`stream.json` (ignored → checkpoint treated as unbound) and an unreadable selected stream
+(identity null → accepted), checked through the Checkpoints card and Continue.
+
+### 2. What was investigated
+`StreamIdentity.read` (cap 4,096 bytes, invalid text → null), `CheckpointStore.list` (sidecar →
+`Info.stream`), the Checkpoints card (`stream: not recorded` when null), `PrototypeFormat.continueHint`
+(stream-recorded flag), `AutoPrototype.run` (stream identity, `streamMismatchError`, offset and
+short-stream checks, `train`), and `PrototypeTextTest` / `StreamIdentityTest` (host coverage of
+the sidecar rules). A debuggable debug build (`assembleDebug`, `application-debuggable`, same
+source) was installed on the emulator AVD `ima_test2`; `tiny.txt` (401 bytes) was copied into
+`files/imported` with `run-as`.
+
+### 3. What changes were implemented
+- v1.49.2 code: `PrototypeFormat.unreadableStreamError(streamName)` and a check in
+  `AutoPrototype.run` right after the stream identity is computed: a null identity (stream
+  cannot be read) throws the new message before the start-weights step. Test
+  `unreadableStreamErrorNamesTheStream`. VersionCode 88.
+- The edge-case run itself (no code change for the two sidecar cases): they behaved as designed.
+
+### 4. Files and components affected
+`app/src/main/java/com/iqmax/ima/PrototypeFormat.kt`, `Auto.kt`,
+`app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`, `app/build.gradle.kts` (88 / 1.49.2),
+`dist/IMA-Trainer-1.49.2.apk`, README and the docs.
+
+### 5. Why this implementation was appropriate
+The message is a pure helper with a host test; the check sits at the one place where the stream
+identity is computed, so it covers fresh and continued runs and runs before any checkpoint load.
+The two sidecar cases already worked by design; the debug build and `run-as` made the device
+behaviour observable without adding a test dependency.
+
+### 6. Checks performed
+Build 534: host JVM 182 tests in 24 classes, 0 failed (`PrototypeTextTest` 61); BUILD SUCCESSFUL
+in 2m 11s, 0 warnings. Debug build: `assembleDebug` BUILD SUCCESSFUL in 46 s, 0 warnings then
+rebuilt in 2m after the change. Emulator `ima_test2` (API 37), debug build: fresh Custom 1-chunk
+run from `tiny.txt` → READY in 20 s (vocab 357, stream `auto_1227_050340.tokens` 163 tokens,
+checkpoint `proto_1227_050341`); corrupted `stream.json` → card `stream: not recorded`, hint
+without the clause, Continue READY in 25 s → `proto_1227_050704`; oversized `stream.json` (4,348
+bytes) → `stream: not recorded`, Continue READY in 19 s → `proto_1227_050953`; `chmod 000` stream →
+old flow ERROR `open failed: EACCES (Permission denied)` and an empty `proto_1227_051154`; after
+`chmod 644` READY in 26 s → `proto_1227_051258`; rebuilt build v1.49.2 with `chmod 000` → ERROR
+with the new message naming the stream, no new directory; `chmod 644` → READY in 19 s →
+`proto_1227_052003`. 0 crash lines. Release APK over v1.49.1 data on `ima_test`: installed over v1.49.1 data (versionCode 88 / 1.49.2); Custom 1 chunk, Continue from `proto_1227_040716` (256 tokens trained) → READY in 26 s → `proto_1227_054155` (272 tokens, `starts at token 256`, 2.86 tok/s, 7,512 ms/chunk, EMA 14.936, next-token 8.721; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); spinners reset to Quick / fresh weights; crash buffer: 1 `uiautomator` FATAL (`UiAutomationService already registered`, overlapping dumps while a System UI ANR dialog was up on the slow AVD), no app crash lines.
+
+### 7. Results
+v1.49.2 released: commit `b3505f5`, tag `v1.49.2`, release id `499597351`, APK 12,539,301 B
+`f85bf5b7…a698`, versionCode 88. Priority 4 is done; the next pass is priority 3 (declared
+tensors) or priority 2 (lower loss at small budgets).
+
+### 8. What remains unresolved
+- The unreadable-stream error was checked on the debuggable debug build, not on the release APK
+  (changing a file's permissions in private app storage needs `run-as`).
+- A SAF/microSD stream that becomes unreadable (same null-identity path) was not exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.1: audit follow-up to v1.49.0 (unknown key fallback, clamp signs, label per tick, one writer)
 
 ### 1. What problem or opportunity was identified

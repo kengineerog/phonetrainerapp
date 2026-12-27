@@ -219,7 +219,7 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   `shortStreamError` (error text when fewer than `(budget − 1) × chunkTokens + 2` tokens are left
   from the start position), `streamMismatchError` (error text when the checkpoint's recorded
   stream SHA-256 and the selected stream's SHA-256 differ; null when they match or either side is
-  unknown) and `continueHint` (the Dashboard hint under the start-mode spinners: the checkpoint
+  unknown), `unreadableStreamError(name)` (v1.49.2: error text when the selected token stream cannot be read; names the stream and the likely causes) and `continueHint` (the Dashboard hint under the start-mode spinners: the checkpoint
   Continue will load, its processed-token count as the start token, the short-stream refusal and,
   since v1.19.1 only when the checkpoint records a stream (`streamRecorded`), the different-stream
   refusal). Shared by the pipeline (`unseen` check text, train progress
@@ -250,7 +250,7 @@ values are described in the README; this is the call structure):
    `filesDir/vocab/ima_256k.imavocab`, else train it from the raw source (32 MB sample budget);
    stream raw → `auto_<date>_<time>.tokens` on the active target. The stream identity is computed
    once (`StreamIdentity.hash`, `streamSha256` in the result; its byte length is used for
-   `streamTokens` when known). Result key `tokenStreamStorage`: `saf` (removable SAF storage,
+   `streamTokens` when known). Since v1.49.2 a null identity (the stream cannot be read) stops the run here with `PrototypeFormat.unreadableStreamError(name)`, before the start-weights step, so no checkpoint is loaded and no run directory is created. Result key `tokenStreamStorage`: `saf` (removable SAF storage,
    the microSD card), `saf_folder` (a SAF folder on non-removable storage, since v1.19.1) or
    `app` (internal storage).
 2. **Starting weights** (`start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint = null)`):
