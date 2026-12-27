@@ -4,7 +4,17 @@ Chronological record of meaningful application changes. Dates are UTC dates from
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0, v1.39.1 and v1.40.0 work;
-2026-12-27 for the v1.40.1, v1.41.0, v1.41.1, v1.42.0, v1.42.1, v1.43.0, v1.43.1, v1.44.0 and v1.45.0 work).
+2026-12-27 for the v1.40.1, v1.41.0, v1.41.1, v1.42.0, v1.42.1, v1.43.0, v1.43.1, v1.44.0, v1.45.0 and v1.45.1 work).
+
+## v1.45.1 — 2026-12-27
+
+**Rust core cleanup (step 4f): shared org.json 20240303-compatible field readers in one crate module, and `streamidentity.rs` hardening.** `ima_core` 0.12.0, versionCode 79. No behavior change: the JNI surface (54 functions), stored JSON shapes, prefs keys, the sidecar format, the engine and the model specification are unchanged. The prefs glue (`PrefsJson` load/save, `PrototypePrefs` primitives) is now documented as staying Kotlin.
+
+- **New `appcore/src/jsonfields.rs` (245 lines).** The generic field readers `opt_int` (`optInt`), `opt_long` (`optLong`), `opt_bool` (`optBoolean`) and `opt_string` (`optString`) moved from `forms.rs` and `hf.rs` into one module with no rule change; all callers import from there. `decimal_low_ex(text, string_value, bits)` became the const-generic `decimal_low::<BITS>(text, string_value)` (32 or 64 bits). 2 new host tests (`number_readers_follow_org_json`, `bool_and_string_readers_follow_org_json`).
+- **Smaller feature modules.** `forms.rs` 1,230 → 1,068 lines; `hf.rs` 340 → 331 lines; the Rust core is 5,240 lines in 11 files. `forms.rs` behavior is unchanged (`CoreFormsTest` 8 tests; `hf.rs` tests unchanged).
+- **`streamidentity.rs` cleanup (248 lines).** `to_json(&Identity)` takes the identity (so `Identity::tokens()` has a production caller), `VERSION`, `NAME_MAX` and `SHA_LEN` are private, the test helper builds a map without duplicate keys and the tests use `assert!`. New `duplicate_keys_keep_the_last_value` pins the documented rule (`{"version":2,…,SHA,"version":1}` is accepted, the reverse is not); the object-as-`name` case now pins the sorted-key text `{"a":2,"b":1}`. 4 Rust tests (was 3). No JNI change: `nativeStreamIdentityJson(name, bytes, sha256)` is the same.
+- **Documentation.** `RUST_MIGRATION.md` closes the prefs-glue candidate as "Stays Kotlin" (SharedPreferences `getString`/`putString` and primitive `getInt`/`putInt` calls without JSON or rule logic) and lists the remaining candidates (`PrototypeFormat` text formatting, `PrototypeStore` history JSON, `NetError`, the `Update` hash). It also corrects the v1.45.0 library size note.
+- **Checks.** Build 525 (5m 7s, 0 warnings, 163 tests); Rust 50 tests on Windows (51 on Unix); libraries 688,008 / 770,216 B (54 exports each); APK 12,525,469 B `d2b1bd28…1ebaa264`, versionCode 79; emulator: install over v1.45.0 data, `ima_core 0.12.0 (Rust)`, Checkpoints cards show the stream identity from the core (`stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347 tokens` on two cards, `stream: not recorded` on three), 0 crash lines.
 
 ## v1.45.0 — 2026-12-27
 

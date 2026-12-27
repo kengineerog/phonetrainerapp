@@ -11,9 +11,9 @@ tested steps, one step per release, with parity tests and measurements before an
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,753 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,531 lines, 163 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 5,139 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8755 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3531 lines, 163 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 5,240 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 686,544 B | 770,400 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0) |
+| `libima_core.so` | 688,008 B | 770,216 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -59,7 +59,9 @@ is the thin JNI wrapper, or when moving it would add JNI calls for no measurable
 | Dataset config/split resolution (`ConfigSplit`) | **Rust since v1.43.0** | **Moved (step 4c, audit fixes v1.43.1)** | `appcore/src/configsplit.rs`: resolver rules (card globs, longest split prefix or folder, config folder or single config), globs `*` / `**` / `?` as tokens (no regex crate; `**` keeps the Java `.` line-terminator rule, literal count in UTF-16 code units) matched by a dynamic-programming matcher (no backtracking; literal non-BMP glob characters match as one character, one documented difference), `is_data_name`, `label`, `tag`, `fixed_fields`, `patterns_from_fields`, `resolve` as the single entry point; 5 JNI exports (51 in total); `CoreNative.configSplit*` fail-safe wrappers, `ConfigSplitIndex` thin wrapper; `ConfigSplitIndexTest` 12 tests as the parity oracle; host-JNI parity probe 219,929 checks, 0 differences + 4 documented non-BMP cases; no benchmark (60 rows per screen) |
 | Spinner index restore (`RestoreIndex`) | **Rust since v1.44.0** | **Moved (step 4d)** | `appcore/src/restoreindex.rs`: `restore_index(keys, prev_key: Option<&str>, prev_pos: i64)` — empty list 0; first key equal to `prev_key` (None never matches, `""` is a key); else `prev_pos` clamped to `0..=len-1`; 1 JNI export (52 in total) `nativeRestoreIndex`; `CoreNative.restoreIndex` fail-safe wrapper, `RestoreIndex.kt` thin wrapper; `RestoreIndexTest` 7 tests as the parity oracle; host-JNI parity probe 300,016 checks, 0 differences; no benchmark (once per spinner rebuild) |
 | Token-stream sidecar (`StreamIdentity`) | **Rust since v1.45.0** | **Moved (step 4e)** | `appcore/src/streamidentity.rs`: `parse` (JSON object, `version` 1 via `optInt`, `name` 1–200 UTF-16 units, `bytes` ≥ 0, `tokens` = `bytes / 4`, `sha256` 64 lowercase hex digits, all via `optString`/`optLong`), `to_json` (fields as given), `fields`; org.json 20240303 rules with the shared `opt_long` / `decimal_low_ex` in `forms.rs`; 2 JNI exports (54 in total) `nativeStreamIdentityParse`, `nativeStreamIdentityJson`; `CoreNative` fail-safe wrappers, `StreamIdentity.kt` thin wrapper; `StreamIdentityTest` 7 tests as the parity oracle; host-JNI parity probe 60,048 parse checks + 2,000 `toJson` checks, 0 differences; no benchmark (once per checkpoint shown) |
-| Remaining prefs glue and small pieces (`PrefsJson` load/save, `PrototypePrefs` primitives) | Kotlin | Candidate, later step | Small shapes read once per action; `PrefsJson.str` is gone since v1.40.0; `DatasetsResults` / `DatasetSummary` JSON moved in step 3c; the metadata `JSONObject(text)` read moved in step 4a (v1.41.0); `DownloadText` moved in step 4b (v1.42.0); `ConfigSplit` moved in step 4c (v1.43.0); `RestoreIndex` moved in step 4d (v1.44.0); `StreamIdentity` moved in step 4e (v1.45.0) |
+| Remaining prefs glue (`PrefsJson` load/save, `PrototypePrefs` primitives) | Kotlin | **Stays Kotlin (decided v1.45.1)** | `PrefsJson.load` / `save` are `SharedPreferences.getString` / `putString`; `PrototypePrefs` stores primitive flags and spinner indexes (`getInt` / `putInt`, one `getString`); there is no JSON and no rule logic to move, so a JNI call would add nothing. `PrefsJson.str` is gone since v1.40.0; `DatasetsResults` / `DatasetSummary` JSON moved in step 3c; the metadata `JSONObject(text)` read moved in step 4a (v1.41.0); `DownloadText` moved in step 4b (v1.42.0); `ConfigSplit` moved in step 4c (v1.43.0); `RestoreIndex` moved in step 4d (v1.44.0); `StreamIdentity` moved in step 4e (v1.45.0); the shared field readers moved in step 4f (v1.45.1) |
+| Shared org.json field readers (`opt_int`, `opt_long`, `opt_bool`, `opt_string`) | **Rust since v1.45.1** | **Moved (step 4f, cleanup)** | `appcore/src/jsonfields.rs` (245 lines): the generic org.json 20240303 field readers moved from `forms.rs` / `hf.rs` with no rule change; `decimal_low::<BITS>` const generic; 2 tests; `streamidentity.rs` cleanup (`to_json(&Identity)`, private constants, 4 tests, duplicate-key last-wins pinned); JNI unchanged (54 exports); 50 Rust tests on Windows, 163 JVM tests; no benchmark (no behavior change) |
+
 | Manifest verification and file SHA-256 (`Datasets.sha256File`, SAF verify step of `Datasets.download`, `CheckpointStore.verifyManifest`, `StreamIdentity.hash(File)`) | **Rust since v1.36.0** | **Moved (step 2)** | Streaming `sha2` hashing of files and detached SAF descriptors plus the checkpoint manifest rules in `appcore/src/hash.rs`; Java baseline recorded first (124–134 ms vs 85–96 ms per 64 MiB, host); `MessageDigest` remains in `StreamIdentity.hash(InputStream)` and in `Update.kt` (see its row) |
 | Checkpoint archive manifest check (`CheckpointStore.verifyManifest`) | **Rust since v1.36.0** | **Moved (step 2)** | Rules and hashing of `manifest.sha256` (same messages as before) in `appcore/src/hash.rs`; the 64 KiB cap is enforced in Rust since v1.36.1 too; Kotlin keeps its own cap as the first check, the manifest read, zip extraction and `BadArchive` |
 | APK update hash (`Update.kt`: `MessageDigest` while downloading and `sha256Hex(File)`) | Kotlin | Candidate, step 3 | One update download per release; the size and SHA-256 check of the downloaded APK is security-relevant and cannot be triggered on the emulator without a newer version. Listed in the inventory since the v1.36.1 audit; move only with a testable update path |
@@ -786,6 +788,40 @@ oracle. Moving it first removes `org.json` from the stream-identity path.
   `9f1c49e5…`, `ima_core` 0.11.0, versionCode 78; emulator: install over v1.44.0 data,
   subtitle `ima_core 0.11.0 (Rust)`, Checkpoints cards show the stream identity from the core (`stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347 tokens` on two cards, `stream: not recorded` on two), 0 crash lines.
 
+## Step 4f (v1.45.1): shared org.json field readers (`jsonfields.rs`) and `streamidentity` cleanup
+
+The v1.45.0 audit named three maintenance gaps: the generic org.json 20240303 readers lived in
+feature modules (`opt_int` / `opt_long` / `opt_bool` in `forms.rs`, `opt_string` in `hf.rs`),
+`streamidentity.rs` had test-only public API, and a duplicate-key test case that never tested a
+duplicate key. The last roadmap candidate (prefs glue) is SharedPreferences access only
+(`getString` / `putString`, `getInt` / `putInt`), so it stays Kotlin. This step moves code with
+no behavior change; the JNI surface is unchanged (54 functions).
+
+- `appcore/src/jsonfields.rs` (new, 245 lines, crate-private): `opt_int`, `opt_long`, `opt_bool`
+  and `opt_string` with the org.json 20240303 rules unchanged; `decimal_low_ex(text,
+  string_value, bits)` → `decimal_low<const BITS: u32>(text, string_value)`; 2 tests
+  (`number_readers_follow_org_json`, `bool_and_string_readers_follow_org_json`).
+- `appcore/src/forms.rs` (1,068 lines): moved readers removed, imports from `jsonfields`;
+  behavior unchanged (`CoreFormsTest` 8 tests pass). `appcore/src/hf.rs` (331 lines): local
+  `opt_string` removed, `json_string` uses the shared one. `hfmeta.rs` imports from `jsonfields`.
+- `appcore/src/streamidentity.rs` (248 lines): readers from `jsonfields`; `VERSION`, `NAME_MAX`
+  and `SHA_LEN` private; `to_json(id: &Identity)` (uses `Identity::tokens()`); test helper
+  builds maps without duplicate keys; `assert!` instead of `assert_eq!(…, true)`; new
+  `duplicate_keys_keep_the_last_value`; the object-as-`name` case pins `{"a":2,"b":1}`.
+  4 Rust tests (was 3).
+- `appcore/src/bridge.rs`: `nativeStreamIdentityJson` calls `to_json(&id)`; names and parameters
+  unchanged. `appcore/src/lib.rs`: `mod jsonfields;`, version test `ima_core 0.12.0 (Rust)`;
+  `Cargo.toml` / `Cargo.lock` 0.12.0 (crate API: `to_json` takes `&Identity`, constants private).
+- Kotlin: `CoreNative.kt` doc example `ima_core 0.12.0 (Rust)` and a v1.45.1 note only;
+  no wrapper or caller change. 163 JVM tests in 23 classes, 0 failed.
+- No new parity probe: the readers moved without edits, and `CoreFormsTest`,
+  `StreamIdentityTest`, `CoreHfTest`, `CoreMetaTest` plus the Rust tests cover the moved code.
+- No benchmark: no behavior change.
+- Checks: build 525 (5m 7s, 0 warnings, 163 JVM tests), 50 Rust tests on Windows (51 on
+  Unix), libraries 688,008 / 770,216 B (54 exports each), APK 12,525,469 B `d2b1bd28…`,
+  `ima_core` 0.12.0, versionCode 79; emulator: install over v1.45.0 data, subtitle
+  `ima_core 0.12.0 (Rust)`, Checkpoints cards show the stream identity from the core (`stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347 tokens` on two cards, `stream: not recorded` on three), 0 crash lines.
+
 ## Benchmarks
 
 ### Step 1 (System checks)
@@ -1053,12 +1089,14 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    exports, 54 in total, `StreamIdentityTest` 7 tests, 163 JVM tests, 47 Rust tests on Windows,
    `ima_core` 0.11.0, libraries 686,544 / 770,400 B, APK 12,523,361 B;
    emulator verified; host-JNI parity probe 60,048 parse checks + 2,000 `toJson` checks, 0
-   differences). Next: the remaining prefs glue (`PrefsJson` load/save, `PrototypePrefs`
-   primitives), one at a time (`DatasetsResults` and `DatasetSummary` JSON moved in step 3c; all
-   five screen forms moved in step 3d; `StreamIdentity` moved in step 4e; `PrototypePrefs` stays
-   Kotlin because it stores primitives, not JSON), keeping their JUnit tests as the parity
-   oracle through the host library; these small modules move for one core in Rust, not for
-   speed.
+   differences). Step 4f **v1.45.1**: shared org.json field readers in `jsonfields.rs` and
+   `streamidentity.rs` cleanup (2 + 1 new Rust tests, 50 Rust tests on Windows, 163 JVM tests,
+   `ima_core` 0.12.0, libraries 688,008 / 770,216 B, APK 12,525,469 B `d2b1bd28…`, versionCode 79;
+   emulator verified; JNI unchanged at 54 exports). Next candidates: `PrototypeFormat` text
+   formatting (54 host tests as the parity oracle, but a large JNI surface), `PrototypeStore`
+   history JSON, `NetError`, the `Update` hash (needs a testable update path); `PrefsJson` and
+   `PrototypePrefs` stay Kotlin (SharedPreferences calls without JSON or rule logic). These
+   small modules move for one core in Rust, not for speed.
 5. **C++ engine evaluation by module** — start with `spec.cpp` (golden JSON vectors) and
    `checkpoint.cpp` (golden files) only if parity is cheap; numerical kernels stay C++ unless
    a Rust port is bit-exact and faster on the phone. The engine JNI names and data formats do
@@ -1084,7 +1122,8 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   `CoreNative.kt` calls it).
   Core JNI change in v1.45.0: 2 new functions `nativeStreamIdentityParse`,
   `nativeStreamIdentityJson` (54 exports; only `CoreNative.kt` calls them).
-* The APK carries one new library (`libima_core.so`: 679,736 B arm64-v8a, 761,568 B x86_64 in v1.45.0 (679,736 / 761,568 B in v1.44.0, 678,952 / 760,640 B in v1.43.1, 678,664 / 759,896 B in v1.43.0, 651,384 / 729,880 B in v1.42.0, 645,056 / 722,944 B in v1.41.1, 645,056 / 722,928 B in v1.41.0, 649,848 / 726,320 B in v1.40.1, 649,176 / 725,616 B in v1.40.0), 54 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
+  JNI change in v1.45.1: none (54 exports, same names and parameters).
+* The APK carries one new library (`libima_core.so`: 688,008 B arm64-v8a, 770,216 B x86_64 in v1.45.1 (686,544 / 770,400 B in v1.45.0, 679,736 / 761,568 B in v1.44.0, 678,952 / 760,640 B in v1.43.1, 678,664 / 759,896 B in v1.43.0, 651,384 / 729,880 B in v1.42.0, 645,056 / 722,944 B in v1.41.1, 645,056 / 722,928 B in v1.41.0, 649,848 / 726,320 B in v1.40.1, 649,176 / 725,616 B in v1.40.0), 54 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface
   depends on the Rust library. Each later step is similarly reversible because the Kotlin
@@ -1124,8 +1163,11 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   `JSONObject` text with the `optInt`/`optLong`/`optString` rules and the name/sha checks) and
   drop `nativeStreamIdentityParse` / `nativeStreamIdentityJson`; the sidecar format, stored
   data and the engine interface are unchanged, so the Rust library can stay.
+  Step 4f rollback: move `opt_int` / `opt_long` / `opt_bool` back to `forms.rs` and `opt_string`
+  back to `hf.rs`, and restore `to_json(name, bytes, sha256)`; the JNI surface and behavior do
+  not change.
 
-## Build and test commands (steps 1–4e)
+## Build and test commands (steps 1–4f)
 
 ```bash
 # host unit tests + benchmarks of the Rust core (in appcore/)

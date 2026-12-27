@@ -486,7 +486,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.11.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.12.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -500,7 +500,8 @@ ExperimentForm); step 4b (v1.42.0) added `src/download.rs` (Datasets download st
 resolution of `ConfigSplitIndex`, dynamic-programming glob matcher, no `Index` type, literal
 non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/restoreindex.rs`
 (spinner index restore of `RestoreIndex`); step 4e (v1.45.0) added `src/streamidentity.rs`
-(token-stream sidecar `stream.json` of `StreamIdentity`):
+(token-stream sidecar `stream.json` of `StreamIdentity`); step 4f (v1.45.1) added `src/jsonfields.rs`
+(shared org.json 20240303-compatible field readers, moved from `forms.rs` and `hf.rs`):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -626,23 +627,30 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
   prevKey, prevPos)` (`RestoreIndex.kt`) maps the items to their keys through `key` and
   delegates to `CoreNative.restoreIndex` (fail-safe: 0 on failure or an out-of-range result;
   `TrainingScreen`, `VocabularyScreen`, `ExperimentsScreen`).
-* `appcore/src/streamidentity.rs` (v1.45.0, step 4e): `parse(text) -> Option<Identity>` and
-  `to_json(name, bytes, sha256) -> String` of the prototype checkpoint's `stream.json` sidecar
+* `appcore/src/streamidentity.rs` (v1.45.0, step 4e; cleanup v1.45.1): `parse(text) -> Option<Identity>` and
+  `to_json(&Identity) -> String` of the prototype checkpoint's `stream.json` sidecar
   (`Identity { name, bytes, sha256 }`, `tokens()` = `bytes / 4`, `fields` = `String[3]`). Rules:
   a JSON object with `version` 1 (`opt_int`), `name` (`opt_string`) non-empty and at most 200
   UTF-16 units, `bytes` (`opt_long`) at least 0, `tokens` (`opt_long`) equal to `bytes / 4`,
   `sha256` (`opt_string`) 64 lowercase hex digits; anything else is `None` (unknown stream).
-  `to_json` writes the fields as given. The org.json 20240303 number rules are shared with
-  `forms.rs` (`decimal_low_ex(text, string_value, bits)`, `opt_int`, `opt_long`). Deliberate
-  differences: strict serde JSON; a duplicate key keeps the last value; a JSON number used as
-  `name` takes the core's number text; an object or array used as `name` takes sorted keys where
-  org.json keeps insertion order. 3 host unit tests. Kotlin caller: `StreamIdentity`
+  `to_json` writes the fields as given and uses `Identity::tokens()`. The org.json 20240303
+  field rules live in `jsonfields.rs` (`opt_int`, `opt_long`, `opt_string`, since v1.45.1).
+  Deliberate differences: strict serde JSON; a duplicate key keeps the last value; a JSON number
+  used as `name` takes the core's number text; an object or array used as `name` takes sorted
+  keys where org.json keeps insertion order. 4 host unit tests (the duplicate-key last-wins rule
+  and the sorted object-name text are pinned). Kotlin caller: `StreamIdentity`
   (`StreamIdentity.kt`: data class, `short()`, `read`, `write` and `hash*` stay Kotlin; `parse`
   and `toJson` call `CoreNative.streamIdentityParse` / `streamIdentityJson`).
+* `appcore/src/jsonfields.rs` (v1.45.1, cleanup step 4f): the shared org.json 20240303-compatible
+  field readers `opt_int` (`optInt`), `opt_long` (`optLong`), `opt_bool` (`optBoolean`) and
+  `opt_string` (`optString`), moved from `forms.rs` and `hf.rs` without behavior change;
+  `decimal_low::<BITS>` (const generic, 32 or 64 bits) is the number core. 2 host unit tests.
+  Used by `forms.rs`, `hf.rs`, `hfmeta.rs` and `streamidentity.rs`.
 * `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (54 functions since
   v1.45.0: `nativeStreamIdentityParse(text)` returns `String[3]` = name, bytes decimal text,
   sha256 (null when the text is not a valid version-1 identity) and
-  `nativeStreamIdentityJson(name, bytes, sha256)` returns the sidecar JSON text; 52 since
+  `nativeStreamIdentityJson(name, bytes, sha256)` returns the sidecar JSON text (unchanged in
+  v1.45.1); 52 since
   v1.44.0: `nativeRestoreIndex(keys, prevKey, prevPos)` returns the index to select, a null
   `prevKey` skips the key search; 51 since v1.43.0: `nativeConfigSplitFixed` (normalized lists as flat fields), `nativeConfigSplitResolve`
   (`String[2]` = config, split), `nativeConfigSplitLabel`, `nativeConfigSplitTag` and
@@ -724,8 +732,8 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (686,544 B) and `x86_64`
-  (770,400 B), NDK 28.2.13676358, Android 29, 54 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (688,008 B) and `x86_64`
+  (770,216 B), NDK 28.2.13676358, Android 29, 54 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software

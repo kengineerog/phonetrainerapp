@@ -49,11 +49,14 @@ classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `Vocabul
 `android.content.Context` for `load`/`save` only, and since v1.30.1 these call `PrefsJson`
 (`Storage.prefs`); the parse, clamp and JSON code they test runs on the host JVM.
 Since v1.35.0 the Rust core crate `appcore/` has host unit tests (`cargo test --release` in
-`appcore/`): 35 since v1.40.0 (27 since v1.39.1, 26 since v1.39.0, 23 since v1.38.1, 22 since v1.38.0, 19 since v1.37.1, 14 since v1.36.0) — numbers
+`appcore/`): 50 since v1.45.1 (35 since v1.40.0, 27 since v1.39.1, 26 since v1.39.0, 23 since v1.38.1, 22 since v1.38.0, 19 since v1.37.1, 14 since v1.36.0) — numbers
 and mask, storage targets, dataset share, token row and result, GPU stages, CPU and RAM, JNI
-field order, 7 hash and manifest, 5 HF tree, 4 HF metadata/search, 4 saved Datasets JSON tests
-and 8 saved screen-form tests (`hash.rs`, `hf.rs`, `hfmeta.rs`, `prefs.rs`, `forms.rs`); the
-`forms.rs` tests add the org.json numeric-string gate cases in v1.40.1
+field order, 8 hash and manifest, 5 HF tree, 4 HF metadata/search, 4 saved Datasets JSON tests,
+8 saved screen-form tests (`forms.rs`), 2 shared field-reader tests (`jsonfields.rs`), 4
+streamidentity tests and 3 restore-index tests (`hash.rs`, `hf.rs`, `hfmeta.rs`, `prefs.rs`,
+`streamidentity.rs`, `restoreindex.rs`); the
+`forms.rs` tests add the org.json numeric-string gate cases in v1.40.1 and run through the
+moved `jsonfields.rs` readers since v1.45.1
 (known SHA-256 vectors, trickling and interrupted readers, error results, descriptor ownership,
 valid/CRLF manifest, bad lines, duplicates, missing file, hash mismatch, blob sizes, empty
 `state.json`, engram magic). The Gradle task `buildCoreHost` builds the host library before
@@ -880,6 +883,28 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.45.1 Rust core cleanup: shared org.json readers (`jsonfields.rs`), build 525
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 50 passed on Windows (51 on Unix
+  hosts), 0 warnings; new `jsonfields.rs` 2 tests; `streamidentity.rs` 4 tests (new
+  `duplicate_keys_keep_the_last_value`; object-as-`name` key order pinned); `forms.rs` 8, `hf.rs`
+  5 and the other tests unchanged; `lib.rs` version test `ima_core 0.12.0 (Rust)`.
+- No new parity probe: the readers moved without rule changes and the `bits` parameter became a
+  const generic; the existing host tests (`CoreFormsTest` 8, `StreamIdentityTest` 7,
+  `CoreHfTest`, `CoreMetaTest`) and Rust tests run the moved code.
+- Host JVM: 163 tests in 23 classes, 0 failed (unchanged; no Kotlin logic change).
+- Build 525: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 5m 7s, 0 warnings, 163 tests.
+- Android libraries rebuilt (NDK 28.2.13676358, Android 29, 54 JNI exports each, unchanged
+  names): `libima_core.so` arm64-v8a 688,008 B, x86_64 770,216 B.
+- APK: 12,525,469 B, SHA-256 `d2b1bd2800549e22a21114402c6c185819e30a292e146a8233a10f9e1ebaa264`, versionName 1.45.1, versionCode 79, cert
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`, ABIs arm64-v8a + x86_64,
+  packaged `libima_core.so` 688,008 / 770,216 B.
+- Emulator (v1.45.1 over v1.45.0 data; crash buffer cleared): install Success; versionCode 79 / 1.45.1; Hardware subtitle `ima_core 0.12.0 (Rust)`; Checkpoints tab listed five checkpoints read through the core: three `stream: not recorded` and two `stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347 tokens` parsed from `stream.json`; 0 crash lines.
+- Updater: Android emulator API 37, `x86_64`: before publish, stored last check 2026-12-26 23:10:08 `Installed: v1.45.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.45.1 (latest release: v1.45.0). / Last check: 2026-12-26 23:10:08`; one `Check now` tap before publishing (23:12:31) read `latest release: v1.45.0`; after publish attempt 0 (23:14:27) still `latest release: v1.45.0` (publish lag), attempt 1 (23:14:55) `Up to date: v1.45.1 (latest release: v1.45.1). / Last check: 2026-12-26 23:14:55`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Not exercised: arm64 device, physical phone, phone-side benchmark, gated-access path.
+- No new benchmark: the step moves code and hardens tests; behavior is unchanged.
 
 ### v1.45.0 Rust core step 4e: token-stream sidecar (`StreamIdentity`, emulator API 37, x86_64, build 524)
 

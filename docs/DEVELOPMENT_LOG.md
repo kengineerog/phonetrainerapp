@@ -5,6 +5,89 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.45.1: Rust core cleanup (step 4f) — shared org.json field readers (`jsonfields.rs`)
+
+### 1. What problem or opportunity was identified
+
+The v1.45.0 audit named three maintenance gaps in the Rust core: generic org.json-field
+readers lived in unrelated feature modules (`opt_int` / `opt_long` / `opt_bool` in `forms.rs`,
+`opt_string` in `hf.rs`, so `streamidentity.rs` imported from two features), `streamidentity.rs`
+had test-only public API and a duplicate-key test case that never tested a duplicate key, and
+the last roadmap candidate (prefs glue) needed a decision. The prefs glue is Android
+SharedPreferences access (`getString` / `putString`, `getInt` / `putInt`) without JSON or rule
+logic, so a JNI call adds nothing: it stays Kotlin. The readers and test hardening were worth
+a small, low-risk pass before the next feature step.
+
+### 2. Investigation
+
+`forms.rs` (1,230 lines) held `opt_int`, `opt_long`, `opt_bool` and the decimal core
+`decimal_low_ex(text, string_value, bits)`; `hf.rs` (340 lines) held `opt_string` and used it
+through `json_string`; `hfmeta.rs` and `streamidentity.rs` imported `opt_string` from `hf.rs`.
+Their behavior was pinned by `CoreFormsTest` (8 JVM tests through JNI), the Rust tests in
+`forms.rs` / `hf.rs`, `StreamIdentityTest` (7 JVM tests) and the 60,048 + 2,000 check parity
+probe of v1.45.0. `streamidentity.rs` exposed `VERSION`, `NAME_MAX`, `SHA_LEN` and
+`Identity::tokens()` without a production caller (`to_json` recomputed `bytes / 4`);
+`to_json(name, bytes, sha256)` could not use the method. The duplicate case
+`{"version":1,"version":1}` was rejected for missing fields, not for the duplicate key.
+
+### 3. Changes
+
+- `appcore/src/jsonfields.rs` (new, 245 lines): `opt_int`, `opt_long`, `opt_bool`, `opt_string`
+  moved here without rule changes; `decimal_low<const BITS: u32>(text, string_value)` (32 or
+  64 bits) replaces `decimal_low_ex(..., bits)`; 2 unit tests (`number_readers_follow_org_json`,
+  `bool_and_string_readers_follow_org_json`).
+- `appcore/src/forms.rs` (1,068 lines): imports `opt_bool`, `opt_int` from `jsonfields`; the
+  moved readers and their docs removed; module doc points to `jsonfields.rs`.
+- `appcore/src/hf.rs` (331 lines): imports `opt_string` from `jsonfields`; local copy removed.
+  `hfmeta.rs`: imports `opt_string` from `jsonfields`.
+- `appcore/src/streamidentity.rs` (248 lines): imports the three readers from `jsonfields`;
+  constants private; `to_json(id: &Identity)` uses `id.tokens()`; test helper builds maps
+  without duplicate keys; `assert_eq!(x.is_some(), true)` → `assert!(x.is_some())`; new test
+  `duplicate_keys_keep_the_last_value`; the object-as-`name` case pins `{"a":2,"b":1}`.
+  4 Rust tests (was 3).
+- `appcore/src/bridge.rs`: `nativeStreamIdentityJson` builds an `Identity` and calls
+  `to_json(&id)`; JNI names and parameters unchanged (54 exports).
+- `appcore/src/lib.rs`: `mod jsonfields;`, module doc bullet, version test
+  `ima_core 0.12.0 (Rust)`; `Cargo.toml` / `Cargo.lock` 0.12.0 (public crate API changed:
+  `to_json` signature, private constants).
+- `CoreNative.kt`: header doc line for v1.45.1, KDoc example `ima_core 0.12.0 (Rust)`.
+  `app/build.gradle.kts`: versionName 1.45.1, versionCode 79. Android libraries rebuilt.
+
+### 4. Why this implementation
+
+A single module (`jsonfields.rs`, crate-private) owns the org.json 20240303 field rules; the
+feature modules keep only their own logic. Re-exports were not kept, so each module names its
+real dependency. The const generic removes the runtime 32/64-bit branch without changing a
+single rule; every existing test still passes through the same code paths. `to_json(&Identity)`
+gives `Identity::tokens()` its production caller and makes the value type the one owner of the
+token arithmetic. The new tests pin the two documented differences from org.json that the
+probe could not reach (duplicate keys, object-valued `name` key order).
+
+### 5. Checks
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 50 passed on Windows (51 on
+  Unix hosts), 0 warnings (`jsonfields.rs` 2, `streamidentity.rs` 4, `forms.rs` 8, `hf.rs` 5,
+  the rest unchanged); `lib.rs` version test 0.12.0. No new parity probe: the reader code moved
+  without edits (only the `bits` parameter became a const generic), and the existing
+  `CoreFormsTest`, `StreamIdentityTest`, `CoreHfTest`, `CoreMetaTest` and Rust tests cover it.
+- Android libraries (`bash /tmp/imatest/build_libs.sh`): arm64-v8a 688,008 B, x86_64 770,216 B,
+  54 JNI exports each.
+- Build 525: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 5m 7s, 0 warnings, 163 JVM tests in 23 classes, 0 failed.
+- APK: 12,525,469 B, SHA-256 `d2b1bd2800549e22a21114402c6c185819e30a292e146a8233a10f9e1ebaa264`, versionName 1.45.1, versionCode 79, minSdk 29, ABIs
+  arm64-v8a + x86_64, packaged `libima_core.so` 688,008 / 770,216 B, signing cert unchanged.
+- Emulator (v1.45.1 over v1.45.0 data; crash buffer cleared): install Success; versionCode 79 / 1.45.1; Hardware subtitle `ima_core 0.12.0 (Rust)`; Checkpoints tab listed five checkpoints read through the core: three `stream: not recorded` (no sidecar) and two `stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347 tokens` parsed from `stream.json`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Updater: before publish, stored last check 2026-12-26 23:10:08 `Installed: v1.45.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.45.1 (latest release: v1.45.0). / Last check: 2026-12-26 23:10:08`; one `Check now` tap before publishing (23:12:31) read `latest release: v1.45.0`; after publish attempt 0 (23:14:27) still `latest release: v1.45.0` (publish lag), attempt 1 (23:14:55) `Up to date: v1.45.1 (latest release: v1.45.1). / Last check: 2026-12-26 23:14:55`; 0 crash lines.
+- Release: v1.45.1, id `499279436`, tag `v1.45.1`, asset `IMA-Trainer-1.45.1.apk` 12,525,469 B
+  digest `sha256:d2b1bd2800549e22a21114402c6c185819e30a292e146a8233a10f9e1ebaa264`; body with the updater line. Code commit `fd3200a`.
+
+### 6. What remains open
+
+- The remaining pure candidates: `PrototypeFormat` text formatting (54 host tests as the parity
+  oracle, but a large JNI surface), `PrototypeStore` history JSON, `NetError` texts and the
+  `Update` hash (needs a testable update path). `PrefsJson` and `PrototypePrefs` stay Kotlin.
+- Not exercised: an arm64 device, physical phone, phone-side benchmark, gated-access path.
+
 ## 2026-12-27 — v1.45.0: Rust core step 4e — token-stream sidecar in the core (`StreamIdentity`)
 
 ### 1. What problem or opportunity was identified
