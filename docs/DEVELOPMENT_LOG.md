@@ -5,6 +5,90 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.11: step 4i audit follow-up — JNI double reference value, single-rule core docs, full ln sweep
+
+### 1. What problem or opportunity was identified
+The v1.49.10 audit named small gaps, no defect: the reference value crossed the bridge as
+`f64` bits in decimal text and was decoded in Kotlin with `toLongOrNull()` /
+`Double.fromBits`, although JNI `double` is exact IEEE-754; the reference rule read the
+`evalUniformNll` key with a redundant `has` check; the `protoeval.rs` module header restated
+every rule; the spec constants exist in Kotlin and in Rust without a lock; `jsonfields.rs` did
+not list `protoeval.rs` as a consumer; and the `Math.log` parity of the uniform reference was
+sampled on 561 ids instead of all ids.
+
+### 2. What was investigated
+`protoeval.rs`, `bridge.rs` (export patterns, `jdouble`/`jstring` helpers), `CoreNative.kt`,
+`PrototypeFormat.kt`, `CoreEvalTest.kt`, `jsonfields.rs` header and the v1.49.10 audit report.
+A host sweep of all ids 2..256,000 showed the `%.3f` text of Rust `ln(id)` equals
+`String.format(Locale.US, "%.3f", Math.log(id))` for every id, so the full sweep can be the
+test (it runs in 4.0 s).
+
+### 3. What changes were implemented
+- `appcore/src/protoeval.rs` (334 lines): `eval_reference` is replaced by
+  `eval_reference_value(result_json) -> f64` and `eval_reference_label(result_json) -> String`,
+  both from the one rule `reference()`; `stored = opt_double(o, "evalUniformNll", -1.0)`
+  replaces the `has` branch; the module header keeps only the decisions (constants mirror the
+  Kotlin spec values, number text stays Kotlin, strict `serde_json` input); each rule is
+  stated once in its function doc. Tests use a `reference_of` helper.
+- `appcore/src/bridge.rs`: `nativeEvalReference` is replaced by `nativeEvalReferenceValue`
+  (`jdouble`) and `nativeEvalReferenceLabel` (`jstring`); 66 → 67 exports; module doc updated.
+- `appcore/src/jsonfields.rs`: header lists `protoeval.rs` (comment only).
+- `appcore/src/lib.rs`: version test expects `ima_core 0.17.0 (Rust)`; `Cargo.toml` and
+  `Cargo.lock` 0.17.0.
+- `CoreNative.kt` (456 lines): `evalReference` calls the two exports under `runCatching`; the
+  bit-text decoding is removed; externs and docs updated (67 functions).
+- `PrototypeFormat.kt` (466 lines): KDoc note on the JNI `double`; no logic change.
+- `CoreEvalTest.kt` (7 tests): new `specConstantsMatchTheCoreRules`;
+  `uniformReferenceFormatsLikeMathLogForEveryId` replaces the 561-id sample (all ids
+  2..256,000, `evalIdsFromLabel` checks every 4096 ids).
+- `app/build.gradle.kts`: versionCode 97, versionName 1.49.11; rebuilt `libima_core.so`;
+  `dist/IMA-Trainer-1.49.11.apk`.
+
+### 4. Which files and components were affected
+Rust: `appcore/src/protoeval.rs`, `bridge.rs`, `jsonfields.rs` (comment), `lib.rs`,
+`Cargo.toml`, `Cargo.lock`. Kotlin: `CoreNative.kt`, `PrototypeFormat.kt` (KDoc); test:
+`CoreEvalTest.kt`. Libraries: `jniLibs/{arm64-v8a,x86_64}/libima_core.so`.
+`app/build.gradle.kts`; `dist/IMA-Trainer-1.49.11.apk`; docs (README, CHANGELOG,
+DEVELOPMENT_LOG, PROJECT_STATUS, FEATURES, ARCHITECTURE, TESTING, RUST_MIGRATION).
+
+### 5. Why the chosen implementation was appropriate
+A JNI `double` is the exact IEEE-754 value, so the text encoding is not needed; two calls of
+the same small rule (a few hundred bytes of JSON) keep one core rule and a simple bridge.
+Keeping the constants in Kotlin and locking them with a host test (`CoreEvalTest`) avoids
+runtime JNI calls for compile-time constants while catching drift. The full sweep closes the
+theoretical 1-ulp question for the text the app shows, and it is fast enough for the host
+suite.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --locked --offline` in `appcore/` → 67 passed on Windows (68 on
+  Unix hosts), 0 failed.
+- Libraries: rebuilt with NDK 28.2.13676358: arm64-v8a 718,560 B (+2,312), x86_64 804,192 B
+  (+1,856), 67 Java exports each; engine and tokenizer unchanged.
+- Build 543: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 34s, EXIT=0, 215 tests in 28 classes, 0 failed (`CoreEvalTest` 7 tests, 4.0 s),
+  `grep -c '^w: '` = 0, no `warning` lines. APK 12,570,701 B `ed36c695eb598488766a682e17f862517c25d80653c506782e5f3194f3b157ca`,
+  versionCode 97 / 1.49.11, cert unchanged, packaged `libima_core.so` 718,560 / 804,192 B.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.10 with its data): the v1.49.11 release APK (versionCode 97) was installed with `adb install -r` over the v1.49.10 app (versionCode 96) on its data (3 history entries, checkpoint proto_1227_113436); the v1.49.11 launch check at 12:10:15 and Check now at 12:11:07 showed `Installed: v1.49.11 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.11 (latest release: v1.49.11).`; Hardware card: `Computed by the Rust core: ima_core 0.17.0 (Rust).`; the saved v1.49.10 result card shown by the v1.49.11 app carried the core rules `loss masked to 11,262 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 161 s → checkpoint `proto_1227_121250` (512 tokens, 3.48 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (4 runs)` and report `RUN HISTORY (newest first, 4 runs)` with the new `#1  12-27 12:15 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.48 tok/s · proto_1227_121250 · loss masked to 11,262 ids` first and the earlier `#2`–`#4` entries after it; no am_anr or am_crash entry for com.iqmax.ima, but the crash buffer held two `uiautomator` FATAL entries (PID 3542 at 12:02:40 and PID 5659 at 12:06:30) from diagnostic dumps made by hand that collided with the automation, which also lost the Settings screen of the v1.49.10 app after its first open, so the v1.49.10 app's own update flow to v1.49.11 was not captured in a UI dump this round; a retry pass was blocked because Android refuses a version downgrade (`INSTALL_FAILED_VERSION_DOWNGRADE` on `adb install -r -d` and on reinstall after `pm uninstall -k`), and the v1.49.11 reinstall over the kept data showed the 4 history entries intact; the updater's download and cached-APK branches were therefore not exercised on the device in v1.49.11 — their code is unchanged since v1.49.10, where the device run covered them.
+
+### 7. Results
+v1.49.11 released: commit `d8025ae`, tag `v1.49.11`, release id `499948986`. The v1.49.10
+audit cleanups are closed: the reference value is a JNI `double`, the reference rule reads its
+fields once, the module header is trimmed, `jsonfields.rs` lists the consumer, the spec
+constants are locked by a test, and the `ln` text matches `Math.log` for all 255,999 ids.
+Behaviour is unchanged; the next candidate is the remaining `PrototypeFormat` text layer.
+
+### 8. What remains unresolved
+- The reference fallback paths (a stored-only NLL without a label, a missing or invalid label)
+  and the `CoreNative` null fallbacks were not provoked on the device; they are host-tested
+  (`CoreEvalTest`, `PrototypeTextTest`).
+- The value itself can differ from `Math.log` by one unit in the last place for an individual id
+  (the 1-ulp question is closed only for the shown `%.3f` text; `11262` and `256,000` are
+  bit-equal).
+- Tapping `Install update` through the Android system installer was not exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.10: Rust core migration step 4i — mask and evaluation rules of the automatic prototype in the core
 
 ### 1. What problem or opportunity was identified

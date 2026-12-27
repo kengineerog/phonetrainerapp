@@ -24,10 +24,11 @@ entries skipped, non-object run entries not counted),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `CoreHistoryTest` (8 tests since v1.49.8: the history entry,
 62 string forms of org.json `optDouble`, the hex float difference, the non-finite refusal, the append
-rule, the seed rule and `PrototypeStore` history through the core), `CoreEvalTest` (6 tests since
-v1.49.10, new: mask rules against the replaced Kotlin rule, labels, `idsFromLabel` over every BMP
-character and 33 fixed labels, org.json mask reads, the reference choice on 20 result shapes and the
-`%.3f` text against `Math.log` on 561 ids), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
+rule, the seed rule and `PrototypeStore` history through the core), `CoreEvalTest` (7 tests since
+v1.49.11, new in v1.49.10: mask rules against the replaced Kotlin rule, labels, `idsFromLabel` over
+every BMP character and 33 fixed labels, org.json mask reads, the reference choice on 20 result
+shapes and the `%.3f` text against `Math.log`; added in v1.49.11: `specConstantsMatchTheCoreRules`
+and the `Math.log` text sweep over every id 2..256,000 in place of the 561-id sample), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
 calculation) and `TrainingFormTest` (5 tests since v1.28.1, added in v1.28.0: defaults, stored-form round trip,
 engine config JSON `configJson` with the gating rules, max chunks 0 = all, clamping and
@@ -906,6 +907,30 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.11 Step 4i audit follow-up: JNI double reference value, single-rule core docs, full ln sweep, build 543
+
+- Rust: `cargo test --release --locked --offline` in `appcore/` → 67 passed on Windows (68 on Unix
+  hosts), 0 failed (4 tests in `protoeval.rs`, rewritten for the value/label accessors).
+- Host JVM: 215 tests in 28 classes, 0 failed; `CoreEvalTest` 7 tests (4.0 s): new
+  `specConstantsMatchTheCoreRules` (Kotlin `VOCAB_SIZE`, `MASK_MIN`, `VOCAB_LABEL`, `UNIFORM_NLL`
+  against the core rules, exact bits of `evalReference("{}")`);
+  `uniformReferenceFormatsLikeMathLogForEveryId` (the `%.3f` text of the core value equals
+  `String.format("%.3f", Math.log(id))` for every id 2..256,000, `evalIdsFromLabel` every 4096
+  ids); the parity tests against the replaced Kotlin rules are unchanged.
+- Build 543: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 34s, EXIT=0; `grep -c '^w: '` = 0, no `warning` lines.
+- Libraries: `libima_core.so` rebuilt from `ima_core` 0.17.0 (NDK 28.2.13676358): 718,560 B
+  arm64-v8a (+2,312), 804,192 B x86_64 (+1,856), 67 Java exports each
+  (`nativeEvalReferenceValue`, `nativeEvalReferenceLabel` replace `nativeEvalReference`). Engine
+  and tokenizer unchanged.
+- APK: 12,570,701 B, SHA-256 `ed36c695eb598488766a682e17f862517c25d80653c506782e5f3194f3b157ca`,
+  versionCode 97 / 1.49.11, cert unchanged, packaged `libima_core.so` 718,560 / 804,192 B.
+- Emulator (main AVD `ima_test`, API 37): the v1.49.11 release APK (versionCode 97) was installed with `adb install -r` over the v1.49.10 app (versionCode 96) on its data (3 history entries, checkpoint proto_1227_113436); the v1.49.11 launch check at 12:10:15 and Check now at 12:11:07 showed `Installed: v1.49.11 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.11 (latest release: v1.49.11).`; Hardware card: `Computed by the Rust core: ima_core 0.17.0 (Rust).`; the saved v1.49.10 result card shown by the v1.49.11 app carried the core rules `loss masked to 11,262 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 161 s → checkpoint `proto_1227_121250` (512 tokens, 3.48 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (4 runs)` and report `RUN HISTORY (newest first, 4 runs)` with the new `#1  12-27 12:15 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.48 tok/s · proto_1227_121250 · loss masked to 11,262 ids` first and the earlier `#2`–`#4` entries after it; no am_anr or am_crash entry for com.iqmax.ima, but the crash buffer held two `uiautomator` FATAL entries (PID 3542 at 12:02:40 and PID 5659 at 12:06:30) from diagnostic dumps made by hand that collided with the automation, which also lost the Settings screen of the v1.49.10 app after its first open, so the v1.49.10 app's own update flow to v1.49.11 was not captured in a UI dump this round; a retry pass was blocked because Android refuses a version downgrade (`INSTALL_FAILED_VERSION_DOWNGRADE` on `adb install -r -d` and on reinstall after `pm uninstall -k`), and the v1.49.11 reinstall over the kept data showed the 4 history entries intact; the updater's download and cached-APK branches were therefore not exercised on the device in v1.49.11 — their code is unchanged since v1.49.10, where the device run covered them.
+- Not exercised: the reference fallback paths and the `CoreNative` null fallbacks on the device
+  (host-tested); the value against `Math.log` bit for bit on ids other than 11262 and 256,000
+  (the shown `%.3f` text is compared for all ids; a 1-ulp difference in the value is possible);
+  tapping `Install update` through the Android system installer; arm64; a physical phone.
 
 ### v1.49.10 Mask and evaluation rules of the prototype in the Rust core, build 542
 
