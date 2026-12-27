@@ -50,6 +50,12 @@ pub(crate) fn group_int(n: i32) -> String {
     group_digits(n < 0, (n as i64).unsigned_abs())
 }
 
+/// Java `String.format(Locale.US, "%,d", n)` for a 64-bit long: the same grouping for a `Long`
+/// (`1234567` → `"1,234,567"`, `i64::MIN` included). Used by the stream texts since v1.49.13.
+pub(crate) fn group_long(n: i64) -> String {
+    group_digits(n < 0, n.unsigned_abs())
+}
+
 fn group_digits(negative: bool, value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
@@ -473,6 +479,11 @@ mod tests {
         assert_eq!(group_int(-1234567), "-1,234,567");
         assert_eq!(group_int(i32::MIN), "-2,147,483,648");
         assert_eq!(group_int(i32::MAX), "2,147,483,647");
+        assert_eq!(group_long(0), "0");
+        assert_eq!(group_long(1234567), "1,234,567");
+        assert_eq!(group_long(-1234), "-1,234");
+        assert_eq!(group_long(9223372036854775807), "9,223,372,036,854,775,807");
+        assert_eq!(group_long(-9223372036854775808), "-9,223,372,036,854,775,808");
         assert_eq!(fmt_eta(0), "0:00");
         assert_eq!(fmt_eta(9), "0:09");
         assert_eq!(fmt_eta(59), "0:59");

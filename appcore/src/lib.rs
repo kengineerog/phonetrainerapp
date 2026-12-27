@@ -45,6 +45,10 @@
 //!   migration step 4j): the engine learning-rate rule and its texts, the budget table with
 //!   its labels, the Custom budget rules, the stable budget settings keys, the ETA text and
 //!   the grouped integer texts (`%,d`).
+//! - stream-choice rules and refusal texts of the automatic prototype (`protostream.rs`,
+//!   v1.49.13, migration step 4k): the budget need and the stream choice for fresh and
+//!   continued runs, the skipped-unreadable list and note, the checkpoint-stream test, the
+//!   offset, short-stream, mismatch and unreadable-stream error texts and the Continue hint.
 //!
 //! The crate has no Android or JNI types; the JNI bridge is `bridge.rs` and the Kotlin side is
 //! `CoreNative.kt` plus the existing callers (`SystemChecks.kt`, `Datasets.kt`,
@@ -64,6 +68,7 @@ pub mod prefs;
 pub mod protoeval;
 pub mod protoformat;
 pub mod protohistory;
+pub mod protostream;
 pub mod restoreindex;
 pub mod streamidentity;
 
@@ -487,7 +492,7 @@ mod tests {
         assert_eq!(fmt_bytes(1_932_735_283), "1.80 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.18.0 (Rust)");
+        assert_eq!(version(), "ima_core 0.19.0 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }

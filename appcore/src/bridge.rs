@@ -55,11 +55,21 @@
 //! `nativeProtoBudgetPrefKey`, `nativeProtoBudgetPrefIndex` and
 //! `nativeProtoCustomChunksFromTyped` are the stable budget settings keys and the typed Custom
 //! chunk field rule; `nativeProtoFmtEta` is the ETA text.
+//! Stream-choice rules and refusal texts of the automatic prototype (`protostream.rs`; v1.49.13,
+//! step 4k): `nativeProtoMinStreamTokens` returns the budget need; `nativeProtoPickStream` and
+//! `nativeProtoPickReadableStream` choose a stream index from parallel long / boolean arrays;
+//! `nativeProtoSavedStreamIndex` and `nativeProtoIsCheckpointStream` test and find the
+//! checkpoint's recorded stream; `nativeProtoSkippedUnreadable` returns an `int[]` of skipped
+//! candidates and `nativeProtoSkippedUnreadableNote` their note text; `nativeProtoOffsetError`,
+//! `nativeProtoShortStreamError` and `nativeProtoStreamMismatchError` return a refusal text or
+//! "" when the run may start; `nativeProtoUnreadableStreamError` and `nativeProtoContinueHint`
+//! return their texts. `nativeProtoContinueHint` takes a `hasCount` flag in front of the
+//! processed-token count (a null count passes 0 and false).
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
-use jni::objects::{JObject, JObjectArray, JString};
-use jni::sys::{jboolean, jdouble, jint, jlong, jobjectArray, jstring};
+use jni::objects::{JBooleanArray, JLongArray, JObject, JObjectArray, JString};
+use jni::sys::{jboolean, jdouble, jint, jintArray, jlong, jobjectArray, jstring};
 use jni::JNIEnv;
 
 fn jstr(env: &mut JNIEnv, s: &JString) -> String {
@@ -106,6 +116,38 @@ fn jstrs(env: &mut JNIEnv, arr: &JObjectArray) -> Vec<String> {
         }
     }
     out
+}
+
+/// A Java `long[]` as a vector; empty on a read failure (which reads as "no candidate").
+fn jlongs(env: &mut JNIEnv, arr: &JLongArray) -> Vec<i64> {
+    let n = env.get_array_length(arr).unwrap_or(0).max(0);
+    let mut out = vec![0i64; n as usize];
+    if n > 0 && env.get_long_array_region(arr, 0, &mut out).is_err() {
+        return Vec::new();
+    }
+    out
+}
+
+/// A Java `boolean[]` as a vector; empty on a read failure.
+fn jbools(env: &mut JNIEnv, arr: &JBooleanArray) -> Vec<bool> {
+    let n = env.get_array_length(arr).unwrap_or(0).max(0);
+    let mut buf = vec![0 as jboolean; n as usize];
+    if n > 0 && env.get_boolean_array_region(arr, 0, &mut buf).is_err() {
+        return Vec::new();
+    }
+    buf.into_iter().map(|b| b != 0).collect()
+}
+
+/// A Java `int[]` of the given values (null on a JNI allocation failure).
+fn int_array(env: &mut JNIEnv, items: &[i32]) -> jintArray {
+    let arr = match env.new_int_array(items.len() as i32) {
+        Ok(a) => a,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    if !items.is_empty() && env.set_int_array_region(&arr, 0, items).is_err() {
+        return std::ptr::null_mut();
+    }
+    arr.into_raw()
 }
 
 /// `String[3]`: sha256 hex, bytes hashed (decimal text), error text (empty = ok).
@@ -877,4 +919,150 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoCustomChunksFrom
 #[no_mangle]
 pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoFmtEta(mut env: JNIEnv, _this: JObject, sec: jlong) -> jstring {
     new_jstr(&mut env, &protoformat::fmt_eta(sec))
+}
+
+// ---- Step 4k (v1.49.13): stream-choice rules and refusal texts of the automatic prototype (appcore/src/protostream.rs) ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoMinStreamTokens(_env: JNIEnv, _this: JObject, chunks: jint, chunk_tokens: jint) -> jlong {
+    protostream::min_stream_tokens(chunks, chunk_tokens)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoPickStream(mut env: JNIEnv, _this: JObject, tokens: JLongArray, need: jlong) -> jint {
+    let t = jlongs(&mut env, &tokens);
+    protostream::pick_stream(&t, need)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoPickReadableStream(
+    mut env: JNIEnv,
+    _this: JObject,
+    tokens: JLongArray,
+    readable: JBooleanArray,
+    need: jlong,
+) -> jint {
+    let t = jlongs(&mut env, &tokens);
+    let r = jbools(&mut env, &readable);
+    protostream::pick_readable_stream(&t, &r, need)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoSavedStreamIndex(
+    mut env: JNIEnv,
+    _this: JObject,
+    names: JObjectArray,
+    shas: JObjectArray,
+    saved_sha: JString,
+    saved_name: JString,
+) -> jint {
+    let ns = jstrs(&mut env, &names);
+    let ss = jstrs(&mut env, &shas);
+    let sha = jstr(&mut env, &saved_sha);
+    let name = jstr(&mut env, &saved_name);
+    protostream::saved_stream_index(&ns, &ss, &sha, &name)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoSkippedUnreadable(
+    mut env: JNIEnv,
+    _this: JObject,
+    tokens: JLongArray,
+    readable: JBooleanArray,
+    need: jlong,
+    chosen: jint,
+) -> jintArray {
+    let t = jlongs(&mut env, &tokens);
+    let r = jbools(&mut env, &readable);
+    let skipped = protostream::skipped_unreadable(&t, &r, need, chosen);
+    int_array(&mut env, &skipped)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoSkippedUnreadableNote(mut env: JNIEnv, _this: JObject, names: JObjectArray) -> jstring {
+    let ns = jstrs(&mut env, &names);
+    new_jstr(&mut env, &protostream::skipped_unreadable_note(&ns))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoIsCheckpointStream(
+    mut env: JNIEnv,
+    _this: JObject,
+    cand_sha: JString,
+    cand_name: JString,
+    saved_sha: JString,
+    saved_name: JString,
+) -> jboolean {
+    let cs = jstr(&mut env, &cand_sha);
+    let cn = jstr(&mut env, &cand_name);
+    let ss = jstr(&mut env, &saved_sha);
+    let sn = jstr(&mut env, &saved_name);
+    protostream::is_checkpoint_stream(&cs, &cn, &ss, &sn) as jboolean
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoOffsetError(
+    mut env: JNIEnv,
+    _this: JObject,
+    checkpoint: JString,
+    processed_tokens: jlong,
+    stream_tokens: jlong,
+    stream_name: JString,
+) -> jstring {
+    let c = jstr(&mut env, &checkpoint);
+    let s = jstr(&mut env, &stream_name);
+    new_jstr(&mut env, &protostream::offset_error(&c, processed_tokens, stream_tokens, &s))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoShortStreamError(
+    mut env: JNIEnv,
+    _this: JObject,
+    stream_name: JString,
+    start_token: jlong,
+    stream_tokens: jlong,
+    budget_chunks: jint,
+    chunk_tokens: jint,
+) -> jstring {
+    let s = jstr(&mut env, &stream_name);
+    new_jstr(&mut env, &protostream::short_stream_error(&s, start_token, stream_tokens, budget_chunks, chunk_tokens))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoStreamMismatchError(
+    mut env: JNIEnv,
+    _this: JObject,
+    checkpoint: JString,
+    saved_stream: JString,
+    saved_sha: JString,
+    stream_name: JString,
+    stream_sha: JString,
+) -> jstring {
+    let c = jstr(&mut env, &checkpoint);
+    let ss = jstr(&mut env, &saved_stream);
+    let ssha = jstr(&mut env, &saved_sha);
+    let sn = jstr(&mut env, &stream_name);
+    let nsha = jstr(&mut env, &stream_sha);
+    new_jstr(&mut env, &protostream::stream_mismatch_error(&c, &ss, &ssha, &sn, &nsha))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoUnreadableStreamError(mut env: JNIEnv, _this: JObject, stream_name: JString) -> jstring {
+    let s = jstr(&mut env, &stream_name);
+    new_jstr(&mut env, &protostream::unreadable_stream_error(&s))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoContinueHint(
+    mut env: JNIEnv,
+    _this: JObject,
+    load_name: JString,
+    has_count: jboolean,
+    processed_tokens: jlong,
+    chosen: jboolean,
+    stream_recorded: jboolean,
+) -> jstring {
+    let n = jstr(&mut env, &load_name);
+    let count = if has_count != 0 { Some(processed_tokens) } else { None };
+    new_jstr(&mut env, &protostream::continue_hint(&n, count, chosen != 0, stream_recorded != 0))
 }

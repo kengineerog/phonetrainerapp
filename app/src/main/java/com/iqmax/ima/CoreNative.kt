@@ -494,6 +494,83 @@ object CoreNative {
     fun protoFmtEta(sec: Long): String =
         runCatching { nativeProtoFmtEta(sec) ?: "" }.getOrElse { "" }
 
+    // ---- Step 4k (v1.49.13): stream-choice rules and refusal texts of the automatic prototype (appcore/src/protostream.rs) ----
+
+    /**
+     * Smallest token count that fills [chunks] chunks with [chunkTokens] tokens each:
+     * (chunks − 1) × chunkTokens + 2 in 64-bit math (2 when chunks <= 1); the Kotlin formula on
+     * failure.
+     */
+    fun protoMinStreamTokens(chunks: Int, chunkTokens: Int): Long =
+        runCatching { nativeProtoMinStreamTokens(chunks, chunkTokens) }.getOrElse {
+            (chunks.toLong() - 1).coerceAtLeast(0) * chunkTokens + 2
+        }
+
+    /** Index of the first token count that is at least [need]; -1 when none fits; the Kotlin scan on failure. */
+    fun protoPickStream(tokens: LongArray, need: Long): Int =
+        runCatching { nativeProtoPickStream(tokens, need) }.getOrElse { tokens.indexOfFirst { it >= need } }
+
+    /** Index of the first stream that is readable and has at least [need] tokens; -1 on no fit or failure. */
+    fun protoPickReadableStream(tokens: LongArray, readable: BooleanArray, need: Long): Int =
+        runCatching { nativeProtoPickReadableStream(tokens, readable, need) }.getOrElse {
+            if (tokens.size != readable.size) -1
+            else tokens.indices.firstOrNull { readable[it] && tokens[it] >= need } ?: -1
+        }
+
+    /** Index of the stream recorded by the checkpoint among [names] / [shas]; -1 when none matches or on failure. */
+    fun protoSavedStreamIndex(names: Array<String>, shas: Array<String>, savedSha: String, savedName: String): Int =
+        runCatching { nativeProtoSavedStreamIndex(names, shas, savedSha, savedName) }.getOrElse {
+            if (names.size != shas.size) -1
+            else names.indices.firstOrNull { i ->
+                if (savedSha.isNotEmpty()) shas[i] == savedSha
+                else savedName.isNotEmpty() && names[i] == savedName
+            } ?: (if (savedSha.isNotEmpty()) {
+                names.indices.firstOrNull { i -> shas[i].isEmpty() && names[i] == savedName } ?: -1
+            } else -1)
+        }
+
+    /** Indices before [chosen] (all when negative) of unreadable candidates that would fit [need]; empty on failure. */
+    fun protoSkippedUnreadable(tokens: LongArray, readable: BooleanArray, need: Long, chosen: Int): IntArray =
+        runCatching { nativeProtoSkippedUnreadable(tokens, readable, need, chosen) }.getOrNull() ?: run {
+            if (tokens.size != readable.size) return@run IntArray(0)
+            val end = if (chosen >= 0) chosen.coerceAtMost(tokens.size) else tokens.size
+            (0 until end).filter { !readable[it] && tokens[it] >= need }.toIntArray()
+        }
+
+    /** Run-card suffix " · skipped unreadable: a, b" for [names]; "" when none; the Kotlin join on failure. */
+    fun protoSkippedUnreadableNote(names: Array<String>): String =
+        runCatching { nativeProtoSkippedUnreadableNote(names) ?: "" }.getOrElse {
+            if (names.isEmpty()) "" else " · skipped unreadable: " + names.joinToString(", ")
+        }
+
+    /** True when the candidate is the checkpoint's recorded stream (SHA-256 first, else the name); the Kotlin rule on failure. */
+    fun protoIsCheckpointStream(candSha: String, candName: String, savedSha: String, savedName: String): Boolean =
+        runCatching { nativeProtoIsCheckpointStream(candSha, candName, savedSha, savedName) }.getOrElse {
+            if (savedSha.isNotEmpty()) candSha == savedSha else savedName.isNotEmpty() && candName == savedName
+        }
+
+    /** Refusal text when the processed-token count is at or past the stream end; "" when the offset is usable or on failure. */
+    fun protoOffsetError(checkpoint: String, processedTokens: Long, streamTokens: Long, streamName: String): String =
+        runCatching { nativeProtoOffsetError(checkpoint, processedTokens, streamTokens, streamName) ?: "" }.getOrElse { "" }
+
+    /** Refusal text when fewer tokens are left than the budget needs; "" when it fits, inputs are unknown or on failure. */
+    fun protoShortStreamError(streamName: String, startToken: Long, streamTokens: Long, budgetChunks: Int, chunkTokens: Int): String =
+        runCatching { nativeProtoShortStreamError(streamName, startToken, streamTokens, budgetChunks, chunkTokens) ?: "" }.getOrElse { "" }
+
+    /** Refusal text when the checkpoint stream SHA-256 and the selected stream SHA-256 differ; "" when equal, unknown or on failure. */
+    fun protoStreamMismatchError(checkpoint: String, savedStream: String, savedSha: String, streamName: String, streamSha: String): String =
+        runCatching { nativeProtoStreamMismatchError(checkpoint, savedStream, savedSha, streamName, streamSha) ?: "" }.getOrElse { "" }
+
+    /** Error text when the selected token stream cannot be read; "" on failure. */
+    fun protoUnreadableStreamError(streamName: String): String =
+        runCatching { nativeProtoUnreadableStreamError(streamName) ?: "" }.getOrElse { "" }
+
+    /** Continue hint text for the Dashboard start-mode spinners; "" on failure. */
+    fun protoContinueHint(loadName: String, processedTokens: Long?, chosen: Boolean, streamRecorded: Boolean): String =
+        runCatching {
+            nativeProtoContinueHint(loadName, processedTokens != null, processedTokens ?: 0L, chosen, streamRecorded) ?: ""
+        }.getOrElse { "" }
+
     private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
     private external fun nativeDatasetsFormJson(fields: Array<String>): String?
     private external fun nativeTrainingFormFromJson(json: String): Array<String>?
@@ -548,4 +625,16 @@ object CoreNative {
     private external fun nativeProtoBudgetPrefIndex(key: String): Int
     private external fun nativeProtoCustomChunksFromTyped(typed: String, lastValid: Int): Int
     private external fun nativeProtoFmtEta(sec: Long): String?
+    private external fun nativeProtoMinStreamTokens(chunks: Int, chunkTokens: Int): Long
+    private external fun nativeProtoPickStream(tokens: LongArray, need: Long): Int
+    private external fun nativeProtoPickReadableStream(tokens: LongArray, readable: BooleanArray, need: Long): Int
+    private external fun nativeProtoSavedStreamIndex(names: Array<String>, shas: Array<String>, savedSha: String, savedName: String): Int
+    private external fun nativeProtoSkippedUnreadable(tokens: LongArray, readable: BooleanArray, need: Long, chosen: Int): IntArray?
+    private external fun nativeProtoSkippedUnreadableNote(names: Array<String>): String?
+    private external fun nativeProtoIsCheckpointStream(candSha: String, candName: String, savedSha: String, savedName: String): Boolean
+    private external fun nativeProtoOffsetError(checkpoint: String, processedTokens: Long, streamTokens: Long, streamName: String): String?
+    private external fun nativeProtoShortStreamError(streamName: String, startToken: Long, streamTokens: Long, budgetChunks: Int, chunkTokens: Int): String?
+    private external fun nativeProtoStreamMismatchError(checkpoint: String, savedStream: String, savedSha: String, streamName: String, streamSha: String): String?
+    private external fun nativeProtoUnreadableStreamError(streamName: String): String?
+    private external fun nativeProtoContinueHint(loadName: String, hasCount: Boolean, processedTokens: Long, chosen: Boolean, streamRecorded: Boolean): String?
 }

@@ -18,6 +18,9 @@ import java.util.Locale
  * the UI tables (locked to the core rules by `CoreProtoTest`) and the delegates. `f3` and `pct`
  * stay Kotlin (`String.format(Locale.US, ...)`; the tie rounding belongs to the platform
  * Formatter) and `floats` stays Kotlin (a `JSONArray` accessor of a chart series).
+ *
+ * Since v1.49.13 (step 4k) the stream-choice rules and refusal texts (from `offsetError` to
+ * `continueHint`) run in the Rust core (`appcore/src/protostream.rs`; `CoreNative.proto*`).
  */
 object PrototypeFormat {
     /** Number of output ids of the model head. */
@@ -286,14 +289,12 @@ object PrototypeFormat {
     /**
      * Error text when a continued run cannot start at the stream token index [processedTokens]
      * because the token stream ends there or earlier; null when the offset is usable or the
-     * stream length is unknown (0). Called by [AutoPrototype] before training starts.
+     * stream length is unknown (0). Called by [AutoPrototype] before training starts. Since
+     * v1.49.13 the rule and text run in the Rust core (`CoreNative.protoOffsetError`;
+     * `appcore/src/protostream.rs`); an empty core text gives null.
      */
-    fun offsetError(checkpoint: String, processedTokens: Long, streamTokens: Long, streamName: String): String? {
-        if (streamTokens <= 0 || processedTokens < streamTokens) return null
-        return "The checkpoint $checkpoint has processed " + String.format(Locale.US, "%,d", processedTokens) +
-            " tokens, but the token stream $streamName has only " + String.format(Locale.US, "%,d", streamTokens) +
-            " tokens. Pick another checkpoint or token stream, or use fresh weights."
-    }
+    fun offsetError(checkpoint: String, processedTokens: Long, streamTokens: Long, streamName: String): String? =
+        CoreNative.protoOffsetError(checkpoint, processedTokens, streamTokens, streamName).ifEmpty { null }
 
     /**
      * Smallest token count that can fill a budget of [chunks] chunks with [chunkTokens] tokens
@@ -301,18 +302,20 @@ object PrototypeFormat {
      * (chunks − 1) × chunkTokens + 2, for example 498 for 32 chunks of 16 and 2,162 for 136 chunks.
      * The native trainer consumes at most [chunkTokens] tokens per chunk (less when a chunk stops
      * at EOS). The product is computed in Long (v1.47.2), so any Int [chunks] value is safe; a
-     * value of 1 or less gives 2.
+     * value of 1 or less gives 2. Since v1.49.13 the rule runs in the Rust core
+     * (`CoreNative.protoMinStreamTokens`).
      */
-    fun minStreamTokens(chunks: Int, chunkTokens: Int): Long = (chunks.toLong() - 1).coerceAtLeast(0) * chunkTokens + 2
+    fun minStreamTokens(chunks: Int, chunkTokens: Int): Long = CoreNative.protoMinStreamTokens(chunks, chunkTokens)
 
     /**
      * Chooses the token stream for an automatic run from stream token counts listed newest first:
      * the first (newest) stream with at least [need] tokens ([minStreamTokens]); -1 when no
      * stream has enough, or for an empty list. Since v1.48.0 -1 means "no fit": the caller falls
      * back to a raw file (or reuses the newest stream for the short-stream refusal); before, the
-     * newest stream was returned as that fallback.
+     * newest stream was returned as that fallback. Since v1.49.13 the rule runs in the Rust core
+     * (`CoreNative.protoPickStream`).
      */
-    fun pickStream(tokens: List<Long>, need: Long): Int = tokens.indexOfFirst { it >= need }
+    fun pickStream(tokens: List<Long>, need: Long): Int = CoreNative.protoPickStream(tokens.toLongArray(), need)
 
     /**
      * Chooses the token stream for a fresh automatic run when a stream may be unreadable
@@ -321,13 +324,11 @@ object PrototypeFormat {
      * ([minStreamTokens]), or -1 when none qualifies or the lists differ in length. It extends
      * [pickStream]: a readable stream that is too short is skipped as before, and a stream that
      * cannot be opened for reading is skipped too, so the run can take an older readable stream,
-     * a raw file, or the default dataset instead of stopping on the unreadable one.
+     * a raw file, or the default dataset instead of stopping on the unreadable one. Since
+     * v1.49.13 the rule runs in the Rust core (`CoreNative.protoPickReadableStream`).
      */
-    fun pickReadableStream(tokens: List<Long>, readable: List<Boolean>, need: Long): Int {
-        if (tokens.size != readable.size) return -1
-        for (i in tokens.indices) if (readable[i] && tokens[i] >= need) return i
-        return -1
-    }
+    fun pickReadableStream(tokens: List<Long>, readable: List<Boolean>, need: Long): Int =
+        CoreNative.protoPickReadableStream(tokens.toLongArray(), readable.toBooleanArray(), need)
 
     /**
      * Index of the token stream a continued run must take when the checkpoint records a stream
@@ -337,59 +338,43 @@ object PrototypeFormat {
      * SHA-256 is empty (it cannot be read) is the checkpoint's own stream, so the run stops with
      * the unreadable-stream error that names it; with only a recorded name the first candidate
      * with that name wins. -1 when no candidate is the recorded stream, or when the lists differ
-     * in length.
+     * in length. Since v1.49.13 the rule runs in the Rust core
+     * (`CoreNative.protoSavedStreamIndex`).
      */
-    fun savedStreamIndex(names: List<String>, shas: List<String>, savedSha: String, savedName: String): Int {
-        if (names.size != shas.size) return -1
-        for (i in names.indices) if (isCheckpointStream(shas[i], names[i], savedSha, savedName)) return i
-        if (savedSha.isNotEmpty()) {
-            for (i in names.indices) if (shas[i].isEmpty() && names[i] == savedName) return i
-        }
-        return -1
-    }
+    fun savedStreamIndex(names: List<String>, shas: List<String>, savedSha: String, savedName: String): Int =
+        CoreNative.protoSavedStreamIndex(names.toTypedArray(), shas.toTypedArray(), savedSha, savedName)
 
     /**
      * Indices of the token streams a fresh run skipped because they cannot be read (v1.49.5):
      * [tokens] and [readable] are parallel candidate lists (newest first); returns the indices
      * before [chosen] (all candidates when [chosen] is negative) of candidates that are not
      * readable and would have filled the budget ([need] tokens or more). A readable stream that
-     * is too short was not skipped for being unreadable and is not listed.
+     * is too short was not skipped for being unreadable and is not listed. Since v1.49.13 the
+     * rule runs in the Rust core (`CoreNative.protoSkippedUnreadable`).
      */
-    fun skippedUnreadable(tokens: List<Long>, readable: List<Boolean>, need: Long, chosen: Int): List<Int> {
-        if (tokens.size != readable.size) return emptyList()
-        val out = ArrayList<Int>()
-        val end = if (chosen >= 0) chosen.coerceAtMost(tokens.size) else tokens.size
-        for (i in 0 until end) if (!readable[i] && tokens[i] >= need) out.add(i)
-        return out
-    }
+    fun skippedUnreadable(tokens: List<Long>, readable: List<Boolean>, need: Long, chosen: Int): List<Int> =
+        CoreNative.protoSkippedUnreadable(tokens.toLongArray(), readable.toBooleanArray(), need, chosen).toList()
 
-    /** Run-card data-line suffix for streams skipped because they cannot be read (v1.49.5): "" when none. */
-    fun skippedUnreadableNote(names: List<String>): String =
-        if (names.isEmpty()) "" else " · skipped unreadable: " + names.joinToString(", ")
+    /** Run-card data-line suffix for streams skipped because they cannot be read (v1.49.5): "" when none. Since v1.49.13 in the Rust core (`CoreNative.protoSkippedUnreadableNote`). */
+    fun skippedUnreadableNote(names: List<String>): String = CoreNative.protoSkippedUnreadableNote(names.toTypedArray())
 
     /**
      * True when a stream candidate is the stream recorded by a checkpoint (v1.48.0): the same
      * SHA-256 when the checkpoint records one (the same bytes, also under another name), else the
-     * same name when the checkpoint has no SHA-256; false when the checkpoint has neither.
+     * same name when the checkpoint has no SHA-256; false when the checkpoint has neither. Since
+     * v1.49.13 the rule runs in the Rust core (`CoreNative.protoIsCheckpointStream`).
      */
     fun isCheckpointStream(candSha: String, candName: String, savedSha: String, savedName: String): Boolean =
-        if (savedSha.isNotEmpty()) candSha == savedSha else if (savedName.isNotEmpty()) candName == savedName else false
+        CoreNative.protoIsCheckpointStream(candSha, candName, savedSha, savedName)
 
     /**
      * Error text when a token stream is too short for the budget from [startToken] on: null when
      * the budget fits, else the exact remaining and needed token counts. Called by [AutoPrototype]
-     * before training starts.
+     * before training starts. Since v1.49.13 the rule and text run in the Rust core
+     * (`CoreNative.protoShortStreamError`); an empty core text gives null.
      */
-    fun shortStreamError(streamName: String, startToken: Long, streamTokens: Long, budgetChunks: Int, chunkTokens: Int): String? {
-        if (streamTokens <= 0 || budgetChunks <= 0 || chunkTokens <= 0) return null
-        val minTokens = minStreamTokens(budgetChunks, chunkTokens)
-        val remaining = streamTokens - startToken
-        if (remaining >= minTokens) return null
-        return "The token stream $streamName has only " + String.format(Locale.US, "%,d", remaining.coerceAtLeast(0)) +
-            " tokens left from token " + String.format(Locale.US, "%,d", startToken) +
-            "; the $budgetChunks-chunk budget needs at least " + String.format(Locale.US, "%,d", minTokens) +
-            " tokens. Pick another token stream or checkpoint, or use a larger dataset."
-    }
+    fun shortStreamError(streamName: String, startToken: Long, streamTokens: Long, budgetChunks: Int, chunkTokens: Int): String? =
+        CoreNative.protoShortStreamError(streamName, startToken, streamTokens, budgetChunks, chunkTokens).ifEmpty { null }
 
     /**
      * Error text when a continued run would train on a token stream that is not the stream the
@@ -397,27 +382,19 @@ object PrototypeFormat {
      * stream only, so a different stream is refused before the checkpoint is loaded. Null when
      * the SHA-256 values match (the same stream bytes, also under another name) or when either
      * side is unknown (empty SHA-256: an older, imported or manually saved checkpoint). Called by
-     * [AutoPrototype] before training starts.
+     * [AutoPrototype] before training starts. Since v1.49.13 the rule and text run in the Rust
+     * core (`CoreNative.protoStreamMismatchError`); an empty core text gives null.
      */
-    fun streamMismatchError(checkpoint: String, savedStream: String, savedSha: String, streamName: String, streamSha: String): String? {
-        if (savedSha.isEmpty() || streamSha.isEmpty() || savedSha == streamSha) return null
-        return "The checkpoint $checkpoint was trained on the token stream $savedStream (fingerprint " +
-            "${savedSha.take(12)}…); the selected token stream $streamName is a different stream " +
-            "(fingerprint ${streamSha.take(12)}…). Its processed-token count belongs to the stream it " +
-            "trained on. Pick another checkpoint or use fresh weights."
-    }
+    fun streamMismatchError(checkpoint: String, savedStream: String, savedSha: String, streamName: String, streamSha: String): String? =
+        CoreNative.protoStreamMismatchError(checkpoint, savedStream, savedSha, streamName, streamSha).ifEmpty { null }
 
     /**
      * Error text when the selected token stream cannot be read (v1.49.2): its identity is unknown
      * and training cannot read it either, so the run stops before a checkpoint is loaded. Names
-     * the stream and the likely causes; a blank name gives "The selected token stream".
+     * the stream and the likely causes; a blank name gives "The selected token stream". Since
+     * v1.49.13 the text is built in the Rust core (`CoreNative.protoUnreadableStreamError`).
      */
-    fun unreadableStreamError(streamName: String): String {
-        val n = streamName.trim()
-        return (if (n.isEmpty()) "The selected token stream" else "The token stream $n") +
-            " cannot be read (no read permission, or the file or document is missing). " +
-            "The run cannot train on it: restore read access, tokenize the file again, or pick another stream."
-    }
+    fun unreadableStreamError(streamName: String): String = CoreNative.protoUnreadableStreamError(streamName)
 
     /**
      * Hint under the Dashboard start-mode spinners. [loadName] is the checkpoint Continue will
@@ -426,17 +403,9 @@ object PrototypeFormat {
      * the hint names the start token and says that a stream too short from there is refused
      * before training. Since v1.19.1 it says that a different stream is also refused, but only
      * when [streamRecorded] is true (the checkpoint has a stream.json identity); a checkpoint
-     * without one is accepted on any stream. Shared by the Dashboard and the host tests.
+     * without one is accepted on any stream. Shared by the Dashboard and the host tests. Since
+     * v1.49.13 the text is built in the Rust core (`CoreNative.protoContinueHint`).
      */
-    fun continueHint(loadName: String, processedTokens: Long?, chosen: Boolean, streamRecorded: Boolean): String {
-        val which = if (chosen) "chosen checkpoint" else "latest valid checkpoint"
-        val n = processedTokens?.let { String.format(Locale.US, "%,d", it) }
-        val count = if (n == null) "trained token count unknown" else "$n tokens trained"
-        val start = if (n == null) "from the checkpoint's processed-token count" else "from token $n"
-        return "Fresh: reset the session to the same deterministic weights before training. " +
-            "Continue ($which): load $loadName ($count) first, then train the selected budget on the next part " +
-            "of the token stream, $start. A stream that cannot fill the budget from there" +
-            (if (streamRecorded) ", or is not the stream the checkpoint trained on," else "") +
-            " is refused before training."
-    }
+    fun continueHint(loadName: String, processedTokens: Long?, chosen: Boolean, streamRecorded: Boolean): String =
+        CoreNative.protoContinueHint(loadName, processedTokens, chosen, streamRecorded)
 }
