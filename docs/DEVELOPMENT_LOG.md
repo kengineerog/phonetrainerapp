@@ -5,6 +5,96 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.46.0: experiment report (view, copy, share the recorded experiment results)
+
+### 1. What problem or opportunity was identified
+
+The controlled experiments are the app's longest single measurements: each arm trains a fresh
+256M-parameter model for up to 256 chunks, so a run takes minutes and its numbers are expensive
+to reproduce. The Experiments tab lists the newest 12 records on screen, but unlike the
+automatic prototype (which has `Report (view, copy, share)` on the Dashboard) there was no way
+to get those numbers out of the app: no text report, no clipboard copy, no share. For
+experiment tracking that was a real workflow gap, and it needed no engine or Rust change.
+
+### 2. Investigation
+
+`Experiments.run` appends one record per run to `filesDir/experiments/results.json`: `time`,
+`expId`, `title`, `question`, `chunks`, `chunkTokens`, `tokenA`, `tokenB`, `status`, `error`,
+`note` and `arms` (one object per arm label with the measured metrics, the arm `config` JSON,
+`chunkTokens`, `tokenFile` and, when masked, `vocabMaskHi` / `maskError`). `ExperimentsScreen`
+showed the newest 12 records with a private `armSummary(label, o)` two-line formatter (using
+`PrototypeFormat.armMaskNote`); `results.json` is never trimmed. The Dashboard report dialog
+(`DashboardScreen.showReport`) was the only plain-text dialog: a selectable monospace text view
+in a scroll view with `Copy`, `Share` and `Close`. It was 30 lines that a second report would
+have copied; moving it into `MainActivity.textReportDialog` in `Ui.kt` keeps one implementation.
+The host JVM tests already use the real org.json classes (`PrototypeStoreTest`,
+`PrototypeTextTest`), so the report rules can be tested without Android classes by keeping the
+header inputs as plain strings and taking the saved JSON as given.
+
+### 3. Changes
+
+- `app/src/main/java/com/iqmax/ima/ExperimentReport.kt` (new, 118 lines): `report(ctx)` (header
+  from the package manager and `Build` fields, `Results` through `Experiments.loadResults`),
+  `header(app, device, generated)`, `body(results)` (newest first, at most `REPORT_MAX = 12`,
+  `newest 12 of N runs` when older runs exist, empty-file message), `runBlock(r)` and
+  `armSummary(label, o)` (moved from `ExperimentsScreen` unchanged, one owner with
+  `PrototypeFormat.armMaskNote`).
+- `app/src/main/java/com/iqmax/ima/Ui.kt` (338 → 373 lines): new
+  `MainActivity.textReportDialog(title, text, subject)` (selectable text, Copy / Share / Close)
+  and imports `ClipData`, `ClipboardManager`, `Intent`.
+- `app/src/main/java/com/iqmax/ima/DashboardScreen.kt` (571 → 542 lines): `showReport()` is one
+  call to `act.textReportDialog("Automatic prototype report", PrototypeReport.report(act), "IMA Trainer report")`;
+  the `Intent` and `ScrollView` imports are gone.
+- `app/src/main/java/com/iqmax/ima/ExperimentsScreen.kt` (306 → 252 lines): the Recorded results
+  card gets the button row `Report (view, copy, share)` above the list; `showReport()` opens
+  `act.textReportDialog("Experiment report", ExperimentReport.report(act), "IMA Trainer experiment report")`;
+  the private `armSummary` and the `Locale` import are removed, `showResults` calls
+  `ExperimentReport.armSummary`.
+- `app/src/test/java/com/iqmax/ima/ExperimentReportTest.kt` (new, 177 lines, 9 tests): header
+  lines; empty body; arm summary with all metrics + mask note, no-data and error arms, default
+  metrics, mask 0 with and without `maskError`; run block line order with question, setup, arm,
+  note; every-arm output; a not-run record and an empty record; newest-first order; 15 runs
+  capped to the newest 12 (`#3` and `#1` absent) and 12 runs without a cap line.
+- `app/build.gradle.kts`: versionName 1.46.0, versionCode 80. No Rust, JNI, engine, model,
+  storage or prefs change; `appcore/` and the prebuilt libraries are untouched (`ima_core`
+  0.12.0, 54 exports, 688,008 / 770,216 B).
+
+### 4. Why this implementation
+
+The report is a pure function of saved JSON plus three header strings, so the exact text is
+pinned by host tests and the only Android code is gathering the app/device lines. Taking the
+newest 12 records keeps a shared report bounded even though `results.json` grows without a
+limit, and the section title says so explicitly (`newest 12 of 15 runs`) instead of silently
+dropping data. Printing the same `armSummary` as the card means the two can never disagree.
+The shared dialog removes a copy before a second caller existed; its parameters keep the
+Dashboard title, clipboard label, share subject and toasts exactly as before. Moving anything
+here to Rust would add one JNI call per formatted line with no rule logic worth centralizing,
+so it stays Kotlin (the same rule that kept `PrototypeFormat` text helpers in Kotlin).
+
+### 5. Checks
+
+- Host JVM: 172 tests in 24 classes, 0 failed; new `ExperimentReportTest` 9 tests. No existing
+  test changed.
+- Build 526: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 3m 49s, 0 warnings, 172 tests.
+- Rust: unchanged; `cargo test --release --offline --locked` in `appcore/` → 50 passed on
+  Windows (51 on Unix hosts); no new parity probe or benchmark (no core change).
+- APK: 12,529,885 B, SHA-256 `da6447a51d7d860642429bd2e92f2f6ed1ce642e4a204518666c3facc61561fc`, versionName 1.46.0, versionCode 80, minSdk 29, ABIs
+  arm64-v8a + x86_64, packaged `libima_core.so` 688,008 / 770,216 B, signing cert unchanged.
+- Emulator (v1.46.0 over v1.45.1 data; crash buffer cleared): install Success; versionCode 80 / 1.46.0; Experiments Recorded results card showed the saved #13 run with 2 arm summary lines (shared `ExperimentReport.armSummary`); `Report (view, copy, share)` opened the `Experiment report` dialog (5,486-character body: `app: 1.46.0 (versionCode 80) · package com.iqmax.ima`, `device: Google sdk_gphone64_x86_64 · Android 17 (API 37) · x86_64+arm64-v8a`, `RECORDED EXPERIMENTS (newest first, 4 runs)`, runs #12 and #13 three times with question, setup, 12 arm lines and note lines; buttons `SHARE`, `CLOSE`, `COPY`), tapping `COPY` closed the dialog; Dashboard `Report (view, copy, share)` still opened `Automatic prototype report` (6,409-character body); 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Updater: Android emulator API 37, `x86_64`: before publish, stored last check 2026-12-26 23:36:52 `Installed: v1.46.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.46.0 (latest release: v1.45.1). / Last check: 2026-12-26 23:36:52`; one `Check now` tap before publishing (23:43:26) read `latest release: v1.45.1`; after publish attempt 0 (23:46:09) still `latest release: v1.45.1` (publish lag), attempt 1 (23:46:39) `Up to date: v1.46.0 (latest release: v1.46.0). / Last check: 2026-12-26 23:46:39`; 0 crash lines.
+- Release: v1.46.0, id `499301037`, tag `v1.46.0`, asset `IMA-Trainer-1.46.0.apk` 12,529,885 B
+  digest `sha256:da6447a51d7d860642429bd2e92f2f6ed1ce642e4a204518666c3facc61561fc`; body with the updater line. Code commit `065cf43`.
+
+### 6. What remains open
+
+- `results.json` is never trimmed (`Experiments.appendResult`); the card and the report show
+  the newest 12. A trim rule or a save-to-file export is a later candidate.
+- Not exercised: the system share sheet target choice (the Share button opens the chooser), the
+  clipboard content itself beyond the copy call, an arm64 device, a physical phone.
+- The remaining Rust migration candidates are unchanged (`PrototypeFormat` text formatting,
+  `PrototypeStore` history JSON, `NetError`, the `Update` hash).
+
 ## 2026-12-27 — v1.45.1: Rust core cleanup (step 4f) — shared org.json field readers (`jsonfields.rs`)
 
 ### 1. What problem or opportunity was identified

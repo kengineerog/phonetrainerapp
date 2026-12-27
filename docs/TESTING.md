@@ -15,8 +15,11 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has twenty-three JVM unit-test classes since v1.40.0 (twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
+The Android app module has twenty-four JVM unit-test classes since v1.46.0 (twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
+`ExperimentReportTest` (9 tests, added in v1.46.0: header lines, empty and capped bodies, newest-first
+order, run blocks with question/error/setup/arms/note and defaults, arm summary with metrics, mask
+notes and error arms),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -882,6 +885,28 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.46.0 Experiment report (view, copy, share), build 526
+
+- Host JVM: 172 tests in 24 classes, 0 failed; new `ExperimentReportTest` 9 tests (header lines;
+  empty body; one- and two-run bodies with newest-first order; 15-run input capped to the newest
+  12 with `newest 12 of 15 runs`, #3 and #1 absent, 12 runs without a cap line; `runBlock` line
+  order with question, setup, arm and note, a not-run record and an empty record; arm summary
+  with all metrics + mask note, no-data and error arms, default metrics, mask 0 with and without
+  `maskError`; two-arm output keeps both arms once each).
+- Build 526: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 3m 49s, 0 warnings, 172 tests.
+- Rust: unchanged; `cargo test --release --offline --locked` → 50 passed on Windows (51 on Unix
+  hosts); `ima_core` 0.12.0, 54 JNI exports, libraries 688,008 / 770,216 B unchanged.
+- APK: 12,529,885 B, SHA-256 `da6447a51d7d860642429bd2e92f2f6ed1ce642e4a204518666c3facc61561fc`, versionName 1.46.0, versionCode 80, cert
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`, ABIs arm64-v8a + x86_64,
+  packaged `libima_core.so` 688,008 / 770,216 B.
+- Emulator (v1.46.0 over v1.45.1 data; crash buffer cleared): install Success; versionCode 80 / 1.46.0; Experiments `Report (view, copy, share)` opened the `Experiment report` dialog with a 5,486-character body (`app: 1.46.0 (versionCode 80) · package com.iqmax.ima`, `RECORDED EXPERIMENTS (newest first, 4 runs)`, #12 and three #13 runs, 12 arm lines, `SHARE` / `CLOSE` / `COPY`), tapping `COPY` dismissed it; Dashboard `Report (view, copy, share)` still opened `Automatic prototype report` (6,409-character body); 0 crash lines.
+- Updater: Android emulator API 37, `x86_64`: before publish, stored last check 2026-12-26 23:36:52 `Installed: v1.46.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.46.0 (latest release: v1.45.1). / Last check: 2026-12-26 23:36:52`; one `Check now` tap before publishing (23:43:26) read `latest release: v1.45.1`; after publish attempt 0 (23:46:09) still `latest release: v1.45.1` (publish lag), attempt 1 (23:46:39) `Up to date: v1.46.0 (latest release: v1.46.0). / Last check: 2026-12-26 23:46:39`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Not exercised: the system share sheet target choice (Share opens the chooser only), the
+  clipboard content itself (the Copy call path and its toast are not asserted), an arm64 device,
+  a physical phone.
+- No new benchmark: text formatting only, bounded to 12 runs when the report is opened.
 
 ### v1.45.1 Rust core cleanup: shared org.json readers (`jsonfields.rs`), build 525
 

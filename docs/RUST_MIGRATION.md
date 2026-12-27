@@ -11,8 +11,8 @@ tested steps, one step per release, with parity tests and measurements before an
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,755 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,531 lines, 163 tests | Desktop JVM (Gradle) | Gradle |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 44 files, 8871 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 24 files, 3708 lines, 172 tests | Desktop JVM (Gradle) | Gradle |
 | Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 5,240 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
@@ -1123,6 +1123,9 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Core JNI change in v1.45.0: 2 new functions `nativeStreamIdentityParse`,
   `nativeStreamIdentityJson` (54 exports; only `CoreNative.kt` calls them).
   JNI change in v1.45.1: none (54 exports, same names and parameters).
+* v1.46.0 is an application feature release, not a migration step: the Rust core, its JNI
+  surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin grew to 44 files /
+  8871 lines with 172 tests in 24 classes (`ExperimentReport.kt`, `ExperimentReportTest`).
 * The APK carries one new library (`libima_core.so`: 688,008 B arm64-v8a, 770,216 B x86_64 in v1.45.1 (686,544 / 770,400 B in v1.45.0, 679,736 / 761,568 B in v1.44.0, 678,952 / 760,640 B in v1.43.1, 678,664 / 759,896 B in v1.43.0, 651,384 / 729,880 B in v1.42.0, 645,056 / 722,944 B in v1.41.1, 645,056 / 722,928 B in v1.41.0, 649,848 / 726,320 B in v1.40.1, 649,176 / 725,616 B in v1.40.0), 54 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface

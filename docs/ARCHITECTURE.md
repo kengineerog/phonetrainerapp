@@ -44,6 +44,7 @@ app/src/main/java/com/iqmax/ima/
   Experiments.kt            TokenSrc, Experiments: runner and file I/O of the controlled experiments (run, streamMask, streamVocabMask, results.json)
   ExperimentDefs.kt         catalog (no Android classes): Arm, ExperimentDef, ExperimentDefs (13 definitions, cfg, CHUNK_TOKENS, describe, needsTwoFiles, label, chunkTokensIndex) (v1.29.0)
   ExperimentForm.kt         saved Experiments-tab setup: Form (expId, chunks, chunkTokens, fileA, fileB), clamped, toJson/fromJson, load/save in prefs key exp_form_json (v1.29.0)
+  ExperimentReport.kt       plain-text report of the recorded experiments: header, body, runBlock, armSummary (shared with the Experiments card), report(ctx); host-tested (v1.46.0)
   RestoreIndex.kt           restoreIndex: spinner index after a rebuild or Rescan (key match, else previous position clamped), thin wrapper over the Rust core since v1.44.0, host-tested (v1.29.1)
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
@@ -793,7 +794,7 @@ picker saves only outside the `loadingForm` guard; `refreshSources()` selects th
 `select(idx)` right after the adapter swap (v1.30.1 added a position guard here; it was a no-op
 and is removed in v1.30.2).
 
-### Experiments (ExperimentDefs.kt, Experiments.kt, ExperimentForm.kt)
+### Experiments (ExperimentDefs.kt, Experiments.kt, ExperimentForm.kt, ExperimentReport.kt)
 
 `ExperimentDefs.DEFS` (in `ExperimentDefs.kt`, no Android classes, host-tested since v1.29.0) defines the
 13 controlled experiments, the default arm config, the chunk-token choices (8/16/24/32, default
@@ -827,6 +828,18 @@ number while it is empty and shows the clamped count (1..256) when `Run experime
 stored file key is the internal path or the SAF URI; `restoreIndex` (`RestoreIndex.kt`,
 host-tested in `RestoreIndexTest` since v1.29.1; the rule runs in the Rust core since v1.44.0) selects the listed file with that key, else the
 previous position clamped (the first file after a rebuild).
+
+Since v1.46.0 `ExperimentReport` (`ExperimentReport.kt`, host-tested in `ExperimentReportTest`)
+builds the plain-text report of the recorded experiments: `report(ctx)` prints the header
+(`IMA Trainer — experiment report`, app/device/generated; the same style as `PrototypeReport`)
+and `body(results)` lists the newest 12 rows of `results.json` newest first (`newest 12 of N runs`
+when older runs exist; a message when none exist). `runBlock` prints `#id title · time · status`,
+`question:`, `error:`, `setup:` (chunks × tokens per chunk, files A/B), one `armSummary` per arm
+and `note:`; `armSummary` lives here (moved from `ExperimentsScreen`) and formats an arm's
+metrics and `PrototypeFormat.armMaskNote` for both the card row and the report. The Recorded
+results card's `Report (view, copy, share)` button opens `MainActivity.textReportDialog`
+(`Ui.kt`: selectable mono text, `Copy` / `Share` / `Close`), which the Dashboard's automatic
+prototype report uses too.
 
 ### CheckpointStore (CheckpointStore.kt)
 
