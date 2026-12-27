@@ -23,6 +23,8 @@ package com.iqmax.ima
  * Since v1.43.0 (step 4c) it resolves the dataset config and split of a repository file path
  * (`configSplit*`; `appcore/src/configsplit.rs`). Since v1.44.0 (step 4d) it restores the
  * spinner index after a list rebuild or a Rescan (`restoreIndex`; `appcore/src/restoreindex.rs`).
+ * Since v1.45.0 (step 4e) it parses and writes the prototype checkpoint's token-stream sidecar
+ * `stream.json` (`streamIdentityParse`, `streamIdentityJson`; `appcore/src/streamidentity.rs`).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -64,7 +66,7 @@ object CoreNative {
     external fun nativeSearchRows(body: String): Array<String>
     external fun nativeMetaFields(id: String, body: String, splitsBody: String): Array<String>?
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.10.0 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.11.0 (Rust)`. */
     fun version(): String = nativeVersion()
 
     /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */
@@ -299,6 +301,19 @@ object CoreNative {
         runCatching { nativeRestoreIndex(keys, prevKey, prevPos) }.getOrElse { -1 }
             .let { if (it in keys.indices) it else 0 }
 
+    // ---- Step 4e (v1.45.0): token-stream sidecar `stream.json` (appcore/src/streamidentity.rs) ----
+
+    /**
+     * Parsed `stream.json` text as [name, bytes decimal text, sha256]; null when the text is not a
+     * valid version-1 identity or on failure.
+     */
+    fun streamIdentityParse(text: String): List<String>? =
+        runCatching { nativeStreamIdentityParse(text)?.toList() }.getOrNull()?.takeIf { it.size == 3 }
+
+    /** Sidecar JSON text (version, name, bytes, tokens, sha256); "" on failure. */
+    fun streamIdentityJson(name: String, bytes: Long, sha256: String): String =
+        runCatching { nativeStreamIdentityJson(name, bytes, sha256) ?: "" }.getOrElse { "" }
+
     private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
     private external fun nativeDatasetsFormJson(fields: Array<String>): String?
     private external fun nativeTrainingFormFromJson(json: String): Array<String>?
@@ -321,4 +336,6 @@ object CoreNative {
     private external fun nativeConfigSplitTag(config: String, split: String): String?
     private external fun nativeConfigSplitIsDataName(base: String): Boolean
     private external fun nativeRestoreIndex(keys: Array<String>, prevKey: String?, prevPos: Int): Int
+    private external fun nativeStreamIdentityParse(text: String): Array<String>?
+    private external fun nativeStreamIdentityJson(name: String, bytes: Long, sha256: String): String?
 }

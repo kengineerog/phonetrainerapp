@@ -2,7 +2,6 @@ package com.iqmax.ima
 
 import android.content.Context
 import android.net.Uri
-import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -15,6 +14,9 @@ import java.security.MessageDigest
  * count is a position in that stream only. Checkpoints without the sidecar (older versions, the
  * Training tab, imported archives) have an unknown identity and are accepted as before.
  * Parsing, writing and hashing only use plain files and streams, so host JVM tests can call them.
+ * Since v1.45.0 (migration step 4e) the sidecar JSON text is parsed and written by the Rust core
+ * (`appcore/src/streamidentity.rs`, through `CoreNative.streamIdentityParse` and
+ * `CoreNative.streamIdentityJson`); the file, directory and hash helpers stay here.
  */
 data class StreamIdentity(val name: String, val bytes: Long, val sha256: String) {
     /** Token count of the stream: four bytes per token id. */
@@ -24,8 +26,7 @@ data class StreamIdentity(val name: String, val bytes: Long, val sha256: String)
     fun short(): String = "$name · ${sha256.take(12)}…"
 
     /** Sidecar text: one JSON object with version, name, bytes, tokens and sha256. */
-    fun toJson(): String = JSONObject().put("version", VERSION).put("name", name).put("bytes", bytes)
-        .put("tokens", tokens).put("sha256", sha256).toString()
+    fun toJson(): String = CoreNative.streamIdentityJson(name, bytes, sha256)
 
     companion object {
         /** Sidecar file name in a checkpoint directory (not part of the native manifest). */
@@ -33,20 +34,12 @@ data class StreamIdentity(val name: String, val bytes: Long, val sha256: String)
         const val VERSION = 1
         /** Sidecar size cap (a normal file is about 110 bytes). */
         const val MAX_BYTES = 4096L
-        private const val NAME_MAX = 200
-        private val SHA_RE = Regex("[0-9a-f]{64}")
 
         /** Parses `stream.json` text; null when it is not a valid version-1 identity (unknown stream). */
         fun parse(text: String): StreamIdentity? {
-            val o = runCatching { JSONObject(text) }.getOrNull() ?: return null
-            if (o.optInt("version", 0) != VERSION) return null
-            val name = o.optString("name", "")
-            val bytes = o.optLong("bytes", -1L)
-            val sha = o.optString("sha256", "")
-            if (name.isEmpty() || name.length > NAME_MAX) return null
-            if (bytes < 0 || o.optLong("tokens", -1L) != bytes / 4) return null
-            if (!SHA_RE.matches(sha)) return null
-            return StreamIdentity(name, bytes, sha)
+            val f = CoreNative.streamIdentityParse(text) ?: return null
+            val bytes = f[1].toLongOrNull() ?: return null
+            return StreamIdentity(f[0], bytes, f[2])
         }
 
         /** Reads `stream.json` from checkpoint directory [dir]; null when it is absent, too large or invalid. */

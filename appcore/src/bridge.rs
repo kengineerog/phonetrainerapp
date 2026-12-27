@@ -24,6 +24,10 @@
 //! return the display texts, and `nativeConfigSplitIsDataName` tests a file name. Spinner index
 //! restore (`restoreindex.rs`; v1.44.0, step 4d): `nativeRestoreIndex` takes the item keys, the
 //! stored key (null = none) and the previous position and returns the index to select.
+//! Token-stream sidecar `stream.json` (`streamidentity.rs`; v1.45.0, step 4e):
+//! `nativeStreamIdentityParse` returns `String[3]` = name, bytes decimal text, sha256 (null when
+//! the text is not a valid version-1 identity), and `nativeStreamIdentityJson` returns the
+//! sidecar JSON text.
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -603,4 +607,32 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeRestoreIndex(
     // A null stored key never searches (Kotlin `prevKey: String?`); an empty key is a key.
     let pk = if prev_key.as_raw().is_null() { None } else { Some(jstr(&mut env, &prev_key)) };
     restoreindex::restore_index(&k, pk.as_deref(), prev_pos as i64) as jint
+}
+
+// ---- Step 4e (v1.45.0): token-stream sidecar `stream.json` (appcore/src/streamidentity.rs) ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeStreamIdentityParse(
+    mut env: JNIEnv,
+    _this: JObject,
+    text: JString,
+) -> jobjectArray {
+    let t = jstr(&mut env, &text);
+    match streamidentity::parse(&t) {
+        Some(id) => str_array(&mut env, &streamidentity::fields(&id)),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeStreamIdentityJson(
+    mut env: JNIEnv,
+    _this: JObject,
+    name: JString,
+    bytes: jlong,
+    sha256: JString,
+) -> jstring {
+    let n = jstr(&mut env, &name);
+    let s = jstr(&mut env, &sha256);
+    new_jstr(&mut env, &streamidentity::to_json(&n, bytes, &s))
 }

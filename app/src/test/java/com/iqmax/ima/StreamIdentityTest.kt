@@ -77,6 +77,35 @@ class StreamIdentityTest {
         assertNull(StreamIdentity.parse(edit { it.remove("sha256") }))
     }
 
+    @Test fun oddFieldTypesFollowTheCoreRules() {
+        // org.json rules of the replaced Kotlin code: numeric strings and decimals count for
+        // version, bytes and tokens; null and booleans do not; a non-string name takes its text.
+        val base = StreamIdentity("s.tokens", 16L, sha16).toJson()
+        fun edit(block: (JSONObject) -> Unit): String = JSONObject(base).let { block(it); it.toString() }
+        assertEquals("s.tokens", StreamIdentity.parse(edit { it.put("version", "1") })!!.name)
+        assertEquals("s.tokens", StreamIdentity.parse(edit { it.put("version", 1.9) })!!.name)
+        assertNull(StreamIdentity.parse(edit { it.put("version", "01") }))
+        assertNull(StreamIdentity.parse(edit { it.put("version", true) }))
+        assertEquals(16L, StreamIdentity.parse(edit { it.put("bytes", "16") })!!.bytes)
+        assertEquals(16L, StreamIdentity.parse(edit { it.put("bytes", 16.9) })!!.bytes)
+        assertNull(StreamIdentity.parse(edit { it.put("bytes", "04") }))
+        assertNull(StreamIdentity.parse(edit { it.put("bytes", " 16 ") }))
+        assertEquals(4L, StreamIdentity.parse(edit { it.put("tokens", "4") })!!.tokens)
+        assertEquals(4L, StreamIdentity.parse(edit { it.put("tokens", 4.9) })!!.tokens)
+        assertNull(StreamIdentity.parse(edit { it.put("tokens", true) }))
+        // Name: null or missing is empty; another JSON value takes its text (5 → "5").
+        assertNull(StreamIdentity.parse(edit { it.put("name", JSONObject.NULL) }))
+        assertEquals("5", StreamIdentity.parse(edit { it.put("name", 5) })!!.name)
+        assertEquals("true", StreamIdentity.parse(edit { it.put("name", true) })!!.name)
+        // Emoji count as two UTF-16 units each (Kotlin String.length): 100 emoji = 200 units pass.
+        val emoji100 = "\uD83D\uDE00".repeat(100)
+        assertEquals(200, StreamIdentity.parse(edit { it.put("name", emoji100) })!!.name.length)
+        assertNull(StreamIdentity.parse(edit { it.put("name", emoji100 + "x") }))
+        // A sha256 that is not a string cannot be 64 lowercase hex digits.
+        assertNull(StreamIdentity.parse(edit { it.put("sha256", true) }))
+        assertNull(StreamIdentity.parse("null"))
+    }
+
     @Test fun writeAndReadSidecarInACheckpointDirectory() {
         val id = StreamIdentity("auto_test.tokens", 16L, sha16)
         assertNull(StreamIdentity.read(dir))

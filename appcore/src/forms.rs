@@ -97,18 +97,21 @@ fn str_field(o: &Map<String, Value>, key: &str, max: usize) -> String {
     }
 }
 
-/// Decimal text to its integer part's low 32 bits, like org.json 20240303 `BigDecimal.intValue()`:
-/// `"-3"` → -3, `"16.9"` → 16, `"5."` → 5, `"4.e1"` → 40, `"1e2"` → 100,
-/// `"5000000000"` → 705032704, `"1e30"` → 1073741824, `"1e32"` → 0; `"+5"`, `" 16"`,
-/// `"0x10"`, `"NaN"`, `".4"`, `"4.e"` and other text → `None`. A positive exponent of 32 or
-/// more gives 0 low bits (10^32 has 2^32 as a factor). `string_value` adds org.json's
-/// string-to-number gate: a plain integer string (no `.`, `e`, `E`, not `"-0"`) must be
-/// `-?(0|[1-9][0-9]*)`, so `"04"`, `"00"` and `"-04"` give `None`. When the decimal scale
-/// (`frac - exp`) does not fit an `i32`, org.json's `BigDecimal` constructor fails and it
-/// retries `Double.valueOf`: a non-zero value with a huge positive exponent becomes Infinity
-/// and gives `None` (`"1e3000000000"`), a huge negative exponent underflows to 0
-/// (`"1e-3000000000"`, `"1e-99999999999999999999"`), and a zero mantissa stays 0.
-fn decimal_int_ex(text: &str, string_value: bool) -> Option<i32> {
+/// Decimal text to the low `bits` bits (32 or 64) of its integer value, like org.json 20240303
+/// `BigDecimal.intValue()` / `longValue()`: `"-3"` → -3, `"16.9"` → 16, `"5."` → 5,
+/// `"4.e1"` → 40, `"1e2"` → 100, `"5000000000"` → 705032704 (32 bits),
+/// `"1e30"` → 1073741824 (32 bits) / 5076944270305263616 (64 bits), `"1e32"` → 0 (32 bits),
+/// `"1e64"` → 0 (64 bits); `"+5"`, `" 16"`, `"0x10"`, `"NaN"`, `".4"`, `"4.e"` and other
+/// text → `None`. A positive exponent of `bits` or more gives 0 low bits (10^bits has 2^bits as
+/// a factor). `string_value` adds org.json's string-to-number gate: a plain integer string (no
+/// `.`, `e`, `E`, not `"-0"`) must be `-?(0|[1-9][0-9]*)`, so `"04"`, `"00"` and `"-04"` give
+/// `None`. When the decimal scale (`frac - exp`) does not fit an `i32`, org.json's `BigDecimal`
+/// constructor fails and it retries `Double.valueOf`: a non-zero value with a huge positive
+/// exponent becomes Infinity and gives `None` (`"1e3000000000"`), a huge negative exponent
+/// underflows to 0 (`"1e-3000000000"`, `"1e-99999999999999999999"`), and a zero mantissa stays
+/// 0. The result is signed in 64 bits; `opt_int` keeps its low 32 bits.
+fn decimal_low_ex(text: &str, string_value: bool, bits: u32) -> Option<i64> {
+    let mask: u64 = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
     let b = text.as_bytes();
     let mut i = 0;
     let neg = b.first() == Some(&b'-');
@@ -185,22 +188,22 @@ fn decimal_int_ex(text: &str, string_value: bool) -> Option<i32> {
     if trimmed.is_empty() {
         return Some(0);
     }
-    // Low 32 bits of the digit sequence, wrapping like BigDecimal.intValue().
-    let low = |d: &[u8]| -> u32 {
-        let mut v: u32 = 0;
+    // Low `bits` bits of the digit sequence, wrapping like BigDecimal.intValue()/longValue().
+    let low = |d: &[u8]| -> u64 {
+        let mut v: u64 = 0;
         for b in d {
-            v = v.wrapping_mul(10).wrapping_add((b - b'0') as u32);
+            v = v.wrapping_mul(10).wrapping_add((b - b'0') as u64) & mask;
         }
         v
     };
-    let signed = |v: u32| -> i32 { if neg { (v as i32).wrapping_neg() } else { v as i32 } };
+    let signed = |v: u64| -> i64 { if neg { (v as i64).wrapping_neg() } else { v as i64 } };
     if shift >= 0 {
-        if shift >= 32 {
+        if shift >= bits as i64 {
             return Some(0);
         }
         let mut v = low(trimmed.as_bytes());
         for _ in 0..shift {
-            v = v.wrapping_mul(10);
+            v = v.wrapping_mul(10) & mask;
         }
         Some(signed(v))
     } else {
@@ -214,12 +217,24 @@ fn decimal_int_ex(text: &str, string_value: bool) -> Option<i32> {
 }
 
 /// `JSONObject.optInt(key, fallback)` of org.json 20240303: see the module docs.
-fn opt_int(o: &Map<String, Value>, key: &str, fallback: i32) -> i32 {
+pub(crate) fn opt_int(o: &Map<String, Value>, key: &str, fallback: i32) -> i32 {
     match o.get(key) {
         // With `arbitrary_precision`, `as_str()` is the number text exactly as stored in the
         // JSON, so integers, decimals and exponents follow the same BigDecimal rule.
-        Some(Value::Number(n)) => decimal_int_ex(n.as_str(), false).unwrap_or(fallback),
-        Some(Value::String(s)) => decimal_int_ex(s, true).unwrap_or(fallback),
+        Some(Value::Number(n)) => decimal_low_ex(n.as_str(), false, 32).map(|v| v as i32).unwrap_or(fallback),
+        Some(Value::String(s)) => decimal_low_ex(s, true, 32).map(|v| v as i32).unwrap_or(fallback),
+        _ => fallback,
+    }
+}
+
+/// `JSONObject.optLong(key, fallback)` of org.json 20240303 (the same rules as `opt_int` in 64
+/// bits: `16.9` → 16, `"16"` → 16, `"04"` and `" 16 "` → fallback, `5000000000` → 5000000000,
+/// `9223372036854775808` → -9223372036854775808, `1e30` → 5076944270305263616, `1e64` → 0,
+/// `1e400` → 0).
+pub(crate) fn opt_long(o: &Map<String, Value>, key: &str, fallback: i64) -> i64 {
+    match o.get(key) {
+        Some(Value::Number(n)) => decimal_low_ex(n.as_str(), false, 64).unwrap_or(fallback),
+        Some(Value::String(s)) => decimal_low_ex(s, true, 64).unwrap_or(fallback),
         _ => fallback,
     }
 }
