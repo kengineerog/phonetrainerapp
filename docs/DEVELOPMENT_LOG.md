@@ -5,6 +5,123 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.39.0: Rust core step 3c (saved Datasets JSON: search results, summary, metadata)
+
+### 1. What problem or opportunity was identified
+
+After steps 3a and 3b the Datasets tab still used org.json in Kotlin for the saved search
+results (`DatasetsResults.kt`, prefs key `datasets_results_json`) and for the stored summary
+and metadata facts (`DatasetSummary.toJson` / `fromJson` / `metaToJson` / `metaFromJson`, prefs
+keys `datasets_summary_json`, `datasets_meta_json`). The next planned Rust-first step (3c) was
+to move exactly these stored JSON shapes to `ima_core` with the same clamps, the same stored
+formats and old-Kotlin parity tests, after recording the Java org.json baseline first.
+
+### 2. What was investigated
+
+Re-read `DatasetsResults.kt` (row loop with `optString`, counts through `optInt` /
+`optDouble` -> `toLong()` clamp, trim and cut rules, dedupe, 20-row cap, `savedAt` only as an
+int), `DatasetSummary.kt` (`toJson`, `fromJson`, `metaToJson`, `metaFromJson`, `fromTree`,
+`metaOf`, `countVerified`), `Datasets.search` (the old `JSONObject(body).optJSONArray("rows")`
+loop and the `searchRowsOf` caller), `DatasetsScreen.doSearch`, the prefs glue
+(`Storage.prefs`), the existing Rust helpers in `hf.rs` (`json_long`, `json_int`,
+`take_utf16`, `trim_kotlin`) and the v1.38.0 JNI patterns in `bridge.rs` / `CoreNative.kt`.
+A saved real `fineweb` search response (`/tmp/imatest/search_fineweb.json`, 50,198 B, 20 rows)
+was kept from step 3b as the bench input.
+
+### 3. What changes were implemented
+
+- New `appcore/src/prefs.rs` (441 lines, 3 host tests): `Results`, `Row`, `results_clamped`,
+  `results_from_search`, `results_from_json`, `results_to_json`, `results_fields`,
+  `results_json`; `Summary`, `Meta`, `summary_from_json` / `summary_to_json` /
+  `summary_fields` / `summary_json`, `meta_from_json` / `meta_to_json` / `meta_fields` /
+  `meta_json`. Row ids need a JSON string in a search body; counts count only as JSON numbers
+  (through a double, clamped 0..1,000,000,000, truncated); stored JSON reads use the old
+  clamps; `to_json` clamps too. `hf.rs`: `trim_kotlin` and `take_utf16` are `pub(crate)`.
+- `appcore/src/bridge.rs`: 7 new exports (30 total), `jstrs` helper for `String[]` rows;
+  `appcore/src/lib.rs`: `mod prefs`, docs, version test `ima_core 0.5.0 (Rust)`;
+  `Cargo.toml` / `Cargo.lock` 0.5.0; `examples/bench.rs`: `bench_saved`, `IMA_SAVED_BENCH`.
+- Kotlin: `CoreNative.kt` adds fail-safe `resultsFromJson`, `resultsFromSearch`, `resultsJson`,
+  `summaryFromJson`, `summaryJson`, `metaSavedFromJson`, `metaSavedJson`;
+  `DatasetsResults.kt` rewritten around the core (`fromSearch(query, body, savedAt)`,
+  `toJson`, `fromJson`, `clamped = fromJson(toJson(r))`; org.json removed);
+  `DatasetSummary.kt` JSON functions call the core (`fromTree`, `metaOf`, `countVerified`
+  stay Kotlin); `Datasets.search` returns the raw body and `DatasetsScreen.doSearch` calls
+  `DatasetsResults.fromSearch(q, body, now)`.
+- Tests: 3 prefs Rust tests; `CoreSavedTest.kt` (3 tests, old-Kotlin oracles with org.json);
+  `DatasetsResultsTest` inputs changed to raw bodies; `tools/SavedBench.java` (new);
+  `tools/CoreBench.java` `-Dima.saved=` section; app 1.39.0 / versionCode 67.
+- Android libraries rebuilt (arm64-v8a 565,816 B, x86_64 633,416 B, 30 exports).
+
+### 4. Which files and components were affected
+
+`appcore/src/prefs.rs` (new), `appcore/src/hf.rs`, `appcore/src/lib.rs`,
+`appcore/src/bridge.rs`, `appcore/examples/bench.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`,
+`app/src/main/java/com/iqmax/ima/CoreNative.kt`, `DatasetsResults.kt`, `DatasetSummary.kt`,
+`Datasets.kt`, `DatasetsScreen.kt`, `app/src/test/java/com/iqmax/ima/CoreSavedTest.kt` (new),
+`DatasetsResultsTest.kt`, `app/build.gradle.kts`, `app/src/main/jniLibs/*/libima_core.so`,
+`tools/SavedBench.java` (new), `tools/CoreBench.java`, `dist/`, README and docs.
+
+### 5. Why the chosen implementation was appropriate
+
+The stored JSON shapes and prefs keys did not change, so v1.38.1 data is read by the new code
+(checked on the emulator: the summary saved by v1.38.1 was shown after the update). Moving the
+whole Datasets JSON path to one language removes the last org.json use in `DatasetsResults`
+and `DatasetSummary`; flat `String[]` crossings avoid escaping; the old Kotlin code is kept as
+the oracle in `CoreSavedTest` and in `SavedBench.java`, so every clamp and drop rule is pinned.
+`Datasets.search` returning the raw body keeps one parser: the display rows still come from
+`hfmeta::search_rows` through `searchRowsOf`, and the saved rows from `prefs::results_from_search`.
+
+### 6. What tests or checks were performed
+
+`cargo test --release --offline --locked` in `appcore/` (26 passed on Windows); Java baseline
+`tools/SavedBench.java`; pure Rust bench `IMA_SAVED_BENCH=`; Gradle build 513
+`:app:assembleRelease :app:testDebugUnitTest` (log `/tmp/imatest/g1390.log`); APK size, SHA-256,
+certificate, badging, library sizes and export count; `tools/CoreBench.java -Dima.saved=`;
+emulator (API 37, x86_64) install over v1.38.1 data, Hardware (subtitle, saved summary from
+v1.38.1), Settings before the release, Datasets search `fineweb`, tab switch and back (saved
+results), Add by ID `Salesforce/wikitext`, Hardware after, crash buffer; GitHub release
+v1.39.0 digest check; updater check after publish; release body PATCH.
+
+### 7. What the results were
+
+- Rust host tests: 26 passed on Windows (7 sys + 7 hash + 5 hf + 4 hfmeta + 3 prefs; 27 on
+  Unix hosts where the descriptor test runs), 0 failed. The first run failed because the flat
+  writer parsed counts as `i32` (3,000,000,000 became 0); fixed with `count_text`.
+- Bench (one host session, mean / best): Java org.json 2.325 / 1.793 ms; pure Rust 0.395 /
+  0.352 ms; JNI 0.731 / 0.665 ms; digest `66eacf65886e845795d8df9026e8d9dd0f4f3168b312c067885916344171ff28`
+  equal in all three (the digest covers query, savedAt, row count and rows `id|downloads|likes`).
+- Libraries: arm64-v8a 565,816 B (+31,408), x86_64 633,416 B (+38,904), 30 exports each.
+- Build 513: BUILD SUCCESSFUL in 54s, 0 warnings, 144 JVM tests in 22 classes (`CoreSavedTest`
+  3), 0 failed. (The first build attempt hung in the old `CoreHashTest` writing its 67 MB
+  checkpoint while the host had about 125 MB free RAM; after stopping the stale build
+  processes the same build passed in 54s with no code change for it.)
+- APK: 12,394,653 B, SHA-256 `a30c9e042a0cad38249fd7f9a577ee2d6aba3971e4c61d9c6203ff09c0bcbabe`,
+  versionName 1.39.0, versionCode 67, minSdk 29, cert `ee3194a2…40853`.
+- Emulator (build 513 installed over v1.38.1 data): install `Success`; Hardware subtitle
+  "...Computed by the Rust core: ima_core 0.5.0 (Rust)."; the v1.38.1 summary JSON read by the
+  Rust core: `Dataset: Salesforce/wikitext` "1 of 16 files on disk · 603.3 KB of 613.9 MB
+  verified (0%) · not gated"; Settings before: `Installed: v1.39.0 · Up to date: v1.39.0
+  (latest release: v1.38.1). / Last check: 2026-12-26 16:28:40`; search `fineweb` → 14 rows in
+  the visible window (`anisoleai/fineweb-tokenized` ↓990558 ♥26, `HuggingFaceFW/fineweb-edu`
+  ↓815743 ♥1540, `HuggingFaceFW/fineweb` ↓523436 ♥4037, `epfml/FineWeb-HQ` ↓515092 ♥18); tab
+  switch to Hardware and back → caption `Saved results for "fineweb" · 2026-12-26 16:29 — tap
+  Search to refresh` and the same 14 rows (saved results JSON written and read by the Rust
+  core); Add by ID `Salesforce/wikitext` → metadata (4 configs, 3 splits) and row loaded;
+  Hardware after unchanged; updater after publish attempt 0 (16:33:15): `Up to date: v1.39.0
+  (latest release: v1.39.0). / Last check: 2026-12-26 16:33:15`; 0 crash lines. Release
+  499016995, asset digest `sha256:a30c9e04…bcbabe`.
+
+### 8. What remains unresolved
+
+- The other prefs JSON (`datasets_form_json`, training, experiment and vocabulary forms
+  through `PrefsJson`, `PrototypePrefs`) stays in Kotlin; `JSONObject(text)` read of the
+  metadata text stays in `Datasets.metaFromBodies`.
+- Exact org.json 20240303 numeric-string quirks in `files` / `bytes` are documented, not
+  emulated; serde_json strictness is a documented deliberate difference.
+- Not checked: arm64 device, phone benchmark, gated-access path; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.38.1: audit fixes for Rust core step 3b
 
 ### 1. What problem or opportunity was identified

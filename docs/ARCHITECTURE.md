@@ -27,12 +27,12 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; 19 JNI functions)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson`; v1.39.0: saved Datasets JSON wrappers; 30 JNI functions)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
-  Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor)
+  Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
   DatasetsForm.kt           saved Datasets-tab inputs: Form (query, datasetId, selected), clamped, toJson/fromJson, keepListed (v1.31.1), load/save in prefs key datasets_form_json (v1.31.0)
-  DatasetsResults.kt        saved Datasets-tab search results: Results (query, savedAt, rows), Row (id, downloads, likes), clamped, fromSearch, toJson/fromJson, load/save in prefs key datasets_results_json (v1.32.0)
+  DatasetsResults.kt        saved Datasets-tab search results: Results (query, savedAt, rows), Row (id, downloads, likes), clamped, fromSearch(query, body, savedAt), toJson/fromJson, load/save in prefs key datasets_results_json (v1.32.0; since v1.39.0 fromSearch and the JSON functions call the Rust core `appcore/src/prefs.rs`)
   DatasetsDownloads.kt      process-wide Datasets download batch state: running, status, attached screen Ui (downloadStatus, downloadDone), begin(text): Boolean (false while running; owns the busy check, v1.33.1), post, finish (v1.33.0)
   DownloadText.kt           pure status lines of a Datasets download batch: IDLE, BUSY, begin, progress, failed, finished (v1.33.0)
   SystemChecks.kt           thin Kotlin wrapper (same API) over the Rust core: Check(title, chip, detail, percent, level), Level, title constants; every function calls CoreNative (v1.34.0; wrapper since v1.35.0)
@@ -481,12 +481,13 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.4.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.5.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
 tree JSON parsing); step 3b (v1.38.0) added `src/hfmeta.rs` (Hugging Face search rows and
-dataset metadata JSON):
+dataset metadata JSON); step 3c (v1.39.0) added `src/prefs.rs` (saved Datasets results, summary
+and metadata JSON):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -527,7 +528,26 @@ dataset metadata JSON):
   request, so every invalid body gives `parse error` with no splits request, and the pre-built
   text is used when the splits request fails).
   Deliberate difference: serde_json is strict on malformed JSON.
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (23 functions since
+* `appcore/src/prefs.rs` (v1.39.0; `serde_json` 1.0.157): `results_from_search(query, body,
+  saved_at)` maps a raw search API body (a row needs a JSON string `id`; counts count only as
+  JSON numbers, through a double, clamped to 0..1,000,000,000 and truncated; strings, booleans
+  and missing counts are 0; duplicate ids keep the first place; at most 20 rows),
+  `results_from_json` / `results_to_json` read and write the stored object (`query`, `savedAt`,
+  `rows` with `id`, `downloads`, `likes`; query and ids trimmed and cut to 200 UTF-16 units,
+  `savedAt` at least 0, a stored `savedAt` must be a JSON integer in `i64` range else 0),
+  `results_fields` / `results_json` are the flat JNI forms (id, downloads decimal text, likes
+  decimal text); `summary_from_json` / `summary_to_json` (`id`, `files`, `bytes`, `gated`,
+  `savedAt`) and `meta_from_json` / `meta_to_json` (`id`, `gated`, `sha`) need a JSON string
+  `id` (else the default), read `gated` / `sha` only as JSON strings, clamp `files`, `bytes`,
+  `savedAt` to at least 0 (stored numeric strings follow the `json_int` / `json_long` rules of
+  `hf.rs`) and trim / cut strings (id 200, gated 20, sha 64); `to_json` applies the same clamps;
+  3 host unit tests. Kotlin callers: `DatasetsResults.fromSearch` / `toJson` / `fromJson` and
+  `DatasetSummary.toJson` / `fromJson` / `metaToJson` / `metaFromJson` (`fromTree`, `metaOf` and
+  `countVerified` stay in Kotlin). Deliberate difference: serde_json is strict on malformed JSON.
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (30 functions since
+  v1.39.0: `nativeResultsFromJson`, `nativeResultsFromSearch`, `nativeResultsJson`,
+  `nativeSummaryFromJson`, `nativeSummaryJson`, `nativeMetaSavedFromJson`, `nativeMetaSavedJson`
+  with flat `String[]` rows; 23 since
   v1.38.0: `nativeSearchRows` (a flat `String[]`, 3 strings per row from `search_row_fields`)
   and `nativeMetaJson` (metadata JSON text); 21 since
   v1.37.0 (flat since v1.37.1): `nativeParseTree` (a flat `String[]`, 4 strings per row from
@@ -539,9 +559,10 @@ dataset metadata JSON):
   base `level` as well, so a VALID result returns the row unchanged (v1.35.1).
 * `appcore/examples/bench.rs`: host benchmark of the pure functions (no JNI) and of the
   step 2 workloads (64 MiB SHA-256, one `verify_manifest`) and the step 3a tree bench
-  (`IMA_TREE_BENCH`) and the step 3b workloads (`IMA_META_BENCH`: search rows and metadata);
-  `tools/HashBench.java`, `tools/TreeBench.java` and `tools/MetaBench.java` are the Java
-  baselines, `tools/CoreBench.java` the JNI harness (`-Dima.tree=`, `-Dima.meta=`).
+  (`IMA_TREE_BENCH`) and the step 3b workloads (`IMA_META_BENCH`: search rows and metadata) and the step 3c saved
+  results (`IMA_SAVED_BENCH`); `tools/HashBench.java`, `tools/TreeBench.java`,
+  `tools/MetaBench.java` and `tools/SavedBench.java` are the Java baselines,
+  `tools/CoreBench.java` the JNI harness (`-Dima.tree=`, `-Dima.meta=`, `-Dima.saved=`).
 * Kotlin: `CoreNative.kt` (one object, `System.loadLibrary("ima_core")`, fallback to
   `ima.core.dir` + `System.mapLibraryName("ima_core")` for host JVM tests) and the
   `SystemChecks.kt` wrapper. `withResult` maps `HfAuth.Status` to the number explicitly and
@@ -549,7 +570,9 @@ dataset metadata JSON):
   0 / INFO). Only the two GPU labels (`VULKAN_TITLE`, `OPENCL_TITLE`) stay in Kotlin for the
   pre-probe rows. Since v1.36.0 `CoreNative.kt` also carries `FileHash`, fail-safe `fileHash`,
   `sha256File`, `sha256Fd` and `verifyManifest`; since v1.37.0 `TreeFile`, fail-safe `parseTree`
-  and `firstFile`; since v1.38.0 `SearchRow`, fail-safe `searchRows` and `metaJson`.
+  and `firstFile`; since v1.38.0 `SearchRow`, fail-safe `searchRows` and `metaJson`; since v1.39.0 fail-safe
+  `resultsFromJson`, `resultsFromSearch`, `resultsJson`, `summaryFromJson`, `summaryJson`,
+  `metaSavedFromJson` and `metaSavedJson`.
 * Host tests: Gradle task `buildCoreHost` (`cargo build --release --locked --lib` in
   `appcore/`; `--locked` since v1.35.1, no `--offline`, so a fresh clone can fetch the crates
   once and `Cargo.lock` stays exact) runs before `testDebugUnitTest` and sets `ima.core.dir` to
@@ -562,11 +585,14 @@ dataset metadata JSON):
   old-Kotlin `firstFile` oracle, flat 4-field row layout, non-breaking-space trim and the
   512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (3 tests:
   search rows and metadata against the replaced Kotlin oracles, parse errors, the Rust-built
-  metadata read by `configSplitIndex`) calls `searchRows` and `metaJson`; `StreamIdentityTest.hashFile*` runs
-  the Rust file hash. 141 JVM tests in 21 classes. The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
-  `tools/TreeBench.java` and `tools/MetaBench.java` are the Java baselines of steps 2, 3a and 3b.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (534,408 B) and `x86_64`
-  (594,512 B), NDK 28.2.13676358, Android 29. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+  metadata read by `configSplitIndex`) calls `searchRows` and `metaJson`; since v1.39.0
+  `CoreSavedTest` (3 tests: saved results from search bodies and stored JSON, summary and
+  metadata JSON against the replaced Kotlin oracles, invalid bodies and stored values) calls
+  the saved-JSON functions; `StreamIdentityTest.hashFile*` runs
+  the Rust file hash. 144 JVM tests in 22 classes. The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
+  `tools/TreeBench.java`, `tools/MetaBench.java` and `tools/SavedBench.java` are the Java baselines of steps 2, 3a, 3b and 3c.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (565,816 B) and `x86_64`
+  (633,416 B), NDK 28.2.13676358, Android 29. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
   fallback, built with NDK clang/llvm-ar), x86_64 uses the built-in SHA-NI backend. The engine

@@ -3,7 +3,72 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0 and v1.38.1 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1 and v1.39.0 work).
+
+## v1.39.0 — 2026-12-26
+
+**Rust migration step 3c: the saved Datasets-tab JSON moves to the Rust core (`appcore/src/prefs.rs`) —
+the saved search results (`DatasetsResults`), the stored dataset summary and the saved metadata
+facts (`DatasetSummary`).** Stored JSON shapes, prefs keys, the dataset manifest JSON, the model
+spec, weights, checkpoints and the engine/tokenizer JNI names are unchanged. Version code 67,
+`ima_core` 0.5.0.
+
+What changed and why:
+- **One core in Rust for the whole Datasets-tab JSON path.** New `appcore/src/prefs.rs` (same
+  `serde_json` 1.0.157, no new crate):
+  - `results_from_search(query, body, saved_at)`: raw search API bodies; a row needs a JSON
+    string `id`; counts count only as JSON numbers (through a double, clamped to
+    0..1,000,000,000; strings, booleans and missing counts are 0); non-object rows and rows
+    without a string id are skipped; an invalid body gives no rows.
+  - `results_from_json` / `results_to_json`: the stored object `{query, savedAt, rows}`
+    (`rows`: `id`, `downloads`, `likes`); query trimmed and cut to 200 UTF-16 units, ids
+    trimmed and cut to 200, empty ids dropped, duplicate ids keep the first place, at most 20
+    rows, `savedAt` at least 0 (a stored `savedAt` must be a JSON integer in `i64` range, else
+    0). `results_fields` / `results_json` are the flat JNI forms (id, downloads decimal text,
+    likes decimal text).
+  - `summary_from_json` / `summary_to_json` (`id`, `files`, `bytes`, `gated`, `savedAt`) and
+    `meta_from_json` / `meta_to_json` (`id`, `gated`, `sha`): `from_json` needs a JSON string
+    `id` (else the default), reads `gated` / `sha` only as JSON strings, clamps `files`,
+    `bytes`, `savedAt` to at least 0 and trims / cuts strings (id 200, gated 20, sha 64);
+    `to_json` applies the same clamps. `fromTree`, `metaOf` and `countVerified` stay in Kotlin.
+  - Deliberate differences: strict serde_json on malformed JSON; numeric strings in `files` /
+    `bytes` follow the `json_int` / `json_long` rules of `hf.rs`.
+- **JNI and Kotlin.** 7 new functions (30 in total): `nativeResultsFromJson`,
+  `nativeResultsFromSearch`, `nativeResultsJson`, `nativeSummaryFromJson`, `nativeSummaryJson`,
+  `nativeMetaSavedFromJson`, `nativeMetaSavedJson`. `CoreNative.kt` adds fail-safe list/text
+  wrappers. `DatasetsResults.fromSearch(query, body, savedAt)` takes the raw body;
+  `Datasets.search` returns it ("" on a non-200 answer) and `DatasetsScreen` builds the display
+  rows with `searchRowsOf` as before. `DatasetSummary.toJson` / `fromJson` / `metaToJson` /
+  `metaFromJson` call the core. `org.json` was removed from `DatasetsResults.kt`.
+- **Baseline first.** `tools/SavedBench.java` (new) reproduces the old Kotlin code with
+  org.json 20240303. Host, same session, saved real `fineweb` response (50,198 B, 20 rows),
+  mean / best: Java org.json 2.325 / 1.793 ms; pure Rust 0.395 / 0.352 ms; JNI
+  `CoreNative.resultsFromSearch` → `resultsJson` → `resultsFromJson` 0.731 / 0.665 ms (three
+  calls, flat arrays and Kotlin list decode included). Digest `66eacf65…1ff28` equal in all
+  three. This step is for one core in Rust; these stores are read rarely.
+- **Tests.** 3 new Rust tests in `prefs.rs` (26 host tests on Windows, 27 on Unix hosts). New
+  host JVM test `CoreSavedTest` (3 tests) with old-Kotlin oracles: search bodies × queries
+  including string, decimal, boolean and huge counts, 25 rows, long and emoji ids and invalid
+  bodies; stored results JSON cases and round trips; summary and metadata cases; 144 JVM tests
+  in 22 classes. `DatasetsResultsTest` inputs are now raw bodies.
+
+Checks: build 513 `BUILD SUCCESSFUL in 54s`, 0 warnings, 144 tests, 0 failed; libraries
+565,816 B (arm64-v8a, +31,408) and 633,416 B (x86_64, +38,904), 30 JNI exports each; APK
+12,394,653 B `a30c9e04…0bcbabe`, versionCode 67, cert `ee3194a2…40853`; emulator (API 37,
+x86_64, build 513 over v1.38.1 data): install Success, `ima_core 0.5.0 (Rust)`, the v1.38.1
+summary JSON read by the Rust core (`Dataset: Salesforce/wikitext`, "1 of 16 files on disk"),
+updater before `Installed: v1.39.0 · Up to date: v1.39.0 (latest release: v1.38.1)`
+(16:28:40), search `fineweb` rows, a tab switch and back showed the saved caption and rows,
+Add by ID `Salesforce/wikitext` metadata and row, Hardware after unchanged, updater after
+`Up to date: v1.39.0 (latest release: v1.39.0)` (16:33:15), 0 crash lines; release 499016995.
+Not checked: arm64 device, phone benchmark, gated-access path.
+
+Components: `appcore/src/prefs.rs` (new), `appcore/src/hf.rs`, `appcore/src/lib.rs`,
+`appcore/src/bridge.rs`, `appcore/examples/bench.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`,
+`CoreNative.kt`, `DatasetsResults.kt`, `DatasetSummary.kt`, `Datasets.kt`, `DatasetsScreen.kt`,
+`app/build.gradle.kts`, `tools/SavedBench.java` (new), `tools/CoreBench.java`, tests, libraries,
+`dist/`, docs. Compatibility: stored JSON, prefs keys, manifest JSON and engine/tokenizer JNI
+unchanged; 7 new JNI functions.
 
 ## v1.38.1 — 2026-12-26
 
