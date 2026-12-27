@@ -72,19 +72,8 @@ object Updates {
 
     fun updateDir(ctx: Context): File = File(ctx.filesDir, "updates").apply { mkdirs() }
 
-    /** True when release version [remote] is newer than installed version [local] (numeric dot parts). */
-    fun isNewer(remote: String, local: String): Boolean {
-        fun parts(s: String) = s.trim().removePrefix("v").removePrefix("V")
-            .substringBefore('-').substringBefore('+').split('.').map { it.toIntOrNull() ?: 0 }
-        val a = parts(remote)
-        val b = parts(local)
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrElse(i) { 0 }
-            val y = b.getOrElse(i) { 0 }
-            if (x != y) return x > y
-        }
-        return false
-    }
+    /** True when release version [remote] is newer than installed version [local] (numeric dot parts; the rule runs in the Rust core since v1.49.6, [versionNewer]). */
+    fun isNewer(remote: String, local: String): Boolean = versionNewer(remote, local)
 
     fun statusText(ctx: Context): String {
         val local = versionName(ctx)
@@ -149,9 +138,12 @@ object Updates {
                                 assetSize = asset.optLong("size", 0L)
                                 assetSha256 = asset.optString("digest", "").removePrefix("sha256:").trim()
                                 val cached = File(updateDir(app), apkName(remote))
-                                if (cached.exists() && cached.length() > 0 &&
-                                    (assetSize <= 0 || cached.length() == assetSize) &&
-                                    (assetSha256.isEmpty() || sha256Hex(cached).equals(assetSha256, ignoreCase = true))) {
+                                // The cached APK's hash comes from the Rust core (v1.49.6). An unreadable cache
+                                // (null) is a cache miss, so the check still succeeds and offers the download
+                                // again (before, a read error failed the whole check).
+                                val cachedSha = if (cached.exists() && cached.length() > 0 &&
+                                    (assetSize <= 0 || cached.length() == assetSize)) cachedSha256(cached) else null
+                                if (cachedSha != null && (assetSha256.isEmpty() || cachedSha.equals(assetSha256, ignoreCase = true))) {
                                     verified = if (assetSha256.isNotEmpty()) "SHA-256 verified" else "size verified"
                                     progress = 100
                                     state = "ready"
@@ -359,17 +351,10 @@ object Updates {
         }
     }
 
-    private fun sha256Hex(f: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        FileInputStream(f).use { ins ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = ins.read(buf)
-                if (n <= 0) break
-                md.update(buf, 0, n)
-            }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
+    /** SHA-256 of a cached update APK, computed by the Rust core (`CoreNative.sha256File`); null when the core cannot read it (treated as a cache miss). */
+    private fun cachedSha256(f: File): String? {
+        val h = CoreNative.sha256File(f.absolutePath)
+        return if (h.ok && h.sha256.isNotEmpty()) h.sha256 else null
     }
 
     private fun httpGet(url: String): Pair<Int, String> {

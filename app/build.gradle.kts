@@ -18,8 +18,8 @@ android {
         applicationId = "com.iqmax.ima"
         minSdk = 29
         targetSdk = 36
-        versionCode = 91
-        versionName = "1.49.5"
+        versionCode = 92
+        versionName = "1.49.6"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }

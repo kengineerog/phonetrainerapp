@@ -28,6 +28,10 @@
 //! `nativeStreamIdentityParse` returns `String[3]` = name, bytes decimal text, sha256 (null when
 //! the text is not a valid version-1 identity), and `nativeStreamIdentityJson` returns the
 //! sidecar JSON text.
+//! Update version compare and Datasets network-error text (`netupdate.rs`; v1.49.6, step 4g):
+//! `nativeVersionNewer` takes the release version and the installed version and returns whether
+//! the release is newer; `nativeNetError` takes the failure kind (1 unknown host, 2 socket
+//! error, 3 socket timeout, 0 other) and the exception text and returns the message to show.
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -635,4 +639,29 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeStreamIdentityJson(
 ) -> jstring {
     let id = streamidentity::Identity { name: jstr(&mut env, &name), bytes, sha256: jstr(&mut env, &sha256) };
     new_jstr(&mut env, &streamidentity::to_json(&id))
+}
+
+// ---- Step 4g (v1.49.6): update version compare + Datasets network-error text (appcore/src/netupdate.rs) ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeVersionNewer(
+    mut env: JNIEnv,
+    _this: JObject,
+    remote: JString,
+    local: JString,
+) -> jboolean {
+    let r = jstr(&mut env, &remote);
+    let l = jstr(&mut env, &local);
+    if netupdate::version_newer(&r, &l) { 1 } else { 0 }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeNetError(
+    mut env: JNIEnv,
+    _this: JObject,
+    kind: jint,
+    message: JString,
+) -> jstring {
+    let m = jstr(&mut env, &message);
+    new_jstr(&mut env, &netupdate::net_error(kind, &m))
 }

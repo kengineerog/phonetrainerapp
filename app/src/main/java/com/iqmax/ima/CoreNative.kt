@@ -27,6 +27,9 @@ package com.iqmax.ima
  * `stream.json` (`streamIdentityParse`, `streamIdentityJson`; `appcore/src/streamidentity.rs`).
  * Since v1.45.1 the shared org.json 20240303-compatible field readers are one crate module
  * (`appcore/src/jsonfields.rs`); the JNI surface is unchanged (54 functions).
+ * Since v1.49.6 (step 4g) the update version comparison (`versionNewer`, the `Updates.isNewer`
+ * rule) and the Datasets network-error text (`netError`, the message rule of `NetError.text`)
+ * are built in the core (`appcore/src/netupdate.rs`; the JNI surface is 56 functions).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -68,7 +71,7 @@ object CoreNative {
     external fun nativeSearchRows(body: String): Array<String>
     external fun nativeMetaFields(id: String, body: String, splitsBody: String): Array<String>?
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.12.0 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.13.0 (Rust)`. */
     fun version(): String = nativeVersion()
 
     /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */
@@ -316,6 +319,24 @@ object CoreNative {
     fun streamIdentityJson(name: String, bytes: Long, sha256: String): String =
         runCatching { nativeStreamIdentityJson(name, bytes, sha256) ?: "" }.getOrElse { "" }
 
+    // ---- Step 4g (v1.49.6): update version compare + Datasets network-error text (appcore/src/netupdate.rs) ----
+
+    /**
+     * True when release version [remote] is newer than installed version [local]: numeric dot
+     * parts, a missing or non-numeric part counts as 0 (the rule is in `netupdate.rs`). A failed
+     * native call gives false, so a broken core never offers an update.
+     */
+    fun versionNewer(remote: String, local: String): Boolean =
+        runCatching { nativeVersionNewer(remote, local) }.getOrElse { false }
+
+    /**
+     * Message for a failed Datasets request: the network text for kind 1 (unknown host), 2
+     * (socket error) or 3 (socket timeout), else [message] (the exception's own text);
+     * [message] when the native call fails.
+     */
+    fun netError(kind: Int, message: String): String =
+        runCatching { nativeNetError(kind, message) ?: message }.getOrElse { message }
+
     private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
     private external fun nativeDatasetsFormJson(fields: Array<String>): String?
     private external fun nativeTrainingFormFromJson(json: String): Array<String>?
@@ -340,4 +361,6 @@ object CoreNative {
     private external fun nativeRestoreIndex(keys: Array<String>, prevKey: String?, prevPos: Int): Int
     private external fun nativeStreamIdentityParse(text: String): Array<String>?
     private external fun nativeStreamIdentityJson(name: String, bytes: Long, sha256: String): String?
+    private external fun nativeVersionNewer(remote: String, local: String): Boolean
+    private external fun nativeNetError(kind: Int, message: String): String?
 }
