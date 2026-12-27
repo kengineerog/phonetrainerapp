@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has twenty-nine JVM unit-test classes since v1.49.12 (twenty-eight since v1.49.10, twenty-seven since v1.49.8, twenty-six since v1.49.7, twenty-five since v1.49.6, twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (64 tests since v1.49.5, added in v1.16.0),
+(12 tests since v1.43.0, added in v1.11.0, pure Kotlin), `PrototypeTextTest` (64 tests since v1.49.5, added in v1.16.0),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
 with metrics, mask notes and error arms; since v1.46.1: saved arm config line, non-object arm
@@ -927,12 +927,16 @@ verified build): 11,625,772 bytes, SHA-256
   `nativeEvalArmMaskNote` new; `llvm-nm` verified). Engine and tokenizer unchanged.
 - APK: 12,585,277 B, SHA-256 `3036940e5e3422cab0b44fc71acbc3f6047ee8d85a4ac2bb45d4d4b56c200473`,
   versionCode 98 / 1.49.12, cert unchanged, packaged `libima_core.so` 731,712 / 818,792 B.
-- Emulator (main AVD `ima_test`, API 37): the v1.49.12 release APK (versionCode 98) was installed with `adb install -r` over the v1.49.11 app (versionCode 97) on its data (4 history entries, checkpoint proto_1227_121250); the v1.49.11 launch check at 12:51:17 downloaded v1.49.12 (`Update v1.49.12 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 12:52:05 and 12:52:15 served the cached APK (`Update v1.49.12 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.12 launch check at 12:52:46 and Check now at 12:54:04 showed `Installed: v1.49.12 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.12 (latest release: v1.49.12).`; Hardware card: `Computed by the Rust core: ima_core 0.18.0 (Rust).`; the saved v1.49.11 result card shown by the v1.49.12 app carried `loss masked to 11,262 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 167 s → checkpoint `proto_1227_125546` (512 tokens, 3.44 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (5 runs)` and report `RUN HISTORY (newest first, 5 runs)` with the new `#1  12-27 12:58 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.44 tok/s · proto_1227_125546 · loss masked to 11,262 ids` first and the earlier `#2`–`#5` entries after it; no crash buffer entry and no am_anr or am_crash entry for com.iqmax.ima; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
-- Not exercised: the `CoreNative.proto*` failure fallbacks on the device (the JNI calls succeed
-  on the device path; the rules and tables are host-tested in `CoreProtoTest` and
-  `PrototypeTextTest`); `f3`, `pct`, `floats`, the stream-choice rules and the offset / stream
-  error texts stay Kotlin until step 4k; tapping `Install update` through the Android system
-  installer; arm64; a physical phone.
+- Emulator (main AVD `ima_test`, API 37): the v1.49.12 release APK (versionCode 98) was installed with `adb install -r` over the v1.49.11 app (versionCode 97) on its data (4 history entries, checkpoint proto_1227_121250); the v1.49.11 launch check at 12:51:17 downloaded v1.49.12 (`Update v1.49.12 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 12:52:05 and 12:52:15 served the cached APK (`Update v1.49.12 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.12 launch check at 12:52:46 and Check now at 12:54:04 showed `Installed: v1.49.12 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.12 (latest release: v1.49.12).`; Hardware card: `Computed by the Rust core: ima_core 0.18.0 (Rust).`; the saved v1.49.11 result card shown by the v1.49.12 app carried `loss masked to 11,262 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 167 s → checkpoint `proto_1227_125546` (512 tokens, 3.44 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (5 runs)` and report `RUN HISTORY (newest first, 5 runs)` with the new `#1  12-27 12:58 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.44 tok/s · proto_1227_125546 · loss masked to 11,262 ids` first and the earlier `#2`–`#5` entries after it; the crash buffer was cleared at the start of the run and was empty at the end; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
+- Not exercised: `armMaskNote` / `nativeEvalArmMaskNote` on the device (used only by the
+  experiment report; the emulator flow did not open Experiments; host-tested through
+  `PrototypeTextTest` and `CoreProtoTest`); the rate texts on the Training tab and in experiment
+  13 and custom rates other than the offered choices on the device (host-tested); the
+  `CoreNative.proto*` failure fallbacks (the JNI calls succeed on the device path; the rules and
+  tables are host-tested in `CoreProtoTest` and `PrototypeTextTest`, the fallbacks are not
+  provoked); `f3`, `pct`, `floats`, the stream-choice rules and the offset / stream error texts
+  stay Kotlin until step 4k; tapping `Install update` through the Android system installer;
+  arm64; a physical phone.
 
 ### v1.49.11 Step 4i audit follow-up: JNI double reference value, single-rule core docs, full ln sweep, build 543
 
