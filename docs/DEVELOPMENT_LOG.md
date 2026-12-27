@@ -5,6 +5,95 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.10: Rust core migration step 4i — mask and evaluation rules of the automatic prototype in the core
+
+### 1. What problem or opportunity was identified
+`PrototypeFormat` still held rule logic in Kotlin: which vocabulary mask is valid, how a mask or
+the uniform-reference label is printed and read, the org.json mask reads of a saved result and
+the choice of the held-out uniform reference. Step 4i moves those rules to the Rust core so
+that the rule layer has one home, with the existing 64 host tests of `PrototypeTextTest` plus a
+new parity test as the oracle. The text formatting (`f3`, `pct`, `fmtEta`, `floats`, error
+texts, budget and stream helpers) stays in Kotlin for now.
+
+### 2. What was investigated
+`PrototypeFormat.kt` functions and their KDocs (the specification), `PrototypeTextTest.kt`
+(oracle), the JNI export pattern in `appcore/src/bridge.rs` and `CoreNative.kt`, the org.json
+readers in `jsonfields.rs`, the Kotlin trim set `hf::trim_kotlin` and the Unicode digit table
+`netupdate::nd_digit`. A small host probe (`FmtProbe.java`) checked `String.format("%.3f",
+1.0005)`: JDK 21 gives `1.001` (it rounds the shortest decimal text), while older JDK and
+Android libcore Formatter code rounds the binary value (`1.000`). Moving the number text to
+Rust would force one rounding rule on every platform, so `unseenSummary` keeps
+`String.format(Locale.US, …)` and the core returns the exact reference value bits.
+
+### 3. What changes were implemented
+- `appcore/src/protoeval.rs` (338 lines, new): `normalize_mask`, `vocab_mask`, `vocab_label`,
+  `ids_from_label`, `loss_mask`, `eval_mask`, `eval_reference` (returns
+  `[uniform f64 bits as decimal text, ln label]`); 4 Rust tests.
+- `appcore/src/netupdate.rs`: `nd_digit` is `pub(crate)`. `appcore/src/lib.rs`: `pub mod protoeval;`
+  and the version test expects `ima_core 0.16.0 (Rust)`. `appcore/Cargo.toml` and
+  `appcore/Cargo.lock`: version 0.16.0.
+- `appcore/src/bridge.rs`: 7 new JNI exports (`nativeEvalNormalizeMask`, `nativeEvalVocabMask`,
+  `nativeEvalVocabLabel`, `nativeEvalIdsFromLabel`, `nativeEvalLossMask`, `nativeEvalMask`,
+  `nativeEvalReference`; 59 → 66).
+- `app/src/main/java/com/iqmax/ima/CoreNative.kt` (453 lines): fail-safe `eval*` wrappers
+  (`evalReference` returns `Pair<Double, String>?`).
+- `app/src/main/java/com/iqmax/ima/PrototypeFormat.kt` (466 lines): `normalizeMask`, `lossMask`,
+  `vocabMask`, `evalMask`, `vocabLabel` and `idsFromLabel` delegate to the core; `unseenSummary`
+  takes the reference from `CoreNative.evalReference` and formats as before; constants stay.
+- `app/src/test/java/com/iqmax/ima/CoreEvalTest.kt` (new, 6 tests): parity against the replaced
+  Kotlin rules, labels, `idsFromLabel` over all 65,536 BMP characters plus 33 fixed labels,
+  org.json mask reads, reference choice on 20 result shapes, `%.3f` text on 561 ids.
+- `app/build.gradle.kts`: versionCode 96, versionName 1.49.10; rebuilt `libima_core.so`
+  (716,248 / 802,336 B); `dist/IMA-Trainer-1.49.10.apk`.
+
+### 4. Which files and components were affected
+Rust: `appcore/src/protoeval.rs` (new), `appcore/src/bridge.rs`, `appcore/src/lib.rs`,
+`appcore/src/netupdate.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`. Kotlin: `CoreNative.kt`,
+`PrototypeFormat.kt`; tests: `CoreEvalTest.kt` (new). Libraries:
+`jniLibs/{arm64-v8a,x86_64}/libima_core.so`. `app/build.gradle.kts`; `dist/IMA-Trainer-1.49.10.apk`;
+docs (README, CHANGELOG, DEVELOPMENT_LOG, PROJECT_STATUS, FEATURES, ARCHITECTURE, TESTING,
+RUST_MIGRATION).
+
+### 5. Why the chosen implementation was appropriate
+The moved functions are rules with no Android dependency, so they run in host tests and on the
+device through the same code. Reusing `jsonfields.rs`, `hf::trim_kotlin` and `netupdate::nd_digit`
+keeps one implementation of org.json reads, Kotlin trimming and Character.isDigit semantics.
+`evalReference` returns the value as exact `f64` bits so that no precision is lost between Rust
+and Kotlin and the platform Formatter keeps ownership of tie rounding. Fail-safe Kotlin wrappers
+keep the old fallback behavior when the library is missing or a call fails.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --locked --offline` in `appcore/` → 67 passed on Windows (68 on
+  Unix hosts), 0 failed (4 new tests in `protoeval.rs`).
+- Libraries: rebuilt with NDK 28.2.13676358: arm64-v8a 716,248 B, x86_64 802,336 B, 66 Java
+  exports each; engine and tokenizer unchanged.
+- Build 542: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 1m 57s, EXIT=0, 214 tests in 28 classes, 0 failed (`CoreEvalTest` 6,
+  `PrototypeTextTest` 64, `CoreHistoryTest` 8, `UpdateCacheTest` 9, `UpdateVersionTest` 6),
+  `grep -c '^w: '` = 0, no `warning` lines. APK 12,571,193 B `0af31f3b4ac62858371705e2ca192b77792cd9471611015cc9b3fad2743b9aa4`,
+  versionCode 96 / 1.49.10, cert unchanged, packaged `libima_core.so` 716,248 / 802,336 B.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.9 with its data): v1.49.9 (versionCode 95) installed with its data; with v1.49.10 published, the v1.49.9 app's launch check at 11:29:27 found v1.49.10 and auto-downloaded the APK (`Installed: v1.49.9 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.10 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`); Check now at 11:31:18 and 11:31:24 showed `Update v1.49.10 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.` in 2.7 s and 2.6 s with no download: the cached-APK branch of the v1.49.9 app (`cachedApkDecision` with `{ cachedSha256(cached) }` and core `sha256File`; the first device run of `cachedApkDecision`); `adb install -r` of the v1.49.10 release APK over v1.49.9 (versionCode 96); the v1.49.10 launch check at 11:31:38 and Check now at 11:32:57: `Installed: v1.49.10 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.10 (latest release: v1.49.10).`; Hardware card: `Computed by the Rust core: ima_core 0.16.0 (Rust).`; the saved v1.49.9 result card, shown by the v1.49.10 app through the core rules: `loss masked to 11,262 of 256,000 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)` (the same unseen line in the report); fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 150 s → checkpoint `proto_1227_113436` (512 tokens, 3.76 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (3 runs)` and report `RUN HISTORY (newest first, 3 runs)` with the new `#1  12-27 11:37 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.76 tok/s · proto_1227_113436 · loss masked to 11,262 ids` first and the earlier `#2` and `#3` entries after it; crash buffer 0 lines (no am_anr or am_crash entry for com.iqmax.ima).
+
+### 7. Results
+v1.49.10 released: commit `3a928b0`, tag `v1.49.10`, release id `499920709`. The mask and
+evaluation rules of the automatic prototype now run in the Rust core (`ima_core` 0.16.0, 66 JNI
+functions). The next candidate is the remaining text layer of `PrototypeFormat` (`f3`, `pct`,
+`fmtEta`, `floats`, the offset / stream error texts, budget and stream choice helpers), with
+the 64 host tests as the oracle; `PrefsJson` and `PrototypePrefs` stay Kotlin.
+
+### 8. What remains unresolved
+- The reference fallback paths (a stored-only NLL without a label, a missing or invalid label)
+  were not exercised on the device: the saved result carried a label; they are host-tested
+  (`CoreEvalTest` reference table, `PrototypeTextTest`).
+- The `CoreNative` wrapper failure fallbacks (null from the core) were not provoked on the
+  device; they are covered by the null handling in `PrototypeFormat` and the wrapper code.
+- The `%.3f` / `%.2f` text at an exact tie depends on the platform Formatter (JDK 21 against
+  older JDK / Android libcore); the core returns the exact bits, the text stays Kotlin.
+- Tapping `Install update` through the Android system installer was not exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.9: v1.49.8 audit cleanups — cached-APK decision with a lazy hash, one size rule, dead history wrapper removed
 
 ### 1. What problem or opportunity was identified

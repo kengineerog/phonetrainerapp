@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.49.10: fail-safe `eval*` wrappers, 66 JNI functions) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
@@ -50,7 +50,7 @@ app/src/main/java/com/iqmax/ima/
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests; since v1.49.8 history seed and append JSON through the Rust core (the test-only `historyEntry` wrapper removed in v1.49.9)
-  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream, isCheckpointStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream; v1.48.0: isCheckpointStream, pickStream −1 when no stream fits, tokenStreams/StreamFile, newestTokenStream, continueCheckpoint; v1.49.0: budgetPrefKey/budgetPrefIndex, customChunksFromTyped, trainMoreLabel)
+  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream, isCheckpointStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream; v1.48.0: isCheckpointStream, pickStream −1 when no stream fits, tokenStreams/StreamFile, newestTokenStream, continueCheckpoint; v1.49.0: budgetPrefKey/budgetPrefIndex, customChunksFromTyped, trainMoreLabel; since v1.49.10 normalizeMask, lossMask, vocabMask, evalMask, vocabLabel and idsFromLabel run in the Rust core, unseenSummary gets its reference pair from the core; number text stays Kotlin `String.format`)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard choices (budget index 0..3 with 3 = Custom, custom budget chunks, start mode, Continue checkpoint, manual-check length and boundary switch)
   TrainingForm.kt           saved Training-tab Configuration form: Form (domain values), option lists, clamped, index helpers, toJson/fromJson, configJson (engine keys + flipScale), load/save in prefs key train_form_json (v1.28.0; domain values and configJson since v1.28.1)
@@ -230,6 +230,11 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   since v1.19.1 only when the checkpoint records a stream (`streamRecorded`), the different-stream
   refusal). Shared by the pipeline (`unseen` check text, train progress
   numbers, `evalUniformNll`, the stream checks), the Dashboard and the report text.
+  Since v1.49.10 `normalizeMask`, `lossMask`, `vocabMask`, `evalMask`, `vocabLabel` and
+  `idsFromLabel` call `CoreNative.eval*` (core `protoeval.rs`); `unseenSummary` gets the
+  reference pair (uniform `f64` bits as decimal text, ln label) from `CoreNative.evalReference`
+  and keeps the number text in Kotlin `String.format(Locale.US, …)` (tie rounding of `%.3f` /
+  `%.2f` belongs to the platform formatter).
 * `PrototypeReport` (`PrototypeReport.kt`): the Dashboard card state (`cardState` with its cache,
   `CardState`, `SampleRow`, `CheckRow`), the plain-text report (`report`), `specSummary`, the
   detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `previousLine`,
@@ -554,7 +559,8 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
 (shared org.json 20240303-compatible field readers, moved from `forms.rs` and `hf.rs`); step 4g
 (v1.49.6) added `src/netupdate.rs` (update version compare and Datasets network-error text; since
 v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
-`src/protohistory.rs` (run-history JSON of the automatic prototype):
+`src/protohistory.rs` (run-history JSON of the automatic prototype); step 4i (v1.49.10) added
+`src/protoeval.rs` (mask and evaluation rules of the automatic prototype):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -719,7 +725,26 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   `CoreNative.historySeed` (`PrototypeStore.loadHistory`).
   `jsonfields.rs` gains `opt_double` = org.json `optDouble` (2 new tests; hex float strings are
   the documented difference).
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (59 functions since
+* `appcore/src/protoeval.rs` (v1.49.10, step 4i): `normalize_mask(mask)` (2..256,000 else 0),
+  `vocab_mask(vocab_size, min_vocab)` (above min and below 256,000 else 0), `vocab_label(mask)`
+  ("256,000" for a normalized mask of 0, else Java `%,d` grouping), `ids_from_label(label)` (commas
+  and spaces removed, Kotlin `String.trim()` set, digits of the 36 BMP `Nd` blocks like
+  `Char.isDigit()`, `Int` range, then the mask rule; an astral digit is not a digit),
+  `loss_mask(result_json)` (`optInt("vocabLossMask", 0)` then the mask rule), `eval_mask(eval_json)`
+  (`optBoolean("ok", false)` then `optInt("vocabMaskHi", 0)`), `eval_reference(result_json)` (a
+  valid label → ln ids + label text; else a stored `evalUniformNll` within 5e-4 of ln 256,000 →
+  full head; else a positive stored NLL alone → value without ln suffix; else full head) returning
+  `[uniform f64 bits as decimal text, ln label]`. 4 host unit tests. Used by
+  `CoreNative.evalNormalizeMask` / `evalVocabMask` / `evalVocabLabel` / `evalIdsFromLabel` /
+  `evalLossMask` / `evalMask` / `evalReference` (`PrototypeFormat.normalizeMask` / `lossMask` /
+  `vocabMask` / `evalMask` / `vocabLabel` / `idsFromLabel` and `unseenSummary`). Reuses the
+  org.json readers of `jsonfields.rs`, `hf::trim_kotlin` and `netupdate::nd_digit` (now
+  `pub(crate)`).
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (66 functions since
+  v1.49.10: `nativeEvalNormalizeMask(mask)`, `nativeEvalVocabMask(vocabSize, minVocab)`,
+  `nativeEvalVocabLabel(mask)`, `nativeEvalIdsFromLabel(label)`, `nativeEvalLossMask(resultJson)`
+  and `nativeEvalMask(evalJson)` return numbers or text, `nativeEvalReference(resultJson)` returns
+  `String[2]` (null on a rejected call); 59 since
   v1.49.8: `nativeHistoryEntry(resultJson, fallbackTime)`, `nativeHistoryAppend(oldJson, resultJson, now)`
   and `nativeHistorySeed(resultJson)` return the entry, the new array or the seed array (null on a
   refused entry); 56 since

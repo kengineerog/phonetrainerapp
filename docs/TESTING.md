@@ -24,7 +24,10 @@ entries skipped, non-object run entries not counted),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `CoreHistoryTest` (8 tests since v1.49.8: the history entry,
 62 string forms of org.json `optDouble`, the hex float difference, the non-finite refusal, the append
-rule, the seed rule and `PrototypeStore` history through the core), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
+rule, the seed rule and `PrototypeStore` history through the core), `CoreEvalTest` (6 tests since
+v1.49.10, new: mask rules against the replaced Kotlin rule, labels, `idsFromLabel` over every BMP
+character and 33 fixed labels, org.json mask reads, the reference choice on 20 result shapes and the
+`%.3f` text against `Math.log` on 561 ids), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
 calculation) and `TrainingFormTest` (5 tests since v1.28.1, added in v1.28.0: defaults, stored-form round trip,
 engine config JSON `configJson` with the gating rules, max chunks 0 = all, clamping and
@@ -903,6 +906,29 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.10 Mask and evaluation rules of the prototype in the Rust core, build 542
+
+- Rust: `cargo test --release --locked --offline` in `appcore/` → 67 passed on Windows (68 on Unix
+  hosts), 0 failed (4 new tests in `protoeval.rs`: mask rules and labels, parsing, org.json mask
+  reads, reference choice).
+- Host JVM: 214 tests in 28 classes, 0 failed; new `CoreEvalTest` 6 tests: mask rules against the
+  replaced Kotlin rule, labels, `idsFromLabel` against the replaced Kotlin rule for all 65,536 BMP
+  characters plus 33 fixed labels (Arabic-Indic, fullwidth, Devanagari, astral digit, NBSP / tab /
+  NEL), org.json mask reads, the reference choice on 20 result shapes, and the uniform reference's
+  `%.3f` text against `Math.log` on 561 ids.
+- Build 542: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 1m 57s, EXIT=0; `grep -c '^w: '` = 0, no `warning` lines.
+- Libraries: `libima_core.so` rebuilt from `ima_core` 0.16.0 (NDK 28.2.13676358): 716,248 B
+  arm64-v8a, 802,336 B x86_64, 66 Java exports each. Engine and tokenizer unchanged.
+- APK: 12,571,193 B, SHA-256 `0af31f3b4ac62858371705e2ca192b77792cd9471611015cc9b3fad2743b9aa4`,
+  versionCode 96 / 1.49.10, cert unchanged, packaged `libima_core.so` 716,248 / 802,336 B.
+- Emulator (main AVD `ima_test`, API 37): v1.49.9 (versionCode 95) installed with its data; with v1.49.10 published, the v1.49.9 app's launch check at 11:29:27 found v1.49.10 and auto-downloaded the APK (`Installed: v1.49.9 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.10 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`); Check now at 11:31:18 and 11:31:24 showed `Update v1.49.10 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.` in 2.7 s and 2.6 s with no download: the cached-APK branch of the v1.49.9 app (`cachedApkDecision` with `{ cachedSha256(cached) }` and core `sha256File`; the first device run of `cachedApkDecision`); `adb install -r` of the v1.49.10 release APK over v1.49.9 (versionCode 96); the v1.49.10 launch check at 11:31:38 and Check now at 11:32:57: `Installed: v1.49.10 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.10 (latest release: v1.49.10).`; Hardware card: `Computed by the Rust core: ima_core 0.16.0 (Rust).`; the saved v1.49.9 result card, shown by the v1.49.10 app through the core rules: `loss masked to 11,262 of 256,000 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)` (the same unseen line in the report); fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 150 s → checkpoint `proto_1227_113436` (512 tokens, 3.76 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (3 runs)` and report `RUN HISTORY (newest first, 3 runs)` with the new `#1  12-27 11:37 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.76 tok/s · proto_1227_113436 · loss masked to 11,262 ids` first and the earlier `#2` and `#3` entries after it; crash buffer 0 lines (no am_anr or am_crash entry for com.iqmax.ima).
+- Not exercised: the reference fallback paths on the device (stored-only NLL without a label, a
+  missing or invalid label; host-tested in `CoreEvalTest` and `PrototypeTextTest`); the
+  `CoreNative` wrapper null fallbacks; the `%.3f` / `%.2f` text at an exact tie is the platform
+  Formatter's (JDK 21 against older JDK / Android libcore, documented); tapping `Install update`
+  through the Android system installer; arm64; a physical phone.
 
 ### v1.49.9 Cached-APK decision with a lazy hash, one size rule, dead history wrapper removed, build 541
 
