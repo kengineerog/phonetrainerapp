@@ -910,8 +910,8 @@ verified build): 11,625,772 bytes, SHA-256
   `append_keeps_twelve_newest_first`, `seed_needs_a_ready_result_and_uses_saved_times`; new
   `jsonfields.rs` tests: `double_reader_follows_org_json`,
   `double_string_exponents_follow_big_decimal_then_double`). The first run failed one new test
-  (`entry("not json", 7)` expected time 7; the rule returns the fallback 1000 like `optLong` on
-  a missing key); the test was corrected.
+  (the test compared `entry("not json", 7)` with `entry("{}", 1000)`, two different fallback
+  times); the test was corrected.
 - Host JVM: 206 tests in 27 classes, 0 failed; new `CoreHistoryTest` 8 tests
   (`entryMatchesOrgJsonOnATypicalResult`, `entryMatchesOrgJsonOnEveryFieldType`,
   `doubleStringsMatchOrgJson` with 62 string forms, `hexFloatStringsAreTheDocumentedDifference`,
@@ -931,11 +931,12 @@ verified build): 11,625,772 bytes, SHA-256
   arm64-v8a, 794,216 B x86_64, 59 Java exports each. Engine and tokenizer unchanged.
 - APK: 12,562,573 B, SHA-256 `8caf017ae1acf22e98d52c88481512225be69f0d469ab7382bc8d94038b516a4`,
   versionCode 94 / 1.49.8, cert unchanged, packaged `libima_core.so` 709,208 / 794,216 B.
-- Emulator (main AVD `ima_test`, API 37; v1.49.7 installed, then v1.49.8): v1.49.7 (versionCode 93) installed; with v1.49.8 published, the v1.49.7 app's launch check at 09:36:26 found v1.49.8 and auto-downloaded the APK (`Installed: v1.49.7 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.8 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`); Check now at 09:45:22 and 09:45:27 showed `Update v1.49.8 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.` in 2.4 s each with no download: the cached-APK branch of the v1.49.7 app (`cachedApkNeedsHash` + `cachedApkHit` + core `sha256File`); `adb install -r` of the v1.49.8 release APK over v1.49.7 (versionCode 94); launch check at 09:45:49 and Check now at 09:46:55: `Installed: v1.49.8 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.8 (latest release: v1.49.8).`; Hardware card: `Computed by the Rust core: ima_core 0.15.0 (Rust).`; fresh Custom 16 run on fresh AVD data (dataset input.txt 1.1 MB downloaded, vocabulary 11,262 tokens, stream auto_1227_094921.tokens 480,812 tokens): READY in 84 s → checkpoint `proto_1227_094922` (256 tokens, EMA 14.693, next 9.364, top-1 1.6%, eval 8.602, 3.79 tok/s); Dashboard card `RUN HISTORY — newest first (1 run)` and report dialog `RUN HISTORY (newest first, 1 run)` with the same entry `#1  12-27 09:50 · 16 chunks · fresh weights` / `256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602` / `3.79 tok/s · proto_1227_094922 · loss masked to 11,262 ids` (history file seeded and appended through the core); crash buffer 0 lines.
+- Emulator (main AVD `ima_test`, API 37; v1.49.7 installed, then v1.49.8): v1.49.7 (versionCode 93) installed; with v1.49.8 published, the v1.49.7 app's launch check at 09:36:26 found v1.49.8 and auto-downloaded the APK (`Installed: v1.49.7 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.8 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`); Check now at 09:45:22 and 09:45:27 showed `Update v1.49.8 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.` in 2.4 s each with no download: the cached-APK branch of the v1.49.7 app (its inline size guard + `cachedApkHit` + core `sha256File`); `adb install -r` of the v1.49.8 release APK over v1.49.7 (versionCode 94); launch check at 09:45:49 and Check now at 09:46:55: `Installed: v1.49.8 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.8 (latest release: v1.49.8).`; Hardware card: `Computed by the Rust core: ima_core 0.15.0 (Rust).`; fresh Custom 16 run on fresh AVD data (no token stream or vocabulary yet: from input.txt (Trelis/tiny-shakespeare) the run built vocabulary 11,262 tokens and stream auto_1227_094921.tokens with 480,812 tokens): READY in 84 s → checkpoint `proto_1227_094922` (256 tokens, EMA 14.693, next 9.364, top-1 1.6%, eval 8.602, 3.79 tok/s); Dashboard card `RUN HISTORY — newest first (1 run)` and report dialog `RUN HISTORY (newest first, 1 run)` with the same entry `#1  12-27 09:50 · 16 chunks · fresh weights` / `256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602` / `3.79 tok/s · proto_1227_094922 · loss masked to 11,262 ids` (the history entry built and appended through the core; the seed path was not reached, no saved result existed before the run); crash buffer 0 lines.
 - Not exercised: tapping `Install update` through the Android system installer; a cached APK
-  that becomes unreadable or has the wrong size on the device (host-tested); a history file
-  with hand-edited non-finite or exotic string numbers on the device (host-tested: 62 forms);
-  arm64; a physical phone.
+  that becomes unreadable or has the wrong size on the device (host-tested); the v1.49.8
+  cached-APK branch (`cachedApkNeedsHash` in `Updates.check`) and the history seed on a device
+  (both host-tested); a history file with hand-edited non-finite or exotic string numbers on the
+  device (host-tested: 62 forms); arm64; a physical phone.
 
 ### v1.49.7 Kotlin-exact version parsing, pure cached update APK rule, build 539
 
