@@ -1,19 +1,19 @@
-# Rust-first migration: evaluation, plan and step record (steps 1–4a, audit fixes)
+# Rust-first migration: evaluation, plan and step record (steps 1–4g, audit fixes)
 
-Updated: 2026-12-27 (v1.41.0: step 4a — dataset metadata read typed in `appcore/src/hfmeta.rs`; `Datasets.Meta` from flat fields).
+Updated: 2026-12-27 (v1.49.6: step 4g — update version compare and Datasets network-error text in `appcore/src/netupdate.rs`; cached update APK hash via the core `sha256File`).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.42.0)
+## Where the code is (v1.49.6)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 45 files, 9152 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 24 files, 3896 lines, 181 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 5,240 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 46 files, 9298 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 25 files, 4013 lines, 189 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 5,505 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 688,008 B | 770,216 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1) |
+| `libima_core.so` | 692,168 B | 774,640 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -822,7 +822,45 @@ no behavior change; the JNI surface is unchanged (54 functions).
   `ima_core` 0.12.0, versionCode 79; emulator: install over v1.45.0 data, subtitle
   `ima_core 0.12.0 (Rust)`, Checkpoints cards show the stream identity from the core (`stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347 tokens` on two cards, `stream: not recorded` on three), 0 crash lines.
 
+## Step 4g (v1.49.6): update version compare and network-error text (`netupdate.rs`), cached APK hash via the core
+
+The roadmap named `NetError` and the `Update` hash as candidates. This step moves the two pure
+rules of the in-app updater and the Datasets network error text into the core, and replaces the
+Kotlin copy of the file hash for the cached update APK with the core `sha256File`. The exception
+classification stays in Kotlin (it needs the Java exception types).
+
+- `appcore/src/netupdate.rs` (new, 116 lines): `NET_ERROR_TEXT`, `version_parts(s)` (trim, drop
+  one leading `v` then one leading `V`, cut at the first `-`, then the first `+`, split `.`,
+  every part a 32-bit decimal number, empty or non-numeric = 0, the Kotlin `toIntOrNull() ?: 0`
+  rule), `version_newer(remote, local)` (compare over the longer list, a missing part is 0,
+  equal is not newer) and `net_error(kind, message)` (kinds 1 unknown host, 2 socket error,
+  3 socket timeout → `NET_ERROR_TEXT`, any other kind → `message`). 4 tests:
+  `newer_release_wins_part_by_part`, `missing_or_non_numeric_parts_count_as_zero`,
+  `prefixes_suffixes_and_spaces_are_handled`, `network_error_kinds_pick_the_text`.
+- `appcore/src/bridge.rs`: `nativeVersionNewer(remote, local)` (jboolean) and
+  `nativeNetError(kind, message)` (jstring); 56 exports (was 54, v1.45.0).
+- `appcore/src/lib.rs`: `pub mod netupdate;`, module doc bullet, version test
+  `ima_core 0.13.0 (Rust)`; `Cargo.toml` / `Cargo.lock` 0.13.0.
+- Kotlin: `CoreNative.versionNewer` (fail-safe false) and `CoreNative.netError` (fail-safe
+  message), KDoc example `ima_core 0.13.0 (Rust)`; `NetError.text(e)` maps `UnknownHostException`
+  → 1, `SocketException` → 2, `SocketTimeoutException` → 3, else 0 and returns
+  `CoreNative.netError(kind, e.message ?: e.toString())`; new `UpdateVersion.kt` top-level
+  `fun versionNewer(remote, local): Boolean = CoreNative.versionNewer(remote, local)` and
+  `Updates.isNewer` calls it; `Updates.sha256Hex(File)` removed, `cachedSha256(f): String?` uses
+  `CoreNative.sha256File` and returns null when the core cannot hash the file; `check()` treats
+  null as a cache miss (the check still succeeds and offers the download again) instead of
+  failing with the hash error.
+- Tests: new `UpdateVersionTest` (4 tests); `NetErrorTest` 2 tests unchanged; 189 JVM tests in
+  25 classes, 0 failed.
+- No new parity probe: the Rust tests cover the rules, and `UpdateVersionTest` / `NetErrorTest`
+  call the core through JNI on the host. No benchmark: the rules run once per update check.
+- Checks: build 538 (2m 31s, 0 warnings, 189 JVM tests), 54 Rust tests on Windows (55 on Unix
+  hosts), libraries 692,168 / 774,640 B (56 exports each), APK 12,545,861 B `76c41e1a…`,
+  `ima_core` 0.13.0, versionCode 92; emulator: release APK over v1.49.5 data: versionCode 92 / 1.49.6; fresh Custom 1 chunk → READY 20 s → `proto_1227_074544` (16 tokens, 3.08 tok/s, 6,640 ms/chunk, EMA 13.866; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); System checks card `Computed by the Rust core: ima_core 0.13.0 (Rust).`; Settings → Check now before the release was published: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.5).` / `Last check: 2026-12-27 07:47:58`; saved test token, airplane mode on, Hardware → Test token: `Token not checked: network unavailable (no connection or timeout)`; token cleared, airplane mode off, reset to Quick/fresh; crash buffer 0 lines;
+  update path with the published v1.49.6: the platform refuses a release-APK downgrade (`-d` is debuggable-only), so the app was uninstalled on the main AVD (this removed the test AVD's app data) and v1.49.5 installed fresh; first launch 07:56:53: `Installed: v1.49.5 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.6 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`; Check now again 07:56:58: the same ready text in 2.4 s with no download phase (cached APK hash from `CoreNative.sha256File`); `adb install -r` of the v1.49.6 release APK over v1.49.5 (versionCode 92), Check now: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.6).` / `Last check: 2026-12-27 08:02:24`; reset to Quick/fresh; crash buffer 0 lines.
+
 ## Benchmarks
+
 
 ### Step 1 (System checks)
 
@@ -1092,9 +1130,14 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    differences). Step 4f **v1.45.1**: shared org.json field readers in `jsonfields.rs` and
    `streamidentity.rs` cleanup (2 + 1 new Rust tests, 50 Rust tests on Windows, 163 JVM tests,
    `ima_core` 0.12.0, libraries 688,008 / 770,216 B, APK 12,525,469 B `d2b1bd28…`, versionCode 79;
-   emulator verified; JNI unchanged at 54 exports). Next candidates: `PrototypeFormat` text
-   formatting (54 host tests as the parity oracle, but a large JNI surface), `PrototypeStore`
-   history JSON, `NetError`, the `Update` hash (needs a testable update path); `PrefsJson` and
+   emulator verified; JNI unchanged at 54 exports). Step 4g **v1.49.6**: update version compare and
+   network-error text in `netupdate.rs`, cached update APK hash via the core `sha256File` (2 JNI
+   exports, 56 in total, 4 new Rust tests, 54 Rust tests on Windows (55 on Unix hosts), 189 JVM
+   tests in 25 classes, `ima_core` 0.13.0, libraries 692,168 / 774,640 B, APK 12,545,861 B
+   `76c41e1a…`, versionCode 92; emulator verified; update path 1.49.5 → 1.49.6 verified on the
+   emulator: downloaded with SHA-256 verified, cached check through the core hash, up to date
+   after the reinstall). Next candidates: `PrototypeFormat` text formatting (64 host tests as the
+   parity oracle, but a large JNI surface), `PrototypeStore` history JSON; `PrefsJson` and
    `PrototypePrefs` stay Kotlin (SharedPreferences calls without JSON or rule logic). These
    small modules move for one core in Rust, not for speed.
 5. **C++ engine evaluation by module** — start with `spec.cpp` (golden JSON vectors) and
@@ -1123,6 +1166,8 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Core JNI change in v1.45.0: 2 new functions `nativeStreamIdentityParse`,
   `nativeStreamIdentityJson` (54 exports; only `CoreNative.kt` calls them).
   JNI change in v1.45.1: none (54 exports, same names and parameters).
+  Core JNI change in v1.49.6: 2 new functions `nativeVersionNewer`, `nativeNetError` (56 exports;
+  only `CoreNative.kt` calls them).
 * v1.46.0 is an application feature release, not a migration step: the Rust core, its JNI
   surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin grew to 44 files /
   8871 lines with 172 tests in 24 classes (`ExperimentReport.kt`, `ExperimentReportTest`).
@@ -1141,6 +1186,11 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
 * v1.48.0 (checkpoint-aware stream choice and raw fallback) is also an application release: the
   Rust core, its JNI surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin is 45 files /
   9061 lines with 178 tests in 24 classes (`PrototypeTextTest` 57 tests).
+* v1.49.6 (step 4g: update version compare, network-error text, cached APK hash via the core) is a
+  migration release: `ima_core` 0.13.0, 56 JNI exports, Rust core 5,505 lines with 54 Rust tests on
+  Windows (55 on Unix hosts), Kotlin 46 files / 9298 lines with 189 tests in 25 classes
+  (`UpdateVersionTest` 4 tests); libraries 692,168 / 774,640 B; APK 12,545,861 B; stored data and
+  formats unchanged.
 * v1.49.5 (unreadable-stream helpers, no-readable-stream stop) is also an application release: the
   Rust core, its JNI surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin is 45 files /
   9270 lines with 185 tests in 24 classes (`PrototypeTextTest` 64 tests).
@@ -1202,8 +1252,12 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Step 4f rollback: move `opt_int` / `opt_long` / `opt_bool` back to `forms.rs` and `opt_string`
   back to `hf.rs`, and restore `to_json(name, bytes, sha256)`; the JNI surface and behavior do
   not change.
+  Step 4g rollback: restore `Updates.isNewer` (the version compare), `NetError.text` (the message
+  rule) and `Updates.sha256Hex` (MessageDigest over the cached APK) in Kotlin and drop the
+  `nativeVersionNewer` / `nativeNetError` exports; the JNI surface returns to 54 exports; stored
+  data, formats and the engine interface are unchanged.
 
-## Build and test commands (steps 1–4f)
+## Build and test commands (steps 1–4g)
 
 ```bash
 # host unit tests + benchmarks of the Rust core (in appcore/)

@@ -5,6 +5,84 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.6: Rust core migration step 4g — update version compare, network-error text, cached APK hash via the core
+
+### 1. What problem or opportunity was identified
+The Rust migration roadmap (`docs/RUST_MIGRATION.md`, next candidates) named `NetError` and the
+`Update` hash as the remaining small pure modules in Kotlin. The update check also carried a
+second copy of the core file hash (`Updates.sha256Hex`, a `MessageDigest` loop) for the cached
+APK, and a cached APK that could not be read failed the whole update check instead of counting
+as a cache miss.
+
+### 2. What was investigated
+`Updates.isNewer`, `check()` and its cached-APK branch, `Updates.sha256Hex` and
+`downloadAndVerify`, `NetError.text`, `CoreNative.kt`, the export patterns in
+`appcore/src/bridge.rs` and the Rust test conventions in `appcore/src/*.rs`.
+
+### 3. What changes were implemented
+- `appcore/src/netupdate.rs` (new, 116 lines): `NET_ERROR_TEXT`, `version_parts(s)` (trim, drop
+  one leading `v` then one leading `V`, cut at the first `-`, then the first `+`, split `.`,
+  every part a 32-bit decimal number, empty or non-numeric = 0, the Kotlin `toIntOrNull() ?: 0`
+  rule), `version_newer(remote, local)` (compare over the longer list, a missing part is 0,
+  equal is not newer) and `net_error(kind, message)` (kinds 1 unknown host, 2 socket error,
+  3 socket timeout → `NET_ERROR_TEXT`, any other kind → `message`). 4 tests:
+  `newer_release_wins_part_by_part`, `missing_or_non_numeric_parts_count_as_zero`,
+  `prefixes_suffixes_and_spaces_are_handled`, `network_error_kinds_pick_the_text`.
+- `appcore/src/bridge.rs`: `nativeVersionNewer(remote, local)` (jboolean) and
+  `nativeNetError(kind, message)` (jstring); 56 exports (was 54, v1.45.0).
+- `appcore/src/lib.rs`: `pub mod netupdate;`, module doc bullet, version test
+  `ima_core 0.13.0 (Rust)`; `Cargo.toml` / `Cargo.lock` 0.13.0.
+- Kotlin: `CoreNative.versionNewer` (fail-safe false) and `CoreNative.netError` (fail-safe
+  message), KDoc example `ima_core 0.13.0 (Rust)`; `NetError.text(e)` maps `UnknownHostException`
+  → 1, `SocketException` → 2, `SocketTimeoutException` → 3, else 0 and returns
+  `CoreNative.netError(kind, e.message ?: e.toString())`; new `UpdateVersion.kt` top-level
+  `fun versionNewer(remote, local): Boolean = CoreNative.versionNewer(remote, local)` and
+  `Updates.isNewer` calls it; `Updates.sha256Hex(File)` removed, `cachedSha256(f): String?` uses
+  `CoreNative.sha256File` and returns null when the core cannot hash the file; `check()` treats
+  null as a cache miss (the check still succeeds and offers the download again) instead of
+  failing with the hash error.
+- Tests: new `UpdateVersionTest` (4 tests); `NetErrorTest` 2 tests unchanged; 189 JVM tests in
+  25 classes, 0 failed. Version 92 / "1.49.6"; docs updated.
+
+### 4. Files and components affected
+`appcore/src/netupdate.rs` (new), `appcore/src/lib.rs`, `appcore/src/bridge.rs`,
+`appcore/Cargo.toml`, `appcore/Cargo.lock`, `app/src/main/java/com/iqmax/ima/CoreNative.kt`,
+`NetError.kt`, `Update.kt`, `UpdateVersion.kt` (new),
+`app/src/test/java/com/iqmax/ima/UpdateVersionTest.kt` (new), `app/build.gradle.kts`,
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`, `dist/IMA-Trainer-1.49.6.apk`,
+README and `docs/`.
+
+### 5. Why this implementation was appropriate
+The two rules are pure text functions, so they move without Android types; the exception
+classification stays in Kotlin because it needs the Java exception classes. The core hash
+replaces a duplicate implementation and one failure mode: a cached APK that cannot be read is
+now simply not a cache hit. `UpdateVersion.kt` keeps the version rule callable from host tests
+without an Android `Context`.
+
+### 6. Checks performed
+Rust: `cargo test --release --locked` in `appcore/` → 54 passed, 0 failed (4 new `netupdate`
+tests). Android libraries rebuilt with NDK 28.2.13676358: `libima_core.so` 692,168 B (arm64-v8a)
+and 774,640 B (x86_64), 56 Java exports each. Build 538: `./gradlew --no-daemon
+:app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL in 2m 31s, EXIT=0, 189 tests in
+25 classes, 0 failed, `grep -c '^w: '` = 0, no `warning` lines. APK 12,545,861 B
+`76c41e1a…17fee408`, versionCode 92 / 1.49.6, cert unchanged, packaged `libima_core.so`
+692,168 / 774,640 B. Emulator, release APK over v1.49.5 data (main AVD `ima_test`, versionCode 92 /
+1.49.6): versionCode 92 / 1.49.6; fresh Custom 1 chunk → READY 20 s → `proto_1227_074544` (16 tokens, 3.08 tok/s, 6,640 ms/chunk, EMA 13.866; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); System checks card `Computed by the Rust core: ima_core 0.13.0 (Rust).`; Settings → Check now before the release was published: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.5).` / `Last check: 2026-12-27 07:47:58`; saved test token, airplane mode on, Hardware → Test token: `Token not checked: network unavailable (no connection or timeout)`; token cleared, airplane mode off, reset to Quick/fresh; crash buffer 0 lines. Update path with the published v1.49.6: the platform refuses a release-APK downgrade (`-d` is debuggable-only), so the app was uninstalled on the main AVD (this removed the test AVD's app data) and v1.49.5 installed fresh; first launch 07:56:53: `Installed: v1.49.5 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.6 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`; Check now again 07:56:58: the same ready text in 2.4 s with no download phase (cached APK hash from `CoreNative.sha256File`); `adb install -r` of the v1.49.6 release APK over v1.49.5 (versionCode 92), Check now: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.6).` / `Last check: 2026-12-27 08:02:24`; reset to Quick/fresh; crash buffer 0 lines.
+
+### 7. Results
+v1.49.6 released: commit `23a684c`, tag `v1.49.6`, release id `499720169`. Two roadmap candidates
+(`NetError`, the `Update` hash) are closed together with the version compare; the next candidates
+are `PrototypeFormat` text formatting and `PrototypeStore` history JSON.
+
+### 8. What remains unresolved
+- Tapping `Install update` through the Android system installer was not exercised this round (the
+  flow was exercised up to the ready text with SHA-256 verified).
+- The cache-miss branch (cached APK present with the right size but unreadable) has host tests
+  for the core hash error path only; it was not provoked on the device.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.5: stop when no stream can be read, name skipped streams in the short-stream refusal, pure selection helpers
 
 ### 1. What problem or opportunity was identified

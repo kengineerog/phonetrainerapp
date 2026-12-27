@@ -39,7 +39,7 @@ app/src/main/java/com/iqmax/ima/
   HfAuth.kt                 Hugging Face token checks: Status (VALID, REJECTED, NO_ACCESS, NOT_CHECKED), Result(status, text), fromResponse, fromError, check(token) against https://huggingface.co/api/whoami-v2, checkAccess(token, id, sha) (first tree file, one-byte ranged resolve request, no redirects), accessResponse, accessError, firstFile (v1.34.0; v1.34.1: typed status and gated access check)
   DatasetSummary.kt         saved Datasets-tab facts for the card: Summary (prefs key datasets_summary_json: id, files, bytes, gated, savedAt), Meta (prefs key datasets_meta_json: id, gated, sha), Stored (verified manifest files in total and the internal-storage part appFiles/appBytes), fromTree, toJson/fromJson, metaOf, verifiedIn, allVerified (v1.34.0; v1.34.1: storage split and meta; v1.39.0: toJson/fromJson/metaToJson/metaFromJson call the Rust core `appcore/src/prefs.rs`)
   CpuSampler.kt             app process CPU percent of one core between two refreshes from Process.getElapsedCpuTime(); MAX_WINDOW_MS 4000 (longer gap gives -1, v1.34.1) (v1.34.0)
-  NetError.kt               NetError.TEXT and text(e): one network error text for Datasets requests; pure Kotlin (v1.31.2)
+  NetError.kt               NetError.TEXT and text(e): one network error text for Datasets requests; pure Kotlin (v1.31.2); since v1.49.6 the exception type is classified here and the text comes from the Rust core (`netError`)
   Tokenizer.kt              Tokenizer: native handle management, streaming and parallel tokenization
   Experiments.kt            TokenSrc, Experiments: runner and file I/O of the controlled experiments (run, streamMask, streamVocabMask, results.json)
   ExperimentDefs.kt         catalog (no Android classes): Arm, ExperimentDef, ExperimentDefs (13 definitions, cfg, CHUNK_TOKENS, describe, needsTwoFiles, label, chunkTokensIndex) (v1.29.0)
@@ -70,7 +70,7 @@ app/src/main/java/com/iqmax/ima/
   CheckpointsScreen.kt      Checkpoints screen and CheckpointJobs (process-wide job state)
   SettingsScreen.kt         Settings screen
   TrainingService.kt        foreground service (dataSync) with notification controls
-  Update.kt                 GitHub Releases update check, download, SHA-256 verify, installer intent
+  Update.kt                 GitHub Releases update check, download, SHA-256 verify, installer intent; since v1.49.6 `isNewer` compares versions through the core (`UpdateVersion.kt`) and the cached-APK hash uses `CoreNative.sha256File` (unreadable file = cache miss)
 app/src/main/AndroidManifest.xml
 tools/device_probe.sh       adb hardware/software probe (no root)
 docs/                       project documentation (this directory)
@@ -479,7 +479,9 @@ timeout)`) for code 0, `search` returns an empty list, and the screens show thes
 their status line, so offline Search, Inspect and the automatic restore of a saved dataset show
 an error instead of closing the app. `download()` and `downloadToFile()` return
 `NetError.text(e)` on failure: `NetError.TEXT` for network exceptions (`UnknownHostException`,
-`SocketException`, `SocketTimeoutException`), the exception message otherwise (v1.31.2). Other
+`SocketException`, `SocketTimeoutException`), the exception message otherwise (v1.31.2). Since
+v1.49.6 `NetError.text` classifies the exception type (1 unknown host, 2 socket, 3 timeout, 0 other)
+and the text comes from the core (`CoreNative.netError`). Other
 codes keep their text (gated/unauthorized hint, `HTTP <code>`).
 
 Since v1.32.0 the last search results are saved too in `DatasetsResults` (prefs key
@@ -528,7 +530,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.12.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.13.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -543,7 +545,8 @@ resolution of `ConfigSplitIndex`, dynamic-programming glob matcher, no `Index` t
 non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/restoreindex.rs`
 (spinner index restore of `RestoreIndex`); step 4e (v1.45.0) added `src/streamidentity.rs`
 (token-stream sidecar `stream.json` of `StreamIdentity`); step 4f (v1.45.1) added `src/jsonfields.rs`
-(shared org.json 20240303-compatible field readers, moved from `forms.rs` and `hf.rs`):
+(shared org.json 20240303-compatible field readers, moved from `forms.rs` and `hf.rs`); step 4g
+(v1.49.6) added `src/netupdate.rs` (update version compare and Datasets network-error text):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -688,7 +691,16 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
   `opt_string` (`optString`), moved from `forms.rs` and `hf.rs` without behavior change;
   `decimal_low::<BITS>` (const generic, 32 or 64 bits) is the number core. 2 host unit tests.
   Used by `forms.rs`, `hf.rs`, `hfmeta.rs` and `streamidentity.rs`.
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (54 functions since
+* `appcore/src/netupdate.rs` (v1.49.6, step 4g): `version_newer(remote, local)` (the `Updates.isNewer`
+  rule: trim, one leading `v`, then one leading `V`, cut at the first `-`, then the first `+`,
+  numeric dot parts as 32-bit numbers, a missing or non-numeric part counts as 0, equal is not
+  newer) and `net_error(kind, message)` (`NET_ERROR_TEXT` = `network unavailable (no connection or
+  timeout)` for kinds 1 unknown host, 2 socket error and 3 socket timeout, else the message).
+  4 host unit tests. Used by `CoreNative.versionNewer` (`UpdateVersion.versionNewer`,
+  `Updates.isNewer`) and `CoreNative.netError` (`NetError.text`).
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (56 functions since
+  v1.49.6: `nativeVersionNewer(remote, local)` returns a boolean and `nativeNetError(kind, message)`
+  returns the error text; 54 since
   v1.45.0: `nativeStreamIdentityParse(text)` returns `String[3]` = name, bytes decimal text,
   sha256 (null when the text is not a valid version-1 identity) and
   `nativeStreamIdentityJson(name, bytes, sha256)` returns the sidecar JSON text (unchanged in
@@ -774,8 +786,8 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (688,008 B) and `x86_64`
-  (770,216 B), NDK 28.2.13676358, Android 29, 54 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (692,168 B) and `x86_64`
+  (774,640 B), NDK 28.2.13676358, Android 29, 56 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
@@ -934,7 +946,10 @@ next-token loss, ETA) in a notification with pause/resume and stop actions; trai
 the `Engine` thread, and the service stops itself when `Engine.training` becomes false.
 `Update` checks `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`, downloads a newer
 APK in the background (size + GitHub SHA-256 digest), posts a notification, and hands the APK to the
-package installer from Settings.
+package installer from Settings. Since v1.49.6 the version comparison runs in the core
+(`CoreNative.versionNewer` via `UpdateVersion.versionNewer`) and the cached-APK hash comes from
+`CoreNative.sha256File` (`Updates.cachedSha256`); a cached APK that cannot be read is a cache miss
+(the check succeeds and offers the download again).
 
 ## Native engine
 

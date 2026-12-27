@@ -15,7 +15,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has twenty-four JVM unit-test classes since v1.46.0 (twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
+The Android app module has twenty-five JVM unit-test classes since v1.49.6 (twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (64 tests since v1.49.5, added in v1.16.0),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
@@ -41,7 +41,11 @@ fallback, round trip, choices and clamp) and `DatasetsFormTest` (5 tests since v
 defaults and per-field fallback including non-string values, round trip, live clamps with
 trimming, de-duplication and bounds, stored bad values; `keepListedKeepsOnlyListedPathsInOrder`
 added in v1.31.1: a saved list keeps only listed paths in saved order, trimmed and
-de-duplicated), `NetErrorTest` (2 tests, added in v1.31.2: `UnknownHostException`,
+de-duplicated), `UpdateVersionTest` (4 tests since v1.49.6, added in v1.49.6: `newerReleaseWinsPartByPart`,
+`missingOrNonNumericPartsCountAsZero`, `prefixesSuffixesAndSpacesAreHandled` through
+`CoreNative.versionNewer`, and `networkErrorKindsThroughTheCore` for kinds 1, 2, 3 and another kind
+through `CoreNative.netError`), `NetErrorTest` (2 tests, added in v1.31.2; since v1.49.6 the text
+comes from the core `netError`: `UnknownHostException`,
 `ConnectException`, `NoRouteToHostException` and `SocketTimeoutException` give `NetError.TEXT` =
 `network unavailable (no connection or timeout)`; an `IOException` with another message, a
 `RuntimeException` and an exception without a message keep their own text), `DatasetsResultsTest` (3 tests, added in v1.32.0: a search API array becomes the saved rows with trim, dropped empty/repeated ids and bounds; 20-row cap, 200-character id cut and JSON round trip; bad stored values fall back and a 3,000,000,000 count clamps to `MAX_COUNT` instead of wrapping; a row with a missing or numeric id is dropped in `fromSearch` (v1.32.1)), `DownloadTextTest` (2 tests, added in v1.33.0: `begin`, `progress` with the byte sizes, `failed` and `finished` lines; the `IDLE` and `BUSY` texts), `SystemChecksTest` (6 tests, added in v1.34.0; since v1.35.0 these six tests call the Rust core through JNI — the host build of `libima_core.so` built by the Gradle task `buildCoreHost` (`cargo build --release --locked --lib` since v1.35.1) — so they are the parity tests of the Rust port; v1.35.1 adds level assertions for `withResult` on WARN/INFO base rows: `percentOf`, `bar` and `maskToken`; storage rows for microSD, internal, not microSD and unknown free space, the internal-storage split (`PARTLY INTERNAL` / `IN INTERNAL`) and permission lost; dataset rows for none, partial, half, complete, empty, gated / auto / false; token rows for unset, set, testing, valid, rejected, no access and not checked, the gated-dataset note and typed results; Vulkan and OpenCL stages with full device names; `App CPU` and RAM rows; v1.34.1 adds the provenance chips, the gated note and `withResult(c, HfAuth.Result)`), `HfAuthTest` (4 tests since v1.34.1, added in v1.34.0: 200 answer with user name and role, bare JSON and non-JSON; 401, 403, 503 and network error texts; v1.34.1 adds the `Status` of every answer, the gated access codes 200/206/301/302/303/307/308/401/403/500, `firstFile` on a top-level tree and the empty-token answers before any request), `DatasetSummaryTest` (3 tests since v1.34.1, added in v1.34.0: tree totals, JSON round trip, empty and bad values; verified manifest bytes per dataset and in total, negative sizes clamped, the internal-storage split `appFiles`/`appBytes`; v1.34.1 adds the inspected meta round trip) and `CpuSamplerTest` (2 tests since v1.34.1, added in v1.34.0: app CPU percent between refreshes, 0 %, 100 % clamp and unusable samples; v1.34.1 adds the 4 s window limit). `ConfigSplitIndexTest` and `RestoreIndexTest` are pure
@@ -886,6 +890,28 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.6 update version compare, network-error text and cached APK hash in the core, build 538
+
+- Rust: `cargo test --release --locked` in `appcore/` → 54 passed, 0 failed (4 new `netupdate` tests:
+  `newer_release_wins_part_by_part`, `missing_or_non_numeric_parts_count_as_zero`,
+  `prefixes_suffixes_and_spaces_are_handled`, `network_error_kinds_pick_the_text`).
+- Host JVM: 189 tests in 25 classes, 0 failed; new `UpdateVersionTest` 4 tests
+  (`newerReleaseWinsPartByPart`, `missingOrNonNumericPartsCountAsZero`,
+  `prefixesSuffixesAndSpacesAreHandled` through `CoreNative.versionNewer`;
+  `networkErrorKindsThroughTheCore` for kinds 1, 2, 3 and another kind through
+  `CoreNative.netError`); `NetErrorTest` 2 tests unchanged, now through the core.
+- Build 538: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 31s, EXIT=0; `grep -c '^w: '` = 0, no `warning` lines.
+- Libraries: `libima_core.so` rebuilt from `ima_core` 0.13.0 (NDK 28.2.13676358): 692,168 B
+  arm64-v8a, 774,640 B x86_64, 56 Java exports each.
+- APK: 12,545,861 B, SHA-256 `76c41e1ace489bd4ec5599259ff6a4a1c8e5af30195cb1b2c098220417fee408`,
+  versionCode 92 / 1.49.6, cert unchanged, packaged `libima_core.so` 692,168 / 774,640 B.
+- Release APK over v1.49.5 data (main AVD `ima_test`, versionCode 92 / 1.49.6): versionCode 92 / 1.49.6; fresh Custom 1 chunk → READY 20 s → `proto_1227_074544` (16 tokens, 3.08 tok/s, 6,640 ms/chunk, EMA 13.866; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); System checks card `Computed by the Rust core: ima_core 0.13.0 (Rust).`; Settings → Check now before the release was published: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.5).` / `Last check: 2026-12-27 07:47:58`; saved test token, airplane mode on, Hardware → Test token: `Token not checked: network unavailable (no connection or timeout)`; token cleared, airplane mode off, reset to Quick/fresh; crash buffer 0 lines.
+- Update path with the published v1.49.6: the platform refuses a release-APK downgrade (`-d` is debuggable-only), so the app was uninstalled on the main AVD (this removed the test AVD's app data) and v1.49.5 installed fresh; first launch 07:56:53: `Installed: v1.49.5 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.6 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`; Check now again 07:56:58: the same ready text in 2.4 s with no download phase (cached APK hash from `CoreNative.sha256File`); `adb install -r` of the v1.49.6 release APK over v1.49.5 (versionCode 92), Check now: `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.6 (latest release: v1.49.6).` / `Last check: 2026-12-27 08:02:24`; reset to Quick/fresh; crash buffer 0 lines.
+- Not exercised: tapping `Install update` through the Android system installer; a cached APK that
+  becomes unreadable on the device (cache-miss branch; core hash error path host-tested); arm64;
+  a physical phone.
 
 ### v1.49.5 unreadable-stream helpers, no-readable-stream stop, build 537
 
