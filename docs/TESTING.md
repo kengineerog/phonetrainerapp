@@ -930,7 +930,9 @@ verified build): 11,625,772 bytes, SHA-256
 - Not exercised: the reference fallback paths and the `CoreNative` null fallbacks on the device
   (host-tested); the value against `Math.log` bit for bit on ids other than 11262 and 256,000
   (the shown `%.3f` text is compared for all ids; a 1-ulp difference in the value is possible);
-  tapping `Install update` through the Android system installer; arm64; a physical phone.
+  tapping `Install update` through the Android system installer; the v1.49.10 app's update download
+  and cached-APK checks this round (the automation lost the Settings screen after its first open; a
+  downgrade retry was blocked with `INSTALL_FAILED_VERSION_DOWNGRADE`); arm64; a physical phone.
 
 ### v1.49.10 Mask and evaluation rules of the prototype in the Rust core, build 542
 
