@@ -880,6 +880,33 @@ class PrototypeTextTest {
         assertEquals(-1, PrototypeFormat.pickReadableStream(emptyList(), emptyList(), 498L))
     }
 
+    @Test fun savedStreamIndexTakesTheRecordedStream() {
+        // v1.49.5: a continued run takes the stream with the checkpoint's SHA-256; when no
+        // candidate has it, a candidate with the recorded name that cannot be read (SHA "") is the
+        // checkpoint's own stream, so the run stops with the unreadable-stream error naming it.
+        val sha = "69afe6f26e40aaaa"
+        assertEquals(0, PrototypeFormat.savedStreamIndex(listOf("a.tokens", "b.tokens"), listOf(sha, ""), sha, "a.tokens"))
+        assertEquals(1, PrototypeFormat.savedStreamIndex(listOf("zz.tokens", "auto.tokens"), listOf("", sha), sha, "auto.tokens"))
+        assertEquals(1, PrototypeFormat.savedStreamIndex(listOf("none.tokens", "moved.tokens"), listOf("other", sha), sha, "none.tokens")) // same bytes, other name
+        assertEquals(0, PrototypeFormat.savedStreamIndex(listOf("zz.tokens", "auto.tokens"), listOf("", "other"), sha, "zz.tokens")) // recorded name, unreadable, no SHA-256 match
+        assertEquals(1, PrototypeFormat.savedStreamIndex(listOf("zz.tokens", "moved.tokens"), listOf("", sha), sha, "zz.tokens")) // readable SHA-256 match beats the unreadable recorded name
+        assertEquals(-1, PrototypeFormat.savedStreamIndex(listOf("zz.tokens", "auto.tokens"), listOf("other", "more"), sha, "zz.tokens")) // same name, readable, other bytes
+        assertEquals(1, PrototypeFormat.savedStreamIndex(listOf("a.tokens", "n.tokens"), listOf("", ""), "", "n.tokens")) // name-only sidecar
+        assertEquals(-1, PrototypeFormat.savedStreamIndex(listOf("a.tokens"), emptyList(), sha, "a.tokens")) // length mismatch
+        assertEquals(-1, PrototypeFormat.savedStreamIndex(emptyList(), emptyList(), sha, "a.tokens"))
+    }
+
+    @Test fun skippedUnreadableListsNewerUnreadableFittingStreams() {
+        // v1.49.5: the streams a fresh run skipped for being unreadable, in order, and their note.
+        assertEquals(listOf(0), PrototypeFormat.skippedUnreadable(listOf(3000L, 100L, 4000L), listOf(false, true, true), 2162L, 2)) // index 1 is readable, too short
+        assertEquals(emptyList<Int>(), PrototypeFormat.skippedUnreadable(listOf(3000L, 4000L), listOf(true, true), 2162L, 0))
+        assertEquals(listOf(0, 1), PrototypeFormat.skippedUnreadable(listOf(3000L, 4000L), listOf(false, false), 2162L, -1)) // nothing chosen: all fitting unreadable
+        assertEquals(listOf(0), PrototypeFormat.skippedUnreadable(listOf(3000L, 100L, 50L), listOf(false, true, false), 2162L, -1)) // too short not listed
+        assertEquals(emptyList<Int>(), PrototypeFormat.skippedUnreadable(listOf(3000L), emptyList(), 2162L, -1)) // length mismatch
+        assertEquals("", PrototypeFormat.skippedUnreadableNote(emptyList()))
+        assertEquals(" · skipped unreadable: a.tokens, b.tokens", PrototypeFormat.skippedUnreadableNote(listOf("a.tokens", "b.tokens")))
+    }
+
     @Test fun continuedRunPrefersTheCheckpointStream() {
         // v1.48.0: a continued run takes the stream its checkpoint recorded when it is present.
         val sha = "69afe6f26e40aaaa"

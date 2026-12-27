@@ -355,6 +355,44 @@ object PrototypeFormat {
     }
 
     /**
+     * Index of the token stream a continued run must take when the checkpoint records a stream
+     * (v1.49.5): [names] and [shas] are parallel candidate lists (newest first). A candidate with
+     * the recorded [savedSha] wins ([isCheckpointStream]: the same bytes, also under another
+     * name). When none has the recorded SHA-256, a candidate with the recorded [savedName] whose
+     * SHA-256 is empty (it cannot be read) is the checkpoint's own stream, so the run stops with
+     * the unreadable-stream error that names it; with only a recorded name the first candidate
+     * with that name wins. -1 when no candidate is the recorded stream, or when the lists differ
+     * in length.
+     */
+    fun savedStreamIndex(names: List<String>, shas: List<String>, savedSha: String, savedName: String): Int {
+        if (names.size != shas.size) return -1
+        for (i in names.indices) if (isCheckpointStream(shas[i], names[i], savedSha, savedName)) return i
+        if (savedSha.isNotEmpty()) {
+            for (i in names.indices) if (shas[i].isEmpty() && names[i] == savedName) return i
+        }
+        return -1
+    }
+
+    /**
+     * Indices of the token streams a fresh run skipped because they cannot be read (v1.49.5):
+     * [tokens] and [readable] are parallel candidate lists (newest first); returns the indices
+     * before [chosen] (all candidates when [chosen] is negative) of candidates that are not
+     * readable and would have filled the budget ([need] tokens or more). A readable stream that
+     * is too short was not skipped for being unreadable and is not listed.
+     */
+    fun skippedUnreadable(tokens: List<Long>, readable: List<Boolean>, need: Long, chosen: Int): List<Int> {
+        if (tokens.size != readable.size) return emptyList()
+        val out = ArrayList<Int>()
+        val end = if (chosen >= 0) chosen.coerceAtMost(tokens.size) else tokens.size
+        for (i in 0 until end) if (!readable[i] && tokens[i] >= need) out.add(i)
+        return out
+    }
+
+    /** Run-card data-line suffix for streams skipped because they cannot be read (v1.49.5): "" when none. */
+    fun skippedUnreadableNote(names: List<String>): String =
+        if (names.isEmpty()) "" else " · skipped unreadable: " + names.joinToString(", ")
+
+    /**
      * True when a stream candidate is the stream recorded by a checkpoint (v1.48.0): the same
      * SHA-256 when the checkpoint records one (the same bytes, also under another name), else the
      * same name when the checkpoint has no SHA-256; false when the checkpoint has neither.
