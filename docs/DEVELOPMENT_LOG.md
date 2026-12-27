@@ -5,6 +5,115 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.14: Rust core migration step 4l — report text helpers of the automatic prototype in the core
+
+### 1. What problem or opportunity was identified
+After step 4k the automatic prototype's report still formatted its pure JSON-to-text helpers
+in Kotlin (`PrototypeReport`): `boundaryHit`, `startLine`, `sampleSummary`, `longSampleMeta`,
+`longSampleBlock`, `manualLine`, `specSummary` and `checkRows`. The migration plan moves the
+helpers that need no float formatting or dates into the Rust core in step 4l, with behaviour
+unchanged.
+
+### 2. What was investigated
+`PrototypeReport.kt` (457 lines), `PrototypeTextTest` (64 tests, the parity oracle), the
+`core/` field readers (`jsonfields.rs`: `opt_int`, `opt_long`, `opt_bool`, `opt_string`),
+`protoformat::group_long` (v1.49.13), the `bridge.rs` helpers (`jstr`, `new_jstr`,
+`str_array`), `CoreNative.kt`, `lib.rs` docs and version test, and the v1.49.13 docs. The
+removed Kotlin used `String.format(Locale.US, "%-16s %,12d / %,12d  %s\n", …)`, so the core
+needs UTF-16 width padding (`%-16s` counts UTF-16 code units in Java) and left padding of
+grouped counts (`%,12d`).
+
+### 3. What changes were implemented
+- `appcore/src/protoreport.rs` (new, 445 lines, 6 Rust tests): `boundary_hit`, `start_line`,
+  `sample_summary`, `long_sample_meta` (+`long_sample_meta_map`), `long_sample_block`,
+  `manual_line`, `spec_summary`, `struct CheckRow { name, ok, detail }` and `check_rows`, with
+  the helpers `object_of`, `array` / `object`, `pad_right` / `pad_left` and the constants
+  `SAMPLE_VOCAB_MIN = 16` and `LONG_SAMPLE_TOKENS = 64`. An invalid input text counts as an
+  empty object; non-object array elements are skipped where the Kotlin used `optJSONObject(i)`.
+  Deliberate difference: `spec_summary` skips a non-object `components` element (the old
+  `getJSONObject(i)` threw; the engine never emits one).
+- `appcore/src/bridge.rs` (1,122 lines, was 1,068): 8 new `nativeProtoReport*` exports
+  (`nativeProtoReportBoundaryHit(jint)`, `nativeProtoReportStartLine`,
+  `nativeProtoReportSampleSummary`, `nativeProtoReportLongSampleMeta`,
+  `nativeProtoReportLongSampleBlock`, `nativeProtoReportManualLine`,
+  `nativeProtoReportSpecSummary`, `nativeProtoReportCheckRows` returning flat triples through
+  `str_array`); 96 → 104 exports.
+- `appcore/src/lib.rs` (777 lines, was 772), `Cargo.toml`, `Cargo.lock`: `ima_core` 0.20.0,
+  module `protoreport` in the crate docs, version test 0.20.0.
+- `CoreNative.kt` (685 lines, was 640): 8 fail-safe `protoReport*` wrappers (the Kotlin rule
+  for `protoReportBoundaryHit`, `""` for the text functions, an empty array for
+  `protoReportCheckRows`).
+- `PrototypeReport.kt` (411 lines, was 457): the 8 functions delegate; `cardState`, `report`,
+  `readyDetail`, `otherDetail`, `stoppedDetail`, `previousLine`, `formatHistory`, `sampleRows`,
+  `longSampleRow` and `sampleMeta` stay Kotlin by decision.
+- Tests: new `CoreReportTest.kt` (246 lines, 5 tests):
+  `boundaryHitAndStartLineMatchTheReplacedKotlinRules`,
+  `sampleSummaryMatchesTheReplacedKotlinRule`,
+  `longSampleMetaAndBlockMatchTheReplacedKotlinRules`,
+  `manualLineMatchesTheReplacedKotlinRule`,
+  `specSummaryAndCheckRowsMatchTheReplacedKotlinRules`; the oracle is the replaced Kotlin
+  code with `org.json` inputs (`String.format(Locale.US, …)` for the spec rows).
+- `app/build.gradle.kts`: versionCode 100, versionName 1.49.14; rebuilt `libima_core.so`;
+  `dist/IMA-Trainer-1.49.14.apk`.
+
+### 4. Which files and components were affected
+Rust: `appcore/src/protoreport.rs` (new), `bridge.rs`, `lib.rs`, `Cargo.toml`, `Cargo.lock`.
+Kotlin: `CoreNative.kt`, `PrototypeReport.kt`; test: `CoreReportTest.kt` (new). Libraries:
+`jniLibs/{arm64-v8a,x86_64}/libima_core.so`. `app/build.gradle.kts`;
+`dist/IMA-Trainer-1.49.14.apk`; docs (README, CHANGELOG, DEVELOPMENT_LOG, PROJECT_STATUS,
+FEATURES, ARCHITECTURE, TESTING, RUST_MIGRATION).
+
+### 5. Why the chosen implementation was appropriate
+The eight functions are pure JSON-to-text rules with no Android dependency, so they fit the
+core under the migration plan. One `protoreport.rs` module keeps the report helpers together;
+the Kotlin API of `PrototypeReport` stays the same, so the callers (Dashboard card, report,
+spec card) do not change and `PrototypeTextTest` tests the core through the same surface.
+Returning flat name / flag / detail triples for the check rows avoids a new Java object type
+and reuses the existing `str_array` helper. The float formats (`f3`, `pct`), dates and the
+`isLetterOrDigit` parity rule stay in Kotlin, where the platform rules belong.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --locked --offline` in `appcore/` → 84 passed on Windows (85 on
+  Unix hosts), 0 failed, no warnings (6 tests in `protoreport.rs`, 5 in `protoformat.rs`, 5 in
+  `protoeval.rs`, 5 in `protostream.rs`).
+- Libraries: rebuilt with NDK 28.2.13676358: arm64-v8a 780,208 B (+26,592), x86_64 878,408 B
+  (+33,672), 104 Java exports each (`llvm-nm -D`; 8 `nativeProtoReport*` new); engine and
+  tokenizer unchanged.
+- Build 546: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 50s, EXIT=0, 227 tests in 31 classes, 0 failed (`CoreReportTest` 5 tests),
+  `grep -c '^w: '` = 0. The first test runs failed on the new test itself (invalid-JSON
+  assertions and the core's empty-object rule); fixed in the test, no production change. APK
+  12,626,789 B `e28398beff648dbb7d1f25d1f43047f0e624b24fa2830f545470db2d4032446c`, versionCode 100 / 1.49.14, cert unchanged, packaged
+  `libima_core.so` 780,208 / 878,408 B (byte-identical to `jniLibs`).
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.13 with its data): the v1.49.14 release APK (versionCode 100) was installed with `adb install -r` over the v1.49.13 app (versionCode 99) on its data (6 history entries, checkpoint proto_1227_134902, stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens); the v1.49.13 launch check at 14:38:15 downloaded v1.49.14 (`Update v1.49.14 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 14:40:59 and 14:41:08 served the cached APK (`Update v1.49.14 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.14 launch check at 14:41:41 and Check now at 14:43:01 showed `Installed: v1.49.14 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.14 (latest release: v1.49.14).`; Hardware card: `Computed by the Rust core: ima_core 0.20.0 (Rust).`; the saved v1.49.13 result card shown by the v1.49.14 app carried `✓ training: 32 / 32 chunks · 512 tokens of max 512 (chunks stop at EOS)` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 171 s → checkpoint `proto_1227_144456` (512 tokens, 3.41 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); the report (4,919 characters, 84 lines) showed the core texts: `MODEL SPEC (reported by the engine)` rows of `specSummary` (`acl 500,000 / 500,000 ok` … `transformer 148,100,000 / 148,100,000 ok`, `vocab 256000 · hidden 768 · heads 12×64`), `AUTOMATIC CHECKS (7 / 7 passed)` rows of `checkRows`, the `SAMPLES (best first)` summary `3 prompts · all ids inside mask [16, 11262): 3/3 · with readable text: 3/3`, the `LONG SAMPLE (ACL boundary stop off, up to 64 tokens)` block with meta `64 tokens · mask [16, 11262): all ids inside · readable chars: 299 · stopped by boundary: false · ACL boundary hit after 24 tokens`, `start: fresh weights (same deterministic start every run)` and `RUN HISTORY (newest first, 7 runs)` with `#1  12-27 14:47 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.41 tok/s · proto_1227_144456 · loss masked to 11,262 ids` first; the Dashboard card showed `RUN HISTORY — newest first (6 runs)`; no `LAST MANUAL CHECK` section appeared (the AVD has no saved manual check, so the manual-check text was not on the device) and the run's long sample reported a boundary hit, so `ACL boundary hit: none` did not appear; the crash buffer was cleared at the start of the run and was empty at the end; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
+
+### 7. Results
+v1.49.14 released: commit `da131fc`, tag `v1.49.14`, release id `500079613`. The eight
+pure report text helpers of the automatic prototype now run in the Rust core (`ima_core`
+0.20.0, 104 JNI exports). Behaviour, stored data and formats are unchanged except that
+`specSummary` skips a non-object component element. The next candidate is the remaining text
+helpers of `PrototypeReport` (`readyDetail`, `previousLine`, `formatHistory`, `sampleMeta`),
+which need float formats or dates.
+
+### 8. What remains unresolved
+- The `CoreNative.protoReport*` failure fallbacks were not provoked on the device (JNI calls
+  succeed on the device path); the Kotlin rules and the replaced code are host-tested.
+- `specSummary` skipping a non-object `components` element is host-tested only (the engine
+  never emits one).
+- The last-manual-check text (`manualLine`) was not on the device (the AVD has no saved manual
+  check, so the report had no `LAST MANUAL CHECK` section; host-tested).
+- The `ACL boundary hit: none` branch did not appear on the device (the run's long sample
+  printed `ACL boundary hit after 24 tokens`; both branches are host-tested).
+- The Dashboard longer-sample row text was not captured in the device log; the report's
+  `LONG SAMPLE` block printed the meta line of the same helper.
+- `cardState`, `report`, `readyDetail`, `otherDetail`, `stoppedDetail`, `previousLine`,
+  `formatHistory`, `sampleRows`, `longSampleRow` and `sampleMeta` stay Kotlin by decision
+  (float formats, dates, `isLetterOrDigit` parity).
+- Tapping `Install update` through the Android system installer was not exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.13: Rust core migration step 4k — stream-choice rules and refusal texts of the automatic prototype in the core
 
 ### 1. What problem or opportunity was identified

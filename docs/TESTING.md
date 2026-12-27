@@ -15,7 +15,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has thirty JVM unit-test classes since v1.49.13 (twenty-nine since v1.49.12, twenty-eight since v1.49.10, twenty-seven since v1.49.8, twenty-six since v1.49.7, twenty-five since v1.49.6, twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
+The Android app module has thirty-one JVM unit-test classes since v1.49.14 (thirty since v1.49.13, twenty-nine since v1.49.12, twenty-eight since v1.49.10, twenty-seven since v1.49.8, twenty-six since v1.49.7, twenty-five since v1.49.6, twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
 (12 tests since v1.43.0, added in v1.11.0, pure Kotlin), `PrototypeTextTest` (64 tests since v1.49.5, added in v1.16.0),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
@@ -28,7 +28,7 @@ rule, the seed rule and `PrototypeStore` history through the core), `CoreEvalTes
 v1.49.11, new in v1.49.10: mask rules against the replaced Kotlin rule, labels, `idsFromLabel` over
 every BMP character and 33 fixed labels, org.json mask reads, the reference choice on 20 result
 shapes and the `%.3f` text against `Math.log`; added in v1.49.11: `specConstantsMatchTheCoreRules`
-and the `Math.log` text sweep over every id 2..256,000 in place of the 561-id sample), `CoreProtoTest` (3 tests, added in v1.49.12: the Kotlin spec tables locked to the core rules (`RATE_CHOICES`, `AUTO_BUDGETS`, `AUTO_BUDGET_PREF_KEYS`, the Custom budget limits, the engine rate range), the rate texts against a `BigDecimal` oracle over the engine range, and `customChunksFromTyped` against the replaced Kotlin parsing on 43 texts × 7 last-valid values), `CoreStreamTest` (4 tests, added in v1.49.13: the replaced Kotlin rules and texts as the oracle — the budget need and stream choice, the readable / saved-stream choice, the skipped-unreadable list and note, and the offset, short-stream, mismatch, unreadable and Continue-hint texts, with `Long.MIN_VALUE` / `Long.MAX_VALUE` counts), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
+and the `Math.log` text sweep over every id 2..256,000 in place of the 561-id sample), `CoreProtoTest` (3 tests, added in v1.49.12: the Kotlin spec tables locked to the core rules (`RATE_CHOICES`, `AUTO_BUDGETS`, `AUTO_BUDGET_PREF_KEYS`, the Custom budget limits, the engine rate range), the rate texts against a `BigDecimal` oracle over the engine range, and `customChunksFromTyped` against the replaced Kotlin parsing on 43 texts × 7 last-valid values), `CoreReportTest` (5 tests, added in v1.49.14: the replaced Kotlin report helpers as the oracle — the boundary-hit and start line, the sample summary, the longer-sample meta line and report block, the manual-check line, the spec summary and the check rows, with invalid JSON as an empty object), `CoreStreamTest` (4 tests, added in v1.49.13: the replaced Kotlin rules and texts as the oracle — the budget need and stream choice, the readable / saved-stream choice, the skipped-unreadable list and note, and the offset, short-stream, mismatch, unreadable and Continue-hint texts, with `Long.MIN_VALUE` / `Long.MAX_VALUE` counts), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
 calculation) and `TrainingFormTest` (5 tests since v1.28.1, added in v1.28.0: defaults, stored-form round trip,
 engine config JSON `configJson` with the gating rules, max chunks 0 = all, clamping and
@@ -907,6 +907,45 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.14 Rust core migration step 4l: report text helpers of the automatic prototype, build 546
+
+- Rust: `cargo test --release --locked --offline` in `appcore/` → 84 passed on Windows (85 on Unix
+  hosts), 0 failed (6 tests in `protoreport.rs`, 5 in `protoformat.rs`, 5 in `protoeval.rs`, 5 in
+  `protostream.rs`, no warnings).
+- Host JVM: 227 tests in 31 classes, 0 failed; `CoreReportTest` 5 tests (new):
+  `boundaryHitAndStartLineMatchTheReplacedKotlinRules` (negative, zero and extreme steps; fresh,
+  checkpoint, older, missing and non-string fields; `Long.MIN_VALUE` / `Long.MAX_VALUE` and
+  string counts), `sampleSummaryMatchesTheReplacedKotlinRule` (mask counts, missing `inMask`,
+  non-object elements, field coercions, defaults),
+  `longSampleMetaAndBlockMatchTheReplacedKotlinRules` (meta line, block, the default 64-token
+  sample, empty and missing samples, `longSampleMax` defaults and coercions, newline escaping),
+  `manualLineMatchesTheReplacedKotlinRule` (old saved checks without the new fields, boundary
+  stop on/off, boundary hit and none, non-string fields),
+  `specSummaryAndCheckRowsMatchTheReplacedKotlinRules` (row padding with long ASCII names and a
+  non-BMP name, grouped extremes, shape-line coercions, check rows with non-object elements and
+  missing fields, the flat triples from the core). `PrototypeTextTest` (64 tests) passes
+  unchanged through the core.
+- Build 546: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 50s, EXIT=0; `grep -c '^w: '` = 0. The first test runs failed on the new test
+  itself (invalid-JSON assertions; the core treats an invalid text as an empty object); fixed
+  in the test, no production change.
+- Libraries: `libima_core.so` rebuilt from `ima_core` 0.20.0 (NDK 28.2.13676358): 780,208 B
+  arm64-v8a (+26,592), 878,408 B x86_64 (+33,672), 104 Java exports each (8 `nativeProtoReport*`
+  new; `llvm-nm -D`). Engine and tokenizer unchanged.
+- APK: 12,626,789 B, SHA-256 `e28398beff648dbb7d1f25d1f43047f0e624b24fa2830f545470db2d4032446c`,
+  versionCode 100 / 1.49.14, cert unchanged, packaged `libima_core.so` 780,208 / 878,408 B
+  (byte-identical to `jniLibs`).
+- Emulator (main AVD `ima_test`, API 37): the v1.49.14 release APK (versionCode 100) was installed with `adb install -r` over the v1.49.13 app (versionCode 99) on its data (6 history entries, checkpoint proto_1227_134902, stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens); the v1.49.13 launch check at 14:38:15 downloaded v1.49.14 (`Update v1.49.14 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 14:40:59 and 14:41:08 served the cached APK (`Update v1.49.14 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.14 launch check at 14:41:41 and Check now at 14:43:01 showed `Installed: v1.49.14 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.14 (latest release: v1.49.14).`; Hardware card: `Computed by the Rust core: ima_core 0.20.0 (Rust).`; the saved v1.49.13 result card shown by the v1.49.14 app carried `✓ training: 32 / 32 chunks · 512 tokens of max 512 (chunks stop at EOS)` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 171 s → checkpoint `proto_1227_144456` (512 tokens, 3.41 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); the report (4,919 characters, 84 lines) showed the core texts: `MODEL SPEC (reported by the engine)` rows of `specSummary` (`acl 500,000 / 500,000 ok` … `transformer 148,100,000 / 148,100,000 ok`, `vocab 256000 · hidden 768 · heads 12×64`), `AUTOMATIC CHECKS (7 / 7 passed)` rows of `checkRows`, the `SAMPLES (best first)` summary `3 prompts · all ids inside mask [16, 11262): 3/3 · with readable text: 3/3`, the `LONG SAMPLE (ACL boundary stop off, up to 64 tokens)` block with meta `64 tokens · mask [16, 11262): all ids inside · readable chars: 299 · stopped by boundary: false · ACL boundary hit after 24 tokens`, `start: fresh weights (same deterministic start every run)` and `RUN HISTORY (newest first, 7 runs)` with `#1  12-27 14:47 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.41 tok/s · proto_1227_144456 · loss masked to 11,262 ids` first; the Dashboard card showed `RUN HISTORY — newest first (6 runs)`; no `LAST MANUAL CHECK` section appeared (the AVD has no saved manual check, so the manual-check text was not on the device) and the run's long sample reported a boundary hit, so `ACL boundary hit: none` did not appear; the crash buffer was cleared at the start of the run and was empty at the end; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
+- Not exercised: the last-manual-check text on the device (the AVD has no saved manual check,
+  so no `LAST MANUAL CHECK` section appeared; host-tested); the `ACL boundary hit: none` branch
+  on the device (the run's long sample printed `ACL boundary hit after 24 tokens`; both
+  branches host-tested); the Dashboard longer-sample row text in the device log (the report's
+  `LONG SAMPLE` block printed the meta line of the same helper); the `CoreNative.protoReport*`
+  failure fallbacks (the JNI calls succeed on the device path; the Kotlin rules are host-tested,
+  the fallbacks are not provoked); `specSummary` skipping a non-object component on the device
+  (host-tested; the engine never emits one); tapping `Install update` through the Android
+  system installer; arm64; a physical phone.
 
 ### v1.49.13 Rust core migration step 4k: stream-choice rules and refusal texts of the automatic prototype, build 545
 

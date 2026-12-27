@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.49.10: fail-safe `eval*` wrappers; v1.49.11: reference value as a JNI `double`; v1.49.12: fail-safe `proto*` wrappers and `evalArmMaskNote`; v1.49.13: stream-choice and refusal `proto*` wrappers, 96 JNI functions) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.49.10: fail-safe `eval*` wrappers; v1.49.11: reference value as a JNI `double`; v1.49.12: fail-safe `proto*` wrappers and `evalArmMaskNote`; v1.49.13: stream-choice and refusal `proto*` wrappers; v1.49.14: report text `protoReport*` wrappers, 104 JNI functions) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
@@ -51,7 +51,7 @@ app/src/main/java/com/iqmax/ima/
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests; since v1.49.8 history seed and append JSON through the Rust core (the test-only `historyEntry` wrapper removed in v1.49.9)
   PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream, isCheckpointStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream; v1.48.0: isCheckpointStream, pickStream −1 when no stream fits, tokenStreams/StreamFile, newestTokenStream, continueCheckpoint; v1.49.0: budgetPrefKey/budgetPrefIndex, customChunksFromTyped, trainMoreLabel; since v1.49.10 normalizeMask, lossMask, vocabMask, evalMask, vocabLabel and idsFromLabel run in the Rust core, unseenSummary gets its reference pair from the core; number text stays Kotlin `String.format`; since v1.49.11 the reference value crosses as a JNI `double`; since v1.49.12 the rate, budget, label and ETA rules and texts, `armMaskNote` and `groupInt` run in the core (`protoformat.rs`, `protoeval.rs`); since v1.49.13 the stream-choice rules and refusal texts run in the core (`protostream.rs`), while `f3`, `pct` and `floats` stay Kotlin)
-  PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
+  PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text; since v1.49.14 `specSummary`, `startLine`, `sampleSummary`, `longSampleMeta`, `longSampleBlock`, `manualLine`, `boundaryHit` and `checkRows` call the core `protoreport.rs`)
   PrototypePrefs.kt         saved Dashboard choices (budget index 0..3 with 3 = Custom, custom budget chunks, start mode, Continue checkpoint, manual-check length and boundary switch)
   TrainingForm.kt           saved Training-tab Configuration form: Form (domain values), option lists, clamped, index helpers, toJson/fromJson, configJson (engine keys + flipScale), load/save in prefs key train_form_json (v1.28.0; domain values and configJson since v1.28.1)
   TrainingExtras.kt         saved Training-tab inputs outside the Configuration form: Form (tokenKey, prompt, scope, domain, maxTokens), clamped, toJson/fromJson, load/save in prefs key train_extras_json (v1.30.0)
@@ -261,7 +261,12 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   `internal` (any other value). Inputs: saved data
   from `PrototypeStore`, the live run state (`AutoPrototype.running`, `step`, `progress`,
   `progressPm`), `Engine.refreshStatus()` during a run and runtime info (`Native.specJson()`,
-  package and device data).
+  package and device data). Since v1.49.14 `specSummary`, `startLine`, `sampleSummary`,
+  `longSampleMeta`, `longSampleBlock`, `manualLine`, `boundaryHit` and `checkRows` call
+  `CoreNative.protoReport*` (core `protoreport.rs`), where `specSummary` skips a non-object
+  `components` element; `cardState`, `report`, `readyDetail`, `otherDetail`, `stoppedDetail`,
+  `previousLine`, `formatHistory`, `sampleRows`, `longSampleRow` and `sampleMeta` stay Kotlin by
+  decision (float formats, dates, `isLetterOrDigit` parity).
 
 The pipeline steps of `AutoPrototype.run` (user-facing behaviour, result text and measured
 values are described in the README; this is the call structure):
@@ -806,7 +811,29 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   negative / unknown count, the different-stream clause only when a stream is recorded). 5 host
   unit tests. Used by `CoreNative.nativeProto*` (`PrototypeFormat` wrappers); counts grouped with
   `protoformat::group_long`; fingerprint cut with `hf::take_utf16`.
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (96 functions since
+* `appcore/src/protoreport.rs` (v1.49.14, step 4l, 445 lines): the pure text helpers of
+  `PrototypeReport` that need no float formatting or dates. `boundary_hit(step)` ("ACL boundary
+  hit after N tokens" / "ACL boundary hit: none"); `start_line(text)` (fresh weights or
+  continued checkpoint with the resumed count grouped by `protoformat::group_long`; "" for
+  older results); `sample_summary(text)` (counts `inMask` and `readable > 0` candidates, "" when
+  a candidate lacks `inMask` or the list is empty); `long_sample_meta(text)` /
+  `long_sample_meta_map` (meta line of the longer sample) and `long_sample_block(text)` (the
+  `LONG SAMPLE (ACL boundary stop off, up to N tokens)` block, `longSampleMax` default 64,
+  newlines written as a backslash and `n`); `manual_line(text)` (old saved checks print without
+  the boundary-stop fields); `spec_summary(text)` (`%-16s %,12d / %,12d  ok|MISMATCH` rows with
+  the name padded to 16 UTF-16 code units and the counts padded to 12 characters, plus the
+  `vocab … · hidden … · heads …×…` shape line); `check_rows(text)` (`CheckRow { name, ok,
+  detail }`). Field readers follow org.json 20240303 (`jsonfields.rs`); non-object array
+  elements are skipped; an invalid input text counts as an empty object. One deliberate
+  difference: `spec_summary` skips a non-object `components` element (the old Kotlin
+  `getJSONObject(i)` threw). 6 host unit tests. Used by `CoreNative.nativeProtoReport*`
+  (`PrototypeReport` wrappers).
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (104 functions since
+  v1.49.14: 8 `nativeProtoReport*` functions for `protoreport.rs` (`nativeProtoReportBoundaryHit`,
+  `nativeProtoReportStartLine`, `nativeProtoReportSampleSummary`, `nativeProtoReportLongSampleMeta`,
+  `nativeProtoReportLongSampleBlock`, `nativeProtoReportManualLine`, `nativeProtoReportSpecSummary`
+  and `nativeProtoReportCheckRows`, which returns flat name, "1" / "0", detail triples through
+  `str_array`); 96 since
   v1.49.13: 12 `nativeProto*` functions for `protostream.rs` (`nativeProtoMinStreamTokens`,
   `nativeProtoPickStream`, `nativeProtoPickReadableStream`, `nativeProtoSavedStreamIndex`,
   `nativeProtoSkippedUnreadable` (returns an `int[]`), `nativeProtoSkippedUnreadableNote`,
