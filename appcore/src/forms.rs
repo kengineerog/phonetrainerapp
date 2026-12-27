@@ -1,4 +1,4 @@
-//! Saved screen-form JSON (Rust migration step 3d, v1.40.0).
+//! Saved screen-form JSON (Rust migration step 3d, v1.40.0; audit fixes v1.40.1).
 //!
 //! Replaces the `org.json` code of five Kotlin form objects; each keeps its data class,
 //! constants, spinner helpers and prefs glue:
@@ -23,10 +23,16 @@
 //! - `str_field`: a JSON string only (else ""), trimmed and cut.
 //! - `opt_int` (`optInt`): the number as org.json 20240303 reads it through `BigDecimal`: the
 //!   integer part truncated toward zero, wrapped to its low 32 bits (`16.9` → 16, `1e10` →
-//!   1410065408, `1e30` → 1073741824, `1e32` and larger → 0). A numeric string is read the same
-//!   way after a strict JSON-number check (no sign `+`, no spaces, no hex); booleans, null,
-//!   arrays, objects and non-numeric strings give the fallback. JSON numbers keep their text
-//!   (`serde_json` `arbitrary_precision`), so decimals are exact, not `f64` approximations.
+//!   1410065408, `1e30` → 1073741824, `1e32` and larger → 0). A string value follows
+//!   org.json's own string-to-number rule (`JSONObject.stringToValue`): a plain integer string
+//!   must be `-?(0|[1-9][0-9]*)` (so `"04"`, `"00"` and `"-04"` are not numbers), while a
+//!   string with `.` or `e`/`E` (or `"-0"`) is read as a decimal, including `"5."`, `"4.e1"`,
+//!   `"04.5"`, `"01e1"`; no spaces, no sign `+`, no hex. When the decimal scale does not fit
+//!   an `i32` (exponent beyond about 2.1 billion) org.json retries `Double`: a non-zero value
+//!   with a huge positive exponent overflows to Infinity and gives the fallback, a huge
+//!   negative exponent underflows to 0 (`"1e-3000000000"` → 0). Booleans, null, arrays,
+//!   objects and other strings give the fallback. JSON numbers keep their text (`serde_json`
+//!   `arbitrary_precision`), so decimals are exact, not `f64` approximations.
 //! - `opt_bool` (`optBoolean`): a JSON boolean, or the strings `"true"` / `"false"` ignoring
 //!   case (other strings, numbers, null give the fallback).
 //! `JSONObject(json)` throws on a non-object body (`null`, arrays, broken text), so every
@@ -91,13 +97,18 @@ fn str_field(o: &Map<String, Value>, key: &str, max: usize) -> String {
     }
 }
 
-/// Strict JSON-number text to its integer part's low 32 bits, like org.json 20240303
-/// `BigDecimal.intValue()` (a JSON number or `JSON.toInteger(String)`): `"-3"` → -3, `"16.9"`
-/// → 16, `"1e2"` → 100, `"5000000000"` → 705032704, `"1e30"` → 1073741824, `"1e32"` → 0;
-/// `"+5"`, `" 16"`, `"0x10"`, `"NaN"` and other text → `None`. A positive exponent of 32 or
-/// more gives 0 low bits (10^32 has 2^32 as a factor); an exponent that does not fit in an
-/// `i64` gives `None` (org.json still computes 0; no form stores such a value).
-fn decimal_int(text: &str) -> Option<i32> {
+/// Decimal text to its integer part's low 32 bits, like org.json 20240303 `BigDecimal.intValue()`:
+/// `"-3"` → -3, `"16.9"` → 16, `"5."` → 5, `"4.e1"` → 40, `"1e2"` → 100,
+/// `"5000000000"` → 705032704, `"1e30"` → 1073741824, `"1e32"` → 0; `"+5"`, `" 16"`,
+/// `"0x10"`, `"NaN"`, `".4"`, `"4.e"` and other text → `None`. A positive exponent of 32 or
+/// more gives 0 low bits (10^32 has 2^32 as a factor). `string_value` adds org.json's
+/// string-to-number gate: a plain integer string (no `.`, `e`, `E`, not `"-0"`) must be
+/// `-?(0|[1-9][0-9]*)`, so `"04"`, `"00"` and `"-04"` give `None`. When the decimal scale
+/// (`frac - exp`) does not fit an `i32`, org.json's `BigDecimal` constructor fails and it
+/// retries `Double.valueOf`: a non-zero value with a huge positive exponent becomes Infinity
+/// and gives `None` (`"1e3000000000"`), a huge negative exponent underflows to 0
+/// (`"1e-3000000000"`, `"1e-99999999999999999999"`), and a zero mantissa stays 0.
+fn decimal_int_ex(text: &str, string_value: bool) -> Option<i32> {
     let b = text.as_bytes();
     let mut i = 0;
     let neg = b.first() == Some(&b'-');
@@ -111,22 +122,24 @@ fn decimal_int(text: &str) -> Option<i32> {
     if i == start {
         return None;
     }
-    let mut digits = String::from(&text[start..i]);
+    let int_part = &text[start..i];
+    let mut digits = String::from(int_part);
     let mut frac = 0usize;
+    let mut has_dot = false;
     if i < b.len() && b[i] == b'.' {
+        has_dot = true;
         i += 1;
         let fs = i;
         while i < b.len() && b[i].is_ascii_digit() {
             i += 1;
         }
-        if i == fs {
-            return None;
-        }
         frac = i - fs;
         digits.push_str(&text[fs..i]);
     }
     let mut exp: i64 = 0;
+    let mut has_exp = false;
     if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        has_exp = true;
         i += 1;
         let mut eneg = false;
         if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
@@ -140,14 +153,35 @@ fn decimal_int(text: &str) -> Option<i32> {
         if i == es {
             return None;
         }
-        let e = text[es..i].parse::<i64>().ok()?;
-        exp = if eneg { -e } else { e };
+        let mant = text[es..i].trim_start_matches('0');
+        if !mant.is_empty() {
+            match mant.parse::<i64>() {
+                Ok(e) => exp = if eneg { -e } else { e },
+                // Exponent too large for i64: clamp it so the scale check below sends it
+                // to the Double path (positive → Infinity, negative → 0).
+                Err(_) => exp = if eneg { -i64::MAX } else { i64::MAX },
+            }
+        }
     }
     if i != b.len() {
         return None;
     }
-    let shift = exp - frac as i64;
+    if string_value && !has_dot && !has_exp && text != "-0" {
+        // org.json: plain integer strings must be JSON integers; leading zeros stay strings.
+        let d = int_part.as_bytes();
+        if d.len() > 1 && d[0] == b'0' {
+            return None;
+        }
+    }
     let trimmed = digits.trim_start_matches('0');
+    // BigDecimal scale = frac - exp must fit an i32; otherwise org.json retries Double.
+    if exp > frac as i64 + 2_147_483_648 || exp < frac as i64 - 2_147_483_647 {
+        if trimmed.is_empty() {
+            return Some(0);
+        }
+        return if exp > 0 { None } else { Some(0) };
+    }
+    let shift = exp - frac as i64;
     if trimmed.is_empty() {
         return Some(0);
     }
@@ -184,8 +218,8 @@ fn opt_int(o: &Map<String, Value>, key: &str, fallback: i32) -> i32 {
     match o.get(key) {
         // With `arbitrary_precision`, `as_str()` is the number text exactly as stored in the
         // JSON, so integers, decimals and exponents follow the same BigDecimal rule.
-        Some(Value::Number(n)) => decimal_int(n.as_str()).unwrap_or(fallback),
-        Some(Value::String(s)) => decimal_int(s).unwrap_or(fallback),
+        Some(Value::Number(n)) => decimal_int_ex(n.as_str(), false).unwrap_or(fallback),
+        Some(Value::String(s)) => decimal_int_ex(s, true).unwrap_or(fallback),
         _ => fallback,
     }
 }
@@ -1071,8 +1105,47 @@ mod tests {
 
     #[test]
     fn org_json_number_and_string_rules_are_pinned() {
-        // optInt: numeric strings parse as strict JSON numbers (no spaces, no leading '+'),
-        // decimals truncate toward zero, big integers wrap to their low 32 bits.
+        // optInt: JSON numbers and string values follow org.json 20240303 (probed jar):
+        // decimals truncate toward zero, big integers wrap to their low 32 bits; a plain
+        // integer string must be -?(0|[1-9][0-9]*); strings with '.' or an exponent use
+        // BigDecimal (trailing dot allowed, leading zeros allowed), and a scale beyond an
+        // i32 retries Double (huge negative exponent -> 0, huge positive -> fallback).
+        // All asserted on maxChunks (0..1,000,000; default 4).
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"04"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"00"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"-04"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"-00"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"01"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"00000000000000000005"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"5."}"#).max_chunks, 5);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"4.e1"}"#).max_chunks, 40);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"04.5"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"-04.5"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"01e1"}"#).max_chunks, 10);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"004e1"}"#).max_chunks, 40);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"45.e-1"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"0."}"#).max_chunks, 0);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"-0"}"#).max_chunks, 0);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"-0."}"#).max_chunks, 0);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"1e2"}"#).max_chunks, 100);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"1e02"}"#).max_chunks, 100);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"1e000000000000000000000000002"}"#).max_chunks, 100);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":".4"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"4.e"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"4e+"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"1e-3000000000"}"#).max_chunks, 0);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"4e-3000000000"}"#).max_chunks, 0);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"1e-99999999999999999999"}"#).max_chunks, 0);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"0e3000000000"}"#).max_chunks, 0);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"1e3000000000"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"4.0e3000000000"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"1e2147483648"}"#).max_chunks, 0);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"1e2147483649"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"1e-2147483648"}"#).max_chunks, 0);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"1e99999999999999999999"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":" 4"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"+4"}"#).max_chunks, 4);
+        assert_eq!(training_form_from_json(r#"{"maxChunks":"0x4"}"#).max_chunks, 4);
         assert_eq!(training_extras_from_json(r#"{"scope":"4"}"#).scope, 4);
         assert_eq!(training_extras_from_json(r#"{"scope":" 4"}"#).scope, 0);
         assert_eq!(training_extras_from_json(r#"{"scope":"+4"}"#).scope, 0);
