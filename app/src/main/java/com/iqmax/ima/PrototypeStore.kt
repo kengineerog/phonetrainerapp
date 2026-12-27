@@ -2,6 +2,7 @@ package com.iqmax.ima
 
 import android.content.Context
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 
@@ -14,10 +15,14 @@ import java.io.File
  *
  * The `Context` functions use `Engine.logsDir()`; the internal `File` overloads take the
  * directory directly, so the file rules run in host JVM tests (`PrototypeStoreTest`).
+ *
+ * Since v1.49.8 (Rust migration step 4h) the history rules run in the Rust core
+ * (`CoreNative.historyEntry`, `historyAppend`, `historySeed`; `appcore/src/protohistory.rs`):
+ * the 13 entry fields with the org.json readers of the result, the newest-first append (at most
+ * 12 entries) and the first-use seed of a saved ready result. This object keeps the files, the
+ * `prototype.json` cache and the `running` → `interrupted` fix.
  */
 object PrototypeStore {
-    /** Finished runs kept in the history file. */
-    private const val HISTORY_MAX = 12
     private const val RESULT_NAME = "prototype.json"
     private const val HISTORY_NAME = "prototype_history.json"
     private const val MANUAL_CHECK_NAME = "manual_check.json"
@@ -55,18 +60,17 @@ object PrototypeStore {
     /** File with finished automatic runs, newest first (a JSON array of summaries). */
     fun historyFile(ctx: Context): File = File(Engine.logsDir(), HISTORY_NAME)
 
-    /** Key numbers of one finished run, kept in the history file and shown in the RUN HISTORY list. */
-    internal fun historyEntry(r: JSONObject, finishedAt: Long): JSONObject = JSONObject()
-        .put("time", finishedAt)
-        .put("budgetChunks", r.optInt("budgetChunks", 0))
-        .put("startWeights", r.optString("startWeights")).put("resumedFrom", r.optString("resumedFrom"))
-        .put("resumedTokens", r.optLong("resumedTokens", 0))
-        .put("trainedTokens", r.optLong("trainedTokens", 0))
-        .put("loss", r.optDouble("loss", -1.0)).put("lossNext", r.optDouble("lossNext", -1.0))
-        .put("top1Acc", r.optDouble("top1Acc", -1.0)).put("tokensPerSec", r.optDouble("tokensPerSec", 0.0))
-        .put("evalNll", r.optDouble("evalNll", -1.0))
-        .put("vocabLossMask", r.optInt("vocabLossMask", 0))
-        .put("checkpoint", r.optString("checkpoint"))
+    /**
+     * Key numbers of one finished run, kept in the history file and shown in the RUN HISTORY list.
+     * The entry rule is in the Rust core (`protohistory.rs`, v1.49.8): the 13 fields, `time` =
+     * optLong("finishedAt", [finishedAt]); a non-finite double throws JSONException like the old
+     * `JSONObject.put`.
+     */
+    internal fun historyEntry(r: JSONObject, finishedAt: Long): JSONObject {
+        val text = CoreNative.historyEntry(r.toString(), finishedAt)
+            ?: throw JSONException("JSON does not allow non-finite numbers.")
+        return JSONObject(text)
+    }
 
     /**
      * Saved run history, newest first. On first use (no history file yet) it holds the saved finished
@@ -77,11 +81,9 @@ object PrototypeStore {
     @Synchronized
     internal fun loadHistory(dir: File): JSONArray {
         readArray(File(dir, HISTORY_NAME))?.let { return it }
-        val r = load(dir)
-        if (r != null && r.optString("status") == "ready") {
-            return JSONArray().put(historyEntry(r, r.optLong("finishedAt", r.optLong("time", 0L))))
-        }
-        return JSONArray()
+        val r = load(dir) ?: return JSONArray()
+        // Seed rule in the core (v1.49.8): one entry for a saved ready result, else nothing.
+        return CoreNative.historySeed(r.toString())?.let { JSONArray(it) } ?: JSONArray()
     }
 
     /** Writes the full history array to the history file. */
@@ -92,15 +94,18 @@ object PrototypeStore {
         runCatching { File(dir, HISTORY_NAME).writeText(arr.toString(1)) }
     }
 
-    /** Adds one ready run to the history (newest first, at most HISTORY_MAX); called by [AutoPrototype]. */
+    /** Adds one ready run to the history (newest first, at most 12); called by [AutoPrototype]. */
     fun appendHistory(ctx: Context, old: JSONArray, r: JSONObject) = appendHistory(Engine.logsDir(), old, r)
 
+    /**
+     * Append rule in the core (v1.49.8): the new entry (time = optLong("finishedAt", now)) first,
+     * then up to 11 entries of [old]; a non-finite double throws JSONException like before.
+     */
     @Synchronized
     internal fun appendHistory(dir: File, old: JSONArray, r: JSONObject) {
-        val out = JSONArray()
-        out.put(historyEntry(r, r.optLong("finishedAt", System.currentTimeMillis())))
-        for (i in 0 until minOf(old.length(), HISTORY_MAX - 1)) out.put(old.get(i))
-        saveHistory(dir, out)
+        val text = CoreNative.historyAppend(old.toString(), r.toString(), System.currentTimeMillis())
+            ?: throw JSONException("JSON does not allow non-finite numbers.")
+        saveHistory(dir, JSONArray(text))
     }
 
     /**

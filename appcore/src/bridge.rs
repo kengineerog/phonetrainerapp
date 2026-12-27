@@ -32,6 +32,12 @@
 //! `nativeVersionNewer` takes the release version and the installed version and returns whether
 //! the release is newer; `nativeNetError` takes the failure kind (1 unknown host, 2 socket
 //! error, 3 socket timeout, 0 other) and the exception text and returns the message to show.
+//! Run-history JSON of the automatic prototype (`protohistory.rs`; v1.49.8, step 4h):
+//! `nativeHistoryEntry` takes the result JSON text and the fallback time and returns the entry
+//! JSON text; `nativeHistoryAppend` takes the old history array text, the result text and the
+//! clock and returns the new array text (newest first, at most 12); `nativeHistorySeed` takes
+//! the saved result text and returns the one-entry array text of a ready result. The three
+//! return null when the entry cannot be written (a non-finite number).
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -664,4 +670,49 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeNetError(
 ) -> jstring {
     let m = jstr(&mut env, &message);
     new_jstr(&mut env, &netupdate::net_error(kind, &m))
+}
+
+// ---- Step 4h (v1.49.8): run-history JSON of the automatic prototype (appcore/src/protohistory.rs) ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeHistoryEntry(
+    mut env: JNIEnv,
+    _this: JObject,
+    result: JString,
+    fallback_time: jlong,
+) -> jstring {
+    let r = jstr(&mut env, &result);
+    match protohistory::entry_json(&r, fallback_time) {
+        Some(s) => new_jstr(&mut env, &s),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeHistoryAppend(
+    mut env: JNIEnv,
+    _this: JObject,
+    old: JString,
+    result: JString,
+    now: jlong,
+) -> jstring {
+    let o = jstr(&mut env, &old);
+    let r = jstr(&mut env, &result);
+    match protohistory::append_json(&o, &r, now) {
+        Some(s) => new_jstr(&mut env, &s),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeHistorySeed(
+    mut env: JNIEnv,
+    _this: JObject,
+    result: JString,
+) -> jstring {
+    let r = jstr(&mut env, &result);
+    match protohistory::seed_json(&r) {
+        Some(s) => new_jstr(&mut env, &s),
+        None => std::ptr::null_mut(),
+    }
 }

@@ -1,0 +1,252 @@
+package com.iqmax.ima
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+/**
+ * Host JVM tests for the run-history rules in the Rust core (`appcore/src/protohistory.rs`,
+ * v1.49.8, migration step 4h): `CoreNative.historyEntry`, `historyAppend` and `historySeed`
+ * against the replaced org.json code of `PrototypeStore.historyEntry`, `appendHistory` and the
+ * `loadHistory` seeding, kept here as the reference (`refEntry`, `refSeed`). Pure Kotlin plus the
+ * host Rust library; no Android calls.
+ */
+class CoreHistoryTest {
+    private val ints = listOf("budgetChunks", "vocabLossMask")
+    private val longs = listOf("time", "resumedTokens", "trainedTokens")
+    private val doubles = listOf("loss", "lossNext", "top1Acc", "tokensPerSec", "evalNll")
+    private val strings = listOf("startWeights", "resumedFrom", "checkpoint")
+
+    /** The replaced Kotlin `PrototypeStore.historyEntry` with org.json readers (reference). */
+    private fun refEntry(r: JSONObject, fallback: Long): JSONObject = JSONObject()
+        .put("time", r.optLong("finishedAt", fallback))
+        .put("budgetChunks", r.optInt("budgetChunks", 0))
+        .put("startWeights", r.optString("startWeights")).put("resumedFrom", r.optString("resumedFrom"))
+        .put("resumedTokens", r.optLong("resumedTokens", 0))
+        .put("trainedTokens", r.optLong("trainedTokens", 0))
+        .put("loss", r.optDouble("loss", -1.0)).put("lossNext", r.optDouble("lossNext", -1.0))
+        .put("top1Acc", r.optDouble("top1Acc", -1.0)).put("tokensPerSec", r.optDouble("tokensPerSec", 0.0))
+        .put("evalNll", r.optDouble("evalNll", -1.0))
+        .put("vocabLossMask", r.optInt("vocabLossMask", 0))
+        .put("checkpoint", r.optString("checkpoint"))
+
+    private fun keys(o: JSONObject): Set<String> {
+        val a = o.names() ?: return emptySet()
+        return (0 until a.length()).map { a.getString(it) }.toSet()
+    }
+
+    private fun assertSameEntry(want: JSONObject, got: JSONObject, what: String) {
+        assertEquals(what, keys(want), keys(got))
+        for (k in ints) assertEquals("$what $k", want.getInt(k), got.getInt(k))
+        for (k in longs) assertEquals("$what $k", want.getLong(k), got.getLong(k))
+        for (k in doubles) assertEquals("$what $k", want.getDouble(k).toRawBits(), got.getDouble(k).toRawBits())
+        for (k in strings) assertEquals("$what $k", want.getString(k), got.getString(k))
+    }
+
+    /**
+     * Compares the core entry of [r] (fallback [fallback]) with the org.json reference; when the
+     * reference refuses the result (non-finite number) the core must return null too.
+     */
+    private fun sameOn(r: JSONObject, fallback: Long) {
+        val want = try { refEntry(r, fallback) } catch (e: JSONException) { null }
+        val got = CoreNative.historyEntry(r.toString(), fallback)?.let { JSONObject(it) }
+        if (want == null) {
+            assertNull("org.json refused; the core must too", got)
+        } else {
+            assertTrue("core returned null for $r", got != null)
+            assertSameEntry(want, got!!, r.toString())
+        }
+    }
+
+    @Test fun entryMatchesOrgJsonOnATypicalResult() {
+        val r = JSONObject().put("status", "ready").put("time", 100L).put("finishedAt", 1404L).put("budgetChunks", 32)
+            .put("startWeights", "checkpoint").put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512)
+            .put("trainedTokens", 512).put("loss", 18.719).put("lossNext", 12.041).put("top1Acc", 0.021)
+            .put("tokensPerSec", 2.39).put("evalNll", 12.344).put("vocabLossMask", 11262)
+            .put("checkpoint", "proto_1225_140008").put("samples", JSONArray().put("x"))
+        sameOn(r, 9999L)
+        // The core keeps exactly the 13 entry fields.
+        val e = JSONObject(CoreNative.historyEntry(r.toString(), 9999L)!!)
+        assertEquals(13, e.length())
+        assertFalse(e.has("status"))
+        assertFalse(e.has("samples"))
+        // No finishedAt: the caller's fallback is the time.
+        sameOn(JSONObject().put("budgetChunks", 64).put("loss", 9.5), 4321L)
+        sameOn(JSONObject(), 1000L)
+        // Result text that is not an object counts as an empty result.
+        val invalid = JSONObject(CoreNative.historyEntry("not json", 7L) ?: "")
+        assertSameEntry(JSONObject(CoreNative.historyEntry("{}", 7L)!!), invalid, "invalid text")
+        assertSameEntry(JSONObject(CoreNative.historyEntry("[1,2]", 7L)!!), invalid, "array text")
+    }
+
+    @Test fun entryMatchesOrgJsonOnEveryFieldType() {
+        // Strings that org.json reads as numbers, booleans, arrays, objects, nulls.
+        val r = JSONObject()
+            .put("budgetChunks", "128").put("resumedTokens", "512").put("trainedTokens", 1.5)
+            .put("loss", "18.7").put("lossNext", true).put("top1Acc", JSONArray().put(1))
+            .put("tokensPerSec", JSONObject().put("a", 1)).put("evalNll", JSONObject.NULL)
+            .put("vocabLossMask", "11262").put("startWeights", 5).put("resumedFrom", true)
+            .put("checkpoint", JSONObject.NULL).put("finishedAt", "77")
+        sameOn(r, 1L)
+        // org.json optString of a single-key object is its JSON text; the core writes sorted keys.
+        sameOn(JSONObject().put("startWeights", JSONObject().put("a", 1)), 1L)
+        // A finishedAt that is not a number falls back to the caller's time, not to the saved time.
+        sameOn(JSONObject().put("finishedAt", "x").put("time", 42L), 7L)
+        sameOn(JSONObject().put("finishedAt", 1.9), 7L)
+        // Odd doubles, kept as Double values.
+        val b = JSONObject().put("loss", -0.0).put("tokensPerSec", 1e-7).put("top1Acc", 0.30000000000000004)
+            .put("evalNll", 1.0E20).put("lossNext", 123456789.123)
+        sameOn(b, 5L)
+        // Numbers parsed from text (BigDecimal in org.json, number text in the core): the same.
+        sameOn(JSONObject("""{"trainedTokens":1e30,"budgetChunks":1e10,"loss":1e-400,"resumedTokens":9223372036854775808}"""), 5L)
+        sameOn(JSONObject("""{"trainedTokens":16.9,"budgetChunks":"1e2","resumedTokens":" 5","loss":"18.7 "}"""), 5L)
+    }
+
+    @Test fun doubleStringsMatchOrgJson() {
+        // Every form of org.json stringToNumber that the core implements: decimal notation with
+        // BigDecimal and Double.valueOf fallbacks, integer notation with the leading-zero rule.
+        val forms = listOf("18.7", "18.719", "0.021", "2.39", "12.344", "-1", "0", "-0", "-0.0", "5.", "1.e2", "-.5",
+            "01e1", "1e+2", "1E+2", "1e-7", "18.7 ", "18.7\t", "18.7d", "18.7f", "18.7D", "18.7e1d", "18.7dd", "1e2",
+            "1e400", "-1e400", "1e-400", "1e2147483647", "1e2147483648", "1e2147483649", "1e-2147483647",
+            "1e-2147483648", "1e999999999999", "1e-999999999999", "04", "04.5", " 18.7", "+5.5", ".5", "NaN",
+            "Infinity", "-Infinity", "inf", "", "-", "9223372036854775808", "-9223372036854775808",
+            "123456789012345678901234567890123456789012345678901234567890", "\u0661\u0662", "1,5", "0x10",
+            "1_0", "1e", "1e+", "1.2.3", "true", "null", "123456789012345678901234567890", "-0 ", "-0.0 ", "-00", "-00.0")
+        var compared = 0
+        for (f in forms) {
+            val r = JSONObject().put("loss", f)
+            sameOn(r, 0L)
+            compared++
+        }
+        assertEquals(62, compared)
+    }
+
+    @Test fun hexFloatStringsAreTheDocumentedDifference() {
+        // org.json reads a hexadecimal float through Java Double.valueOf; the core falls back.
+        for ((f, want) in listOf("0x1.8p1" to 3.0, "0x1.8p1d" to 3.0, "-0x1.8p1" to -3.0)) {
+            assertEquals(want, refEntry(JSONObject().put("loss", f), 0L).getDouble("loss"), 0.0)
+            val got = JSONObject(CoreNative.historyEntry(JSONObject().put("loss", f).toString(), 0L)!!)
+            assertEquals("loss of string [$f]", -1.0, got.getDouble("loss"), 0.0)
+        }
+    }
+
+    @Test fun nonFiniteNumbersAreRefusedLikeOrgJson() {
+        // 1e400 parses into a BigDecimal in org.json; optDouble gives Infinity and put throws.
+        for (text in listOf("""{"loss":1e400}""", """{"loss":"1e400"}""", """{"loss":"-1e400"}""",
+            """{"tokensPerSec":"1e2147483648"}""")) {
+            val r = JSONObject(text)
+            assertNull("core entry for $text", CoreNative.historyEntry(r.toString(), 1L))
+            assertNull("core append for $text", CoreNative.historyAppend("[]", r.toString(), 1L))
+            var threw = false
+            try { refEntry(r, 1L) } catch (e: JSONException) { threw = true }
+            assertTrue("org.json must throw for $text", threw)
+            sameOn(r, 1L)
+        }
+        // A string that only Java Double.valueOf overflows is a plain fallback, not a refusal.
+        val ok = JSONObject(CoreNative.historyEntry(JSONObject().put("loss", "1e999999999999").toString(), 1L)!!)
+        assertEquals(-1.0, ok.getDouble("loss"), 0.0)
+        assertEquals(-1.0, refEntry(JSONObject().put("loss", "1e999999999999"), 1L).getDouble("loss"), 0.0)
+        assertNull(CoreNative.historySeed(JSONObject("""{"status":"ready","loss":1e400}""").toString()))
+    }
+
+    @Test fun appendMatchesTheOldArrayRule() {
+        // Old rule: new entry (time = optLong("finishedAt", now)) first, then up to 11 old entries.
+        val old = JSONArray()
+        for (i in 1..13) old.put(JSONObject().put("time", i.toLong()).put("budgetChunks", 32).put("trainedTokens", i * 10))
+        val r = JSONObject().put("status", "ready").put("finishedAt", 99L).put("budgetChunks", 32).put("trainedTokens", 512)
+        val now = 5000L
+        val want = JSONArray().put(refEntry(r, now))
+        for (i in 0 until minOf(old.length(), 11)) want.put(old.get(i))
+        val got = JSONArray(CoreNative.historyAppend(old.toString(), r.toString(), now)!!)
+        assertEquals(12, got.length())
+        assertSameEntry(want.getJSONObject(0), got.getJSONObject(0), "new entry")
+        for (i in 1 until 12) {
+            assertEquals(want.getJSONObject(i).getLong("time"), got.getJSONObject(i).getLong("time"))
+            assertEquals(want.getJSONObject(i).getLong("trainedTokens"), got.getJSONObject(i).getLong("trainedTokens"))
+        }
+        // No finishedAt: now is the time; empty old array; old text that is not an array; non-object entries.
+        val single = JSONArray(CoreNative.historyAppend("[]", JSONObject().put("budgetChunks", 128).toString(), 7000L)!!)
+        assertEquals(1, single.length())
+        assertEquals(7000L, single.getJSONObject(0).getLong("time"))
+        assertEquals(128, single.getJSONObject(0).getInt("budgetChunks"))
+        assertEquals(1, JSONArray(CoreNative.historyAppend("{not an array", "{}", 5L)!!).length())
+        assertEquals(1, JSONArray(CoreNative.historyAppend("""{"a":1}""", "{}", 5L)!!).length())
+        val mixed = JSONArray(CoreNative.historyAppend("""[1,"x",null,{"time":2}]""", "{}", 5L)!!)
+        assertEquals(5, mixed.length())
+        assertEquals(1, mixed.getInt(1))
+        assertEquals("x", mixed.getString(2))
+        assertTrue(mixed.isNull(3))
+        assertEquals(2L, mixed.getJSONObject(4).getLong("time"))
+    }
+
+    @Test fun seedMatchesTheOldSeedRule() {
+        fun refSeed(r: JSONObject): JSONArray? =
+            if (r.optString("status") == "ready") JSONArray().put(refEntry(r, r.optLong("time", 0L))) else null
+        val cases = listOf(
+            JSONObject().put("status", "ready").put("finishedAt", 555L).put("budgetChunks", 32).put("trainedTokens", 512)
+                .put("loss", 18.7).put("checkpoint", "proto_x"),
+            JSONObject().put("status", "ready").put("time", 42L).put("budgetChunks", 32),
+            JSONObject().put("status", "ready"),
+            JSONObject().put("status", "ready").put("finishedAt", "x").put("time", 42L),
+            JSONObject().put("status", "error").put("time", 1L),
+            JSONObject().put("status", "running").put("time", 1L),
+            JSONObject().put("status", "stopped").put("time", 1L),
+            JSONObject().put("status", "interrupted").put("time", 1L),
+            JSONObject().put("time", 1L),
+            JSONObject().put("status", "READY").put("time", 1L),
+            JSONObject().put("status", 5).put("time", 1L)
+        )
+        for (r in cases) {
+            val want = refSeed(r)
+            val got = CoreNative.historySeed(r.toString())?.let { JSONArray(it) }
+            if (want == null) {
+                assertNull("seed for $r", got)
+            } else {
+                assertTrue("seed missing for $r", got != null)
+                assertEquals(1, got!!.length())
+                assertSameEntry(want.getJSONObject(0), got.getJSONObject(0), "seed $r")
+            }
+        }
+        assertNull(CoreNative.historySeed("[1,2]"))
+        assertNull(CoreNative.historySeed("not json"))
+    }
+
+    @Test fun storeHistoryGoesThroughTheCore() {
+        val dir: File = Files.createTempDirectory("ima_hist_").toFile()
+        try {
+            val r = JSONObject("""{"status":"ready","finishedAt":555,"budgetChunks":32,"trainedTokens":512,"loss":18.7,"checkpoint":"proto_x"}""")
+            PrototypeStore.persist(dir, r)
+            val seeded = PrototypeStore.loadHistory(dir)
+            assertEquals(1, seeded.length())
+            assertEquals(555L, seeded.getJSONObject(0).getLong("time"))
+            assertFalse(File(dir, "prototype_history.json").exists())
+            // The next run seeds the history file once; append keeps the new run first.
+            val before = PrototypeStore.historyBeforeRun(dir)
+            assertEquals(1, before.length())
+            val out = JSONObject("""{"status":"ready","finishedAt":999,"budgetChunks":32,"trainedTokens":512,"loss":17.5,"checkpoint":"proto_y"}""")
+            PrototypeStore.appendHistory(dir, before, out)
+            val after = PrototypeStore.loadHistory(dir)
+            assertEquals(2, after.length())
+            assertEquals(999L, after.getJSONObject(0).getLong("time"))
+            assertEquals("proto_y", after.getJSONObject(0).getString("checkpoint"))
+            assertEquals(17.5, after.getJSONObject(0).getDouble("loss"), 0.0)
+            assertEquals(555L, after.getJSONObject(1).getLong("time"))
+            assertEquals("proto_x", after.getJSONObject(1).getString("checkpoint"))
+            // The history file is the array text.
+            assertEquals(2, JSONArray(File(dir, "prototype_history.json").readText()).length())
+            // A non-finite number in the result throws JSONException, like the old JSONObject.put.
+            var threw = false
+            try { PrototypeStore.appendHistory(dir, before, JSONObject("""{"loss":1e400}""")) } catch (e: JSONException) { threw = true }
+            assertTrue(threw)
+        } finally {
+            dir.walkBottomUp().forEach { it.delete() }
+        }
+    }
+}

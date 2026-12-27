@@ -30,7 +30,8 @@
 pub const NET_ERROR_TEXT: &str = "network unavailable (no connection or timeout)";
 
 /// Kotlin `Char.isWhitespace()`: `Character.isWhitespace(c) || Character.isSpaceChar(c)`, the
-/// terminator of `String.trim()` (pinned by the host parity test `trimMatchesKotlinStringTrim`).
+/// terminator of `String.trim()` (pinned by the host parity test
+/// `trimMatchesKotlinStringTrimForEveryBmpChar`).
 fn kotlin_space(c: char) -> bool {
     matches!(c,
         '\u{0009}'..='\u{000D}' | '\u{001C}'..='\u{001F}' | '\u{0020}' | '\u{00A0}' | '\u{1680}'
@@ -40,7 +41,8 @@ fn kotlin_space(c: char) -> bool {
 /// Nulls of the 36 Unicode `Nd` decimal-digit blocks of the Basic Multilingual Plane (each block is
 /// ten consecutive digits 0..9), the digits Java `Character.digit(c, 10)` accepts and Kotlin
 /// `toIntOrNull()` parses. Supplementary-plane digits are left out on purpose: a Kotlin string
-/// iterates UTF-16 chars, so they never form a part (pinned by `trimMatchesKotlinStringTrim`).
+/// iterates UTF-16 chars, so they never form a part (pinned by
+/// `trimMatchesKotlinStringTrimForEveryBmpChar`).
 const ND_ZEROS: [u32; 36] = [
     0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6, 0x0D66,
     0x0DE6, 0x0E50, 0x0ED0, 0x0F20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90,

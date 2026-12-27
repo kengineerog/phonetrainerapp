@@ -139,15 +139,17 @@ object Updates {
                                 assetSha256 = asset.optString("digest", "").removePrefix("sha256:").trim()
                                 val cached = File(updateDir(app), apkName(remote))
                                 // The cached APK's hash comes from the Rust core (v1.49.6) and the reuse
-                                // decision is the pure helper cachedApkHit (v1.49.7, host-tested). An
-                                // unreadable cache (null hash) is a cache miss, so the check still succeeds
-                                // and offers the download again. The hash is computed only when the release
-                                // lists a digest and the size matches.
+                                // decision is the pure helper cachedApkHit (v1.49.7; named hit codes and
+                                // cachedApkNeedsHash since v1.49.8, host-tested). An unreadable cache (null
+                                // hash) is a cache miss, so the check still succeeds and offers the download
+                                // again. The hash is computed only when the release lists a digest and the
+                                // size matches (cachedApkNeedsHash, one owner for the size rule with
+                                // cachedApkHit); with no release digest an unreadable cached file with the
+                                // right size shows "size verified".
                                 val cachedLen = cached.length()
-                                val sizeOk = cached.exists() && cachedLen > 0L && (assetSize <= 0L || cachedLen == assetSize)
-                                val cachedSha = if (sizeOk && assetSha256.isNotEmpty()) cachedSha256(cached) else null
+                                val cachedSha = if (cachedApkNeedsHash(cachedLen, assetSize, assetSha256)) cachedSha256(cached) else null
                                 val hit = cachedApkHit(cachedLen, assetSize, cachedSha, assetSha256)
-                                if (hit > 0) {
+                                if (hit != CACHE_MISS) {
                                     verified = cachedApkVerified(hit)
                                     progress = 100
                                     state = "ready"

@@ -30,6 +30,9 @@ package com.iqmax.ima
  * Since v1.49.6 (step 4g) the update version comparison (`versionNewer`, the `Updates.isNewer`
  * rule) and the Datasets network-error text (`netError`, the message rule of `NetError.text`)
  * are built in the core (`appcore/src/netupdate.rs`; the JNI surface is 56 functions).
+ * Since v1.49.8 (step 4h) the run-history JSON of the automatic prototype is built in the core
+ * (`historyEntry`, `historyAppend`, `historySeed`; `appcore/src/protohistory.rs`; the JNI
+ * surface is 59 functions).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -71,7 +74,7 @@ object CoreNative {
     external fun nativeSearchRows(body: String): Array<String>
     external fun nativeMetaFields(id: String, body: String, splitsBody: String): Array<String>?
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.14.0 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.15.0 (Rust)`. */
     fun version(): String = nativeVersion()
 
     /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */
@@ -338,6 +341,32 @@ object CoreNative {
     fun netError(kind: Int, message: String): String =
         runCatching { nativeNetError(kind, message) ?: message }.getOrElse { message }
 
+    // ---- Step 4h (v1.49.8): run-history JSON of the automatic prototype (appcore/src/protohistory.rs) ----
+
+    /**
+     * History entry JSON text of a finished run taken from [resultJson] (the saved result
+     * text): the 13 entry fields with the org.json 20240303 readers of `protohistory.rs`, `time`
+     * = optLong("finishedAt", [fallbackTime]). null when a double field is not finite (org.json
+     * throws then) or the native call fails.
+     */
+    fun historyEntry(resultJson: String, fallbackTime: Long): String? =
+        runCatching { nativeHistoryEntry(resultJson, fallbackTime) }.getOrNull()
+
+    /**
+     * New history array JSON text: the entry of [resultJson] (time fallback [now]) first, then
+     * up to 11 entries of [oldJson]; null when the entry cannot be written or on failure.
+     */
+    fun historyAppend(oldJson: String, resultJson: String, now: Long): String? =
+        runCatching { nativeHistoryAppend(oldJson, resultJson, now) }.getOrNull()
+
+    /**
+     * Seeded history array JSON text of a saved result: one entry when its status is "ready"
+     * (`time` = optLong("finishedAt", optLong("time", 0))); null for another status, a
+     * non-finite number or on failure.
+     */
+    fun historySeed(resultJson: String): String? =
+        runCatching { nativeHistorySeed(resultJson) }.getOrNull()
+
     private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
     private external fun nativeDatasetsFormJson(fields: Array<String>): String?
     private external fun nativeTrainingFormFromJson(json: String): Array<String>?
@@ -364,4 +393,7 @@ object CoreNative {
     private external fun nativeStreamIdentityJson(name: String, bytes: Long, sha256: String): String?
     private external fun nativeVersionNewer(remote: String, local: String): Boolean
     private external fun nativeNetError(kind: Int, message: String): String?
+    private external fun nativeHistoryEntry(resultJson: String, fallbackTime: Long): String?
+    private external fun nativeHistoryAppend(oldJson: String, resultJson: String, now: Long): String?
+    private external fun nativeHistorySeed(resultJson: String): String?
 }
