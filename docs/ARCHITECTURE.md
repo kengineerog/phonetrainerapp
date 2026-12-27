@@ -49,7 +49,7 @@ app/src/main/java/com/iqmax/ima/
   RestoreIndex.kt           restoreIndex: spinner index after a rebuild or Rescan (key match, else previous position clamped), thin wrapper over the Rust core since v1.44.0, host-tested (v1.29.1)
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
-  PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests; since v1.49.8 history entry, seed and append JSON through the Rust core
+  PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests; since v1.49.8 history seed and append JSON through the Rust core (the test-only `historyEntry` wrapper removed in v1.49.9)
   PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream, isCheckpointStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream; v1.48.0: isCheckpointStream, pickStream −1 when no stream fits, tokenStreams/StreamFile, newestTokenStream, continueCheckpoint; v1.49.0: budgetPrefKey/budgetPrefIndex, customChunksFromTyped, trainMoreLabel)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard choices (budget index 0..3 with 3 = Custom, custom budget chunks, start mode, Continue checkpoint, manual-check length and boundary switch)
@@ -71,8 +71,8 @@ app/src/main/java/com/iqmax/ima/
   SettingsScreen.kt         Settings screen
   TrainingService.kt        foreground service (dataSync) with notification controls
   UpdateVersion.kt          top-level `versionNewer(remote, local)`: the update release compare through the Rust core (v1.49.6)
-  UpdateCache.kt            `cachedApkHit` / `cachedApkVerified` / `cachedApkNeedsHash`: pure reuse rule for a cached update APK, named hit codes `CACHE_MISS` / `CACHE_SIZE_VERIFIED` / `CACHE_SHA256_VERIFIED` (v1.49.7; named codes and hash decision v1.49.8)
-  Update.kt                 GitHub Releases update check, download, SHA-256 verify, installer intent; since v1.49.6 `isNewer` compares versions through the core (`UpdateVersion.kt`) and the cached-APK hash uses `CoreNative.sha256File` (unreadable file = cache miss); since v1.49.7 the reuse decision is `cachedApkHit` / `cachedApkVerified`; since v1.49.8 `cachedApkNeedsHash` decides when the cached hash is needed and the hit codes are named constants
+  UpdateCache.kt            `cachedApkHit` / `cachedApkVerified` / `cachedApkNeedsHash` / `cachedApkDecision`: pure reuse rule for a cached update APK, named hit codes `CACHE_MISS` / `CACHE_SIZE_VERIFIED` / `CACHE_SHA256_VERIFIED`, one private `cachedSizeMatches` (v1.49.7; named codes v1.49.8; lazy-hash decision v1.49.9)
+  Update.kt                 GitHub Releases update check, download, SHA-256 verify, installer intent; since v1.49.6 `isNewer` compares versions through the core (`UpdateVersion.kt`) and the cached-APK hash uses `CoreNative.sha256File` (unreadable file = cache miss); since v1.49.7 the reuse decision is `cachedApkHit` / `cachedApkVerified`; since v1.49.9 `cachedApkDecision` runs the rule with `{ cachedSha256(cached) }` and reads the cached hash only when `cachedApkNeedsHash` says it can decide
 app/src/main/AndroidManifest.xml
 tools/device_probe.sh       adb hardware/software probe (no root)
 docs/                       project documentation (this directory)
@@ -191,11 +191,12 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   (the cache never crosses directories) and turns a leftover `running` status into `interrupted`
   (status only, no run fields); `loadHistory` seeds a single entry from a saved ready result on
   first use; `historyBeforeRun` also writes those seeded entries on first use; nothing is
-  invented. Since v1.49.8 `historyEntry`, `loadHistory` and `appendHistory` get the entry, the
-  seed and the appended array from the Rust core (`protohistory.rs`); a non-finite double in the
-  result refuses the entry (Kotlin throws `JSONException`). The internal `File` overloads take the
-  directory directly, so the file rules run in host JVM tests (`PrototypeStoreTest`, 10 tests in a
-  temporary directory; `CoreHistoryTest`, 8 tests through the core).
+  invented. Since v1.49.8 `loadHistory` and `appendHistory` get the seed and the appended array
+  from the Rust core (`protohistory.rs`); the test-only `historyEntry` wrapper was removed in
+  v1.49.9 (the `JSONException` text on a non-finite number stays in `appendHistory`). The internal
+  `File` overloads take the directory directly, so the file rules run in host JVM tests
+  (`PrototypeStoreTest`, 10 tests in a temporary directory; `CoreHistoryTest`, 8 tests through the
+  core).
 * `StreamIdentity` (`StreamIdentity.kt`): identity of a token stream: `name`, `bytes`, `tokens`
   (`bytes / 4`) and `sha256` of the whole stream file. `hash(file)` / `hash(ctx, uri, name)` /
   `hash(InputStream, name)` compute it; `toJson` / `parse` / `read(dir)` /
@@ -373,17 +374,17 @@ unseen NLL, speed; a value missing in either run, for example unseen NLL in a ru
 v1.14.0, is left out). Since v1.22.0 the four loss values are printed only when both runs have
 the same `vocabLossMask` (absent = 0, the old full-256,000 scoring); otherwise `previousLine`
 prints `loss not compared (previous run scored all 256,000 ids, this run scored 11,262 vocabulary
-ids)` and only the speed delta. `PrototypeStore.historyEntry` also stores `vocabLossMask`, and
+ids)` and only the speed delta. The history entry (`historyEntry` in `protohistory.rs`) also stores `vocabLossMask`, and
 `formatHistory` appends `· loss masked to N ids` for masked entries; `readyDetail` appends
 `· loss masked to N of 256,000 ids` to its training line. Since v1.23.0 it also appends
 `· learning rate ×<value>` (via `PrototypeFormat.rateLabel`) when the result stores a
 `flipScale` other than 1.0; older results and the default print no note. The stored value is read
 through `PrototypeFormat.normalizeScale` (since v1.24.0), so an out-of-range stored value shows
 the rate the engine would use; the absent key defaults to 1.0 (no `has` guard needed). Since v1.22.1 all of these normalize
-the stored value through `PrototypeFormat.lossMask` (2..256,000, else 0), like the engine. The history entry (`historyEntry`)
-stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines` prints it as
-`eval` (or `–`). `previousLine` and `historyLines` live in `PrototypeReport`; `historyEntry` and
-`historyFile` live in `PrototypeStore`. A run interrupted by process death is reported as
+the stored value through `PrototypeFormat.lossMask` (2..256,000, else 0), like the engine. The history entry (`historyEntry`
+in `protohistory.rs`) stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines`
+prints it as `eval` (or `–`). `previousLine` and `historyLines` live in `PrototypeReport`;
+`historyFile` lives in `PrototypeStore` and the entry rule in `protohistory.rs`. A run interrupted by process death is reported as
 `interrupted` on the next load (`PrototypeStore.load`).
 
 `manualCheck(ctx, prompt, maxTokens=24, stopAtBoundary=true)` runs one masked completion through
@@ -713,8 +714,9 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   `append_json(old_json, result_json, now)` (new entry first, then the first 11 old entries
   unchanged; `MAX = 12`), `seed_json(result_json)` (one entry only when `status` is `"ready"`,
   `time` = `optLong("finishedAt", optLong("time", 0))`). 5 host unit tests. Used by
-  `CoreNative.historyEntry` (`PrototypeStore.historyEntry`), `CoreNative.historyAppend`
-  (`PrototypeStore.appendHistory`) and `CoreNative.historySeed` (`PrototypeStore.loadHistory`).
+  `CoreNative.historyEntry` (host tests and the append rule; the `PrototypeStore` wrapper was
+  removed in v1.49.9), `CoreNative.historyAppend` (`PrototypeStore.appendHistory`) and
+  `CoreNative.historySeed` (`PrototypeStore.loadHistory`).
   `jsonfields.rs` gains `opt_double` = org.json `optDouble` (2 new tests; hex float strings are
   the documented difference).
 * `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (59 functions since
@@ -975,9 +977,11 @@ package installer from Settings. Since v1.49.6 the version comparison runs in th
 helper `cachedApkHit` / `cachedApkVerified` (`UpdateCache.kt`): 2 = size and SHA-256 match, 1 = size
 only (release lists no digest), 0 = miss; the hash is read only when the release lists a digest
 (with no digest an unreadable cached file with the right size shows `size verified`; before
-v1.49.7 the always-computed hash failed the check there). Since v1.49.8 `Updates.check` calls
-`cachedApkNeedsHash` and compares `hit != CACHE_MISS`; the hit codes are named constants
-(`CACHE_MISS`, `CACHE_SIZE_VERIFIED`, `CACHE_SHA256_VERIFIED`).
+v1.49.7 the always-computed hash failed the check there). Since v1.49.8 the hit codes are named
+constants (`CACHE_MISS`, `CACHE_SIZE_VERIFIED`, `CACHE_SHA256_VERIFIED`); since v1.49.9
+`Updates.check` calls `cachedApkDecision(cachedLen, assetSize, assetSha256) { cachedSha256(cached) }`
+and compares `hit != CACHE_MISS` (the hash lambda runs only when `cachedApkNeedsHash` says the hash
+can decide; one private `cachedSizeMatches` serves all cache helpers).
 
 ## Native engine
 

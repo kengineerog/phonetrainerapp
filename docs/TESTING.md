@@ -43,10 +43,12 @@ fallback, round trip, choices and clamp) and `DatasetsFormTest` (5 tests since v
 defaults and per-field fallback including non-string values, round trip, live clamps with
 trimming, de-duplication and bounds, stored bad values; `keepListedKeepsOnlyListedPathsInOrder`
 added in v1.31.1: a saved list keeps only listed paths in saved order, trimmed and
-de-duplicated), `UpdateCacheTest` (7 tests since v1.49.8, added in v1.49.7: `sizeAndDigestMatchIsAReusableDownload`,
+de-duplicated), `UpdateCacheTest` (9 tests since v1.49.9, added in v1.49.7: `sizeAndDigestMatchIsAReusableDownload`,
 `sizeMismatchOrOtherDigestIsAMiss`, `unreadableOrMissingHashIsAMissWhenTheReleaseListsADigest`,
 `noReleaseDigestNeedsOnlyASizeMatch`, `verifiedTextFollowsTheHit`,
-`hashIsNeededOnlyWhenTheDigestCanDecide` (added in v1.49.8: named codes and `cachedApkNeedsHash`), and
+`hashIsNeededOnlyWhenTheDigestCanDecide` (added in v1.49.8: named codes and `cachedApkNeedsHash`),
+`decisionHashesOnlyWhenTheHashCanDecide` and `decisionFollowsTheHashOutcome` (added in v1.49.9:
+`cachedApkDecision` with a counting lambda and every hash outcome), and
 `coreHashOfACachedFileFeedsTheDecision` with a temp file hashed by `CoreNative.sha256File`),
 `UpdateVersionTest` (6 tests since v1.49.8; `newerReleaseWinsPartByPart`,
 `missingOrNonNumericPartsCountAsZero`, `prefixesSuffixesAndSpacesAreHandled` through
@@ -901,6 +903,31 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.9 Cached-APK decision with a lazy hash, one size rule, dead history wrapper removed, build 541
+
+- Rust: `cargo test --release --locked --offline` in `appcore/` → 63 passed on Windows (64 on Unix
+  hosts), 0 failed (comment-only edit in `jsonfields.rs`).
+- Host JVM: 208 tests in 27 classes, 0 failed; `UpdateCacheTest` 9 tests (new
+  `decisionHashesOnlyWhenTheHashCanDecide` with a counting lambda: the hash is called once
+  when the size matches and the release lists a digest, never for a wrong size, an empty
+  cache or no digest; new `decisionFollowsTheHashOutcome`: null, empty and other hashes are
+  misses, an uppercase digest matches, and every size/digest combination equals
+  `cachedApkHit` with the hash read on demand).
+- Build 541: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 32s, EXIT=0; `grep -c '^w: '` = 0, no `warning` lines.
+- Libraries: `libima_core.so` rebuilt from the same `ima_core` 0.15.0 source (NDK
+  28.2.13676358): 709,208 B arm64-v8a, 794,216 B x86_64, 59 Java exports each; `cmp` against
+  the v1.49.8 libraries: 9 bytes differ in each (build id). Engine and tokenizer unchanged.
+- APK: 12,562,977 B, SHA-256 `35cc734c7f4c1cb9a0515b67e6320493fa691275332ab601da4619bbbc689897`,
+  versionCode 95 / 1.49.9, cert unchanged, packaged `libima_core.so` 709,208 / 794,216 B.
+- Emulator (main AVD `ima_test`, API 37; v1.49.8 installed with its data, then v1.49.9): v1.49.8 (versionCode 94) installed with its data; with v1.49.9 published, the v1.49.8 app's launch check at 10:34:57 found v1.49.9 and auto-downloaded the APK (`Installed: v1.49.8 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.9 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`); Check now at 10:36:10 and 10:36:16 showed `Update v1.49.9 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.` in 2.9 s and 2.3 s with no download: the cached-APK branch of the v1.49.8 app (`cachedApkNeedsHash` + `cachedApkHit` + core `sha256File`); `adb install -r` of the v1.49.9 release APK over v1.49.8 (versionCode 95); launch check at 10:36:29 and Check now at 10:37:46: `Installed: v1.49.9 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.9 (latest release: v1.49.9).`; Hardware card: `Computed by the Rust core: ima_core 0.15.0 (Rust).`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 148 s → checkpoint `proto_1227_103855` (512 tokens, 3.87 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (2 runs)` and report `RUN HISTORY (newest first, 2 runs)` with the new `#1  12-27 10:41 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.87 tok/s · proto_1227_103855 · loss masked to 11,262 ids` first and the earlier `#2  12-27 09:50 · 16 chunks · fresh weights` / `256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602` / `3.79 tok/s · proto_1227_094922 · loss masked to 11,262 ids` second (the history file grew from one entry to two through the core `historyAppend`); crash buffer 0 lines.
+- Not exercised: the v1.49.9 cached-APK decision (`cachedApkDecision` in `Updates.check`) on a
+  device: v1.49.9 saw only `up to date`; the two cached checks ran the v1.49.8 app's rule
+  (`cachedApkNeedsHash` + `cachedApkHit`); the decision is host-tested (`UpdateCacheTest`);
+  the history 12-entry cap on a device (the run added a second entry); tapping `Install
+  update` through the Android system installer; a cached APK that becomes unreadable or
+  has the wrong size on the device (host-tested); arm64; a physical phone.
 
 ### v1.49.8 Run-history JSON in the Rust core, build 540
 

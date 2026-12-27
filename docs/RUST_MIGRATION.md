@@ -7,13 +7,13 @@ rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permiss
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.49.8)
+## Where the code is (v1.49.9)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 47 files, 9393 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 27 files, 4393 lines, 206 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 6,033 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 47 files, 9395 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 27 files, 4436 lines, 208 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 6,029 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 709,208 B | 794,216 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8) |
+| `libima_core.so` | 709,208 B | 794,216 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8 and v1.49.9) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -922,6 +922,25 @@ The v1.49.7 audit named `PrototypeStore` history JSON as the next small module.
   branch (`cachedApkNeedsHash` in `Updates.check`) and the history seed ran on the host only;
   `PrototypeStore.historyEntry` (test seam) and the shared size guard are named follow-ups.
 
+### Step 4h audit follow-up (v1.49.9): cached-APK decision with a lazy hash, one size rule, dead wrapper removed
+
+The v1.49.8 audit named three code cleanups and one test gap.
+
+- `UpdateCache.kt` (66 lines): `cachedApkDecision(cachedSize, assetSize, assetSha, sha: () -> String?)`
+  calls the hash lambda at most once, only when `cachedApkNeedsHash` says the hash can decide, then
+  returns the `cachedApkHit` code; `Updates.check` passes `{ cachedSha256(cached) }`. One private
+  `cachedSizeMatches` is shared by `cachedApkHit`, `cachedApkNeedsHash` and `cachedApkDecision`.
+  `UpdateCacheTest` 9 tests (new `decisionHashesOnlyWhenTheHashCanDecide` with a counting lambda
+  and `decisionFollowsTheHashOutcome`).
+- `PrototypeStore.historyEntry` (test callers only, fallback parameter) removed; `PrototypeTextTest`
+  calls `CoreNative.historyEntry` through a private helper.
+- `jsonfields.rs` (465 lines): module docs describe `opt_double` in three lines and point to the
+  function docs (comment-only edit; `ima_core` stays 0.15.0, 59 exports; rebuilt libraries have the
+  same sizes, binaries differ from v1.49.8 in 9 bytes only).
+- Checks: build 541 (BUILD SUCCESSFUL in 2m 32s, 0 warnings, 208 JVM tests in 27 classes), 63 Rust
+  tests, libraries 709,208 / 794,216 B, APK 12,562,977 B `35cc734c…`, versionCode 95. Emulator
+  (main AVD with v1.49.8 installed and its data): v1.49.8 (versionCode 94) installed with its data; with v1.49.9 published, the v1.49.8 app's launch check at 10:34:57 found v1.49.9 and auto-downloaded the APK (`Installed: v1.49.8 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.9 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`); Check now at 10:36:10 and 10:36:16 showed `Update v1.49.9 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.` in 2.9 s and 2.3 s with no download: the cached-APK branch of the v1.49.8 app (`cachedApkNeedsHash` + `cachedApkHit` + core `sha256File`); `adb install -r` of the v1.49.9 release APK over v1.49.8 (versionCode 95); launch check at 10:36:29 and Check now at 10:37:46: `Installed: v1.49.9 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.9 (latest release: v1.49.9).`; Hardware card: `Computed by the Rust core: ima_core 0.15.0 (Rust).`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 148 s → checkpoint `proto_1227_103855` (512 tokens, 3.87 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (2 runs)` and report `RUN HISTORY (newest first, 2 runs)` with the new `#1  12-27 10:41 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.87 tok/s · proto_1227_103855 · loss masked to 11,262 ids` first and the earlier `#2  12-27 09:50 · 16 chunks · fresh weights` / `256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602` / `3.79 tok/s · proto_1227_094922 · loss masked to 11,262 ids` second (the history file grew from one entry to two through the core `historyAppend`); crash buffer 0 lines.
+
 ## Benchmarks
 
 
@@ -1210,9 +1229,12 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    Windows (64 on Unix hosts), 206 JVM tests in 27 classes, `ima_core` 0.15.0, libraries 709,208 /
    794,216 B, APK 12,562,573 B `8caf017a…`, versionCode 94; emulator: the installed v1.49.7 app found
    and downloaded v1.49.8 and served the cached APK through its own cached-APK rule; v1.49.8 ran a
-   fresh Custom 16 run and showed its history line through the core). Next candidates: audit
-   follow-up (remove or rename the test-only `PrototypeStore.historyEntry` wrapper; one size guard
-   for `cachedApkHit` and `cachedApkNeedsHash`), `PrototypeFormat` text formatting (64 host tests as
+   fresh Custom 16 run and showed its history line through the core). Audit follow-up **v1.49.9**: `cachedApkDecision` with a lazy hash,
+   one private size rule, `PrototypeStore.historyEntry` removed, `opt_double` docs in one place (3
+   test changes, 208 JVM tests in 27 classes, `ima_core` 0.15.0 unchanged, Rust 6,029 lines,
+   libraries 709,208 / 794,216 B, APK 12,562,977 B `35cc734c…`, versionCode 95; emulator: the
+   v1.49.8 app found and downloaded v1.49.9 and served the cached APK twice; v1.49.9 added a second
+   history entry through the core). Next candidates: `PrototypeFormat` text formatting (64 host tests as
    the parity oracle, a large JNI surface); `PrefsJson`
    and `PrototypePrefs` stay Kotlin (SharedPreferences calls without JSON or rule logic). These
    small modules move for one core in Rust, not for speed.
@@ -1247,6 +1269,7 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   JNI change in v1.49.7: none (56 exports, same names and parameters; rule-only change).
   JNI change in v1.49.8: 3 new functions `nativeHistoryEntry`, `nativeHistoryAppend`, `nativeHistorySeed`
   (59 exports; only `CoreNative.kt` calls them).
+  JNI change in v1.49.9: none (59 exports, same names and parameters; no core code change).
 * v1.46.0 is an application feature release, not a migration step: the Rust core, its JNI
   surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin grew to 44 files /
   8871 lines with 172 tests in 24 classes (`ExperimentReport.kt`, `ExperimentReportTest`).
@@ -1270,6 +1293,11 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Windows (57 on Unix hosts), Kotlin 47 files / 9332 lines with 196 tests in 26 classes
   (`UpdateCacheTest` 6 tests, `UpdateVersionTest` 5 tests); libraries 692,328 / 774,336 B; APK
   12,548,397 B; stored data and formats unchanged.
+* v1.49.9 (step 4h audit follow-up: `cachedApkDecision` with a lazy hash, one size rule, test-only
+  `PrototypeStore.historyEntry` removed, `opt_double` docs in one place) is a migration follow-up:
+  `ima_core` 0.15.0, 59 JNI exports, Rust core 6,029 lines with 63 Rust tests on Windows (64 on Unix
+  hosts), Kotlin 47 files / 9395 lines with 208 tests in 27 classes (`UpdateCacheTest` 9 tests);
+  libraries 709,208 / 794,216 B; APK 12,562,977 B; stored data and formats unchanged.
 * v1.49.8 (step 4h: run-history JSON in the Rust core, org.json `optDouble`, cached-APK rule owner) is
   a migration release: `ima_core` 0.15.0, 59 JNI exports, Rust core 6,033 lines with 63 Rust tests on
   Windows (64 on Unix hosts), Kotlin 47 files / 9393 lines with 206 tests in 27 classes
@@ -1348,6 +1376,8 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Step 4g follow-up (v1.49.7) rollback: revert the commit (rule-only change; no JNI or format change).
   Step 4h (v1.49.8) rollback: revert the commit; `prototype_history.json` written by v1.49.8 is read by
   v1.49.7 with the same values; stored formats and the engine interface are unchanged.
+  Step 4h follow-up (v1.49.9) rollback: revert the commit (Kotlin-only rule change; no JNI, format or
+  engine change; the rebuilt libraries differ only in a build id).
 
 ## Build and test commands (steps 1–4h)
 
