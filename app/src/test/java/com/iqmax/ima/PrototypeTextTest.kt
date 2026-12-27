@@ -766,6 +766,30 @@ class PrototypeTextTest {
         assertEquals("", PrototypeFormat.autoBudgetName(1024))
         assertEquals("", PrototypeFormat.autoBudgetName(4096))
         assertNull(PrototypeFormat.autoBudget(1024))
+        // A custom count equal to a preset count uses that preset's name (naming is by chunk count).
+        assertEquals("Standard", PrototypeFormat.autoBudgetName(128))
+        assertEquals("Quick", PrototypeFormat.autoBudgetName(32))
+    }
+
+    @Test fun automaticStreamChoiceSkipsTooShortNewestStreams() {
+        // v1.47.1: the automatic run needs minStreamTokens(chunks, 16) tokens to fill a budget;
+        // one owner for the need, shared with the short-stream error.
+        assertEquals(2L, PrototypeFormat.minStreamTokens(1, 16))
+        assertEquals(498L, PrototypeFormat.minStreamTokens(32, 16))
+        assertEquals(2034L, PrototypeFormat.minStreamTokens(128, 16))
+        assertEquals(2162L, PrototypeFormat.minStreamTokens(136, 16))
+        assertEquals(65522L, PrototypeFormat.minStreamTokens(4096, 16))
+        assertEquals(2L, PrototypeFormat.minStreamTokens(0, 16)) // clamped shape like 1 chunk
+        assertEquals(242L, PrototypeFormat.minStreamTokens(16, 16))
+        // pickStream takes stream token counts newest first: the newest stream that fits wins.
+        assertEquals(0, PrototypeFormat.pickStream(listOf(480812L, 86L), 2162L))       // newest fits -> newest
+        assertEquals(1, PrototypeFormat.pickStream(listOf(86L, 480812L), 2162L))       // newest too short -> next
+        assertEquals(2, PrototypeFormat.pickStream(listOf(86L, 2033L, 480812L), 2034L)) // 2,033 is one short
+        assertEquals(0, PrototypeFormat.pickStream(listOf(498L), 498L))                 // exact fit
+        assertEquals(0, PrototypeFormat.pickStream(listOf(86L, 60L), 2162L))            // none fits -> newest (refusal names it)
+        assertEquals(0, PrototypeFormat.pickStream(listOf(86L), 242L))                  // the emulator probe stream vs 16 chunks
+        assertEquals(1, PrototypeFormat.pickStream(listOf(86L, 480812L), 242L))         // 16 chunks skip the probe stream
+        assertEquals(-1, PrototypeFormat.pickStream(emptyList(), 498L))
     }
 
     @Test fun armMaskNoteCoversAllArmKinds() {

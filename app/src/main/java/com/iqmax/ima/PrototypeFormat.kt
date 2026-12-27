@@ -223,7 +223,8 @@ object PrototypeFormat {
      */
     fun autoCustomLabel(chunks: Int, chunkTokens: Int): String {
         val c = clampCustomChunks(chunks)
-        return autoBudgetLabel(AutoBudget("Custom", c, autoLearnScale(c)), chunkTokens) + rateNote(autoLearnScale(c))
+        val rate = autoLearnScale(c)
+        return autoBudgetLabel(AutoBudget("Custom", c, rate), chunkTokens) + rateNote(rate)
     }
 
     /**
@@ -276,9 +277,31 @@ object PrototypeFormat {
      * the smallest remaining count that can always fill [budgetChunks] chunks. Null when the
      * budget fits or the stream length is unknown (0). Called by [AutoPrototype] before training.
      */
+    /**
+     * Smallest token count that fills a budget of [chunks] chunks with [chunkTokens] tokens each
+     * (v1.47.1; one owner, shared with [shortStreamError] and the automatic stream choice):
+     * (chunks - 1) × chunkTokens + 2, for example 498 for 32 chunks of 16 and 2,162 for 136 chunks.
+     */
+    fun minStreamTokens(chunks: Int, chunkTokens: Int): Long = (chunks - 1).coerceAtLeast(0).toLong() * chunkTokens + 2
+
+    /**
+     * Chooses the token stream for an automatic run from streams listed newest first (v1.47.1):
+     * the first (newest) stream with at least [need] tokens ([minStreamTokens]); when no stream has
+     * enough, 0 (the newest stream, so the short-stream refusal names it); -1 for an empty list.
+     */
+    fun pickStream(tokens: List<Long>, need: Long): Int {
+        if (tokens.isEmpty()) return -1
+        return tokens.indexOfFirst { it >= need }.let { if (it >= 0) it else 0 }
+    }
+
+    /**
+     * Error text when a token stream is too short for the budget from [startToken] on: null when
+     * the budget fits, else the exact remaining and needed token counts. Called by [AutoPrototype]
+     * before training starts.
+     */
     fun shortStreamError(streamName: String, startToken: Long, streamTokens: Long, budgetChunks: Int, chunkTokens: Int): String? {
         if (streamTokens <= 0 || budgetChunks <= 0 || chunkTokens <= 0) return null
-        val minTokens = (budgetChunks - 1).toLong() * chunkTokens + 2
+        val minTokens = minStreamTokens(budgetChunks, chunkTokens)
         val remaining = streamTokens - startToken
         if (remaining >= minTokens) return null
         return "The token stream $streamName has only " + String.format(Locale.US, "%,d", remaining.coerceAtLeast(0)) +

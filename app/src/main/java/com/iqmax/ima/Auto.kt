@@ -111,9 +111,10 @@ object AutoPrototype {
         val res = JSONObject().put("time", System.currentTimeMillis()).put("budgetChunks", maxChunks)
 
         // 1. Data: reuse an existing token stream (when a vocabulary already exists), else an existing
-        //    raw file, else download the small public default dataset.
+        //    raw file, else download the small public default dataset. Since v1.47.1 the newest
+        //    stream that can fill the budget is used (a newer but too-short stream is skipped).
         var hasVocab = Tokenizer.load(ctx)
-        var token: Src? = if (hasVocab) findTokenStream(ctx) else null
+        var token: Src? = if (hasVocab) findTokenStream(ctx, PrototypeFormat.minStreamTokens(maxChunks, CHUNK_TOKENS)) else null
         var raw: Src? = null
         if (token != null) {
             res.put("tokenReused", true).put("dataSource", token.name)
@@ -350,18 +351,30 @@ object AutoPrototype {
         return out
     }
 
-    /** Existing tokenized stream, microSD preferred when newer; only positive-length streams count. */
-    private fun findTokenStream(ctx: Context): Src? {
-        val internal = Engine.tokenizedDir().listFiles()
-            ?.filter { it.name.endsWith(".tokens") && it.length() > 0 }?.maxByOrNull { it.lastModified() }
+    /**
+     * Existing tokenized stream for an automatic run that needs [needTokens] tokens or more, newest
+     * first; only positive-length streams count. Since v1.47.1 the newest stream that can fill the
+     * budget is chosen (a newer but too-short stream is skipped, [PrototypeFormat.pickStream]); when
+     * no stream has enough, the newest stream is returned so the short-stream refusal names it and
+     * its token counts. Internal storage and the microSD (SAF) folder are merged by modification
+     * time, the microSD file first on a tie (the v1.30.0 rule).
+     */
+    private fun findTokenStream(ctx: Context, needTokens: Long): Src? {
+        class Cand(val src: Src, val modified: Long, val tokens: Long)
+        val cands = ArrayList<Cand>()
         val t = Storage.target(ctx)
         if (t.saf && t.ok) {
-            val d = Storage.safTokenDocs(ctx).filter { it.length() > 0 }.maxByOrNull { it.lastModified() }
-            if (d != null && d.lastModified() >= (internal?.lastModified() ?: 0L)) {
-                return Src(d.name ?: "tokens", null, d.uri)
+            for (d in Storage.safTokenDocs(ctx)) {
+                if (d.length() > 0) cands.add(Cand(Src(d.name ?: "tokens", null, d.uri), d.lastModified(), d.length() / 4))
             }
         }
-        return internal?.let { Src(it.name, it, null) }
+        Engine.tokenizedDir().listFiles()
+            ?.filter { it.name.endsWith(".tokens") && it.length() > 0 }
+            ?.forEach { cands.add(Cand(Src(it.name, it, null), it.lastModified(), it.length() / 4)) }
+        if (cands.isEmpty()) return null
+        cands.sortByDescending { it.modified }
+        val i = PrototypeFormat.pickStream(cands.map { it.tokens }, needTokens)
+        return if (i >= 0) cands[i].src else null
     }
 
     /** Existing raw file: plain-text-like files first, then the largest; internal and microSD (SAF). */
