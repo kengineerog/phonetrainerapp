@@ -5,6 +5,82 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.47.2: stream-choice and helper polish from the v1.47.1 audit
+
+### 1. What problem or opportunity was identified
+
+The v1.47.1 audit found small defects in the new code and docs: (a) the old `shortStreamError`
+doc comment was left above the new `minStreamTokens` doc comment (orphaned text, no declaration
+after it); (b) `minStreamTokens` computed `(chunks - 1)` in `Int` before converting to `Long`, so
+`Int.MIN_VALUE` wrapped (not reachable from the UI, where chunks are clamped 1..4,096, but the
+function is public); (c) the "microSD first on a tie" rule of `findTokenStream` existed only
+because `sortByDescending` is stable and SAF candidates are appended first; (d) the README
+walkthrough still described the pre-v1.47.1 stream rule ("microSD first, then internal").
+
+### 2. Investigation
+
+`PrototypeFormat.minStreamTokens` (v1.47.1) was `(chunks - 1).coerceAtLeast(0).toLong() *
+chunkTokens + 2`: `chunks - 1` is an Int subtraction and wraps for `Int.MIN_VALUE`. The fix is to
+convert to Long first: `(chunks.toLong() - 1).coerceAtLeast(0) * chunkTokens + 2` (a value of 1 or
+less gives 2, as before). `findTokenStream` sorted only by `modified`; the SAF loop runs before
+the internal loop, so equal times kept the SAF stream first. An explicit
+`compareByDescending<Cand> { it.modified }.thenBy { if (it.isSaf) 0 else 1 }` states the rule in
+the code. `Cand` gets an `isSaf` flag for that key. README step (1) was located at the Automatic
+prototype walkthrough ("reuse an existing token stream (microSD first, then internal)").
+
+### 3. Changes
+
+- `app/src/main/java/com/iqmax/ima/PrototypeFormat.kt`: orphaned doc comment removed; the
+  `minStreamTokens` KDoc names the Long math; the function computes in Long.
+- `app/src/main/java/com/iqmax/ima/Auto.kt`: `Cand(src, modified, tokens, isSaf)`; explicit sort
+  key `compareByDescending { modified }.thenBy { if (isSaf) 0 else 1 }`; KDoc notes the explicit
+  key since v1.47.2.
+- `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`: two asserts added to
+  `automaticStreamChoiceSkipsTooShortNewestStreams` (`Int.MIN_VALUE` → 2, `Int.MAX_VALUE` →
+  34,359,738,338).
+- `README.md`: new top changelog bullet, walkthrough step (1) rewritten, release table row,
+  measured emulator row, APK name and version text.
+- `app/build.gradle.kts`: versionName 1.47.2, versionCode 84.
+- Other docs: v1.47.2 entries in `CHANGELOG.md`, `PROJECT_STATUS.md`, `FEATURES.md`,
+  `ARCHITECTURE.md`, `TESTING.md` and `RUST_MIGRATION.md`.
+- No Rust, JNI, engine, model, storage or prefs format change.
+
+### 4. Why this implementation
+
+The changes are small and keep the v1.47.1 structure: the need formula keeps one owner, the
+choice stays `pickStream`, and the tie rule becomes a visible sort key instead of an implicit
+consequence of loop order. The README walkthrough is the place a reader learns the UI flow, so it
+must not describe the old rule.
+
+### 5. Checks
+
+- Host JVM: 177 tests in 24 classes, 0 failed; `PrototypeTextTest` 56 tests (two new asserts).
+- Build 530: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 3m 15s, 0 warnings, 177 tests.
+- Rust: unchanged; 50 Rust tests on Windows (51 on Unix hosts); no parity probe or benchmark.
+- APK: 12,535,385 B, SHA-256 `284dbeace85ad69cee3c3ac099f8e30d9e11d9975b6790489d893677a939e779`, versionName 1.47.2, versionCode 84, minSdk 29, ABIs
+  arm64-v8a + x86_64, packaged `libima_core.so` 688,008 / 770,216 B, signing cert unchanged.
+- Emulator (v1.47.2 over v1.47.1 data; crash buffer cleared): install Success, versionCode 84 / 1.47.2; Training `Tokenize raw file…` → `[internal] probe_short.txt (172 B)` made a new newest stream `[microSD] probe_short.txt_56952.tokens (324 B · ~81 tokens)` (2 s); Dashboard spinner at Quick, picked `Custom budget (set chunks below)` (field `16`), info `Custom: 16 chunks × 16 tokens (256 tokens)` (no rate note, ×1.0), `Start` (fresh weights) → RUNNING at 8 s → READY at 127 s: `budget: 16 chunks`, `data: input.txt_32010.tokens`, `token stream: input.txt_32010.tokens (480,812 tokens, microSD)` (the newer 81-token stream was skipped), `training: 16 chunks · 256 tokens of max 256 (chunks stop at EOS) · 2.62 tok/s · 6324 ms/chunk · loss masked to 11,262 of 256,000 ids` (no `learning rate ×0.5` note), `loss: EMA 14.693 · next-token 9.364 · MTP 6.749` (same values as the v1.47.1 run: deterministic), top-1 1.6%, `unseen: NLL 8.602 (12.41 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`, checkpoint `proto_1227_023218`, 7/7 checks ✓ (`training: 16 / 16 chunks`), `vs previous run (16 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL +0.000 · speed −0.86 tok/s`; history `#1  12-27 02:34 · 16 chunks · fresh weights / 256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602 / 2.62 tok/s · proto_1227_023218 · loss masked to 11,262 ids` (count once; #2 is the 02:10 16-chunk run); report dialog `Automatic prototype report` 6,068-char body, 103 lines (`app: 1.47.2 (versionCode 84) · package com.iqmax.ima`, `budget: 16 chunks`, no rate line, training line without rate note); spinner set back to Quick; 0 crash lines.
+- Updater: before publish the stored check (02:37:18) read `Up to date: v1.47.2 (latest release: v1.47.1).`; after publish attempt 0 (02:39:25) still `latest release: v1.47.1` (publish lag), attempt 1 (02:39:51) `Up to date: v1.47.2 (latest release: v1.47.2). / Last check: 2026-12-27 02:39:51`; 0 crash lines.
+- Release: v1.47.2, id `499435143`, tag `v1.47.2`, asset `IMA-Trainer-1.47.2.apk` 12,535,385 B
+  digest `sha256:284dbeace85ad69cee3c3ac099f8e30d9e11d9975b6790489d893677a939e779`; body with the updater line. Code commit `42e620c`.
+
+### 6. What remains open
+
+- Continued runs still do not prefer the checkpoint's own stream: `findTokenStream` picks the
+  newest budget-fitting stream before the Continue path loads the checkpoint and compares the
+  recorded stream. With two fitting streams a continued run can be refused with the stream
+  mismatch message although the checkpoint's own stream is present. The next pass should resolve
+  the checkpoint first and prefer its recorded stream (SHA-256, then name).
+- When no existing stream fits, the run still uses the newest stream and refuses with the
+  short-stream message even when an untokenized raw file exists; the same next pass should fall
+  through to raw/tokenize in that case.
+- Custom is stored as spinner index 3 in `proto_budget` (a sentinel would be stable if a fourth
+  preset is added); the clamped number field keeps a typed out-of-range text until Start or a
+  tab rebuild; the `Train more (continue, same budget)` label names the spinner budget.
+- Not exercised on the emulator: a custom `Train more` run, a custom count equal to a preset,
+  the system share sheet target choice, an arm64 device, a physical phone.
+
 ## 2026-12-27 — v1.47.1: automatic stream choice that fits the budget, and v1.47.0 doc corrections
 
 ### 1. What problem or opportunity was identified

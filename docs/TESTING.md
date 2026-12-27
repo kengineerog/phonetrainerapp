@@ -887,6 +887,24 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.47.2 Stream-choice and helper polish, build 530
+
+- Host JVM: 177 tests in 24 classes, 0 failed; `PrototypeTextTest` 56 tests (two new asserts in
+  `automaticStreamChoiceSkipsTooShortNewestStreams`: `minStreamTokens(Int.MIN_VALUE, 16)` = 2 and
+  `minStreamTokens(Int.MAX_VALUE, 16)` = 34,359,738,338, pinning the Long math).
+- Build 530: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 3m 15s, 0 warnings, 177 tests.
+- Rust: unchanged; 50 passed on Windows (51 on Unix hosts); `ima_core` 0.12.0, 54 JNI exports,
+  libraries 688,008 / 770,216 B unchanged.
+- APK: 12,535,385 B, SHA-256 `284dbeace85ad69cee3c3ac099f8e30d9e11d9975b6790489d893677a939e779`, versionName 1.47.2, versionCode 84, cert
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`, ABIs arm64-v8a + x86_64,
+  packaged `libima_core.so` 688,008 / 770,216 B.
+- Emulator (v1.47.2 over v1.47.1 data; crash buffer cleared): install Success, versionCode 84 / 1.47.2; Training `Tokenize raw file…` → `[internal] probe_short.txt (172 B)` made a new newest stream `[microSD] probe_short.txt_56952.tokens (324 B · ~81 tokens)` (2 s); Dashboard spinner at Quick, picked `Custom budget (set chunks below)` (field `16`), info `Custom: 16 chunks × 16 tokens (256 tokens)` (no rate note, ×1.0), `Start` (fresh weights) → RUNNING at 8 s → READY at 127 s: `budget: 16 chunks`, `data: input.txt_32010.tokens`, `token stream: input.txt_32010.tokens (480,812 tokens, microSD)` (the newer 81-token stream was skipped), `training: 16 chunks · 256 tokens of max 256 (chunks stop at EOS) · 2.62 tok/s · 6324 ms/chunk · loss masked to 11,262 of 256,000 ids` (no `learning rate ×0.5` note), `loss: EMA 14.693 · next-token 9.364 · MTP 6.749` (same values as the v1.47.1 run: deterministic), top-1 1.6%, `unseen: NLL 8.602 (12.41 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`, checkpoint `proto_1227_023218`, 7/7 checks ✓ (`training: 16 / 16 chunks`), `vs previous run (16 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% · unseen NLL +0.000 · speed −0.86 tok/s`; history `#1  12-27 02:34 · 16 chunks · fresh weights / 256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602 / 2.62 tok/s · proto_1227_023218 · loss masked to 11,262 ids` (count once; #2 is the 02:10 16-chunk run); report dialog `Automatic prototype report` 6,068-char body, 103 lines (`app: 1.47.2 (versionCode 84) · package com.iqmax.ima`, `budget: 16 chunks`, no rate line, training line without rate note); spinner set back to Quick; 0 crash lines.
+- Updater: before publish the stored check (02:37:18) read `Up to date: v1.47.2 (latest release: v1.47.1).`; after publish attempt 0 (02:39:25) still `latest release: v1.47.1` (publish lag), attempt 1 (02:39:51) `Up to date: v1.47.2 (latest release: v1.47.2). / Last check: 2026-12-27 02:39:51`; 0 crash lines.
+- Not exercised on the emulator: the microSD-first tie rule (needs two streams with the same
+  modification time), a continued run, an arm64 device, a physical phone.
+- No new benchmark: one comparator change and one Long product.
+
 ### v1.47.1 Automatic stream choice + v1.47.0 doc corrections, build 529
 
 - Host JVM: 177 tests in 24 classes, 0 failed; `PrototypeTextTest` 56 tests (new
