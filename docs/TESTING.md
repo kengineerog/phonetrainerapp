@@ -15,14 +15,16 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has twenty-six JVM unit-test classes since v1.49.7 (twenty-five since v1.49.6, twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
+The Android app module has twenty-seven JVM unit-test classes since v1.49.8 (twenty-six since v1.49.7, twenty-five since v1.49.6, twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (64 tests since v1.49.5, added in v1.16.0),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
 with metrics, mask notes and error arms; since v1.46.1: saved arm config line, non-object arm
 entries skipped, non-object run entries not counted),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
-`File` overloads of `PrototypeStore`), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
+`File` overloads of `PrototypeStore`), `CoreHistoryTest` (8 tests since v1.49.8: the history entry,
+62 string forms of org.json `optDouble`, the hex float difference, the non-finite refusal, the append
+rule, the seed rule and `PrototypeStore` history through the core), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
 calculation) and `TrainingFormTest` (5 tests since v1.28.1, added in v1.28.0: defaults, stored-form round trip,
 engine config JSON `configJson` with the gating rules, max chunks 0 = all, clamping and
@@ -41,16 +43,19 @@ fallback, round trip, choices and clamp) and `DatasetsFormTest` (5 tests since v
 defaults and per-field fallback including non-string values, round trip, live clamps with
 trimming, de-duplication and bounds, stored bad values; `keepListedKeepsOnlyListedPathsInOrder`
 added in v1.31.1: a saved list keeps only listed paths in saved order, trimmed and
-de-duplicated), `UpdateCacheTest` (6 tests since v1.49.7, added in v1.49.7: `sizeAndDigestMatchIsAReusableDownload`,
+de-duplicated), `UpdateCacheTest` (7 tests since v1.49.8, added in v1.49.7: `sizeAndDigestMatchIsAReusableDownload`,
 `sizeMismatchOrOtherDigestIsAMiss`, `unreadableOrMissingHashIsAMissWhenTheReleaseListsADigest`,
-`noReleaseDigestNeedsOnlyASizeMatch`, `verifiedTextFollowsTheHit`, and
+`noReleaseDigestNeedsOnlyASizeMatch`, `verifiedTextFollowsTheHit`,
+`hashIsNeededOnlyWhenTheDigestCanDecide` (added in v1.49.8: named codes and `cachedApkNeedsHash`), and
 `coreHashOfACachedFileFeedsTheDecision` with a temp file hashed by `CoreNative.sha256File`),
-`UpdateVersionTest` (5 tests since v1.49.7; `newerReleaseWinsPartByPart`,
+`UpdateVersionTest` (6 tests since v1.49.8; `newerReleaseWinsPartByPart`,
 `missingOrNonNumericPartsCountAsZero`, `prefixesSuffixesAndSpacesAreHandled` through
 `CoreNative.versionNewer`, and `networkErrorKindsThroughTheCore` for kinds 1, 2, 3 and another kind
 through `CoreNative.netError`, added in v1.49.6; and `trimMatchesKotlinStringTrimForEveryBmpChar`,
 added in v1.49.7: the core rule against the replaced Kotlin rule for all 65,536 BMP characters,
-before and after the numbers; it found 720 differences from the ASCII-only digit parse), `NetErrorTest` (2 tests, added in v1.31.2; since v1.49.6 the text
+before and after the numbers; it found 720 differences from the ASCII-only digit parse; and
+`multiDigitInputsMatchKotlinToIntOrNull`, added in v1.49.8: 22 multi-digit pairs against the replaced
+Kotlin rule, incl. an astral digit), `NetErrorTest` (2 tests, added in v1.31.2; since v1.49.6 the text
 comes from the core `netError`: `UnknownHostException`,
 `ConnectException`, `NoRouteToHostException` and `SocketTimeoutException` give `NetError.TEXT` =
 `network unavailable (no connection or timeout)`; an `IOException` with another message, a
@@ -896,6 +901,41 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.8 Run-history JSON in the Rust core, build 540
+
+- Rust: `cargo test --release --locked` in `appcore/` → 63 passed on Windows (64 on Unix hosts), 0 failed
+  (new `protohistory.rs` tests: `entry_keeps_the_key_numbers_and_defaults`,
+  `entry_fields_follow_org_json_coercion`, `non_finite_numbers_refuse_the_entry`,
+  `append_keeps_twelve_newest_first`, `seed_needs_a_ready_result_and_uses_saved_times`; new
+  `jsonfields.rs` tests: `double_reader_follows_org_json`,
+  `double_string_exponents_follow_big_decimal_then_double`). The first run failed one new test
+  (`entry("not json", 7)` expected time 7; the rule returns the fallback 1000 like `optLong` on
+  a missing key); the test was corrected.
+- Host JVM: 206 tests in 27 classes, 0 failed; new `CoreHistoryTest` 8 tests
+  (`entryMatchesOrgJsonOnATypicalResult`, `entryMatchesOrgJsonOnEveryFieldType`,
+  `doubleStringsMatchOrgJson` with 62 string forms, `hexFloatStringsAreTheDocumentedDifference`,
+  `nonFiniteNumbersAreRefusedLikeOrgJson`, `appendMatchesTheOldArrayRule`,
+  `seedMatchesTheOldSeedRule`, `storeHistoryGoesThroughTheCore`); `UpdateCacheTest` 7 tests (new
+  `hashIsNeededOnlyWhenTheDigestCanDecide`: named codes and `cachedApkNeedsHash`);
+  `UpdateVersionTest` 6 tests (new `multiDigitInputsMatchKotlinToIntOrNull`, 22 pairs incl. the
+  astral digit U+1D7CF; the three rule tests keep a short JNI smoke set, the full cases stay in
+  the Rust tests).
+- Build 540: the first run failed the test compile (`JSONObject.keySet()` is not in the Android
+  test classpath; replaced by `names()`); the second run failed
+  `CoreHistoryTest.entryMatchesOrgJsonOnATypicalResult` (it compared two `JSONObject`s with
+  `equals`, which is identity in org.json; now compared field by field); the third run:
+  `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL in 45 s,
+  EXIT=0; `grep -c '^w: '` = 0, no `warning` lines.
+- Libraries: `libima_core.so` rebuilt from `ima_core` 0.15.0 (NDK 28.2.13676358): 709,208 B
+  arm64-v8a, 794,216 B x86_64, 59 Java exports each. Engine and tokenizer unchanged.
+- APK: 12,562,573 B, SHA-256 `8caf017ae1acf22e98d52c88481512225be69f0d469ab7382bc8d94038b516a4`,
+  versionCode 94 / 1.49.8, cert unchanged, packaged `libima_core.so` 709,208 / 794,216 B.
+- Emulator (main AVD `ima_test`, API 37; v1.49.7 installed, then v1.49.8): v1.49.7 (versionCode 93) installed; with v1.49.8 published, the v1.49.7 app's launch check at 09:36:26 found v1.49.8 and auto-downloaded the APK (`Installed: v1.49.7 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.8 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`); Check now at 09:45:22 and 09:45:27 showed `Update v1.49.8 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.` in 2.4 s each with no download: the cached-APK branch of the v1.49.7 app (`cachedApkNeedsHash` + `cachedApkHit` + core `sha256File`); `adb install -r` of the v1.49.8 release APK over v1.49.7 (versionCode 94); launch check at 09:45:49 and Check now at 09:46:55: `Installed: v1.49.8 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.8 (latest release: v1.49.8).`; Hardware card: `Computed by the Rust core: ima_core 0.15.0 (Rust).`; fresh Custom 16 run on fresh AVD data (dataset input.txt 1.1 MB downloaded, vocabulary 11,262 tokens, stream auto_1227_094921.tokens 480,812 tokens): READY in 84 s → checkpoint `proto_1227_094922` (256 tokens, EMA 14.693, next 9.364, top-1 1.6%, eval 8.602, 3.79 tok/s); Dashboard card `RUN HISTORY — newest first (1 run)` and report dialog `RUN HISTORY (newest first, 1 run)` with the same entry `#1  12-27 09:50 · 16 chunks · fresh weights` / `256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602` / `3.79 tok/s · proto_1227_094922 · loss masked to 11,262 ids` (history file seeded and appended through the core); crash buffer 0 lines.
+- Not exercised: tapping `Install update` through the Android system installer; a cached APK
+  that becomes unreadable or has the wrong size on the device (host-tested); a history file
+  with hand-edited non-finite or exotic string numbers on the device (host-tested: 62 forms);
+  arm64; a physical phone.
 
 ### v1.49.7 Kotlin-exact version parsing, pure cached update APK rule, build 539
 

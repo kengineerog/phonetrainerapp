@@ -49,7 +49,7 @@ app/src/main/java/com/iqmax/ima/
   RestoreIndex.kt           restoreIndex: spinner index after a rebuild or Rescan (key match, else previous position clamped), thin wrapper over the Rust core since v1.44.0, host-tested (v1.29.1)
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
-  PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
+  PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests; since v1.49.8 history entry, seed and append JSON through the Rust core
   PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream, isCheckpointStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream; v1.48.0: isCheckpointStream, pickStream −1 when no stream fits, tokenStreams/StreamFile, newestTokenStream, continueCheckpoint; v1.49.0: budgetPrefKey/budgetPrefIndex, customChunksFromTyped, trainMoreLabel)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard choices (budget index 0..3 with 3 = Custom, custom budget chunks, start mode, Continue checkpoint, manual-check length and boundary switch)
@@ -71,8 +71,8 @@ app/src/main/java/com/iqmax/ima/
   SettingsScreen.kt         Settings screen
   TrainingService.kt        foreground service (dataSync) with notification controls
   UpdateVersion.kt          top-level `versionNewer(remote, local)`: the update release compare through the Rust core (v1.49.6)
-  UpdateCache.kt            `cachedApkHit` / `cachedApkVerified`: pure reuse rule for a cached update APK (v1.49.7)
-  Update.kt                 GitHub Releases update check, download, SHA-256 verify, installer intent; since v1.49.6 `isNewer` compares versions through the core (`UpdateVersion.kt`) and the cached-APK hash uses `CoreNative.sha256File` (unreadable file = cache miss); since v1.49.7 the reuse decision is `cachedApkHit`
+  UpdateCache.kt            `cachedApkHit` / `cachedApkVerified` / `cachedApkNeedsHash`: pure reuse rule for a cached update APK, named hit codes `CACHE_MISS` / `CACHE_SIZE_VERIFIED` / `CACHE_SHA256_VERIFIED` (v1.49.7; named codes and hash decision v1.49.8)
+  Update.kt                 GitHub Releases update check, download, SHA-256 verify, installer intent; since v1.49.6 `isNewer` compares versions through the core (`UpdateVersion.kt`) and the cached-APK hash uses `CoreNative.sha256File` (unreadable file = cache miss); since v1.49.7 the reuse decision is `cachedApkHit` / `cachedApkVerified`; since v1.49.8 `cachedApkNeedsHash` decides when the cached hash is needed and the hit codes are named constants
 app/src/main/AndroidManifest.xml
 tools/device_probe.sh       adb hardware/software probe (no root)
 docs/                       project documentation (this directory)
@@ -191,8 +191,11 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   (the cache never crosses directories) and turns a leftover `running` status into `interrupted`
   (status only, no run fields); `loadHistory` seeds a single entry from a saved ready result on
   first use; `historyBeforeRun` also writes those seeded entries on first use; nothing is
-  invented. The internal `File` overloads take the directory directly, so the file rules run in
-  host JVM tests (`PrototypeStoreTest`, 10 tests in a temporary directory).
+  invented. Since v1.49.8 `historyEntry`, `loadHistory` and `appendHistory` get the entry, the
+  seed and the appended array from the Rust core (`protohistory.rs`); a non-finite double in the
+  result refuses the entry (Kotlin throws `JSONException`). The internal `File` overloads take the
+  directory directly, so the file rules run in host JVM tests (`PrototypeStoreTest`, 10 tests in a
+  temporary directory; `CoreHistoryTest`, 8 tests through the core).
 * `StreamIdentity` (`StreamIdentity.kt`): identity of a token stream: `name`, `bytes`, `tokens`
   (`bytes / 4`) and `sha256` of the whole stream file. `hash(file)` / `hash(ctx, uri, name)` /
   `hash(InputStream, name)` compute it; `toJson` / `parse` / `read(dir)` /
@@ -532,7 +535,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.14.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.15.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -549,7 +552,8 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
 (token-stream sidecar `stream.json` of `StreamIdentity`); step 4f (v1.45.1) added `src/jsonfields.rs`
 (shared org.json 20240303-compatible field readers, moved from `forms.rs` and `hf.rs`); step 4g
 (v1.49.6) added `src/netupdate.rs` (update version compare and Datasets network-error text; since
-v1.49.7 with the Kotlin-exact trim and digit rules):
+v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
+`src/protohistory.rs` (run-history JSON of the automatic prototype):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -704,7 +708,19 @@ v1.49.7 with the Kotlin-exact trim and digit rules):
   trims the 28 characters of Kotlin `Char.isWhitespace` (NBSP included; U+0085, U+180E and U+FEFF
   kept) and `parse_part` parses dot parts like Kotlin `toIntOrNull()` (optional sign, decimal
   digits of the 36 BMP Unicode `Nd` blocks, Int range); 6 host unit tests.
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (56 functions since
+* `appcore/src/protohistory.rs` (v1.49.8, step 4h): `entry_json(result_json, fallback_time)`
+  (history entry of 13 fields via the org.json readers; a non-finite double returns None),
+  `append_json(old_json, result_json, now)` (new entry first, then the first 11 old entries
+  unchanged; `MAX = 12`), `seed_json(result_json)` (one entry only when `status` is `"ready"`,
+  `time` = `optLong("finishedAt", optLong("time", 0))`). 5 host unit tests. Used by
+  `CoreNative.historyEntry` (`PrototypeStore.historyEntry`), `CoreNative.historyAppend`
+  (`PrototypeStore.appendHistory`) and `CoreNative.historySeed` (`PrototypeStore.loadHistory`).
+  `jsonfields.rs` gains `opt_double` = org.json `optDouble` (2 new tests; hex float strings are
+  the documented difference).
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (59 functions since
+  v1.49.8: `nativeHistoryEntry(resultJson, fallbackTime)`, `nativeHistoryAppend(oldJson, resultJson, now)`
+  and `nativeHistorySeed(resultJson)` return the entry, the new array or the seed array (null on a
+  refused entry); 56 since
   v1.49.6: `nativeVersionNewer(remote, local)` returns a boolean and `nativeNetError(kind, message)`
   returns the error text; 54 since
   v1.45.0: `nativeStreamIdentityParse(text)` returns `String[3]` = name, bytes decimal text,
@@ -792,8 +808,8 @@ v1.49.7 with the Kotlin-exact trim and digit rules):
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (692,328 B) and `x86_64`
-  (774,336 B), NDK 28.2.13676358, Android 29, 56 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (709,208 B) and `x86_64`
+  (794,216 B), NDK 28.2.13676358, Android 29, 59 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
@@ -959,7 +975,9 @@ package installer from Settings. Since v1.49.6 the version comparison runs in th
 helper `cachedApkHit` / `cachedApkVerified` (`UpdateCache.kt`): 2 = size and SHA-256 match, 1 = size
 only (release lists no digest), 0 = miss; the hash is read only when the release lists a digest
 (with no digest an unreadable cached file with the right size shows `size verified`; before
-v1.49.7 the always-computed hash failed the check there).
+v1.49.7 the always-computed hash failed the check there). Since v1.49.8 `Updates.check` calls
+`cachedApkNeedsHash` and compares `hit != CACHE_MISS`; the hit codes are named constants
+(`CACHE_MISS`, `CACHE_SIZE_VERIFIED`, `CACHE_SHA256_VERIFIED`).
 
 ## Native engine
 

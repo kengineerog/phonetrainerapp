@@ -5,6 +5,109 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.8: Rust core migration step 4h — run-history JSON, org.json optDouble, cached-APK rule owner
+
+### 1. What problem or opportunity was identified
+The v1.49.7 audit named `PrototypeStore` run-history JSON as the next small Kotlin module for
+the Rust core: the history entry, the first-use seeding and the append rule used org.json
+coercion rules (`optLong`, `optInt`, `optDouble`, `optString`) and had only host tests against
+org.json. `jsonfields.rs` had no double reader, so `optDouble` had to be written to org.json
+20240303 semantics first. The same audit noted that the cached-APK hash decision had no single
+owner (`sizeOk` guard inline in `Updates.check`), that `UpdateCache.kt` returned bare numbers,
+that `UpdateVersionTest` repeated rule cases already covered in Rust, and that `netupdate.rs`
+comments named an old parity test.
+
+### 2. What was investigated
+org.json 20240303 `optDouble` / `optNumber` / `stringToNumber` (read from the jar and probed on
+the host JVM with `OptDoubleProbe.java` and `OptDoubleProbe2.java`): a JSON number as `f64`; a
+string gated by an ASCII digit or `-` as first character; decimal notation through
+`BigDecimal(String)` when the syntax fits and the exponent is in −2,147,483,647..=2,147,483,648,
+else `Double.valueOf` (trailing `d`/`f`/`D`/`F` suffix and spaces ≤ U+0020 accepted, finite
+result); integer notation with the leading-zero rule; hex float strings (`"0x1.8p1"` → 3.0)
+reachable only through `Double.valueOf`. The Kotlin `historyEntry`, `loadHistory` seed and
+`appendHistory` code in `PrototypeStore.kt`, `CoreNative.kt` and the `UpdateCache`/`Update`
+cached branch.
+
+### 3. What changes were implemented
+- `appcore/src/protohistory.rs` (new, 275 lines): `MAX = 12`; `entry_json(result_json, fallback_time)`
+  (13 fields: `time` = `optLong("finishedAt", fallback)`, `budgetChunks`/`vocabLossMask` =
+  `optInt(..., 0)`, `resumedTokens`/`trainedTokens` = `optLong(..., 0)`, `loss`/`lossNext`/
+  `top1Acc`/`evalNll` = `optDouble(..., -1.0)`, `tokensPerSec` = `optDouble(..., 0.0)`,
+  `startWeights`/`resumedFrom`/`checkpoint` = `optString(..., "")`; a non-finite double returns
+  `None`), `append_json(old, result_json, now)` (new entry first + first 11 old entries
+  unchanged), `seed_json(result_json)` (one entry only for status `"ready"`, `time` =
+  `optLong("finishedAt", optLong("time", 0))`). 5 Rust tests.
+- `appcore/src/jsonfields.rs` (469 lines): `opt_double` and its helpers (`decimal_parts`,
+  `decimal_f64`, `big_decimal_value`, `string_to_number_f64`); 2 new Rust tests
+  (`double_reader_follows_org_json`, `double_string_exponents_follow_big_decimal_then_double`).
+- `appcore/src/bridge.rs`: `nativeHistoryEntry(resultJson, fallbackTime)`,
+  `nativeHistoryAppend(oldJson, resultJson, now)`, `nativeHistorySeed(resultJson)`; 59 exports.
+  `appcore/src/lib.rs`, `Cargo.toml`, `Cargo.lock`: `ima_core` 0.15.0.
+- `app/src/main/java/com/iqmax/ima/PrototypeStore.kt`: `historyEntry`, `loadHistory` and
+  `appendHistory` go through `CoreNative`; a null entry throws
+  `JSONException("JSON does not allow non-finite numbers.")`; `HISTORY_MAX` removed (core `MAX`).
+  A seeded ready result with a non-finite number now reads as empty (before, `loadHistory` threw).
+- `app/src/main/java/com/iqmax/ima/CoreNative.kt`: wrappers and KDoc for the three calls (59
+  functions).
+- `app/src/main/java/com/iqmax/ima/UpdateCache.kt`: `CACHE_MISS = 0`, `CACHE_SIZE_VERIFIED = 1`,
+  `CACHE_SHA256_VERIFIED = 2`, `cachedApkNeedsHash(cachedSize, assetSize, assetSha)`;
+  `Update.kt` uses it and tests `hit != CACHE_MISS`.
+- `appcore/src/netupdate.rs`: comments name `trimMatchesKotlinStringTrimForEveryBmpChar`.
+- Tests: `CoreHistoryTest` (new, 8 tests; reference `JSONObject`/`JSONArray` code in the test
+  file, 62 string forms); `UpdateCacheTest` (new `hashIsNeededOnlyWhenTheDigestCanDecide`, 7
+  tests); `UpdateVersionTest` (smoke asserts, new `multiDigitInputsMatchKotlinToIntOrNull`, 22
+  pairs incl. the astral digit U+1D7CF, 6 tests); `PrototypeStoreTest` 10 tests unchanged.
+
+### 4. Which files and components were affected
+Rust core (`appcore/src/protohistory.rs` new, `jsonfields.rs`, `bridge.rs`, `lib.rs`,
+`netupdate.rs`, `Cargo.toml`, `Cargo.lock`, `jniLibs/{arm64-v8a,x86_64}/libima_core.so`); app
+(`PrototypeStore.kt`, `CoreNative.kt`, `UpdateCache.kt`, `Update.kt`); tests
+(`CoreHistoryTest.kt` new, `UpdateCacheTest.kt`, `UpdateVersionTest.kt`); docs (README,
+CHANGELOG, DEVELOPMENT_LOG, PROJECT_STATUS, FEATURES, ARCHITECTURE, TESTING, RUST_MIGRATION).
+
+### 5. Why the chosen implementation was appropriate
+`protohistory.rs` mirrors the replaced Kotlin rules field for field with the shared org.json
+readers, so the history file keeps its 13 fields and its 12-entry limit; the Kotlin file I/O
+and the `prototype.json` cache stay where they are. Writing a real org.json-compatible
+`opt_double` in `jsonfields.rs` lets every later module use it. Putting the hash decision in
+`cachedApkNeedsHash` gives the cached-APK reuse rule one owner and keeps `Updates.check` short.
+The `CoreHistoryTest` reference code is the old Kotlin/org.json implementation, so the core is
+checked against the replaced behaviour on the host.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --locked --offline` in `appcore/` → 63 passed on Windows (64 on
+  Unix hosts), 0 failed. The first run failed one new test (`entry("not json", 7)` expected time
+  7, the rule returns the fallback 1000 like `optLong` on a missing key); the test was corrected.
+- Libraries: rebuilt with `buildcore1498.sh` (NDK 28.2.13676358): arm64-v8a 709,208 B, x86_64
+  794,216 B, 59 exports each; copied to `jniLibs`.
+- Build 540: the first run failed the test compile (`JSONObject.keySet()` is not in the Android
+  test classpath; replaced by `names()`); the second run failed
+  `CoreHistoryTest.entryMatchesOrgJsonOnATypicalResult` (it compared two `JSONObject`s with
+  `equals`, which is identity in org.json; now compared field by field); the third run:
+  BUILD SUCCESSFUL in 45 s, EXIT=0, 206 tests in 27 classes, 0 failed, `grep -c '^w: '` = 0, no
+  `warning` lines. APK 12,562,573 B `8caf017a…38b516a4`, versionCode 94 / 1.49.8, cert
+  unchanged, packaged `libima_core.so` 709,208 / 794,216 B; engine and tokenizer unchanged.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.7 from the previous round): v1.49.7 (versionCode 93) installed; with v1.49.8 published, the v1.49.7 app's launch check at 09:36:26 found v1.49.8 and auto-downloaded the APK (`Installed: v1.49.7 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.8 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`); Check now at 09:45:22 and 09:45:27 showed `Update v1.49.8 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.` in 2.4 s each with no download: the cached-APK branch of the v1.49.7 app (`cachedApkNeedsHash` + `cachedApkHit` + core `sha256File`); `adb install -r` of the v1.49.8 release APK over v1.49.7 (versionCode 94); launch check at 09:45:49 and Check now at 09:46:55: `Installed: v1.49.8 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.8 (latest release: v1.49.8).`; Hardware card: `Computed by the Rust core: ima_core 0.15.0 (Rust).`; fresh Custom 16 run on fresh AVD data (dataset input.txt 1.1 MB downloaded, vocabulary 11,262 tokens, stream auto_1227_094921.tokens 480,812 tokens): READY in 84 s → checkpoint `proto_1227_094922` (256 tokens, EMA 14.693, next 9.364, top-1 1.6%, eval 8.602, 3.79 tok/s); Dashboard card `RUN HISTORY — newest first (1 run)` and report dialog `RUN HISTORY (newest first, 1 run)` with the same entry `#1  12-27 09:50 · 16 chunks · fresh weights` / `256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602` / `3.79 tok/s · proto_1227_094922 · loss masked to 11,262 ids` (history file seeded and appended through the core); crash buffer 0 lines.
+
+### 7. Results
+v1.49.8 released: commit `57b02e0`, tag `v1.49.8`, release id `499818205`. Step 4h moves
+`PrototypeStore` history JSON to the core, adds the org.json `optDouble` reader and closes the
+three v1.49.7 audit notes: the v1.49.7 cached-APK wiring now runs on the device (two cached
+checks in the v1.49.7 app through `cachedApkNeedsHash` + `cachedApkHit` + core `sha256File`), the
+hash rule has one owner, and `UpdateVersionTest` is shorter. The next candidates are
+`PrototypeFormat` text formatting (64 host tests as the parity oracle, a large JNI surface);
+`PrefsJson` and `PrototypePrefs` stay Kotlin.
+
+### 8. What remains unresolved
+- Tapping `Install update` through the Android system installer was not exercised.
+- A cached update APK that becomes unreadable or has the wrong size on the device was not
+  provoked; the rule is host-tested (`UpdateCacheTest`).
+- A history file with hand-edited non-finite or exotic string numbers on the device was not
+  provoked; `CoreHistoryTest` covers 62 string forms on the host.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.7: Kotlin-exact version parsing in the core, pure cached update APK rule, device update path through the core
 
 ### 1. What problem or opportunity was identified
