@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has twenty-four JVM unit-test classes since v1.46.0 (twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (55 tests since v1.47.0, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (56 tests since v1.47.1, added in v1.16.0),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
 with metrics, mask notes and error arms; since v1.46.1: saved arm config line, non-object arm
@@ -886,6 +886,30 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.47.1 Automatic stream choice + v1.47.0 doc corrections, build 529
+
+- Host JVM: 177 tests in 24 classes, 0 failed; `PrototypeTextTest` 56 tests (new
+  `automaticStreamChoiceSkipsTooShortNewestStreams`: `minStreamTokens` 2 at 1 chunk and at 0,
+  242 at 16, 498 at 32, 2,034 at 128, 2,162 at 136, 65,522 at 4,096 chunks; `pickStream` newest
+  fits → 0, newest too short → 1, 2,033 vs 2,034 → 2, exact fit → 0, none fits → 0 (newest), the
+  emulator 86-token probe stream vs 16 chunks → 0 alone and → 1 next to 480,812 tokens, empty
+  list → −1; the custom budget test pins `autoBudgetName(32)` = `Quick` and
+  `autoBudgetName(128)` = `Standard`).
+- Focused `./gradlew --no-daemon :app:testDebugUnitTest --tests "com.iqmax.ima.PrototypeTextTest"`
+  → BUILD SUCCESSFUL in 2m 17s.
+- Build 529: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 3m 23s, 0 warnings, 177 tests.
+- Rust: unchanged; 50 passed on Windows (51 on Unix hosts); `ima_core` 0.12.0, 54 JNI exports,
+  libraries 688,008 / 770,216 B unchanged.
+- APK: 12,534,665 B, SHA-256 `1e1a395ebecf5e64a9a945286948b8486fe44e4eccfd43ab913a9cfa28942e2c`, versionName 1.47.1, versionCode 83, cert
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`, ABIs arm64-v8a + x86_64,
+  packaged `libima_core.so` 688,008 / 770,216 B.
+- Emulator (v1.47.1 over v1.47.0 data; crash buffer cleared): install Success, versionCode 83 / 1.47.1; Training `Tokenize raw file…` → `[internal] probe_short.txt (172 B)` made a new newest stream `[microSD] probe_short.txt_87556.tokens (324 B · ~81 tokens)` (3 s); Dashboard spinner at Quick, picked `Custom budget (set chunks below)` (field `1`), typed `16` → info `Custom: 16 chunks × 16 tokens (256 tokens)` (no rate note, ×1.0), `Start` (fresh weights) → RUNNING at 8 s → READY at 93 s: `budget: 16 chunks`, `data: input.txt_32010.tokens`, `token stream: input.txt_32010.tokens (480,812 tokens, microSD)` (the newer 81-token stream was skipped; before v1.47.1 it was refused), `training: 16 chunks · 256 tokens of max 256 (chunks stop at EOS) · 3.48 tok/s · 4684 ms/chunk · loss masked to 11,262 of 256,000 ids` (no `learning rate ×0.5` note), `loss: EMA 14.693 · next-token 9.364 · MTP 6.749`, top-1 1.6%, `unseen: NLL 8.602 (12.41 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`, checkpoint `proto_1227_020929`, 7/7 checks ✓ (`training: 16 / 16 chunks`), `vs previous run (136 chunks): next-token loss +0.463 · loss EMA −0.316 · top-1 accuracy −4.5% · unseen NLL −0.224 · speed +0.75 tok/s`; history `#1  12-27 02:10 · 16 chunks · fresh weights / 256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602 / 3.48 tok/s · proto_1227_020929 · loss masked to 11,262 ids` (count once; #2 is the 136-chunk run); report dialog `Automatic prototype report` 6,049-char body, 103 lines (`app: 1.47.1 (versionCode 83) · package com.iqmax.ima`, `budget: 16 chunks`, no rate line, training line without rate note); spinner set back to Quick; 0 crash lines.
+- Updater: before publish the stored check (02:14:11) and one `Check now` tap (02:14:11) read `Up to date: v1.47.1 (latest release: v1.47.0).`; after publish attempt 0 (02:17:23) `Up to date: v1.47.1 (latest release: v1.47.1). / Last check: 2026-12-27 02:17:23`; 0 crash lines.
+- Not exercised: custom `Train more`, a custom count equal to a preset on the emulator, the
+  system share sheet target choice, an arm64 device, a physical phone.
+- No new benchmark: one sort of a few file candidates before a run.
 
 ### v1.47.0 Custom Automatic prototype budget, build 528
 

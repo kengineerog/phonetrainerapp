@@ -50,7 +50,7 @@ app/src/main/java/com/iqmax/ima/
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
-  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT)
+  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard choices (budget index 0..3 with 3 = Custom, custom budget chunks, start mode, Continue checkpoint, manual-check length and boundary switch)
   TrainingForm.kt           saved Training-tab Configuration form: Form (domain values), option lists, clamped, index helpers, toJson/fromJson, configJson (engine keys + flipScale), load/save in prefs key train_form_json (v1.28.0; domain values and configJson since v1.28.1)
@@ -296,9 +296,17 @@ values are described in the README; this is the call structure):
    and `PrototypeFormat.autoCustomLabel(chunks, 16)` prints `Custom: N chunks × 16 tokens (X tokens)`
    plus `rateNote(autoLearnScale(N))` in the info line under the field. `DashboardScreen.budgetChunks()`
    feeds `startAuto` and `startMore`; a Custom run uses the same `autoLearnScale(maxChunks)` rate
-   rule (1.0 below 128 chunks, 0.5 from 128 chunks up), has no entry in `AUTO_BUDGETS`, and is shown
-   as `N chunks` in history, detail, report and the vs-previous line (`formatHistory` builds one
-   `budgetText`, so an unnamed budget prints its count once).
+   rule (1.0 below 128 chunks, 0.5 from 128 chunks up), has no entry in `AUTO_BUDGETS`, and (unless the
+   count is 32, 128 or 512) is shown as `N chunks` in history, detail, report and the vs-previous line
+   (`formatHistory` builds one `budgetText`, so an unnamed budget prints its count once).
+   Since v1.47.1 `AutoPrototype.findTokenStream(ctx, needTokens)` merges the internal and microSD
+   (SAF) `.tokens` streams (positive length; tokens = bytes / 4), sorts them newest first
+   (`lastModified`, microSD first on a tie) and calls `PrototypeFormat.pickStream(tokens, need)` with
+   `need = PrototypeFormat.minStreamTokens(maxChunks, 16)`; `pickStream` returns the newest stream
+   that fits, or index 0 (the newest stream) when none fits, so the short-stream refusal still names
+   it. `minStreamTokens` = (chunks − 1) × chunkTokens + 2 is the one owner of the need and is also
+   used by `PrototypeFormat.shortStreamError`; a newer but too-short stream is skipped when an older
+   stream can fill the budget.
    `AutoPrototype.train` stores the same start index in `Storage.prefs` as `train_resume_tokens`
    (with `train_max_chunks`, `train_chunk_tokens`, `train_ckpt_every`, `train_ckpt_name`,
    `train_token_file` / `train_token_uri`), which `TrainingService` reads back for its start call.

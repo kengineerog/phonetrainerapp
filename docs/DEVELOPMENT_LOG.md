@@ -5,6 +5,92 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.47.1: automatic stream choice that fits the budget, and v1.47.0 doc corrections
+
+### 1. What problem or opportunity was identified
+
+The v1.47.0 audit found that the automatic run reuses only the newest token stream. On the emulator
+the newest stream was an 86-token probe stream, so a Custom 136-chunk run was refused ("has only
+86 tokens left from token 0; the 136-chunk budget needs at least 2,162 tokens") while a
+480,812-token stream existed; the refusal text says "Pick another token stream", a choice the
+Automatic card does not offer. Custom budgets (1–4,096 chunks) make this trap common, so the
+stream choice is fixed in this version. The audit also listed factual doc defects in v1.47.0: the
+doubled history count was attributed to v1.28.0 though it started in v1.15.0 (the host test pinned
+it since v1.16.0); "custom runs show as N chunks" is wrong for counts equal to 32, 128 or 512
+(naming is by chunk count); the v1.47.0 README row repeated "installed over v1.46.1 data"; the
+status page had repeated "0 crash lines" and a nested updater time; the features row had a typo in
+the `×1.0` note.
+
+### 2. Investigation
+
+`AutoPrototype.findTokenStream(ctx)` (v1.30.0) took the newest internal `.tokens` file
+(`maxByOrNull { it.lastModified() }`) and the newest SAF `.tokens` document and preferred the SAF
+one when it was at least as new. The run then called `PrototypeFormat.shortStreamError(tk.name,
+streamOffset, streamTokens, maxChunks, CHUNK_TOKENS)` which computes the need as
+`(budgetChunks - 1) * chunkTokens + 2` and refuses when the stream has fewer tokens from
+`streamOffset`. Streams are int32 LE tokens, so a file of N bytes holds N / 4 tokens. The SA vault
+in `Storage.safTokenDocs` lists `.tokens` documents on the microSD tree; `DocumentFile.length()`
+gives their bytes. `git log -S` shows `PrototypeReport` and the fallback name
+(`ifEmpty { "$chunks chunks" }` plus the appended count) arrived in v1.15.0 (6735a37) and the
+pinned history test in v1.16.0 (487d98d).
+
+### 3. Changes
+
+- `app/src/main/java/com/iqmax/ima/PrototypeFormat.kt`: `minStreamTokens(chunks, chunkTokens)` =
+  `(chunks - 1).coerceAtLeast(0) * chunkTokens + 2`; `pickStream(tokens, need)` returns the first
+  (newest) index with `tokens >= need`, else 0 (the newest stream, so the refusal names it), or -1
+  for an empty list; `shortStreamError` now reads `minStreamTokens`; `autoCustomLabel` computes
+  `autoLearnScale(c)` once.
+- `app/src/main/java/com/iqmax/ima/Auto.kt`: `findTokenStream(ctx, needTokens)` merges the SAF and
+  internal `.tokens` streams (positive length, tokens = bytes / 4; SAF first on a `lastModified`
+  tie), sorts newest first, and returns the stream at `pickStream(tokens, need)`; the caller passes
+  `PrototypeFormat.minStreamTokens(maxChunks, CHUNK_TOKENS)`. The comment at the data step names
+  the rule.
+- `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`: new test
+  `automaticStreamChoiceSkipsTooShortNewestStreams`; the custom budget test adds asserts that
+  `autoBudgetName(128)` is `Standard` and `autoBudgetName(32)` is `Quick`.
+- `app/build.gradle.kts`: versionName 1.47.1, versionCode 83.
+- Docs: v1.47.0 corrections in `README.md`, `CHANGELOG.md`, `DEVELOPMENT_LOG.md`,
+  `PROJECT_STATUS.md`, `FEATURES.md` and `ARCHITECTURE.md`; v1.47.1 entries in all docs; the
+  v1.47.0 GitHub release body is patched for the same corrections.
+- No Rust, JNI, engine, model, storage or prefs format change.
+
+### 4. Why this implementation
+
+The need formula and the choice rule are pure functions next to the existing short-stream error,
+so host tests cover the boundaries and the error text keeps one owner for the token count. The
+choice keeps the previous tie rule (microSD first on equal times) and the previous fallback
+(when no stream fits, the newest stream is returned so the refusal message names it and its
+token counts, unchanged text). Streams are small lists (a few files), so sorting all candidates
+costs nothing measurable. No result field changes: the chosen stream was already recorded as
+`dataSource` and `tokenStream`; the run simply picks a stream that can fill the budget.
+
+### 5. Checks
+
+- Host JVM: 177 tests in 24 classes, 0 failed; `PrototypeTextTest` 56 tests.
+- Focused `PrototypeTextTest` run before the full build: BUILD SUCCESSFUL in 2m 17s.
+- Build 529: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 3m 23s, 0 warnings, 177 tests.
+- Rust: unchanged; 50 Rust tests on Windows (51 on Unix hosts); no parity probe or benchmark.
+- APK: 12,534,665 B, SHA-256 `1e1a395ebecf5e64a9a945286948b8486fe44e4eccfd43ab913a9cfa28942e2c`, versionName 1.47.1, versionCode 83, minSdk 29, ABIs
+  arm64-v8a + x86_64, packaged `libima_core.so` 688,008 / 770,216 B, signing cert unchanged.
+- Emulator (v1.47.1 over v1.47.0 data; crash buffer cleared): install Success, versionCode 83 / 1.47.1; Training `Tokenize raw file…` → `[internal] probe_short.txt (172 B)` made a new newest stream `[microSD] probe_short.txt_87556.tokens (324 B · ~81 tokens)` (3 s); Dashboard spinner at Quick, picked `Custom budget (set chunks below)` (field `1`), typed `16` → info `Custom: 16 chunks × 16 tokens (256 tokens)` (no rate note, ×1.0), `Start` (fresh weights) → RUNNING at 8 s → READY at 93 s: `budget: 16 chunks`, `data: input.txt_32010.tokens`, `token stream: input.txt_32010.tokens (480,812 tokens, microSD)` (the newer 81-token stream was skipped; before v1.47.1 it was refused), `training: 16 chunks · 256 tokens of max 256 (chunks stop at EOS) · 3.48 tok/s · 4684 ms/chunk · loss masked to 11,262 of 256,000 ids` (no `learning rate ×0.5` note), `loss: EMA 14.693 · next-token 9.364 · MTP 6.749`, top-1 1.6%, `unseen: NLL 8.602 (12.41 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`, checkpoint `proto_1227_020929`, 7/7 checks ✓ (`training: 16 / 16 chunks`), `vs previous run (136 chunks): next-token loss +0.463 · loss EMA −0.316 · top-1 accuracy −4.5% · unseen NLL −0.224 · speed +0.75 tok/s`; history `#1  12-27 02:10 · 16 chunks · fresh weights / 256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602 / 3.48 tok/s · proto_1227_020929 · loss masked to 11,262 ids` (count once; #2 is the 136-chunk run); report dialog `Automatic prototype report` 6,049-char body, 103 lines (`app: 1.47.1 (versionCode 83) · package com.iqmax.ima`, `budget: 16 chunks`, no rate line, training line without rate note); spinner set back to Quick; 0 crash lines.
+- Updater: before publish the stored check (02:14:11) and one `Check now` tap (02:14:11) read `Up to date: v1.47.1 (latest release: v1.47.0).`; after publish attempt 0 (02:17:23) `Up to date: v1.47.1 (latest release: v1.47.1). / Last check: 2026-12-27 02:17:23`; 0 crash lines.
+- Release: v1.47.1, id `499416828`, tag `v1.47.1`, asset `IMA-Trainer-1.47.1.apk` 12,534,665 B
+  digest `sha256:1e1a395ebecf5e64a9a945286948b8486fe44e4eccfd43ab913a9cfa28942e2c`; body with the updater line. Code commit `9294c43`.
+
+### 6. What remains open
+
+- `results.json` is still never trimmed; the card and the report show the newest 12.
+- `armSummary` still lives in `ExperimentReport.kt` (shared with the card); minor ownership nit.
+- Custom is stored as spinner index 3 in `proto_budget`: adding a fourth preset later would move
+  the Custom index (a sentinel or a separate key would be stable); left for a later design pass.
+- The clamped number field keeps a typed out-of-range text (`0`, `5000`) until Start or a tab
+  rebuild writes the clamped value back; the info line always shows the effective budget.
+- The `Train more (continue, same budget)` label names the budget in the spinner; kept as is.
+- Not exercised on the emulator: custom `Train more`, a custom count equal to a preset, the
+  system share sheet target choice, an arm64 device, a physical phone.
+
 ## 2026-12-27 — v1.47.0: Custom budget for the Automatic prototype (1–4,096 chunks) and the history line fix
 
 ### 1. What problem or opportunity was identified
@@ -16,7 +102,7 @@ learning lever that does not need an engine change; with only three presets a ph
 past 8,192 tokens, and a run between the presets (for example 64 or 256 chunks) is not possible.
 The v1.46.1 audit notes also recorded that `PrototypeReport.formatHistory` printed
 `N chunks N chunks` for a run whose chunk count has no preset name (true for older 16- and
-64-chunk runs since v1.28.0), because the fallback name already contained the count and the line
+64-chunk runs since v1.15.0), because the fallback name already contained the count and the line
 appended the count again.
 
 ### 2. Investigation
