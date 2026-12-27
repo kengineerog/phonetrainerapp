@@ -5,6 +5,84 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.0: Dashboard budget polish (stable key, field clamp on focus loss, Train more label)
+
+### 1. What problem or opportunity was identified
+
+The v1.47.0 and v1.48.0 logs listed three small defects on the Dashboard Automatic card:
+(a) the budget spinner choice was saved as the spinner index (`proto_budget` 0..3, Custom = 3), so
+a preset added before Custom would silently turn a saved Custom choice into the new preset;
+(b) the Custom number field kept out-of-range typed text (for example `99999`) until Start or a
+tab rebuild; (c) the `Train more (continue, same budget)` label did not say which budget it used.
+A short fourth item came up during this pass: the text watcher used `toIntOrNull`, so a digit
+string longer than `Int.MAX_VALUE` did not update the info line while typing.
+
+### 2. Investigation
+
+`PrototypePrefs.setBudget` wrote the int index; the only reader is `PrototypePrefs.budget`, called
+by `DashboardScreen` at build and in `refreshAuto`. `autoCustomEdit`'s `TextWatcher` clamped
+values with `clampCustomChunks`, updated `customChunksValid` and `proto_custom_chunks`, but wrote
+the text back only in `budgetChunks()` (on Start). The button was created with a fixed string;
+`refreshAuto` already runs when the spinner or the checkpoint list changes and sets its
+visibility.
+
+### 3. Changes
+
+- `app/src/main/java/com/iqmax/ima/PrototypeFormat.kt`: `AUTO_BUDGET_PREF_KEYS`, `budgetPrefKey`,
+  `budgetPrefIndex`, `customChunksFromTyped`, `trainMoreLabel`.
+- `app/src/main/java/com/iqmax/ima/PrototypePrefs.kt`: `setBudget` writes `proto_budget_key` next
+  to `proto_budget`; `budget()` reads the key first and falls back to the old index; both reads
+  go through `SharedPreferences.all` with a safe cast, so a wrong stored type cannot crash.
+- `app/src/main/java/com/iqmax/ima/DashboardScreen.kt`: the text watcher clamps any digit string
+  (Long-safe); `normalizeCustomEdit()` runs on focus loss and on the editor action;
+  `budgetChunks()` calls it when Custom is selected; `currentBudgetChunks()` reads the budget
+  without touching the field; the `Train more` button gets `PrototypeFormat.trainMoreLabel(...)`
+  at build and on refresh; the refresh key includes the current budget chunks.
+- `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`: three new tests (60 tests).
+- `app/build.gradle.kts`: versionName 1.49.0, versionCode 86.
+- `README.md` and the `docs/` files: v1.49.0 entries.
+
+### 4. Why this implementation
+
+A second settings key keeps rollback safe: an older build (v1.47.0–v1.48.0) still reads the int
+index it wrote, so a downgrade does not hit a type error, while new builds follow the stable key.
+The clamp helper returns the last valid count for text that is not a number at all and the limit
+for a digit string that overflows, so every possible field content has a defined result. The
+button label comes from a pure helper, and the refresh key now includes the chunk count so the
+label follows preset and Custom changes without touching the field while the user types.
+
+### 5. Checks
+
+- Host JVM: 181 tests in 24 classes, 0 failed; `PrototypeTextTest` 60 tests.
+- Build 532: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 8m 13s, 0 warnings, 181 tests. The first run of this build failed one new
+  assert (`9223372036854775808` gave the last valid count instead of 4,096: a value above
+  `Long.MAX_VALUE` made `toLongOrNull` return null). The helper was corrected to clamp a digit
+  string that overflows and the test now also checks `Long.MAX_VALUE`, one above it, a longer
+  digit string and a negative overflow. The passing run stalled for about six minutes inside
+  `CoreHashTest` on a 32 MB temp-file write: the host had only about 150 MB of free memory with
+  the emulator open; the write completed when the emulator was stopped, and no test was changed.
+- Rust: unchanged; `cargo test --release --offline --locked` in `appcore/` → 50 passed on Windows (51 on Unix hosts); no new parity probe or benchmark (no core change).
+- APK: 12,539,125 B, SHA-256 `9a5cf6f193fddeb9bee0fa5bf3030f8c3599a078ad8448b06ba7211f19e7ae95`, versionName 1.49.0, versionCode 86, minSdk 29, ABIs
+  arm64-v8a + x86_64, packaged `libima_core.so` 688,008 / 770,216 B, signing cert unchanged.
+- Emulator (v1.49.0 over v1.48.0 data; crash buffer cleared): install Success, versionCode 86 / 1.49.0; `proto_budget` held Custom (index 3) from v1.48.0 and the saved Custom count was 9. After the upgrade the Dashboard showed `Custom budget (set chunks below)`, field `9`, `Custom: 9 chunks × 16 tokens (144 tokens)`, `Train more (continue, 9 chunks)` (old int index read; button label follows the budget). Quick → `Train more (continue, 32 chunks)` (Custom row hidden); Custom again → the key is written. Typing `99999`: field text `99999`, info `Custom: 4096 chunks × 16 tokens (65,536 tokens) · learning rate ×0.5`, button `Train more (continue, 4,096 chunks)`; after focus moved to the manual-check prompt field the field text became `4096`. Clearing the field left it empty with info and button at 4,096; after focus loss the field became `4096`. Typing `0`: info `Custom: 1 chunks × 16 tokens (16 tokens)`, button `Train more (continue, 1 chunk)`; after focus loss the field became `1`. Typing `16`: info `Custom: 16 chunks × 16 tokens (256 tokens)`, button `Train more (continue, 16 chunks)`; after focus loss the field stayed `16`. Tab switch (Dashboard → Training → Dashboard) and app restart both kept Custom, field `16`, button `Train more (continue, 16 chunks)`. A fresh Custom 16 run on the new build: RUNNING at 3 s → READY at 82 s: `budget: 16 chunks`, `start: fresh weights (same deterministic start every run)`, `data: input.txt_74793.tokens`, `vocabulary: 11,262 tokens (reused existing)`, `token stream: input.txt_74793.tokens (480,812 tokens, microSD)`, `training: 16 chunks · 256 tokens of max 256 (chunks stop at EOS) · 3.83 tok/s · 4248 ms/chunk · loss masked to 11,262 of 256,000 ids`, EMA 14.693, next 9.364, top-1 1.6%, unseen NLL 8.602 (12.41 bits/token; same values as the v1.47.2 run on the same stream content), checkpoint `proto_1227_040716`, 7/7 checks ✓, history `#1  12-27 04:08 · 16 chunks · fresh weights / 256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602 / 3.83 tok/s · proto_1227_040716 · loss masked to 11,262 ids`; the card showed `Train more (continue, 16 chunks)`. Spinner reset to Quick: `Train more (continue, 32 chunks)`, Custom row hidden; 0 crash lines.
+- Updater: before publish the stored auto check (04:06:20, made when the app opened on v1.49.0) read `Up to date: v1.49.0 (latest release: v1.48.0).`; after publish `Check now` attempt 0 (04:12:07) read `Up to date: v1.49.0 (latest release: v1.49.0). / Last check: 2026-12-27 04:12:07`; 0 crash lines.
+- Release: v1.49.0, id `499512570`, tag `v1.49.0`, asset `IMA-Trainer-1.49.0.apk` 12,539,125 B
+  digest `sha256:9a5cf6f193fddeb9bee0fa5bf3030f8c3599a078ad8448b06ba7211f19e7ae95`; body with the updater line. Code commit `85d8498`.
+
+### 6. What remains open
+
+- The stored `proto_budget_key` itself is not read back from the device prefs file (app storage is
+  private on the release build): the emulator checks show the old int index is read on upgrade
+  and that Custom 16 survives a restart and a tab switch; the key mapping is covered by host tests.
+- A tab switch still rebuilds the Dashboard from `proto_custom_chunks` and the budget keys (as
+  before), so a typed value that was never clamped by the watcher (non-numeric) is lost on a tab
+  switch rather than kept in the field; the field is normalized on focus loss and on confirm.
+- The `Custom: 1 chunks × 16 tokens (16 tokens)` info line keeps the preset wording for 1 chunk.
+- Not exercised on the emulator: the editor-action path of `normalizeCustomEdit` (no IME action
+  on the digits-only field), a custom `Train more` run, a custom count equal to a preset, the
+  system share sheet target choice, an arm64 device, a physical phone.
+
 ## 2026-12-27 — v1.48.0: checkpoint-aware stream choice and raw fallback
 
 ### 1. What problem or opportunity was identified

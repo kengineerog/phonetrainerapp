@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has twenty-four JVM unit-test classes since v1.46.0 (twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (57 tests since v1.48.0, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (60 tests since v1.49.0, added in v1.16.0),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
 with metrics, mask notes and error arms; since v1.46.1: saved arm config line, non-object arm
@@ -886,6 +886,30 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.0 Dashboard budget polish, build 532
+
+- Host JVM: 181 tests in 24 classes, 0 failed; `PrototypeTextTest` 60 tests (3 new:
+  `budgetPrefKeysAreStableAndUnknownKeysGiveQuick`, `customFieldAfterEditClampsAndKeepsLastValidOnNonNumbers`
+  with `Long.MAX_VALUE`, one above it, a long digit string and a negative overflow,
+  `trainMoreLabelNamesTheBudgetChunks`).
+- Build 532: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 8m 13s, 0 warnings, 181 tests. The first run of this build failed the new overflow assert
+  (`9223372036854775808` gave the last valid count instead of 4,096); the helper was corrected to
+  clamp a digit string above `Long.MAX_VALUE`. The passing run stalled about six minutes in
+  `CoreHashTest` on a 32 MB temp-file write while the host had about 150 MB free memory with the
+  emulator open; the write completed after the emulator was stopped.
+- Rust: unchanged; `cargo test --release --offline --locked` in `appcore/` → 50 passed on Windows (51 on Unix hosts); no new parity probe or benchmark (no core change).
+- APK: 12,539,125 B, SHA-256 `9a5cf6f193fddeb9bee0fa5bf3030f8c3599a078ad8448b06ba7211f19e7ae95`, versionName 1.49.0, versionCode 86, cert
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`, ABIs arm64-v8a + x86_64,
+  packaged `libima_core.so` 688,008 / 770,216 B.
+- Emulator (v1.49.0 over v1.48.0 data; crash buffer cleared): install Success, versionCode 86 / 1.49.0; `proto_budget` held Custom (index 3) from v1.48.0 and the saved Custom count was 9. After the upgrade the Dashboard showed `Custom budget (set chunks below)`, field `9`, `Custom: 9 chunks × 16 tokens (144 tokens)`, `Train more (continue, 9 chunks)` (old int index read; button label follows the budget). Quick → `Train more (continue, 32 chunks)` (Custom row hidden); Custom again → the key is written. Typing `99999`: field text `99999`, info `Custom: 4096 chunks × 16 tokens (65,536 tokens) · learning rate ×0.5`, button `Train more (continue, 4,096 chunks)`; after focus moved to the manual-check prompt field the field text became `4096`. Clearing the field left it empty with info and button at 4,096; after focus loss the field became `4096`. Typing `0`: info `Custom: 1 chunks × 16 tokens (16 tokens)`, button `Train more (continue, 1 chunk)`; after focus loss the field became `1`. Typing `16`: info `Custom: 16 chunks × 16 tokens (256 tokens)`, button `Train more (continue, 16 chunks)`; after focus loss the field stayed `16`. Tab switch (Dashboard → Training → Dashboard) and app restart both kept Custom, field `16`, button `Train more (continue, 16 chunks)`. A fresh Custom 16 run on the new build: RUNNING at 3 s → READY at 82 s: `budget: 16 chunks`, `start: fresh weights (same deterministic start every run)`, `data: input.txt_74793.tokens`, `vocabulary: 11,262 tokens (reused existing)`, `token stream: input.txt_74793.tokens (480,812 tokens, microSD)`, `training: 16 chunks · 256 tokens of max 256 (chunks stop at EOS) · 3.83 tok/s · 4248 ms/chunk · loss masked to 11,262 of 256,000 ids`, EMA 14.693, next 9.364, top-1 1.6%, unseen NLL 8.602 (12.41 bits/token; same values as the v1.47.2 run on the same stream content), checkpoint `proto_1227_040716`, 7/7 checks ✓, history `#1  12-27 04:08 · 16 chunks · fresh weights / 256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602 / 3.83 tok/s · proto_1227_040716 · loss masked to 11,262 ids`; the card showed `Train more (continue, 16 chunks)`. Spinner reset to Quick: `Train more (continue, 32 chunks)`, Custom row hidden; 0 crash lines.
+- Updater: before publish the stored auto check (04:06:20, made when the app opened on v1.49.0) read `Up to date: v1.49.0 (latest release: v1.48.0).`; after publish `Check now` attempt 0 (04:12:07) read `Up to date: v1.49.0 (latest release: v1.49.0). / Last check: 2026-12-27 04:12:07`; 0 crash lines.
+- Not exercised on the emulator: the editor-action path of `normalizeCustomEdit` (the digits-only
+  field has no IME action), reading `proto_budget_key` from the device prefs file (app storage is
+  private on the release build; host tests cover the mapping), a custom `Train more` run, an arm64
+  device, a physical phone.
+- No new benchmark: one settings key, one clamp helper and one label.
 
 ### v1.48.0 Checkpoint-aware stream choice and raw fallback, build 531
 

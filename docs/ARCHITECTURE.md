@@ -50,7 +50,7 @@ app/src/main/java/com/iqmax/ima/
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
-  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream, isCheckpointStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream; v1.48.0: isCheckpointStream, pickStream −1 when no stream fits, tokenStreams/StreamFile, newestTokenStream, continueCheckpoint)
+  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream, isCheckpointStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream; v1.48.0: isCheckpointStream, pickStream −1 when no stream fits, tokenStreams/StreamFile, newestTokenStream, continueCheckpoint; v1.49.0: budgetPrefKey/budgetPrefIndex, customChunksFromTyped, trainMoreLabel)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard choices (budget index 0..3 with 3 = Custom, custom budget chunks, start mode, Continue checkpoint, manual-check length and boundary switch)
   TrainingForm.kt           saved Training-tab Configuration form: Form (domain values), option lists, clamped, index helpers, toJson/fromJson, configJson (engine keys + flipScale), load/save in prefs key train_form_json (v1.28.0; domain values and configJson since v1.28.1)
@@ -273,10 +273,11 @@ values are described in the README; this is the call structure):
    labels change and sets `loadingChoices` while repopulating, so spinner callbacks during the
    rebuild (or while the name list is empty) are ignored; the listeners write a preference only
    when the value differs. The budget, start mode and chosen checkpoint live in `Storage.prefs`
-   (`proto_budget`, `proto_start_mode`, `proto_continue_ckpt` via `PrototypePrefs`);
+   (`proto_budget` and, since v1.49.0, the stable key `proto_budget_key`; `proto_start_mode`,
+   `proto_continue_ckpt` via `PrototypePrefs`);
    `DashboardScreen` restores them in `build()`, shows `PrototypeFormat.continueHint` under the
    spinners, and clears a chosen checkpoint that is no longer in the valid list (falling back to
-   latest valid). The button `Train more (continue, same budget)` (`startMore`) is visible only
+   latest valid). The button `Train more (continue, N chunks)` (`startMore`; label from `PrototypeFormat.trainMoreLabel`, refreshed with the budget since v1.49.0) is visible only
    while a valid checkpoint exists and the saved state is not `running`; it sets the Continue
    mode with `Latest valid` (`selectedCkpt = null`) and calls `AutoPrototype.start(ctx, chunks,
    true, null)` with the budget spinner's chunk count.
@@ -298,10 +299,15 @@ values are described in the README; this is the call structure):
    from a number field (1..4,096 chunks, `PrototypeFormat.CUSTOM_CHUNKS_MIN`..`CUSTOM_CHUNKS_MAX`;
    default `CUSTOM_CHUNKS_DEFAULT` = 1,024); `PrototypeFormat.clampCustomChunks` clamps typed
    values, `PrototypePrefs.customChunks`/`setCustomChunks` store the last valid count
-   (`proto_custom_chunks`), `PrototypePrefs.budget` stores index 0..3 (Custom = `AUTO_BUDGETS.size`),
+   (`proto_custom_chunks`), `PrototypePrefs.budget` stores index 0..3 (Custom = `AUTO_BUDGETS.size`), saved since v1.49.0 as the stable key
+   `proto_budget_key` (`quick`, `standard`, `long`, `custom`; `PrototypeFormat.budgetPrefKey`/`budgetPrefIndex`) next to
+   the old index for older versions,
    and `PrototypeFormat.autoCustomLabel(chunks, 16)` prints `Custom: N chunks × 16 tokens (X tokens)`
    plus `rateNote(autoLearnScale(N))` in the info line under the field. `DashboardScreen.budgetChunks()`
-   feeds `startAuto` and `startMore`; a Custom run uses the same `autoLearnScale(maxChunks)` rate
+   feeds `startAuto` and `startMore`; since v1.49.0 `normalizeCustomEdit()` writes the clamped count back into the
+   field when editing ends (`customChunksFromTyped`: out of range → 1 or 4,096, empty or non-numeric → last valid) and
+   `currentBudgetChunks()` reads the budget without touching the field (used for the `Train more` label and the refresh
+   key); a Custom run uses the same `autoLearnScale(maxChunks)` rate
    rule (1.0 below 128 chunks, 0.5 from 128 chunks up), has no entry in `AUTO_BUDGETS`, and (unless the
    count is 32, 128 or 512) is shown as `N chunks` in history, detail, report and the vs-previous line
    (`formatHistory` builds one `budgetText`, so an unnamed budget prints its count once).
