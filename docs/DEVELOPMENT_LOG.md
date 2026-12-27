@@ -5,6 +5,75 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.4: a fresh run skips an unreadable token stream and falls back
+
+### 1. What problem or opportunity was identified
+The v1.49.2/v1.49.3 close-out named one behavioural gap: `findTokenStream` did not skip an
+unreadable stream, so a fresh run whose newest fitting stream could not be read stopped with the
+unreadable-stream error even when an older readable stream, a raw file, or the default dataset
+could have been used. The v1.49.2 error message also said "or pick another stream" although the
+automatic flow has no picker: the selection itself has to skip a stream it cannot read.
+
+### 2. What was investigated
+`AutoPrototype.run` data step, `findTokenStream`, `newestTokenStream`, `tokenStreams` (newest
+first: internal `.tokens` files and microSD SAF documents, tokens = bytes / 4),
+`PrototypeFormat.pickStream` and `isCheckpointStream`, and the continued-run path (the saved
+stream must stay the checkpoint's own stream, because the processed-token position is valid in
+that stream only). A readability probe does not need to read the stream: opening it fails with
+EACCES/missing exactly when the later hash would return null.
+
+### 3. What changes were implemented
+- `PrototypeFormat.pickReadableStream(tokens, readable, need)`: index of the first readable
+  stream with at least `need` tokens (parallel lists, newest first), else −1; a readable stream
+  that is too short is skipped as before.
+- `Auto.kt`: `canRead(ctx, s)` (cheap open/close probe: `FileInputStream` for an internal file,
+  `openFileDescriptor(uri, "r")` for a SAF document); `findTokenStream` probes the candidates and
+  picks with `pickReadableStream`, collects the skipped names of unreadable streams that would
+  have fit into an optional `skipped` list; `newestTokenStream` skips unreadable streams; the run
+  stores the names in the result (`unreadableStreams`, a JSONArray) and `buildChecks` appends
+  `· skipped unreadable: <names>` to the data line; a continued run takes the stream with the
+  recorded name even when its hash is null, so the unreadable error still names it.
+- Test `PrototypeTextTest.pickReadableStreamSkipsUnreadableStreams`; versionCode 90 / "1.49.4".
+- Docs: README, CHANGELOG, DEVELOPMENT_LOG, PROJECT_STATUS, FEATURES, ARCHITECTURE, TESTING and
+  RUST_MIGRATION; the v1.49.3 limitation about `findTokenStream` is resolved by this entry.
+
+### 4. Files and components affected
+`app/src/main/java/com/iqmax/ima/Auto.kt`, `app/src/main/java/com/iqmax/ima/PrototypeFormat.kt`,
+`app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`, `app/build.gradle.kts` (90 / 1.49.4),
+`dist/IMA-Trainer-1.49.4.apk`, README and `docs/`.
+
+### 5. Why this implementation was appropriate
+The selection rule is a pure helper that extends `pickStream` and has a host test; the probe is
+O(1) per stream (no full read, the hash of the chosen stream still reads it once); only a fresh
+choice falls back, while a continued run keeps the checkpoint's stream so its token position stays
+valid and its errors still name the recorded stream. Recording the skipped names keeps the
+fallback visible instead of silently ignoring a broken stream.
+
+### 6. Checks performed
+Build 536: the first run compiled the source with 0 Kotlin warnings and failed the new test on a
+wrong test expectation (a list whose first entry fit the budget was expected to give −1; the test
+data was corrected, the source was not changed). Rerun:
+`./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL in 57 s, 183
+tests in 24 classes, 0 failed, `grep -c '^w: '` = 0, no `warning` lines. Debug build
+(`assembleDebug`): BUILD SUCCESSFUL in 34 s, 0 warnings. Rust unchanged. APK 12,541,153 B
+`a0fc51d3…ab822d64`, versionCode 90 / 1.49.4, cert unchanged, `libima_core.so` 688,008 / 770,216
+B. Emulator, debug build (same source, `run-as`), `ima_test2`: debug build (versionCode 90 / 1.49.4, `install -r` over the earlier debug build's data): `files/tokenized` held `auto_1227_050340.tokens` (652 B, 163 tokens) and a newer copy `zz_check_1494.tokens` made unreadable (`chmod 000`). Fresh Custom 1 chunk: READY in 20 s using the older readable `auto_1227_050340.tokens` (163 tokens, internal; 3.18 tok/s, 6,175 ms/chunk, EMA 10.312, next-token 6.701; vocabulary 357 reused; checkpoint `proto_1227_062037`), card data line `token stream auto_1227_050340.tokens · 163 tokens · skipped unreadable: zz_check_1494.tokens`. Both streams `chmod 000`: fresh run tokenized the raw `tiny.txt` into `auto_1227_062141.tokens` (163 tokens) → READY in 24 s (3.49 tok/s, 6,192 ms/chunk, EMA 10.312, next-token 6.701; checkpoint `proto_1227_062142`), data line `token stream auto_1227_062141.tokens · 163 tokens · skipped unreadable: zz_check_1494.tokens, auto_1227_050340.tokens`. Continued run with the recorded stream `auto_1227_062141.tokens` `chmod 000` while two readable streams fit: Continue → ERROR `Last automatic run failed: The token stream auto_1227_062141.tokens cannot be read (no read permission, or the file or document is missing). The run cannot train on it: restore read access, tokenize the file again, or pick another stream.` (it did not switch to another stream). `chmod 644` → Continue READY in 26 s → `proto_1227_062728` (`continued from proto_1227_062142 (16 tokens trained before this run)`, `starts at token 16`, 3.44 tok/s, 5,563 ms/chunk, EMA 10.475, next-token 6.177), data line without a skipped note. 0 crash lines. Release APK on the
+main AVD `ima_test` over v1.49.3 data: installed over v1.49.3 data (versionCode 90 / 1.49.4); Custom 1 chunk, Continue from `proto_1227_060325` (288 tokens trained) → READY in 27 s → `proto_1227_063715` (304 tokens, `starts at token 288`, 2.75 tok/s, 7,321 ms/chunk, EMA 15.104, next-token 9.235; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok), data line without a skipped note; spinners reset to Quick / fresh weights; crash buffer 0 lines (cold boot on the slow AVD showed a System UI ANR dialog, dismissed with "Close app").
+
+### 7. Results
+v1.49.4 released: commit `910dc90`, tag `v1.49.4`, release id `499650046`. The fresh-run fallback
+closes the v1.49.2/v1.49.3 gap; the next pass returns to priority 3 (declared tensors) or
+priority 2 (lower loss at small budgets).
+
+### 8. What remains unresolved
+- The error text still ends "or pick another stream"; the automatic flow has no stream picker,
+  but a fresh run now falls back by itself and a continued run keeps the checkpoint's stream.
+- A SAF document that turns unreadable while the tree permission still checks as valid is
+  handled by the same probe path (open fails), but only the internal-file case was exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.3: remove the dead null branches after the unreadable-stream check, correct the v1.49.2 warning record
 
 ### 1. What problem or opportunity was identified

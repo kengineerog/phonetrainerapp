@@ -243,14 +243,14 @@ values are described in the README; this is the call structure):
 1. **Data, vocabulary, tokenize**: reuse an existing `.tokens` stream when one can fill the budget
    (`findTokenStream`): a continued run first takes the stream its checkpoint recorded
    (`isCheckpointStream`), whether or not it fits; otherwise the newest stream that fits
-   (`pickStream`, −1 when none fits). When no stream fits, reuse an existing raw file
+   (`pickStream`, −1 when none fits; since v1.49.4 a fresh choice skips streams that cannot be opened for reading, `pickReadableStream`, and names them on the run card). When no stream fits, reuse an existing raw file
    (`findRaw`) and tokenize it; when no raw file exists either and a vocabulary is loaded, reuse
    the newest stream (`newestTokenStream`) so the short-stream check refuses it; with no data at
    all, download `Trelis/tiny-shakespeare/input.txt` through `Datasets`; reuse the loaded
    `filesDir/vocab/ima_256k.imavocab`, else train it from the raw source (32 MB sample budget);
    stream raw → `auto_<date>_<time>.tokens` on the active target. The stream identity is computed
    once (`StreamIdentity.hash`, `streamSha256` in the result; its byte length is used for
-   `streamTokens` when known). Since v1.49.2 a null identity (the stream cannot be read) stops the run here with `PrototypeFormat.unreadableStreamError(name)`, before the start-weights step, so no checkpoint is loaded and no run directory is created; the identity is non-null from the hash on (v1.49.3: the dead null branches are gone). Result key `tokenStreamStorage`: `saf` (removable SAF storage,
+   `streamTokens` when known). `findTokenStream` (v1.49.4) probes readability with `canRead` (open/close, no read) for a fresh choice and stores skipped names under `unreadableStreams` (card data line `· skipped unreadable: …`). Since v1.49.2 a null identity (the stream cannot be read) stops the run here with `PrototypeFormat.unreadableStreamError(name)`, before the start-weights step, so no checkpoint is loaded and no run directory is created; the identity is non-null from the hash on (v1.49.3: the dead null branches are gone). Result key `tokenStreamStorage`: `saf` (removable SAF storage,
    the microSD card), `saf_folder` (a SAF folder on non-removable storage, since v1.19.1) or
    `app` (internal storage).
 2. **Starting weights** (`start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint = null)`):
@@ -321,7 +321,7 @@ values are described in the README; this is the call structure):
    newest stream that fits, or −1 when none fits; a continued run first takes the stream its
    checkpoint recorded (`saved`; the same SHA-256, else the same name;
    `PrototypeFormat.isCheckpointStream`) when present, whether or not it fits, so the checkpoint's
-   token position stays valid. On −1 the run falls back to an existing raw file and tokenizes it,
+   token position stays valid; since v1.49.4 a continued run keeps the stream with the recorded name even when it cannot be read (hash null), so it stops with the unreadable-stream error that names it. On −1 the run falls back to an existing raw file and tokenizes it,
    or, when no raw file exists, reuses the newest stream (`newestTokenStream`) so the short-stream
    refusal names it. `continueCheckpoint` resolves the continued run's checkpoint at the data step
    (`StreamFile` and `tokenStreams` hold the shared stream list). `minStreamTokens` = (chunks − 1) ×

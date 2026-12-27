@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has twenty-four JVM unit-test classes since v1.46.0 (twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (61 tests since v1.49.2, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (62 tests since v1.49.4, added in v1.16.0),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
 with metrics, mask notes and error arms; since v1.46.1: saved arm config line, non-object arm
@@ -886,6 +886,26 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.4 fresh-run fallback past an unreadable token stream, build 536
+
+- Host JVM: 183 tests in 24 classes, 0 failed; `PrototypeTextTest` 62 tests (new
+  `pickReadableStreamSkipsUnreadableStreams`: readable and fitting chosen; unreadable fitting skipped;
+  unreadable and too-short skipped; all unreadable → −1; readable but too short → −1; exact fit;
+  length mismatch and empty → −1). The first build run failed this test on one wrong expectation (a
+  list whose first entry fit was expected to give −1); the test data was corrected, the source was
+  not changed.
+- Build 536: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` (rerun) → BUILD
+  SUCCESSFUL in 57 s, EXIT=0; `grep -c '^w: '` = 0, no `warning` lines. Debug build
+  (`assembleDebug`): BUILD SUCCESSFUL in 34 s, 0 warnings; `application-debuggable`.
+- Rust unchanged: `cargo test --release --offline --locked` → 50 passed on Windows (51 on Unix
+  hosts); `ima_core` 0.12.0.
+- APK: 12,541,153 B, SHA-256 `a0fc51d3511096721a4f057a453a278eeefc9d5363eb26574c8b1c00ab822d64`,
+  versionCode 90 / 1.49.4, cert unchanged, packaged `libima_core.so` 688,008 / 770,216 B.
+- Debug build (`ima_test2`, API 37, `run-as`): debug build (versionCode 90 / 1.49.4, `install -r` over the earlier debug build's data): `files/tokenized` held `auto_1227_050340.tokens` (652 B, 163 tokens) and a newer copy `zz_check_1494.tokens` made unreadable (`chmod 000`). Fresh Custom 1 chunk: READY in 20 s using the older readable `auto_1227_050340.tokens` (163 tokens, internal; 3.18 tok/s, 6,175 ms/chunk, EMA 10.312, next-token 6.701; vocabulary 357 reused; checkpoint `proto_1227_062037`), card data line `token stream auto_1227_050340.tokens · 163 tokens · skipped unreadable: zz_check_1494.tokens`. Both streams `chmod 000`: fresh run tokenized the raw `tiny.txt` into `auto_1227_062141.tokens` (163 tokens) → READY in 24 s (3.49 tok/s, 6,192 ms/chunk, EMA 10.312, next-token 6.701; checkpoint `proto_1227_062142`), data line `token stream auto_1227_062141.tokens · 163 tokens · skipped unreadable: zz_check_1494.tokens, auto_1227_050340.tokens`. Continued run with the recorded stream `auto_1227_062141.tokens` `chmod 000` while two readable streams fit: Continue → ERROR `Last automatic run failed: The token stream auto_1227_062141.tokens cannot be read (no read permission, or the file or document is missing). The run cannot train on it: restore read access, tokenize the file again, or pick another stream.` (it did not switch to another stream). `chmod 644` → Continue READY in 26 s → `proto_1227_062728` (`continued from proto_1227_062142 (16 tokens trained before this run)`, `starts at token 16`, 3.44 tok/s, 5,563 ms/chunk, EMA 10.475, next-token 6.177), data line without a skipped note. 0 crash lines.
+- Release APK (main AVD `ima_test`, installed over v1.49.3 data): installed over v1.49.3 data (versionCode 90 / 1.49.4); Custom 1 chunk, Continue from `proto_1227_060325` (288 tokens trained) → READY in 27 s → `proto_1227_063715` (304 tokens, `starts at token 288`, 2.75 tok/s, 7,321 ms/chunk, EMA 15.104, next-token 9.235; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok), data line without a skipped note; spinners reset to Quick / fresh weights; crash buffer 0 lines (cold boot on the slow AVD showed a System UI ANR dialog, dismissed with "Close app").
+- Not exercised: a SAF/microSD stream that becomes unreadable while the tree permission still
+  checks as valid, arm64, a physical phone.
 
 ### v1.49.3 remove the dead null branches after the unreadable-stream check, build 535
 
