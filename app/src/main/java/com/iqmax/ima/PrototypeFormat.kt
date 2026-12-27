@@ -271,18 +271,14 @@ object PrototypeFormat {
     }
 
     /**
-     * Error text when fewer than `(budgetChunks − 1) × chunkTokens + 2` tokens are left in the
-     * stream from token [startToken]: the native trainer consumes at most [chunkTokens] tokens per
-     * chunk (less when a chunk stops at EOS), so a full budget needs at least that many. This is
-     * the smallest remaining count that can always fill [budgetChunks] chunks. Null when the
-     * budget fits or the stream length is unknown (0). Called by [AutoPrototype] before training.
+     * Smallest token count that can fill a budget of [chunks] chunks with [chunkTokens] tokens
+     * each, for the short-stream check and the automatic stream choice (v1.47.1; one owner):
+     * (chunks − 1) × chunkTokens + 2, for example 498 for 32 chunks of 16 and 2,162 for 136 chunks.
+     * The native trainer consumes at most [chunkTokens] tokens per chunk (less when a chunk stops
+     * at EOS). The product is computed in Long (v1.47.2), so any Int [chunks] value is safe; a
+     * value of 1 or less gives 2.
      */
-    /**
-     * Smallest token count that fills a budget of [chunks] chunks with [chunkTokens] tokens each
-     * (v1.47.1; one owner, shared with [shortStreamError] and the automatic stream choice):
-     * (chunks - 1) × chunkTokens + 2, for example 498 for 32 chunks of 16 and 2,162 for 136 chunks.
-     */
-    fun minStreamTokens(chunks: Int, chunkTokens: Int): Long = (chunks - 1).coerceAtLeast(0).toLong() * chunkTokens + 2
+    fun minStreamTokens(chunks: Int, chunkTokens: Int): Long = (chunks.toLong() - 1).coerceAtLeast(0) * chunkTokens + 2
 
     /**
      * Chooses the token stream for an automatic run from streams listed newest first (v1.47.1):

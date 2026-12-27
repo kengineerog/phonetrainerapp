@@ -357,22 +357,23 @@ object AutoPrototype {
      * budget is chosen (a newer but too-short stream is skipped, [PrototypeFormat.pickStream]); when
      * no stream has enough, the newest stream is returned so the short-stream refusal names it and
      * its token counts. Internal storage and the microSD (SAF) folder are merged by modification
-     * time, the microSD file first on a tie (the v1.30.0 rule).
+     * time, the microSD file first on a tie (the v1.30.0 rule; an explicit sort key since v1.47.2).
      */
     private fun findTokenStream(ctx: Context, needTokens: Long): Src? {
-        class Cand(val src: Src, val modified: Long, val tokens: Long)
+        class Cand(val src: Src, val modified: Long, val tokens: Long, val isSaf: Boolean)
         val cands = ArrayList<Cand>()
         val t = Storage.target(ctx)
         if (t.saf && t.ok) {
             for (d in Storage.safTokenDocs(ctx)) {
-                if (d.length() > 0) cands.add(Cand(Src(d.name ?: "tokens", null, d.uri), d.lastModified(), d.length() / 4))
+                if (d.length() > 0) cands.add(Cand(Src(d.name ?: "tokens", null, d.uri), d.lastModified(), d.length() / 4, true))
             }
         }
         Engine.tokenizedDir().listFiles()
             ?.filter { it.name.endsWith(".tokens") && it.length() > 0 }
-            ?.forEach { cands.add(Cand(Src(it.name, it, null), it.lastModified(), it.length() / 4)) }
+            ?.forEach { cands.add(Cand(Src(it.name, it, null), it.lastModified(), it.length() / 4, false)) }
         if (cands.isEmpty()) return null
-        cands.sortByDescending { it.modified }
+        // Newest first; the microSD (SAF) stream first on a tie, as an explicit sort key (v1.47.2).
+        cands.sortWith(compareByDescending<Cand> { it.modified }.thenBy { if (it.isSaf) 0 else 1 })
         val i = PrototypeFormat.pickStream(cands.map { it.tokens }, needTokens)
         return if (i >= 0) cands[i].src else null
     }

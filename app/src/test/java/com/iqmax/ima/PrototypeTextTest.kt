@@ -781,6 +781,9 @@ class PrototypeTextTest {
         assertEquals(65522L, PrototypeFormat.minStreamTokens(4096, 16))
         assertEquals(2L, PrototypeFormat.minStreamTokens(0, 16)) // clamped shape like 1 chunk
         assertEquals(242L, PrototypeFormat.minStreamTokens(16, 16))
+        // The product is computed in Long (v1.47.2): no Int overflow for extreme Int values.
+        assertEquals(2L, PrototypeFormat.minStreamTokens(Int.MIN_VALUE, 16))
+        assertEquals(34359738338L, PrototypeFormat.minStreamTokens(Int.MAX_VALUE, 16))
         // pickStream takes stream token counts newest first: the newest stream that fits wins.
         assertEquals(0, PrototypeFormat.pickStream(listOf(480812L, 86L), 2162L))       // newest fits -> newest
         assertEquals(1, PrototypeFormat.pickStream(listOf(86L, 480812L), 2162L))       // newest too short -> next
