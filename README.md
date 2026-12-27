@@ -953,7 +953,7 @@ cd ..
 # 3. APK
 ./gradlew assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew assembleRelease   # signed with keystore/ima-release.jks (passwords in keystore.properties)
-./gradlew testDebugUnitTest # host JVM unit tests (214; ExperimentReportTest, CoreFormsTest, CoreSavedTest, CoreMetaTest, CoreHfTest, CoreHashTest, CoreHistoryTest, SystemChecksTest, ConfigSplitIndexTest, PrototypeTextTest, PrototypeStoreTest, StreamIdentityTest, TrainingFormTest, ExperimentDefsTest, ExperimentFormTest, RestoreIndexTest, TrainingExtrasTest, VocabularyFormTest, DatasetsFormTest, NetErrorTest, DatasetsResultsTest, DownloadTextTest, SystemChecksTest, HfAuthTest, DatasetSummaryTest, CpuSamplerTest; testDebugUnitTest first runs `cargo build --release --locked --lib` in `appcore/` so SystemChecksTest tests the Rust core through JNI on the host JVM)
+./gradlew testDebugUnitTest # host JVM unit tests (214; ExperimentReportTest, PrototypeTextTest, ConfigSplitIndexTest, PrototypeStoreTest, CoreFormsTest, CoreHistoryTest, CoreEvalTest, RestoreIndexTest, StreamIdentityTest, SystemChecksTest, CoreMetaTest, DatasetsFormTest, ExperimentDefsTest, TrainingExtrasTest, TrainingFormTest, DownloadTextTest, UpdateVersionTest, UpdateCacheTest, ExperimentFormTest, HfAuthTest, CoreHashTest, CoreHfTest, CoreSavedTest, DatasetsResultsTest, DatasetSummaryTest, VocabularyFormTest, CpuSamplerTest, NetErrorTest; testDebugUnitTest first runs `cargo build --release --locked --lib` in `appcore/` so SystemChecksTest tests the Rust core through JNI on the host JVM)
 ```
 
 Installable build for the phone: `dist/IMA-Trainer-1.49.10.apk`
@@ -975,7 +975,7 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 
 | Release | APK | Size | SHA-256 |
 |---|---|---:|---|
-| [v1.49.10](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.49.10) | `IMA-Trainer-1.50.10.apk` | 12,571,193 bytes | `0af31f3b4ac62858371705e2ca192b77792cd9471611015cc9b3fad2743b9aa4` |
+| [v1.49.10](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.49.10) | `IMA-Trainer-1.49.10.apk` | 12,571,193 bytes | `0af31f3b4ac62858371705e2ca192b77792cd9471611015cc9b3fad2743b9aa4` |
 | [v1.49.9](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.49.9) | `IMA-Trainer-1.49.9.apk` | 12,562,977 bytes | `35cc734c7f4c1cb9a0515b67e6320493fa691275332ab601da4619bbbc689897` |
 | [v1.49.8](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.49.8) | `IMA-Trainer-1.49.8.apk` | 12,562,573 bytes | `8caf017ae1acf22e98d52c88481512225be69f0d469ab7382bc8d94038b516a4` |
 | [v1.49.7](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.49.7) | `IMA-Trainer-1.49.7.apk` | 12,548,397 bytes | `29fcb28de39d38614db017a8a8d77615477c544f4197ec7d54e84eab2ad50747` |
