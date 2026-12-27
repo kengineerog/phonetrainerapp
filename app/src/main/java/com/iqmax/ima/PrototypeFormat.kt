@@ -313,7 +313,7 @@ object PrototypeFormat {
      * stream has enough, or for an empty list. Since v1.48.0 -1 means "no fit": the caller falls
      * back to a raw file (or reuses the newest stream for the short-stream refusal); before, the
      * newest stream was returned as that fallback. Since v1.49.13 the rule runs in the Rust core
-     * (`CoreNative.protoPickStream`).
+     * (`CoreNative.protoPickStream`). Kept for tests; the fresh-run choice calls [pickReadableStream].
      */
     fun pickStream(tokens: List<Long>, need: Long): Int = CoreNative.protoPickStream(tokens.toLongArray(), need)
 

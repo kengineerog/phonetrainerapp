@@ -94,16 +94,22 @@ keeps one decimal grouping rule for Int and Long counts.
 v1.49.13 released: commit `975064c`, tag `v1.49.13`, release id `500031192`. The
 stream-choice rules and refusal texts of the automatic prototype and the 64-bit grouping now
 run in the Rust core (`ima_core` 0.19.0, 96 JNI exports). Behaviour, stored data and formats
-are unchanged. The next candidate is step 4l: the pure text helpers of `PrototypeReport`.
+are unchanged. The next candidate is step 4l: the pure text helpers of `PrototypeReport`. The
+audit follow-up commit narrows the device-run claims (fresh-run stream choice and Continue
+hint only; the continued-run choice and `pickStream` are host-tested) and corrects stale
+comments in `CoreNative.kt`, `Auto.kt` and `PrototypeFormat.kt`; no behaviour change.
 
 ### 8. What remains unresolved
+- The continued-run stream choice (`savedStreamIndex` / `isCheckpointStream`) was not exercised
+  on the device: the run used `Start: fresh weights`. `pickStream` has no production caller (the
+  fresh choice uses `pickReadableStream`); it is host-tested only.
 - The short-stream, offset, mismatch and unreadable-stream refusal texts and the
   skipped-unreadable note with a skipped stream were not exercised on the device (the device
   run had no refusal); they are host-tested (`CoreStreamTest`, `PrototypeTextTest`).
 - The `CoreNative.proto*` failure fallbacks were not provoked on the device (JNI calls succeed
   on the device path); the rules are host-tested.
 - `f3`, `pct`, `floats` stay Kotlin by decision; the `PrototypeReport` text helpers stay Kotlin
-  until step 4l.
+  for now.
 - Tapping `Install update` through the Android system installer was not exercised.
 - arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
 

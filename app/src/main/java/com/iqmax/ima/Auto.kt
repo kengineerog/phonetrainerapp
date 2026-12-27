@@ -390,12 +390,12 @@ object AutoPrototype {
      * is present, whether or not it fits, so the checkpoint's token position stays valid and a too
      * short stream is refused by name. A stream with the recorded name that cannot be read is still
      * taken ([PrototypeFormat.savedStreamIndex], v1.49.5), so the run stops with the unreadable-
-     * stream error that names it instead of switching streams. Otherwise the newest stream that
-     * can fill the budget is chosen ([PrototypeFormat.pickStream], v1.47.1); a fresh choice
-     * (v1.49.4) also skips streams that cannot be opened for reading (cheap open/close probe, no
-     * full read; [PrototypeFormat.pickReadableStream]) and adds their names to [skipped]
-     * ([PrototypeFormat.skippedUnreadable], v1.49.5). Null when no readable stream fits, so the
-     * caller can fall back to a raw file (v1.48.0).
+     * stream error that names it instead of switching streams. Otherwise the first readable
+     * stream that can fill the budget is chosen ([PrototypeFormat.pickReadableStream], v1.49.4;
+     * a cheap open/close probe, no full read; [PrototypeFormat.pickStream], v1.47.1, is kept as a
+     * tested helper with no production caller) and the unreadable fitting streams before it are
+     * added to [skipped] ([PrototypeFormat.skippedUnreadable], v1.49.5). Null when no readable
+     * stream fits, so the caller can fall back to a raw file (v1.48.0).
      */
     private fun findTokenStream(ctx: Context, needTokens: Long, saved: StreamIdentity? = null, skipped: MutableList<String>? = null): Src? {
         val cands = tokenStreams(ctx)

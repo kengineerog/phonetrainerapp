@@ -785,9 +785,11 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   refusal texts of the automatic prototype. `min_stream_tokens(chunks, chunk_tokens)` =
   `(chunks − 1) × chunk_tokens + 2` in 64-bit math (any `i32` pair is safe; 1 chunk or less gives
   2); `pick_stream(tokens, need)` (first stream with at least `need` tokens, -1 when none fits or
-  the list is empty); `pick_readable_stream(tokens, readable, need)` (first readable stream that
-  fits, -1 on no fit or a length mismatch); `is_checkpoint_stream(cand_sha, cand_name, saved_sha,
-  saved_name)` (the recorded SHA-256 wins, else the recorded name, else false);
+  the list is empty; kept as a tested helper without a production caller, because the fresh-run
+  choice calls `pick_readable_stream`); `pick_readable_stream(tokens, readable, need)` (first
+  readable stream that fits, -1 on no fit or a length mismatch); `is_checkpoint_stream(cand_sha,
+  cand_name, saved_sha, saved_name)` (the recorded SHA-256 wins, else the recorded name, else
+  false);
   `saved_stream_index(names, shas, saved_sha, saved_name)` (the recorded stream, else an
   unreadable candidate with the recorded name, -1 on no match or a length mismatch);
   `skipped_unreadable(tokens, readable, need, chosen)` (indices before `chosen`, all when

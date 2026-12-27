@@ -37,8 +37,8 @@ package com.iqmax.ima
  * in the core (`eval*`; `appcore/src/protoeval.rs`); since v1.49.11 (step 4i audit follow-up)
  * `evalReference` gets the value as a JNI `double` and the label as a string.
  * Since v1.49.12 (step 4j) the rate, budget and label texts of the automatic prototype are
- * built in the core too (`proto*` and the arm mask note `evalArmMaskNote`;
- * `appcore/src/protoformat.rs`; the JNI surface is 84 functions).
+ * built in the core too (`proto*`, `evalArmMaskNote`; `protoformat.rs`); since v1.49.13
+ * (step 4k) the stream choice and refusal texts too (`protostream.rs`; 96 functions).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the

@@ -931,13 +931,16 @@ verified build): 11,625,772 bytes, SHA-256
 - APK: 12,604,945 B, SHA-256 `12dcbd683cedf666a9409a4bc3aab77caeda372f1223eaa21f776ec2b193c628`,
   versionCode 99 / 1.49.13, cert unchanged, packaged `libima_core.so` 753,616 / 844,736 B.
 - Emulator (main AVD `ima_test`, API 37): the v1.49.13 release APK (versionCode 99) was installed with `adb install -r` over the v1.49.12 app (versionCode 98) on its data (5 history entries, checkpoint proto_1227_125546, stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens); the v1.49.12 launch check at 13:39:21 downloaded v1.49.13 (`Update v1.49.13 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 13:45:46 and 13:45:51 served the cached APK (`Update v1.49.13 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.13 launch check at 13:46:04 and Check now at 13:47:20 showed `Installed: v1.49.13 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.13 (latest release: v1.49.13).`; Hardware card: `Computed by the Rust core: ima_core 0.19.0 (Rust).`; the saved v1.49.12 result card shown by the v1.49.13 app carried `✓ training: 32 / 32 chunks · 512 tokens of max 512 (chunks stop at EOS)` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; the automatic-prototype Continue hint (core `continue_hint`) read `Fresh: reset the session to the same deterministic weights before training. Continue (latest valid checkpoint): load proto_1227_125546 (512 tokens trained) first, then train the selected budget on the next part of the token stream` before the run and named `proto_1227_134902` after it; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 151 s → checkpoint `proto_1227_134902` (512 tokens, 3.69 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (6 runs)` and report `RUN HISTORY (newest first, 6 runs)` (4,738 characters, 81 lines) with the new `#1  12-27 13:51 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.69 tok/s · proto_1227_134902 · loss masked to 11,262 ids` first and the earlier entries `#2`–`#5` after it in the report (`#1`–`#6` on the Dashboard card); the short-stream, offset, mismatch and unreadable-stream refusal texts and the skipped-unreadable note did not occur in this run (host-tested only); the crash buffer was cleared at the start of the run and was empty at the end; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
-- Not exercised: the short-stream, offset, mismatch and unreadable-stream refusal texts on the
+- Not exercised: the continued-run choice of the recorded stream (`savedStreamIndex` /
+  `isCheckpointStream`; the run used `Start: fresh weights`, so the saved-stream branch did not
+  run) and `pickStream` (no production caller; the fresh choice calls `pickReadableStream`), both
+  host-tested only; the short-stream, offset, mismatch and unreadable-stream refusal texts on the
   device (host-tested; the device run had no refusal); `skippedUnreadableNote` with a skipped
   stream on the device (host-tested); the `CoreNative.proto*` failure fallbacks (the JNI calls
   succeed on the device path; the rules are host-tested in `CoreStreamTest` and
-  `PrototypeTextTest`, the fallbacks are not provoked); `f3`, `pct`, `floats` stay Kotlin until
-  a later step; tapping `Install update` through the Android system installer; arm64; a
-  physical phone.
+  `PrototypeTextTest`, the fallbacks are not provoked); tapping `Install update` through the
+  Android system installer; arm64; a physical phone. `f3`, `pct` and `floats` stay Kotlin by
+  decision (not part of this step); the `PrototypeReport` text helpers stay Kotlin for now.
 
 ### v1.49.12 Rust core migration step 4j: rate, budget and label rules of the automatic prototype, build 544
 
