@@ -71,7 +71,7 @@ object CoreNative {
     external fun nativeSearchRows(body: String): Array<String>
     external fun nativeMetaFields(id: String, body: String, splitsBody: String): Array<String>?
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.13.0 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.14.0 (Rust)`. */
     fun version(): String = nativeVersion()
 
     /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */
@@ -323,7 +323,8 @@ object CoreNative {
 
     /**
      * True when release version [remote] is newer than installed version [local]: numeric dot
-     * parts, a missing or non-numeric part counts as 0 (the rule is in `netupdate.rs`). A failed
+     * parts, a missing or non-numeric part counts as 0 (the rule is in `netupdate.rs`; since
+     * v1.49.7 the trim matches Kotlin `String.trim()`, NBSP included). A failed
      * native call gives false, so a broken core never offers an update.
      */
     fun versionNewer(remote: String, local: String): Boolean =

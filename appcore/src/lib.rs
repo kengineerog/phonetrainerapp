@@ -31,7 +31,8 @@
 //!   and `streamidentity.rs` (moved from those modules without behavior change).
 //! - update version compare (`version_newer`, the `Updates.isNewer` rule) and Datasets
 //!   network-error text selection (`net_error`, the message rule of `NetError.text`)
-//!   (`netupdate.rs`, v1.49.6, migration step 4g).
+//!   (`netupdate.rs`, v1.49.6, migration step 4g; the trim rule matches Kotlin `String.trim()`
+//!   since v1.49.7).
 //!
 //! The crate has no Android or JNI types; the JNI bridge is `bridge.rs` and the Kotlin side is
 //! `CoreNative.kt` plus the existing callers (`SystemChecks.kt`, `Datasets.kt`,
@@ -471,7 +472,7 @@ mod tests {
         assert_eq!(fmt_bytes(1_932_735_283), "1.80 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.13.0 (Rust)");
+        assert_eq!(version(), "ima_core 0.14.0 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }

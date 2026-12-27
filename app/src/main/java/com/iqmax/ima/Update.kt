@@ -138,16 +138,20 @@ object Updates {
                                 assetSize = asset.optLong("size", 0L)
                                 assetSha256 = asset.optString("digest", "").removePrefix("sha256:").trim()
                                 val cached = File(updateDir(app), apkName(remote))
-                                // The cached APK's hash comes from the Rust core (v1.49.6). An unreadable cache
-                                // (null) is a cache miss, so the check still succeeds and offers the download
-                                // again (before, a read error failed the whole check).
-                                val cachedSha = if (cached.exists() && cached.length() > 0 &&
-                                    (assetSize <= 0 || cached.length() == assetSize)) cachedSha256(cached) else null
-                                if (cachedSha != null && (assetSha256.isEmpty() || cachedSha.equals(assetSha256, ignoreCase = true))) {
-                                    verified = if (assetSha256.isNotEmpty()) "SHA-256 verified" else "size verified"
+                                // The cached APK's hash comes from the Rust core (v1.49.6) and the reuse
+                                // decision is the pure helper cachedApkHit (v1.49.7, host-tested). An
+                                // unreadable cache (null hash) is a cache miss, so the check still succeeds
+                                // and offers the download again. The hash is computed only when the release
+                                // lists a digest and the size matches.
+                                val cachedLen = cached.length()
+                                val sizeOk = cached.exists() && cachedLen > 0L && (assetSize <= 0L || cachedLen == assetSize)
+                                val cachedSha = if (sizeOk && assetSha256.isNotEmpty()) cachedSha256(cached) else null
+                                val hit = cachedApkHit(cachedLen, assetSize, cachedSha, assetSha256)
+                                if (hit > 0) {
+                                    verified = cachedApkVerified(hit)
                                     progress = 100
                                     state = "ready"
-                                    message = "Update v$remote is downloaded (${fmtBytes(cached.length())}, $verified). Tap Install update."
+                                    message = "Update v$remote is downloaded (${fmtBytes(cachedLen)}, $verified). Tap Install update."
                                 } else {
                                     state = "available"
                                     message = "Update v$remote available (${fmtBytes(assetSize)})."
