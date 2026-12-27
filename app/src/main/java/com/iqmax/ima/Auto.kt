@@ -180,16 +180,17 @@ object AutoPrototype {
         res.put("tokenStream", tk.name).put("tokenStreamStorage", streamStorage)
         // Identity of the stream content (name, bytes, SHA-256 of the whole stream file): written
         // into the new checkpoint's stream.json sidecar and compared with the checkpoint's recorded
-        // stream on a continued run. Null when the stream cannot be read: since v1.49.2 the run then
-        // stops here with a clear error that names the stream (before, the unknown identity was
+        // stream on a continued run. Since v1.49.2 a stream that cannot be read (hash null) stops the
+        // run here with a clear error that names the stream (before, the unknown identity was
         // accepted, the checkpoint was loaded and the native trainer failed with a bare open error).
-        val streamId = if (tk.file != null) StreamIdentity.hash(tk.file, tk.name)
-            else StreamIdentity.hash(ctx, tk.uri!!, tk.name)
-        if (streamId == null) throw RuntimeException(PrototypeFormat.unreadableStreamError(tk.name))
-        val streamBytes = streamId?.bytes ?: tk.file?.length() ?: Storage.safTokenDocs(ctx).firstOrNull { it.uri == tk.uri }?.length() ?: 0L
+        // The identity is non-null from here on (v1.49.3: the dead null branches are gone).
+        val streamId = (if (tk.file != null) StreamIdentity.hash(tk.file, tk.name)
+            else StreamIdentity.hash(ctx, tk.uri!!, tk.name))
+            ?: throw RuntimeException(PrototypeFormat.unreadableStreamError(tk.name))
+        val streamBytes = streamId.bytes
         val streamTokens = streamBytes / 4
         res.put("streamTokens", streamTokens)
-        if (streamId != null) res.put("streamSha256", streamId.sha256)
+        res.put("streamSha256", streamId.sha256)
         checkCancel()
 
         // 4. Starting weights, always recorded in the result:
@@ -212,7 +213,7 @@ object AutoPrototype {
             // checkpoint is loaded. An unknown identity on either side is accepted as before.
             val savedStream = chosen.stream
             PrototypeFormat.streamMismatchError(chosen.name, savedStream?.name ?: "", savedStream?.sha256 ?: "",
-                tk.name, streamId?.sha256 ?: "")?.let { throw RuntimeException(it) }
+                tk.name, streamId.sha256)?.let { throw RuntimeException(it) }
             setStep("start", "Loading checkpoint ${chosen.name}…")
             checkCancel()
             val lr = Engine.loadCheckpoint(chosen.dir.absolutePath)
@@ -564,7 +565,7 @@ object AutoPrototype {
     }
 
     /** Starts training in the engine thread from stream token [streamOffset], keeps the process in the foreground through TrainingService, waits for the result. */
-    private fun train(ctx: Context, token: Src, chunks: Int, name: String, streamOffset: Long, stream: StreamIdentity?, vocabMaskHi: Int = 0, flipScale: Float = 1.0f): JSONObject {
+    private fun train(ctx: Context, token: Src, chunks: Int, name: String, streamOffset: Long, stream: StreamIdentity, vocabMaskHi: Int = 0, flipScale: Float = 1.0f): JSONObject {
         val ed = Storage.prefs(ctx).edit()
             .putInt("train_max_chunks", chunks)
             .putInt("train_chunk_tokens", CHUNK_TOKENS)
