@@ -50,7 +50,7 @@ app/src/main/java/com/iqmax/ima/
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
-  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream)
+  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream, isCheckpointStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream; v1.48.0: isCheckpointStream, pickStream −1 when no stream fits, tokenStreams/StreamFile, newestTokenStream, continueCheckpoint)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard choices (budget index 0..3 with 3 = Custom, custom budget chunks, start mode, Continue checkpoint, manual-check length and boundary switch)
   TrainingForm.kt           saved Training-tab Configuration form: Form (domain values), option lists, clamped, index helpers, toJson/fromJson, configJson (engine keys + flipScale), load/save in prefs key train_form_json (v1.28.0; domain values and configJson since v1.28.1)
@@ -240,9 +240,13 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
 The pipeline steps of `AutoPrototype.run` (user-facing behaviour, result text and measured
 values are described in the README; this is the call structure):
 
-1. **Data, vocabulary, tokenize**: reuse the newest non-empty `.tokens` stream (SAF first when
-   newer, then internal), else an existing raw file, else download
-   `Trelis/tiny-shakespeare/input.txt` through `Datasets`; reuse the loaded
+1. **Data, vocabulary, tokenize**: reuse an existing `.tokens` stream when one can fill the budget
+   (`findTokenStream`): a continued run first takes the stream its checkpoint recorded
+   (`isCheckpointStream`), whether or not it fits; otherwise the newest stream that fits
+   (`pickStream`, −1 when none fits). When no stream fits, reuse an existing raw file
+   (`findRaw`) and tokenize it; when no raw file exists either and a vocabulary is loaded, reuse
+   the newest stream (`newestTokenStream`) so the short-stream check refuses it; with no data at
+   all, download `Trelis/tiny-shakespeare/input.txt` through `Datasets`; reuse the loaded
    `filesDir/vocab/ima_256k.imavocab`, else train it from the raw source (32 MB sample budget);
    stream raw → `auto_<date>_<time>.tokens` on the active target. The stream identity is computed
    once (`StreamIdentity.hash`, `streamSha256` in the result; its byte length is used for
@@ -250,7 +254,9 @@ values are described in the README; this is the call structure):
    the microSD card), `saf_folder` (a SAF folder on non-removable storage, since v1.19.1) or
    `app` (internal storage).
 2. **Starting weights** (`start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint = null)`):
-   `AutoPrototype.run` refuses while `Engine.training` is true. Fresh weights reset the session
+   `AutoPrototype.run` refuses while `Engine.training` is true. Since v1.48.0 the continued run's
+   checkpoint is resolved at the data step (`continueCheckpoint`), so the run can prefer its
+   recorded stream; a missing or invalid checkpoint is reported before any data work. Fresh weights reset the session
    (`Engine.resetSession()`); Continue loads the latest valid checkpoint or the named valid one
    (`validCheckpoints`, `Engine.loadCheckpoint`) after comparing its `vocab.lock` with the loaded
    vocabulary hash and, when both are known, its recorded stream identity (`Info.stream` from
@@ -299,16 +305,21 @@ values are described in the README; this is the call structure):
    rule (1.0 below 128 chunks, 0.5 from 128 chunks up), has no entry in `AUTO_BUDGETS`, and (unless the
    count is 32, 128 or 512) is shown as `N chunks` in history, detail, report and the vs-previous line
    (`formatHistory` builds one `budgetText`, so an unnamed budget prints its count once).
-   Since v1.47.1 `AutoPrototype.findTokenStream(ctx, needTokens)` merges the internal and microSD
-   (SAF) `.tokens` streams (positive length; tokens = bytes / 4), sorts them newest first
-   (`lastModified` newest first, then microSD first on a tie as an explicit sort key since v1.47.2) and
-   calls `PrototypeFormat.pickStream(tokens, need)` with
-   `need = PrototypeFormat.minStreamTokens(maxChunks, 16)`; `pickStream` returns the newest stream
-   that fits, or index 0 (the newest stream) when none fits, so the short-stream refusal still names
-   it. `minStreamTokens` = (chunks − 1) × chunkTokens + 2 is the one owner of the need (computed in
-   Long since v1.47.2, so any Int chunk count is safe) and is also
-   used by `PrototypeFormat.shortStreamError`; a newer but too-short stream is skipped when an older
-   stream can fill the budget.
+   Since v1.47.1 `AutoPrototype.findTokenStream(ctx, needTokens, saved)` merges the internal and
+   microSD (SAF) `.tokens` streams (`tokenStreams`: positive length; tokens = bytes / 4), sorts them
+   newest first (`lastModified` newest first, then microSD first on a tie as an explicit sort key
+   since v1.47.2) and calls `PrototypeFormat.pickStream(tokens, need)` with
+   `need = PrototypeFormat.minStreamTokens(maxChunks, 16)`. Since v1.48.0 `pickStream` returns the
+   newest stream that fits, or −1 when none fits; a continued run first takes the stream its
+   checkpoint recorded (`saved`; the same SHA-256, else the same name;
+   `PrototypeFormat.isCheckpointStream`) when present, whether or not it fits, so the checkpoint's
+   token position stays valid. On −1 the run falls back to an existing raw file and tokenizes it,
+   or, when no raw file exists, reuses the newest stream (`newestTokenStream`) so the short-stream
+   refusal names it. `continueCheckpoint` resolves the continued run's checkpoint at the data step
+   (`StreamFile` and `tokenStreams` hold the shared stream list). `minStreamTokens` = (chunks − 1) ×
+   chunkTokens + 2 is the one owner of the need (computed in Long since v1.47.2, so any Int chunk
+   count is safe) and is also used by `PrototypeFormat.shortStreamError`; a newer but too-short
+   stream is skipped when an older stream can fill the budget.
    `AutoPrototype.train` stores the same start index in `Storage.prefs` as `train_resume_tokens`
    (with `train_max_chunks`, `train_chunk_tokens`, `train_ckpt_every`, `train_ckpt_name`,
    `train_token_file` / `train_token_uri`), which `TrainingService` reads back for its start call.

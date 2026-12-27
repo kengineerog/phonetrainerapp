@@ -5,6 +5,85 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.48.0: checkpoint-aware stream choice and raw fallback
+
+### 1. What problem or opportunity was identified
+
+The v1.47.1 audit named two gaps in the automatic data step (left open by v1.47.2, which only
+polished helpers): (a) a continued run picked the newest budget-fitting stream before the
+Continue path loaded the checkpoint and compared the checkpoint's recorded stream, so with two
+fitting streams of different content a continued run was refused with the stream mismatch
+message although the checkpoint's own stream was present; (b) when no existing stream could fill
+the budget, the run still reused the newest stream and refused with the short-stream message
+even when an untokenized raw file was available. The v1.47.2 development log listed both as the
+next pass.
+
+### 2. Investigation
+
+`AutoPrototype.run` chose the token stream in step 1 (`findTokenStream(ctx, need)`), before
+step 4 resolved the checkpoint (`validCheckpoints`, then `streamMismatchError` against
+`Info.stream` from `stream.json`). `CheckpointStore.Info` already carries `stream: StreamIdentity?`
+(name, bytes, sha256) and `StreamIdentity.hash(file/uri, name)` gives a candidate's SHA-256.
+`PrototypeFormat.pickStream(tokens, need)` returned 0 when no stream fit, so
+`findTokenStream` could not tell "newest stream chosen as a fallback" from "a stream fits".
+The data step already had a `findRaw(ctx)` fallback for a missing vocabulary.
+
+### 3. Changes
+
+- `app/src/main/java/com/iqmax/ima/PrototypeFormat.kt`: `pickStream` returns −1 when no stream
+  fits or the list is empty; new `isCheckpointStream(candSha, candName, savedSha, savedName)`
+  (same SHA-256 when `savedSha` is not empty, else same name when `savedName` is not empty, else
+  false).
+- `app/src/main/java/com/iqmax/ima/Auto.kt`: new `StreamFile(src, modified, tokens, isSaf)` and
+  `tokenStreams(ctx)`; `findTokenStream(ctx, needTokens, saved: StreamIdentity? = null)` tries
+  the recorded stream first (hashes candidates newest first via `streamSha`), else the newest
+  fitting stream, else null; new `newestTokenStream(ctx)`; new
+  `continueCheckpoint(ctx, fromCheckpoint)` resolves the checkpoint at the data step (named
+  valid or latest valid, else throws); the data step uses `contInfo?.stream`, and on null falls
+  back to `findRaw(ctx)` and tokenize, or to `newestTokenStream` when no raw file exists, or to
+  the default download; step 4 uses the resolved `contInfo`.
+- `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`: `pickStream` none-fits assertions now
+  expect −1; new test `continuedRunPrefersTheCheckpointStream` (57 tests).
+- `app/build.gradle.kts`: versionName 1.48.0, versionCode 85.
+- `README.md` and the `docs/` files: v1.48.0 entries.
+
+### 4. Why this implementation
+
+Resolving the checkpoint at the data step is the smallest change that lets the stream choice see
+the recorded stream identity without duplicating the checkpoint scan: `continueCheckpoint` is the
+same `validCheckpoints` lookup step 4 used. Matching by SHA-256 first keeps a continued run
+valid when the same token content lives under a newer file name (the token position is a
+property of the content); the name match covers sidecars without a SHA. Returning −1 from
+`pickStream` separates "a fitting stream exists" from "none fits" so the caller can fall back to
+a raw file, and `newestTokenStream` keeps the old refusal message for the no-raw case.
+
+### 5. Checks
+
+- Host JVM: 178 tests in 24 classes, 0 failed; `PrototypeTextTest` 57 tests.
+- Build 531: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 9m 41s, 0 warnings, 178 tests.
+- Rust: unchanged; `cargo test --release --offline --locked` in `appcore/` → 50 passed on Windows (51 on Unix hosts); no new parity probe or benchmark (no core change).
+- APK: 12,536,585 B, SHA-256 `095c916f8aef2dc397585d709ab32f5abe33acff010766aaedb08e889c80f906`, versionName 1.48.0, versionCode 85, minSdk 29, ABIs
+  arm64-v8a + x86_64, packaged `libima_core.so` 688,008 / 770,216 B, signing cert unchanged.
+- Emulator (v1.48.0 over v1.47.2 data; crash buffer cleared): install Success, versionCode 85 / 1.48.0; Training `Tokenize raw file…` → `[internal] input.txt (1.1 MB)` made the new newest stream `[microSD] input.txt_74793.tokens` (1.8 MB, ~480,812 tokens) in 3 s; Dashboard budget spinner at Quick → `Custom budget (set chunks below)` (field `16`, `Custom: 16 chunks × 16 tokens (256 tokens)`); start spinner → `Start: continue from a checkpoint`; checkpoint spinner `Latest valid: proto_1227_023218`, hint `Continue (latest valid checkpoint): load proto_1227_023218 (256 tokens trained) first, then tra…`; `Start` → RUNNING at 3 s → READY at 84 s: `start: continued from proto_1227_023218 (256 tokens trained before this run)`, `data: input.txt_74793.tokens`, `vocabulary: 11,262 tokens (reused existing)`, `token stream: input.txt_74793.tokens (480,812 tokens, microSD)`, `training: 16 chunks · 256 tokens of max 256 (chunks stop at EOS) · 3.82 tok/s · 4261 ms/chunk · starts at token 256 · loss masked to 11,262 of 256,000 ids`, `loss: EMA 15.062 · next-token 8.964 · MTP 7.085`, top-1 5.1%, `unseen: NLL 8.758 (12.64 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`, checkpoint `proto_1227_030145`, 7/7 checks ✓ (`data: token stream input.txt_74793.tokens · 480,812 tokens`, `vocabulary: 11,262 tokens loaded · hash 69afe6f26e40`), `vs previous run (16 chunks): next-token loss −0.399 · loss EMA +0.369 · top-1 accuracy +3.5% · unseen NLL +0.156 · speed +1.20 tok/s`; history `#1  12-27 03:03 · 16 chunks · from proto_1227_023218 (256 tokens before) / 256 tokens · EMA 15.062 · next 8.964 · top-1 5.1% · eval 8.758 / 3.82 tok/s · proto_1227_030145 · loss masked to 11,262 ids` once (#2 is the 03:05 fresh run). The checkpoint recorded `input.txt_32010.tokens` (SHA-256 69afe6f2…); the newer `input.txt_74793.tokens` holds the same Trelis content with the same SHA-256, so `isCheckpointStream` matched it by SHA-256 (newest first) over the older same-name stream, and the recorded position 256 stayed valid. Next, the three large microSD streams (`input.txt_32010.tokens`, `input.txt_74793.tokens`, `test.csv_9331.tokens`) were moved to a backup folder on the same card, leaving `ima_probe.txt_57363.tokens` (86 tokens) and two `probe_short.txt_*.tokens` (81 tokens); a fresh Custom 16 run found no microSD stream that fits and chose the older fitting internal stream `test.csv_95402.tokens (52,347 tokens, internal)` → RUNNING at 2 s → READY at 80 s: `start: fresh weights (same deterministic start every run)`, `data: test.csv_95402.tokens`, `training: 16 chunks · 256 tokens of max 256 (chunks stop at EOS) · 3.70 tok/s · 4385 ms/chunk`, `loss: EMA 15.100 · next-token 9.159 · MTP 6.864`, top-1 3.9%, unseen NLL 8.867, checkpoint `proto_1227_030417`, 7/7 checks ✓, history `#1  12-27 03:05 · 16 chunks · fresh weights / 256 tokens · EMA 15.100 · next 9.159 · top-1 3.9% · eval 8.867 / 3.70 tok/s · proto_1227_030417 · loss masked to 11,262 ids`; streams restored after the run; spinner set back to Quick; 0 crash lines.
+- Fresh AVD (`ima_test2`, first install): install Success, versionCode 85 / 1.48.0; notification permission dialog allowed; budget `Custom budget (set chunks below)` (field `1024` → `16`, `Custom: 16 chunks × 16 tokens (256 tokens)`). First run: no vocabulary, the raw folder holds only `tiny.txt` (401 B) → `ERROR` at 8 s: `Last automatic run failed: The token stream auto_1227_032551.tokens has only 163 tokens left from token 0; the 16-chunk budget needs at least 242 tokens. Pick another token stream or checkpoint, or use a larger dataset.` (vocabulary built from the raw file, raw tokenized to `auto_1227_032551.tokens`, then the short-stream check refused). Second run (vocabulary exists; that 163-token stream is the only stream and does not fit 242 tokens): `ERROR` at 4 s naming the NEW stream `auto_1227_032707.tokens` (`has only 163 tokens left from token 0; the 16-chunk budget needs at least 242 tokens`) — no stream fit, so `findTokenStream` returned null (pickStream −1), the run fell back to raw `tiny.txt` and tokenized it again (second `auto_…tokens` stream; storage shows `tokenized 1.3 KB` for the two 163-token streams); 0 crash lines.
+- Updater: the stored check from the v1.47.2 session (02:39:51) was `Up to date: v1.47.2 (latest release: v1.47.2).`; after publish, the first check on the rebooted emulator (03:32:46, Settings opened) read `Up to date: v1.48.0 (latest release: v1.48.0). / Last check: 2026-12-27 03:32:46`; `Check now` attempt 0 (03:33:44) read `Up to date: v1.48.0 (latest release: v1.48.0). / Last check: 2026-12-27 03:33:44`; 0 crash lines.
+- Release: v1.48.0, id `499477546`, tag `v1.48.0`, asset `IMA-Trainer-1.48.0.apk` 12,536,585 B
+  digest `sha256:095c916f8aef2dc397585d709ab32f5abe33acff010766aaedb08e889c80f906`; body with the updater line. Code commit `3bbad20`.
+
+### 6. What remains open
+
+- The "no fitting stream and no raw file exists" sub-branch (reuse the newest stream, then the
+  short-stream refusal) is covered only by reading the code path; the emulator run had a raw
+  file available.
+- The name-only fallback of `isCheckpointStream` (a checkpoint sidecar without a SHA-256) is not
+  exercised on the device.
+- Custom is stored as spinner index 3 in `proto_budget`; the clamped number field keeps a typed
+  out-of-range text until Start or a tab rebuild; the `Train more (continue, same budget)` label
+  names the spinner budget.
+- Not exercised on the emulator: a custom `Train more` run, a custom count equal to a preset,
+  the system share sheet target choice, an arm64 device, a physical phone.
+
 ## 2026-12-27 — v1.47.2: stream-choice and helper polish from the v1.47.1 audit
 
 ### 1. What problem or opportunity was identified
