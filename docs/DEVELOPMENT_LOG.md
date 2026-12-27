@@ -5,6 +5,63 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.1: audit follow-up to v1.49.0 (unknown key fallback, clamp signs, label per tick, one writer)
+
+### 1. What problem or opportunity was identified
+The v1.49.0 audit named four gaps in the new budget code: an unknown `proto_budget_key`
+(from a newer version after a downgrade) fell to Quick instead of the old index key; the
+overflow branch of `customChunksFromTyped` rejected a leading `+` and non-ASCII digits that
+`toLongOrNull` accepts; the chunk count was in the `hintKey` that gates the checkpoint
+directory scan, so typing in the Custom field made the next tick scan every checkpoint on
+the UI thread; and the watcher and `normalizeCustomEdit` repeated the save/info block.
+
+### 2. What was investigated
+`PrototypePrefs.budget` (key read, old-index fallback), `PrototypeFormat.budgetPrefIndex` /
+`customChunksFromTyped`, `DashboardScreen.refreshAuto` (hintKey block, more-button text) and
+the watcher / `normalizeCustomEdit`. The v1.49.0 emulator flow was rerun to try the
+editor-action path too (`keyevent 66` on the Custom field with the emulator hardware keyboard).
+
+### 3. What changes were implemented
+- `budgetPrefIndex` returns −1 for a null or unknown key; `PrototypePrefs.budget` falls back
+  to `proto_budget` when the result is negative. Test renamed `…GiveMinusOne` (asserts −1).
+- `customChunksFromTyped` accepts `+` and Unicode digits in the overflow branch.
+- `hintKey` no longer includes `currentBudgetChunks()`; the `Train more` label is built per
+  tick and set only when the text differs.
+- `applyCustomChunks(c)` (clamp, save, info line) is the one writer used by the watcher and
+  `normalizeCustomEdit`.
+- New asserts in PrototypeTextTest (`+99999999999999999999` → 4,096, `+16` → 16, `١٢٣` → 123).
+
+### 4. Files and components affected
+`app/src/main/java/com/iqmax/ima/PrototypeFormat.kt`, `PrototypePrefs.kt`, `DashboardScreen.kt`,
+`app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`, `app/build.gradle.kts` (87 / 1.49.1),
+`dist/IMA-Trainer-1.49.1.apk`, README and the docs.
+
+### 5. Why this implementation was appropriate
+Each fix is small and local; the helpers stay pure and tested, the screen keeps one writer for
+the valid count, and the label no longer couples the scan key to the budget.
+
+### 6. Checks performed
+Build 533: host JVM 181 tests in 24 classes, 0 failed (`PrototypeTextTest` 60); BUILD SUCCESSFUL
+in 2m 42s, 0 warnings. Emulator API 37: v1.49.1 over v1.49.0 data: Quick after upgrade,
+Custom field `16`, typed `99999` → 4,096 / `4,096 chunks`, Enter key → field `4096` (editor
+action verified), typed `0` + focus loss → `1` / `1 chunk`, typed `16` + focus loss → `16`,
+tab switch and restart kept Custom 16, Quick again → 32 chunks, 0 app crash lines. The
+emulator's System UI stopped responding once during the run (host load); after a reboot the
+saved state was intact (Custom, field `4096`) and the remaining steps ran. Updater: attempt 0
+still v1.49.0 (publish lag), attempt 1 `latest release: v1.49.1`.
+
+### 7. Results
+v1.49.1 released: commit `d3c0462`, tag `v1.49.1`, release id `499544226`, APK 12,539,069 B
+`d8b2e47c…`, versionCode 87. Rust/JNI/engine unchanged.
+
+### 8. What remains unresolved
+- The project priorities in PROJECT_STATUS (a measured learning lever at the masked loss;
+  declared tensors; the `stream.json` / unreadable-stream instrumentation tests) are not moved
+  by this follow-up.
+- A Custom run with `Train more` was not repeated; arm64 and a physical phone were not tested.
+
+---
+
 ## 2026-12-27 — v1.49.0: Dashboard budget polish (stable key, field clamp on focus loss, Train more label)
 
 ### 1. What problem or opportunity was identified

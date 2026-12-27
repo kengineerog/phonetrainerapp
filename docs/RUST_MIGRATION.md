@@ -1141,6 +1141,9 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
 * v1.48.0 (checkpoint-aware stream choice and raw fallback) is also an application release: the
   Rust core, its JNI surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin is 45 files /
   9061 lines with 178 tests in 24 classes (`PrototypeTextTest` 57 tests).
+* v1.49.1 (audit follow-up to v1.49.0) is also an application release: the Rust core, its JNI
+  surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin is 45 files / 9157 lines with
+  181 tests in 24 classes (`PrototypeTextTest` 60 tests).
 * v1.49.0 (Dashboard budget polish) is also an application release: the Rust core, its JNI
   surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin is 45 files / 9152 lines with
   181 tests in 24 classes (`PrototypeTextTest` 60 tests).

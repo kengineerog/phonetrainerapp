@@ -277,7 +277,7 @@ values are described in the README; this is the call structure):
    `proto_continue_ckpt` via `PrototypePrefs`);
    `DashboardScreen` restores them in `build()`, shows `PrototypeFormat.continueHint` under the
    spinners, and clears a chosen checkpoint that is no longer in the valid list (falling back to
-   latest valid). The button `Train more (continue, N chunks)` (`startMore`; label from `PrototypeFormat.trainMoreLabel`, refreshed with the budget since v1.49.0) is visible only
+   latest valid). The button `Train more (continue, N chunks)` (`startMore`; label from `PrototypeFormat.trainMoreLabel`, refreshed with the budget since v1.49.0; compared and set per tick since v1.49.1) is visible only
    while a valid checkpoint exists and the saved state is not `running`; it sets the Continue
    mode with `Latest valid` (`selectedCkpt = null`) and calls `AutoPrototype.start(ctx, chunks,
    true, null)` with the budget spinner's chunk count.
@@ -300,14 +300,16 @@ values are described in the README; this is the call structure):
    default `CUSTOM_CHUNKS_DEFAULT` = 1,024); `PrototypeFormat.clampCustomChunks` clamps typed
    values, `PrototypePrefs.customChunks`/`setCustomChunks` store the last valid count
    (`proto_custom_chunks`), `PrototypePrefs.budget` stores index 0..3 (Custom = `AUTO_BUDGETS.size`), saved since v1.49.0 as the stable key
-   `proto_budget_key` (`quick`, `standard`, `long`, `custom`; `PrototypeFormat.budgetPrefKey`/`budgetPrefIndex`) next to
-   the old index for older versions,
+   `proto_budget_key` (`quick`, `standard`, `long`, `custom`; `PrototypeFormat.budgetPrefKey`/`budgetPrefIndex`, which returns −1 for an unknown key since v1.49.1) next to
+   the old index for older versions (read when no key exists or the key is unknown),
    and `PrototypeFormat.autoCustomLabel(chunks, 16)` prints `Custom: N chunks × 16 tokens (X tokens)`
    plus `rateNote(autoLearnScale(N))` in the info line under the field. `DashboardScreen.budgetChunks()`
    feeds `startAuto` and `startMore`; since v1.49.0 `normalizeCustomEdit()` writes the clamped count back into the
    field when editing ends (`customChunksFromTyped`: out of range → 1 or 4,096, empty or non-numeric → last valid) and
-   `currentBudgetChunks()` reads the budget without touching the field (used for the `Train more` label and the refresh
-   key); a Custom run uses the same `autoLearnScale(maxChunks)` rate
+   `currentBudgetChunks()` reads the budget without touching the field (used for the `Train more` label, set per tick when
+   the text differs since v1.49.1; the chunk count is not in the checkpoint-scan refresh key); since v1.49.1 the text
+   watcher and `normalizeCustomEdit()` save through `applyCustomChunks(c)` (clamp, save, info line: the one writer of
+   `customChunksValid`); a Custom run uses the same `autoLearnScale(maxChunks)` rate
    rule (1.0 below 128 chunks, 0.5 from 128 chunks up), has no entry in `AUTO_BUDGETS`, and (unless the
    count is 32, 128 or 512) is shown as `N chunks` in history, detail, report and the vs-previous line
    (`formatHistory` builds one `budgetText`, so an unnamed budget prints its count once).

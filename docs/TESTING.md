@@ -887,10 +887,40 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.49.1 audit follow-up, build 533
+
+- Host JVM: 181 tests in 24 classes, 0 failed; `PrototypeTextTest` 60 tests (key test renamed
+  `budgetPrefKeysAreStableAndUnknownKeysGiveMinusOne`, mapping asserts −1 for `null`, `""`,
+  `"Standard"`, `"custom "`; `customFieldAfterEditClampsAndKeepsLastValidOnNonNumbers` adds
+  `+99999999999999999999` → 4,096, `+16` → 16 and `١٢٣` → 123).
+- Build 533: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 42s, 0 warnings, 181 tests.
+- Rust unchanged: `cargo test --release --offline --locked` in `appcore/` → 50 passed on
+  Windows (51 on Unix hosts).
+- APK: 12,539,069 B, SHA-256 `d8b2e47cdd76cf0ce6dd8d997022a59aee6b72d25ed55c5a935c08203dd55fb1`,
+  versionCode 87 / 1.49.1, cert unchanged, packaged `libima_core.so` 688,008 / 770,216 B.
+- Emulator (v1.49.1 over v1.49.0 data; crash buffer cleared): install Success, versionCode
+  87 / 1.49.1. Quick after upgrade (`Train more (continue, 32 chunks)`); Custom → field `16`,
+  `Train more (continue, 16 chunks)`; typed `99999` → info `Custom: 4096 chunks × 16 tokens
+  (65,536 tokens) · learning rate ×0.5`, button `Train more (continue, 4,096 chunks)`; Enter
+  key on the field (`keyevent 66`) → field `4096` (editor-action path verified); during the
+  next step the emulator's System UI stopped responding under host load (ANR dialog, not the
+  app), the emulator was rebooted and the state was intact (Custom, field `4096`); typed `0`
+  + focus loss → field `1`, `Train more (continue, 1 chunk)`; typed `16` + focus loss → field
+  `16`, `Train more (continue, 16 chunks)`; tab switch and restart kept Custom, field `16`;
+  Quick again → `Train more (continue, 32 chunks)`; 0 app crash lines (one system Bluetooth
+  abort during boot and one `uiautomator` dump command exception from an overlapping dump).
+- Updater: stored check 04:44:12 `latest release: v1.49.0`; attempt 0 (04:47:21) still
+  v1.49.0 (publish lag); attempt 1 (04:47:47) `Up to date: v1.49.1 (latest release: v1.49.1). /
+  Last check: 2026-12-27 04:47:47`.
+- Not exercised: reading the prefs keys from the device file (private app storage; host tests
+  cover the key mapping and fallback), a custom `Train more` run, arm64, a physical phone.
+- No new benchmark: helper and refresh-key changes only.
+
 ### v1.49.0 Dashboard budget polish, build 532
 
 - Host JVM: 181 tests in 24 classes, 0 failed; `PrototypeTextTest` 60 tests (3 new:
-  `budgetPrefKeysAreStableAndUnknownKeysGiveQuick`, `customFieldAfterEditClampsAndKeepsLastValidOnNonNumbers`
+  `budgetPrefKeysAreStableAndUnknownKeysGiveQuick` (renamed `…GiveMinusOne` in v1.49.1), `customFieldAfterEditClampsAndKeepsLastValidOnNonNumbers`
   with `Long.MAX_VALUE`, one above it, a long digit string and a negative overflow,
   `trainMoreLabelNamesTheBudgetChunks`).
 - Build 532: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
