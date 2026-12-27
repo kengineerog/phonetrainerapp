@@ -18,7 +18,10 @@
 //!   `TrainingForm` with its engine config JSON, `TrainingExtras`, `VocabularyForm` and
 //!   `ExperimentForm`, with the clamp, default and org.json field rules of the replaced code;
 //! - download status lines (`download.rs`, v1.42.0, migration step 4b): the `DownloadText` batch
-//!   begin, progress, failed and finished texts with the UI byte sizes.
+//!   begin, progress, failed and finished texts with the UI byte sizes;
+//! - dataset config/split resolution (`configsplit.rs`, v1.43.0, migration step 4c): the
+//!   `ConfigSplitIndex` rules (card path globs, split names in file names and folders, config
+//!   folders and the single-config rule), data-file names, and the label and tag texts.
 //!
 //! The crate has no Android or JNI types; the JNI bridge is `bridge.rs` and the Kotlin side is
 //! `CoreNative.kt` plus the existing callers (`SystemChecks.kt`, `Datasets.kt`,
@@ -26,6 +29,7 @@
 //! library, so the same assertions check the Rust code.
 
 mod bridge;
+pub mod configsplit;
 pub mod download;
 pub mod forms;
 pub mod hash;
@@ -453,7 +457,7 @@ mod tests {
         assert_eq!(fmt_bytes(1_932_735_283), "1.80 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.8.0 (Rust)");
+        assert_eq!(version(), "ima_core 0.9.0 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }

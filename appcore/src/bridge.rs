@@ -16,7 +16,12 @@
 //! fields, `*Json` takes fields; the Training engine config takes fields plus `flipScale`;
 //! v1.40.0, step 3d). Download status lines cross as plain `String` texts (`download.rs`; v1.42.0,
 //! step 4b: `nativeDownloadBegin`, `nativeDownloadProgress`, `nativeDownloadFailed`,
-//! `nativeDownloadFinished`, and `nativeDownloadFixed` as `String[2]` = idle, busy).
+//! `nativeDownloadFinished`, and `nativeDownloadFixed` as `String[2]` = idle, busy). Dataset
+//! config/split resolution (`configsplit.rs`; v1.43.0, step 4c): `nativeConfigSplitFixed` returns
+//! the normalized lists as flat fields (`[config count, configs…, split count, splits…]`),
+//! `nativeConfigSplitResolve` takes the lists, flat pattern triples (path, config, split) and one
+//! path and returns `String[2]` = config, split, `nativeConfigSplitLabel` / `nativeConfigSplitTag`
+//! return the display texts, and `nativeConfigSplitIsDataName` tests a file name.
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -515,4 +520,69 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeDownloadFinished(
 #[no_mangle]
 pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeDownloadFixed(mut env: JNIEnv, _this: JObject) -> jobjectArray {
     str_array(&mut env, &[download::IDLE.to_string(), download::BUSY.to_string()])
+}
+
+// ---- Step 4c (v1.43.0): dataset config/split resolution (appcore/src/configsplit.rs) ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeConfigSplitFixed(
+    mut env: JNIEnv,
+    _this: JObject,
+    configs: JObjectArray,
+    splits: JObjectArray,
+) -> jobjectArray {
+    let c = jstrs(&mut env, &configs);
+    let s = jstrs(&mut env, &splits);
+    str_array(&mut env, &configsplit::fixed_fields(&c, &s))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeConfigSplitResolve(
+    mut env: JNIEnv,
+    _this: JObject,
+    configs: JObjectArray,
+    splits: JObjectArray,
+    patterns: JObjectArray,
+    path: JString,
+) -> jobjectArray {
+    let c = jstrs(&mut env, &configs);
+    let s = jstrs(&mut env, &splits);
+    let f = jstrs(&mut env, &patterns);
+    let p = jstr(&mut env, &path);
+    let (cfg, spl) = configsplit::resolve(&c, &s, &configsplit::patterns_from_fields(&f), &p);
+    str_array(&mut env, &[cfg, spl])
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeConfigSplitLabel(
+    mut env: JNIEnv,
+    _this: JObject,
+    config: JString,
+    split: JString,
+) -> jstring {
+    let c = jstr(&mut env, &config);
+    let s = jstr(&mut env, &split);
+    new_jstr(&mut env, &configsplit::label(&c, &s))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeConfigSplitTag(
+    mut env: JNIEnv,
+    _this: JObject,
+    config: JString,
+    split: JString,
+) -> jstring {
+    let c = jstr(&mut env, &config);
+    let s = jstr(&mut env, &split);
+    new_jstr(&mut env, &configsplit::tag(&c, &s))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeConfigSplitIsDataName(
+    mut env: JNIEnv,
+    _this: JObject,
+    base: JString,
+) -> jboolean {
+    let b = jstr(&mut env, &base);
+    if configsplit::is_data_name(&b) { 1 } else { 0 }
 }

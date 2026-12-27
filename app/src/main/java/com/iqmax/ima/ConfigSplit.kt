@@ -7,7 +7,7 @@ package com.iqmax.ima
  *
  * Rules, in order:
  * 1. The matching card glob with the most literal characters wins (config and split as written in
- *    the card).
+ *    the card); a tie keeps the earlier pattern.
  * 2. Otherwise, for a file name that looks like a data file (a known data extension, see
  *    [isDataName]), the split is the longest served split name that the file name starts with
  *    (`train-00000-of-00001.parquet`, `test.csv`) or a folder named like a served split.
@@ -15,51 +15,60 @@ package com.iqmax.ima
  *    exactly one config.
  *
  * A part that these rules do not identify stays `""`. Globs support `*` (one path segment), `**`
- * (any characters) and `?` (one character); character classes and braces are treated literally.
+ * (any characters, but no line terminator) and `?` (one character); character classes and braces
+ * are treated literally.
+ *
+ * Since v1.43.0 (Rust migration step 4c) the rules and texts are owned by the Rust core
+ * (`appcore/src/configsplit.rs`) and read through [CoreNative]; this class is a thin wrapper and
+ * `ConfigSplitIndexTest` is the parity oracle through the host library. A failed native call gives
+ * `""` / an empty pair (unknown parts), never a made-up config, split or label.
  */
 class ConfigSplitIndex(configs: List<String>, splits: List<String>, patterns: List<Pattern>) {
     /** One card pattern: a repository path glob with the config and split it declares. */
     class Pattern(val path: String, val config: String, val split: String)
 
-    val configs: List<String> = configs.filter { it.isNotEmpty() }.distinct()
-    val splits: List<String> = splits.filter { it.isNotEmpty() }.distinct()
-    private val configSet: Set<String> = this.configs.toSet()
-    private val compiled: List<Pat> = patterns
-        .filter { it.path.isNotEmpty() && it.config.isNotEmpty() }
-        .map { Pat(glob(it.path), it.path.count { c -> c != '*' && c != '?' }, it.config, it.split) }
+    private val normalized: Pair<List<String>, List<String>> =
+        parseConfigSplitFixed(CoreNative.configSplitFixed(configs.toTypedArray(), splits.toTypedArray()))
 
-    private class Pat(val re: Regex, val literal: Int, val config: String, val split: String)
+    /** Served config names from the core: empty names dropped, duplicates keep their first position. */
+    val configs: List<String> = normalized.first
+
+    /** Served split names from the core: empty names dropped, duplicates keep their first position. */
+    val splits: List<String> = normalized.second
+
+    private val configArray: Array<String> = this.configs.toTypedArray()
+    private val splitArray: Array<String> = this.splits.toTypedArray()
+    private val patternFields: Array<String> = Array(patterns.size * 3) { i ->
+        val p = patterns[i / 3]
+        when (i % 3) {
+            0 -> p.path
+            1 -> p.config
+            else -> p.split
+        }
+    }
 
     /** Config and split of one repository file path (`""` for a part that is not identified). */
     fun resolve(path: String): Pair<String, String> {
-        val clean = path.trim('/')
-        var config = ""
-        var split = ""
-        var best: Pat? = null
-        for (p in compiled) {
-            if (p.re.matches(clean) && (best == null || p.literal > best.literal)) best = p
-        }
-        if (best != null) { config = best.config; split = best.split }
-        val segs = clean.split('/')
-        val base = segs.last()
-        if (!isDataName(base)) return Pair(config, split)
-        if (split.isEmpty()) {
-            // File names such as train-00000-of-00001.parquet, train.csv or test.jsonl, then folders.
-            val inName = splits.filter { base == it || base.startsWith("${it}-") || base.startsWith("${it}.") || base.startsWith("${it}_") }.maxByOrNull { it.length }
-            if (inName != null) split = inName
-            else for (i in segs.size - 2 downTo 0) if (segs[i] in splits) { split = segs[i]; break }
-        }
-        if (config.isEmpty()) {
-            val dirs = segs.dropLast(1)
-            config = dirs.lastOrNull { it in configSet } ?: if (configs.size == 1) configs[0] else ""
-        }
-        return Pair(config, split)
+        val r = CoreNative.configSplitResolve(configArray, splitArray, patternFields, path)
+        return Pair(r.getOrElse(0) { "" }, r.getOrElse(1) { "" })
     }
 
     companion object {
-        /** Data-file extensions that may carry a split in their name or folder. */
-        private val DATA_EXT = setOf(".parquet", ".jsonl", ".json", ".jsonlines", ".ndjson", ".csv", ".tsv", ".txt", ".arrow", ".xml")
-        private val COMPRESSION = listOf(".gz", ".zst", ".zip", ".tar", ".xz", ".bz2")
+        /**
+         * Normalized config and split lists from the flat core fields
+         * `[config count, configs…, split count, splits…]`; a short or odd list never throws
+         * (counts are clamped to the available items, a non-numeric count reads as 0).
+         */
+        fun parseConfigSplitFixed(fields: List<String>): Pair<List<String>, List<String>> {
+            val configCount = fields.getOrNull(0)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            val configEnd = minOf(1L + configCount, fields.size.toLong()).toInt()
+            val configs = if (configEnd > 1) fields.subList(1, configEnd).toList() else emptyList()
+            val splitCount = fields.getOrNull(configEnd)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            val splitStart = configEnd + 1
+            val splitEnd = minOf(splitStart.toLong() + splitCount, fields.size.toLong()).toInt()
+            val splits = if (splitEnd > splitStart) fields.subList(splitStart, splitEnd).toList() else emptyList()
+            return Pair(configs, splits)
+        }
 
         /**
          * True when the file name looks like a dataset file: a known data extension, optionally
@@ -67,36 +76,12 @@ class ConfigSplitIndex(configs: List<String>, splits: List<String>, patterns: Li
          * without an extension are not data files, so a name like `train.py` or `test_utils.py`
          * never gives a split.
          */
-        fun isDataName(base: String): Boolean {
-            var b = base.lowercase()
-            for (z in COMPRESSION) if (b.endsWith(z)) { b = b.dropLast(z.length); break }
-            val dot = b.lastIndexOf('.')
-            if (dot <= 0) return false
-            return b.substring(dot) in DATA_EXT
-        }
+        fun isDataName(base: String): Boolean = CoreNative.configSplitIsDataName(base)
 
         /** Display text: `config/split` with `?` for an unknown part, or `config/split unknown`. */
-        fun label(config: String, split: String): String =
-            if (config.isEmpty() && split.isEmpty()) "config/split unknown"
-            else config.ifEmpty { "?" } + "/" + split.ifEmpty { "?" }
+        fun label(config: String, split: String): String = CoreNative.configSplitLabel(config, split)
 
         /** Tag added to a file row: `  · config/split`, or `""` when both parts are unknown. */
-        fun tag(config: String, split: String): String =
-            if (config.isEmpty() && split.isEmpty()) "" else "  · " + label(config, split)
-
-        private fun glob(g: String): Regex {
-            val sb = StringBuilder("^")
-            var i = 0
-            while (i < g.length) {
-                val ch = g[i]
-                when (ch) {
-                    '*' -> if (i + 1 < g.length && g[i + 1] == '*') { sb.append(".*"); i++ } else sb.append("[^/]*")
-                    '?' -> sb.append("[^/]")
-                    else -> sb.append(Regex.escape(ch.toString()))
-                }
-                i++
-            }
-            return Regex(sb.append("$").toString())
-        }
+        fun tag(config: String, split: String): String = CoreNative.configSplitTag(config, split)
     }
 }

@@ -20,6 +20,8 @@ package com.iqmax.ima
  * forms (`datasetsForm*`, `trainingForm*`, `trainingConfigJson`, `trainingExtras*`,
  * `vocabularyForm*`, `experimentForm*`; `appcore/src/forms.rs`). Since v1.42.0 (step 4b) it
  * builds the Datasets-tab download status lines (`download*`; `appcore/src/download.rs`).
+ * Since v1.43.0 (step 4c) it resolves the dataset config and split of a repository file path
+ * (`configSplit*`; `appcore/src/configsplit.rs`).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -258,6 +260,34 @@ object CoreNative {
     fun downloadFixed(): List<String> =
         runCatching { nativeDownloadFixed()?.toList() ?: emptyList() }.getOrElse { emptyList() }
 
+    // ---- Step 4c (v1.43.0): dataset config/split resolution (appcore/src/configsplit.rs) ----
+
+    /**
+     * Normalized config and split lists as flat fields: [config count, configs…, split count,
+     * splits…]; failure → empty list.
+     */
+    fun configSplitFixed(configs: Array<String>, splits: Array<String>): List<String> =
+        runCatching { nativeConfigSplitFixed(configs, splits)?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
+    /**
+     * Config and split of one repository file path as [config, split] ("" for an unknown part);
+     * failure → empty list.
+     */
+    fun configSplitResolve(configs: Array<String>, splits: Array<String>, patterns: Array<String>, path: String): List<String> =
+        runCatching { nativeConfigSplitResolve(configs, splits, patterns, path)?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
+    /** Display text `config/split` with `?` for an unknown part, or `config/split unknown`; "" on failure. */
+    fun configSplitLabel(config: String, split: String): String =
+        runCatching { nativeConfigSplitLabel(config, split) ?: "" }.getOrElse { "" }
+
+    /** File-row tag `  · config/split`, or "" when both parts are unknown ("" on failure). */
+    fun configSplitTag(config: String, split: String): String =
+        runCatching { nativeConfigSplitTag(config, split) ?: "" }.getOrElse { "" }
+
+    /** True when the file name looks like a dataset file; false on failure. */
+    fun configSplitIsDataName(base: String): Boolean =
+        runCatching { nativeConfigSplitIsDataName(base) }.getOrElse { false }
+
     private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
     private external fun nativeDatasetsFormJson(fields: Array<String>): String?
     private external fun nativeTrainingFormFromJson(json: String): Array<String>?
@@ -274,4 +304,9 @@ object CoreNative {
     private external fun nativeDownloadFailed(path: String, error: String): String?
     private external fun nativeDownloadFinished(ok: Int, files: Int, target: String): String?
     private external fun nativeDownloadFixed(): Array<String>?
+    private external fun nativeConfigSplitFixed(configs: Array<String>, splits: Array<String>): Array<String>?
+    private external fun nativeConfigSplitResolve(configs: Array<String>, splits: Array<String>, patterns: Array<String>, path: String): Array<String>?
+    private external fun nativeConfigSplitLabel(config: String, split: String): String?
+    private external fun nativeConfigSplitTag(config: String, split: String): String?
+    private external fun nativeConfigSplitIsDataName(base: String): Boolean
 }

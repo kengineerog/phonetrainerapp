@@ -5,7 +5,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Host JVM tests for [ConfigSplitIndex] (no Android classes): `gradle testDebugUnitTest`. */
+/**
+ * Host JVM tests for [ConfigSplitIndex] (no Android classes): `gradle testDebugUnitTest`. Since
+ * v1.43.0 (Rust migration step 4c) the rules are owned by the Rust core
+ * (`appcore/src/configsplit.rs`) and these tests are the parity oracle through the host library
+ * (`CoreNative.configSplit*`).
+ */
 class ConfigSplitIndexTest {
     private fun idx(configs: List<String>, splits: List<String>, vararg patterns: Triple<String, String, String>) =
         ConfigSplitIndex(configs, splits, patterns.map { ConfigSplitIndex.Pattern(it.third, it.first, it.second) })
@@ -107,5 +112,68 @@ class ConfigSplitIndexTest {
         val q = idx(emptyList(), listOf("train"), Triple("c2", "train", "file-?.jsonl"))
         assertEquals("c2/train", q.r("file-1.jsonl"))
         assertEquals("/", q.r("file-12.jsonl"))
+    }
+
+    @Test fun normalizedListsAndFixedFieldsComeFromTheCore() {
+        val cs = idx(listOf("", "b", "a", "b", ""), listOf("train", "", "test", "train"))
+        assertEquals(listOf("b", "a"), cs.configs)
+        assertEquals(listOf("train", "test"), cs.splits)
+        assertEquals(
+            listOf("2", "b", "a", "2", "train", "test"),
+            CoreNative.configSplitFixed(arrayOf("", "b", "a", "b"), arrayOf("train", "", "test", "train"))
+        )
+        assertEquals(Pair(listOf("b", "a"), listOf("train", "test")), ConfigSplitIndex.parseConfigSplitFixed(listOf("2", "b", "a", "2", "train", "test")))
+        // Short and odd field lists never throw: counts clamp to the available items, a non-numeric count reads as 0.
+        assertEquals(Pair(emptyList<String>(), emptyList<String>()), ConfigSplitIndex.parseConfigSplitFixed(emptyList()))
+        assertEquals(Pair(emptyList<String>(), emptyList<String>()), ConfigSplitIndex.parseConfigSplitFixed(listOf("x")))
+        assertEquals(Pair(listOf("a"), emptyList<String>()), ConfigSplitIndex.parseConfigSplitFixed(listOf("2", "a")))
+        assertEquals(Pair(listOf("a"), emptyList<String>()), ConfigSplitIndex.parseConfigSplitFixed(listOf("1", "a", "5")))
+        assertEquals(Pair(listOf("a", "b"), listOf("train", "extra")), ConfigSplitIndex.parseConfigSplitFixed(listOf("2", "a", "b", "5", "train", "extra")))
+        assertEquals(Pair(emptyList<String>(), emptyList<String>()), ConfigSplitIndex.parseConfigSplitFixed(listOf("-1", "s1")))
+        assertEquals(Pair(listOf("a"), emptyList<String>()), ConfigSplitIndex.parseConfigSplitFixed(listOf("2147483647", "a")))
+        assertEquals(Pair(emptyList<String>(), emptyList<String>()), ConfigSplitIndex.parseConfigSplitFixed(listOf("0", "0")))
+    }
+
+    @Test fun tieAndEdgeRulesComeFromTheCore() {
+        // Equal literal count (4 each): the earlier pattern wins.
+        val tie = idx(emptyList(), emptyList(), Triple("first", "s1", "*.csv"), Triple("second", "s2", "?*.csv"))
+        assertEquals("first/s1", tie.r("a.csv"))
+        assertEquals("first/s1", tie.r("///a.csv///"))
+        // Patterns without a path or without a config are ignored.
+        val ign = idx(emptyList(), emptyList(), Triple("c1", "s1", ""), Triple("", "s1", "data/*"), Triple("c3", "s1", "data/*"))
+        assertEquals("c3/s1", ign.r("data/a.parquet"))
+        // `*` stays in one segment; `**` crosses folders but not a line terminator; `?` is one character.
+        val star = idx(emptyList(), emptyList(), Triple("c", "s1", "a*b"))
+        assertEquals("c/s1", star.r("axxb"))
+        assertEquals("/", star.r("ax/xb"))
+        val any = idx(emptyList(), emptyList(), Triple("c", "s1", "a**b"))
+        assertEquals("c/s1", any.r("a/x/b"))
+        assertEquals("/", any.r("a\nb"))
+        // Regex metacharacters in a glob are literal characters.
+        val meta = idx(emptyList(), emptyList(), Triple("c", "s1", "data/[x]+(y){2}.parquet"))
+        assertEquals("c/s1", meta.r("data/[x]+(y){2}.parquet"))
+        assertEquals("/", meta.r("data/x+y.parquet"))
+        // The longest served split name wins; a split matches with '-', '.' or '_' after it.
+        val splits = idx(listOf("c"), listOf("train", "train-long"), Triple("c", "", "x/*"))
+        assertEquals("c/train-long", splits.r("x/train-long-00000.parquet"))
+        assertEquals("c/train-long", splits.r("x/train-long_000.parquet"))
+        assertEquals("c/train", splits.r("x/train_long.parquet"))
+        assertEquals("c/train", splits.r("x/train.jsonl"))
+        assertEquals("c/", splits.r("x/test.csv"))
+        // The last config folder wins.
+        assertEquals("b/", idx(listOf("a", "b"), emptyList()).r("a/b/train.csv"))
+    }
+
+    @Test fun dataNameEdgeRulesComeFromTheCore() {
+        assertTrue(ConfigSplitIndex.isDataName("TRAIN.CSV"))
+        assertTrue(ConfigSplitIndex.isDataName("DATA.JSON.GZ"))
+        assertTrue(ConfigSplitIndex.isDataName("data.csv.bz2"))
+        assertTrue(ConfigSplitIndex.isDataName("a.ndjson"))
+        assertTrue(ConfigSplitIndex.isDataName("a.parquet.zip"))
+        assertFalse(ConfigSplitIndex.isDataName("data.json.gz.gz"))
+        assertFalse(ConfigSplitIndex.isDataName("file.gz"))
+        assertFalse(ConfigSplitIndex.isDataName(".csv"))
+        assertFalse(ConfigSplitIndex.isDataName("data."))
+        assertFalse(ConfigSplitIndex.isDataName(""))
     }
 }
