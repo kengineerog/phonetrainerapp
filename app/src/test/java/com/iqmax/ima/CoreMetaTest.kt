@@ -8,10 +8,11 @@ import org.junit.Test
 
 /**
  * Host JVM tests of the Rust core's Hugging Face metadata and search parsing (v1.38.0,
- * migration step 3b), called through CoreNative against the host build of libima_core (Gradle
- * task buildCoreHost). The Rust crate has the same rules in appcore/src/hfmeta.rs; these tests
- * check the JNI boundary and the parity with the replaced Kotlin code, reproduced here with
- * org.json as the oracle (Datasets.search and the pure part of Datasets.fetchMeta of v1.37.1).
+ * migration step 3b; metadata read typed in v1.41.0, step 4a), called through CoreNative
+ * against the host build of libima_core (Gradle task buildCoreHost). The Rust crate has the same
+ * rules in appcore/src/hfmeta.rs; these tests check the JNI boundary (flat fields, v1.41.0) and
+ * the parity with the replaced Kotlin code, reproduced here with org.json as the oracle
+ * (Datasets.search and the pure part of Datasets.fetchMeta of v1.37.1).
  */
 class CoreMetaTest {
     /** The replaced `Datasets.search` loop (v1.37.1), kept here as the parity oracle. */
@@ -122,6 +123,18 @@ class CoreMetaTest {
         return sb.toString()
     }
 
+    /** Canonical text of a typed metadata result: same format as the oracle's metaView. */
+    private fun metaView(m: Datasets.Meta): String {
+        if (!m.ok) return "error:" + m.error
+        val sb = StringBuilder()
+        sb.append(m.id).append('\n').append(m.sha).append('\n').append(m.license).append('\n')
+            .append(m.gated).append('\n').append(m.lastModified).append('\n').append(m.downloads).append('\n')
+        sb.append(m.configs.joinToString("\n")).append("\n--\n")
+        sb.append(m.splits.joinToString("\n")).append("\n--\n")
+        sb.append(m.configFiles.joinToString("\n") { it.config + "|" + it.split + "|" + it.path })
+        return sb.toString()
+    }
+
     @Test fun searchRowsMatchTheReplacedKotlinLoop() {
         val samples = listOf(
             // real catalogue response shape (api/datasets?search=fineweb, trimmed fields)
@@ -175,15 +188,22 @@ class CoreMetaTest {
             val want = oldMetaResult(id, body, splits)
             val got = Datasets.metaFromBodies(id, body, splits)
             assertEquals(id, metaView(want), metaView(got))
-            assertEquals(id + " ok", want.optBoolean("ok"), got.optBoolean("ok"))
+            assertEquals(id + " ok", want.optBoolean("ok"), got.ok)
         }
         // Spot values of the real wikitext shape: served names first, card names fill gaps.
         val m = Datasets.metaFromBodies("Salesforce/wikitext", wikitext, wikitextSplits)
-        assertEquals(listOf("wikitext-103-v1", "wikitext-2-v1", "served-extra"), (0 until m.getJSONArray("configs").length()).map { m.getJSONArray("configs").getString(it) })
-        assertEquals(listOf("train", "validation", "test"), (0 until m.getJSONArray("splits").length()).map { m.getJSONArray("splits").getString(it) })
-        assertEquals(3, m.getJSONArray("configFiles").length())
-        assertEquals("[\"cc-by-sa-3.0\",\"gfdl\"]", m.getString("license"))
-        assertEquals(4492747, m.getInt("downloads"))
+        assertTrue(m.ok)
+        assertEquals("Salesforce/wikitext", m.id)
+        assertEquals("b08601e04326c79dfdd32d625aee71d232d685c3", m.sha)
+        assertEquals("false", m.gated)
+        assertEquals("2024-01-04T16:49:18.000Z", m.lastModified)
+        assertEquals("", m.error)
+        assertEquals(listOf("wikitext-103-v1", "wikitext-2-v1", "served-extra"), m.configs)
+        assertEquals(listOf("train", "validation", "test"), m.splits)
+        assertEquals(3, m.configFiles.size)
+        assertEquals(Datasets.Meta.ConfigFile("wikitext-2-v1", "train", "wikitext-2-v1/train-*.parquet"), m.configFiles[0])
+        assertEquals("[\"cc-by-sa-3.0\",\"gfdl\"]", m.license)
+        assertEquals(4492747, m.downloads)
         // configSplitIndex reads the Rust-built object unchanged.
         val cs = Datasets.configSplitIndex(m)
         assertEquals(listOf("wikitext-103-v1", "wikitext-2-v1", "served-extra"), cs.configs)
@@ -196,13 +216,34 @@ class CoreMetaTest {
     @Test fun metaInvalidBodiesGiveParseError() {
         for (body in listOf("", "garbage", "[1,2]", "null", "   ", "{\"a\":}")) {
             val got = Datasets.metaFromBodies("x/y", body, "garbage")
+            assertEquals(Datasets.Meta(ok = false, error = "parse error"), got)
             assertEquals(body, metaView(JSONObject().put("ok", false).put("error", "parse error")), metaView(got))
             assertEquals(body, metaView(oldMetaResult("x/y", body, "garbage")), metaView(got))
         }
         // A valid body with a broken splits body is fine and has no served names.
         val got = Datasets.metaFromBodies("z/z", "{\"id\":\"z\"}", "garbage")
-        assertEquals(true, got.optBoolean("ok"))
-        assertEquals(0, got.getJSONArray("configs").length())
-        assertEquals(0, got.getJSONArray("splits").length())
+        assertTrue(got.ok)
+        assertEquals(0, got.configs.size)
+        assertEquals(0, got.splits.size)
+        assertEquals(0, got.configFiles.size)
+    }
+
+    @Test fun metaFieldsPinTheFlatJniLayout() {
+        val body = "{\"id\":\"org/ds\",\"sha\":\"abc\",\"gated\":false,\"downloads\":7,\"lastModified\":\"2024\"," +
+            "\"cardData\":{\"license\":\"mit\",\"configs\":[{\"config_name\":\"main\",\"data_files\":[" +
+            "{\"path\":\"data/train-*.parquet\",\"split\":\"train\"},{\"path\":\"data/test.parquet\",\"split\":\"test\"}]}]}}"
+        val splits = "{\"splits\":[{\"config\":\"served\",\"split\":\"validation\"},{\"config\":\"main\",\"split\":\"train\"}]}"
+        val f = CoreNative.metaFields("org/ds", body, splits)
+        assertEquals(listOf("org/ds", "abc", "mit", "false", "2024", "7"), f.subList(0, 6))
+        assertEquals(listOf("2", "served", "main", "3", "validation", "train", "test", "2",
+            "main", "train", "data/train-*.parquet", "main", "test", "data/test.parquet"), f.subList(6, f.size))
+        assertEquals(20, f.size)
+        // Empty result = the metadata body is not a JSON object (or the call failed); no fields.
+        assertEquals(emptyList<String>(), CoreNative.metaFields("org/ds", "garbage", splits))
+        assertEquals(emptyList<String>(), CoreNative.metaFields("org/ds", "[1]", ""))
+        // Valid body, failed splits request: header with defaults, then three zero counts.
+        val t = CoreNative.metaFields("Trelis/tiny-shakespeare",
+            "{\"id\":\"Trelis/tiny-shakespeare\",\"sha\":\"s\",\"gated\":false,\"downloads\":4689,\"cardData\":{\"tags\":[\"text-generation\"]}}", "")
+        assertEquals(listOf("Trelis/tiny-shakespeare", "s", "(not declared in cardData)", "false", "", "4689", "0", "0", "0"), t)
     }
 }

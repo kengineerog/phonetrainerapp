@@ -13,7 +13,8 @@ package com.iqmax.ima
  * Since v1.37.0 (migration step 3a; flat row layout v1.37.1) the core also parses Hugging Face tree
  * API pages: `parseTree` (flat `String[]`, 4 fields per row: path, size, sha256, lfs) and
  * `firstFile`. Since v1.38.0 (step 3b) it parses the catalogue search response (`searchRows`,
- * flat `String[]`, 3 fields per row) and builds the dataset metadata object (`metaJson`).
+ * flat `String[]`, 3 fields per row) and the dataset metadata (`metaFields`, flat `String[]`
+ * since v1.41.0, step 4a; JSON text before that).
  * Since v1.39.0 (step 3c) it reads and writes the saved Datasets-tab JSON (`results*`,
  * `summary*`, `metaSaved*`). Since v1.40.0 (step 3d) it reads and writes the five saved screen
  * forms (`datasetsForm*`, `trainingForm*`, `trainingConfigJson`, `trainingExtras*`,
@@ -57,7 +58,7 @@ object CoreNative {
     external fun nativeParseTree(body: String): Array<String>
     external fun nativeFirstFile(body: String): String
     external fun nativeSearchRows(body: String): Array<String>
-    external fun nativeMetaJson(id: String, body: String, splitsBody: String): String
+    external fun nativeMetaFields(id: String, body: String, splitsBody: String): Array<String>?
 
     /** Version text of the loaded Rust core, e.g. `ima_core 0.6.0 (Rust)`. */
     fun version(): String = nativeVersion()
@@ -137,12 +138,15 @@ object CoreNative {
     }.getOrElse { emptyList() }
 
     /**
-     * Dataset metadata object of `Datasets.fetchMeta` as JSON text, built by the Rust core
-     * (`appcore/src/hfmeta.rs`, v1.38.0) from the API body and the datasets-server splits body
-     * ("" when that request failed). Empty text = the metadata body is not a JSON object.
+     * Dataset metadata of `Datasets.fetchMeta` as flat fields, built by the Rust core
+     * (`appcore/src/hfmeta.rs`, v1.38.0; typed `Meta` and flat fields since v1.41.0, step 4a)
+     * from the API body and the datasets-server splits body ("" when that request failed):
+     * id, sha, license, gated, lastModified, downloads, config count, configs…, split count,
+     * splits…, config file count, then config, split, path per config file. Empty = the
+     * metadata body is not a JSON object (or the call failed); [Datasets.metaFromFields] reads it.
      */
-    fun metaJson(id: String, body: String, splitsBody: String): String =
-        runCatching { nativeMetaJson(id, body, splitsBody) ?: "" }.getOrElse { "" }
+    fun metaFields(id: String, body: String, splitsBody: String): List<String> =
+        runCatching { nativeMetaFields(id, body, splitsBody)?.toList() ?: emptyList() }.getOrElse { emptyList() }
 
     // ---- Step 3c (v1.39.0): saved Datasets-tab JSON (appcore/src/prefs.rs) ----
 

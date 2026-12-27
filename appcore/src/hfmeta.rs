@@ -1,25 +1,29 @@
-//! Hugging Face dataset metadata and search JSON parsing (Rust migration step 3b, v1.38.0).
+//! Hugging Face dataset metadata and search JSON parsing (Rust migration step 3b, v1.38.0;
+//! metadata read in the core step 4a, v1.41.0).
 //!
 //! Replaces the `org.json` logic of two functions of `Datasets.kt`:
 //! - `search_rows`: the catalogue search response (`/api/datasets?search=...`), the rows that
 //!   `Datasets.search` keeps: `id`, `downloads`, `likes` of every object element, in page
 //!   order; a non-object element stops the page and keeps the rows before it (Kotlin
 //!   `getJSONObject(i)` throws inside `runCatching`); an invalid body gives no rows.
-//! - `meta_json`: the dataset metadata card (`/api/datasets/<id>`) together with the
+//! - `meta`: the dataset metadata card (`/api/datasets/<id>`) together with the
 //!   datasets-server splits response, as the pure part of `Datasets.fetchMeta` did it:
 //!   `cardData.configs[].data_files[]` patterns (config files and split names),
 //!   `cardData.dataset_info` (object or array: config and split names), the served
 //!   (config, split) names first and the card names that are not already present, the license
 //!   text (`"(not declared in cardData)"` when empty), `sha` (fallback `lastModified`), the
 //!   `gated` flag text (default `"false"`), `lastModified` and `downloads` (default 0). An
-//!   invalid metadata body gives "" (Kotlin reports "parse error"); an invalid splits body is
-//!   ignored, like the `runCatching` around it in the old code.
+//!   invalid metadata body gives `None` (Kotlin reports "parse error"); an invalid splits
+//!   body is ignored, like the `runCatching` around it in the old code.
 //!
-//! The output of `meta_json` is the JSON text of the object `Datasets.fetchMeta` returns
-//! (`ok` = true, the keys above, `configs`, `splits`, `configFiles`); Kotlin reads it with
-//! `JSONObject(text)`. Deliberate difference, like step 3a: serde_json is strict (no single
-//! quotes, no trailing commas, no text after the JSON value); Hugging Face serves strict
-//! JSON. Count rules: `search_rows` counts use the 64-bit reader (`json_long`), `meta_json`
+//! `meta` returns a typed [`Meta`] struct and `meta_fields` its flat JNI form (id, sha,
+//! license, gated, lastModified, downloads, config count, configs, split count, splits,
+//! config file count, then config, split, path per file); `CoreNative.metaFields` is the
+//! matching Kotlin reader and builds the typed `Datasets.Meta` from it. The old JSON text
+//! (`meta_json`) was removed in v1.41.0: the metadata object no longer passes through
+//! `JSONObject(text)` in Kotlin. Deliberate difference, like step 3a: serde_json is strict (no
+//! single quotes, no trailing commas, no text after the JSON value); Hugging Face serves
+//! strict JSON. Count rules: `search_rows` counts use the 64-bit reader (`json_long`), `meta`
 //! `downloads` the 32-bit reader (`json_int`); see `hf.rs` for the exact rule and the known
 //! differences from org.json 20240303 for padded, signed or out-of-range numeric strings and
 //! for numbers outside the finite f64 range (`1e400`: invalid body here, 0 in org.json; see
@@ -78,10 +82,27 @@ pub fn search_row_fields(r: &SearchRow) -> [String; 3] {
     [r.id.clone(), r.downloads.to_string(), r.likes.to_string()]
 }
 
-struct ConfigFile {
-    config: String,
-    split: String,
-    path: String,
+/// One config file pattern of the dataset card: repository path glob and its config/split.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigFile {
+    pub config: String,
+    pub split: String,
+    pub path: String,
+}
+
+/// Dataset metadata of `Datasets.fetchMeta` (v1.38.0; typed struct since v1.41.0, step 4a).
+/// `ok` is implied: the error results are made by the Kotlin caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Meta {
+    pub id: String,
+    pub sha: String,
+    pub license: String,
+    pub gated: String,
+    pub last_modified: String,
+    pub downloads: i32,
+    pub configs: Vec<String>,
+    pub splits: Vec<String>,
+    pub config_files: Vec<ConfigFile>,
 }
 
 fn add_info(di: &Map<String, Value>, card_cfg: &mut Vec<String>, card_spl: &mut Vec<String>) {
@@ -95,12 +116,12 @@ fn add_info(di: &Map<String, Value>, card_cfg: &mut Vec<String>, card_spl: &mut 
     }
 }
 
-/// Metadata object of `Datasets.fetchMeta` as JSON text, or "" when the metadata body is not
-/// a JSON object. See the module docs for the rules.
-pub fn meta_json(id: &str, body: &str, splits_body: &str) -> String {
+/// Metadata of `Datasets.fetchMeta` from the API body and the datasets-server splits body;
+/// `None` when the metadata body is not a JSON object. See the module docs for the rules.
+pub fn meta(id: &str, body: &str, splits_body: &str) -> Option<Meta> {
     let o = match parse_finite(body) {
         Some(Value::Object(m)) => m,
-        _ => return String::new(),
+        _ => return None,
     };
     let empty = Map::new();
     let card = object(&o, "cardData").unwrap_or(&empty);
@@ -166,41 +187,48 @@ pub fn meta_json(id: &str, body: &str, splits_body: &str) -> String {
     for s in &card_spl {
         push_unique(&mut spl_names, s);
     }
-    let mut out = Map::new();
-    out.insert("ok".to_string(), Value::Bool(true));
-    out.insert("id".to_string(), Value::String(id.to_string()));
-    out.insert("sha".to_string(), Value::String(opt_string(o.get("sha"), &opt_string(o.get("lastModified"), ""))));
-    out.insert(
-        "license".to_string(),
-        Value::String(if license.is_empty() { "(not declared in cardData)".to_string() } else { license }),
-    );
-    out.insert("gated".to_string(), Value::String(opt_string(o.get("gated"), "false")));
-    out.insert("lastModified".to_string(), Value::String(opt_string(o.get("lastModified"), "")));
-    out.insert("downloads".to_string(), Value::Number(json_int(o.get("downloads")).unwrap_or(0).into()));
-    out.insert("configs".to_string(), Value::Array(cfg_names.into_iter().map(Value::String).collect()));
-    out.insert("splits".to_string(), Value::Array(spl_names.into_iter().map(Value::String).collect()));
-    out.insert(
-        "configFiles".to_string(),
-        Value::Array(
-            cfg_files
-                .into_iter()
-                .map(|f| {
-                    let mut m = Map::new();
-                    m.insert("config".to_string(), Value::String(f.config));
-                    m.insert("split".to_string(), Value::String(f.split));
-                    m.insert("path".to_string(), Value::String(f.path));
-                    Value::Object(m)
-                })
-                .collect(),
-        ),
-    );
-    Value::Object(out).to_string()
+    let sha = opt_string(o.get("sha"), &opt_string(o.get("lastModified"), ""));
+    Some(Meta {
+        id: id.to_string(),
+        sha,
+        license: if license.is_empty() { "(not declared in cardData)".to_string() } else { license },
+        gated: opt_string(o.get("gated"), "false"),
+        last_modified: opt_string(o.get("lastModified"), ""),
+        downloads: json_int(o.get("downloads")).unwrap_or(0),
+        configs: cfg_names,
+        splits: spl_names,
+        config_files: cfg_files,
+    })
+}
+
+/// JNI form of [`Meta`]: id, sha, license, gated, lastModified, downloads (decimal text),
+/// config count, configs…, split count, splits…, config file count, then config, split, path
+/// per config file. `CoreNative.metaFields` and `Datasets.metaFromFields` are the matching
+/// readers.
+pub fn meta_fields(m: &Meta) -> Vec<String> {
+    let mut out = Vec::with_capacity(16 + m.configs.len() + m.splits.len() + m.config_files.len() * 4);
+    out.push(m.id.clone());
+    out.push(m.sha.clone());
+    out.push(m.license.clone());
+    out.push(m.gated.clone());
+    out.push(m.last_modified.clone());
+    out.push(m.downloads.to_string());
+    out.push(m.configs.len().to_string());
+    out.extend(m.configs.iter().cloned());
+    out.push(m.splits.len().to_string());
+    out.extend(m.splits.iter().cloned());
+    out.push(m.config_files.len().to_string());
+    for f in &m.config_files {
+        out.push(f.config.clone());
+        out.push(f.split.clone());
+        out.push(f.path.clone());
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn r(id: &str, downloads: i64, likes: i64) -> SearchRow {
         SearchRow { id: id.to_string(), downloads, likes }
@@ -243,11 +271,9 @@ mod tests {
         ]);
         assert!(search_rows(r#"[{"id":"x","downloads":1e400}]"#).is_empty());
         // Metadata downloads: 32-bit reader (JSON integer low 32 bits, strings saturated).
-        let m = meta_json("org/ds", r#"{"downloads":"99999999999999999999"}"#, "");
-        assert_eq!(serde_json::from_str::<Value>(&m).unwrap()["downloads"], json!(2147483647));
-        let m = meta_json("org/ds", r#"{"downloads":5000000000}"#, "");
-        assert_eq!(serde_json::from_str::<Value>(&m).unwrap()["downloads"], json!(705032704));
-        assert_eq!(meta_json("org/ds", r#"{"downloads":1e400}"#, ""), "");
+        assert_eq!(meta("org/ds", r#"{"downloads":"99999999999999999999"}"#, "").unwrap().downloads, 2147483647);
+        assert_eq!(meta("org/ds", r#"{"downloads":5000000000}"#, "").unwrap().downloads, 705032704);
+        assert!(meta("org/ds", r#"{"downloads":1e400}"#, "").is_none());
     }
 
     #[test]
@@ -272,63 +298,70 @@ mod tests {
             {"dataset":"org/ds","config":"","split":""},
             "oops"
         ]}"#;
-        let v: Value = serde_json::from_str(&meta_json("org/ds", body, splits)).unwrap();
-        assert_eq!(v["ok"], json!(true));
-        assert_eq!(v["id"], json!("org/ds"));
-        assert_eq!(v["sha"], json!("abc123"));
-        assert_eq!(v["license"], json!("[\"cc-by-sa-3.0\",\"gfdl\"]"));
-        assert_eq!(v["gated"], json!("false"));
-        assert_eq!(v["lastModified"], json!("2024-01-04T16:49:18.000Z"));
-        assert_eq!(v["downloads"], json!(4492747));
-        assert_eq!(v["configs"], json!(["main", "served-only", "alt", "info-cfg"]));
+        let m = meta("org/ds", body, splits).unwrap();
+        assert_eq!(m.id, "org/ds");
+        assert_eq!(m.sha, "abc123");
+        assert_eq!(m.license, "[\"cc-by-sa-3.0\",\"gfdl\"]");
+        assert_eq!(m.gated, "false");
+        assert_eq!(m.last_modified, "2024-01-04T16:49:18.000Z");
+        assert_eq!(m.downloads, 4492747);
+        assert_eq!(m.configs, ["main", "served-only", "alt", "info-cfg"]);
         // split names are kept even when a data_files entry has no path (old Kotlin rule).
-        assert_eq!(v["splits"], json!(["train", "test", "nosplitpath", "empty", "validation"]));
-        assert_eq!(v["configFiles"], json!([
-            {"config": "main", "split": "train", "path": "data/train-*.parquet"},
-            {"config": "main", "split": "test", "path": "data/test.parquet"},
-            {"config": "alt", "split": "train", "path": "alt/*.parquet"},
-            {"config": "main", "split": "train", "path": "more.parquet"}
-        ]));
-        // Every key of the Kotlin object is present (and nothing else).
-        let keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
-        assert_eq!(keys, ["configFiles", "configs", "downloads", "gated", "id", "lastModified", "license", "ok", "sha", "splits"]);
+        assert_eq!(m.splits, ["train", "test", "nosplitpath", "empty", "validation"]);
+        let cf = |c: &str, s: &str, p: &str| ConfigFile { config: c.to_string(), split: s.to_string(), path: p.to_string() };
+        assert_eq!(m.config_files, vec![
+            cf("main", "train", "data/train-*.parquet"),
+            cf("main", "test", "data/test.parquet"),
+            cf("alt", "train", "alt/*.parquet"),
+            cf("main", "train", "more.parquet"),
+        ]);
+        // Flat JNI layout: header, counts, then items in order.
+        let f = meta_fields(&m);
+        assert_eq!(&f[..6], &["org/ds", "abc123", "[\"cc-by-sa-3.0\",\"gfdl\"]", "false", "2024-01-04T16:49:18.000Z", "4492747"]);
+        assert_eq!(f[6], "4");
+        assert_eq!(&f[7..11], &["main", "served-only", "alt", "info-cfg"]);
+        assert_eq!(f[11], "5");
+        assert_eq!(&f[12..17], &["train", "test", "nosplitpath", "empty", "validation"]);
+        assert_eq!(f[17], "4");
+        assert_eq!(&f[18..21], &["main", "train", "data/train-*.parquet"]);
+        assert_eq!(&f[27..30], &["main", "train", "more.parquet"]);
+        assert_eq!(f.len(), 30);
     }
 
     #[test]
     fn meta_rules_and_invalid_bodies() {
         // gated flag shapes, dataset_info as an object, license absent, downloads forms.
         let body = r#"{"id":"x","gated":"auto","downloads":"17","cardData":{"dataset_info":{"config_name":"c1","splits":[{"name":"s1"}]}}}"#;
-        let v: Value = serde_json::from_str(&meta_json("x", body, "")).unwrap();
-        assert_eq!(v["gated"], json!("auto"));
-        assert_eq!(v["license"], json!("(not declared in cardData)"));
-        assert_eq!(v["downloads"], json!(17));
-        assert_eq!(v["sha"], json!(""));
-        assert_eq!(v["lastModified"], json!(""));
-        assert_eq!(v["configs"], json!(["c1"]));
-        assert_eq!(v["splits"], json!(["s1"]));
-        assert_eq!(v["configFiles"], json!([]));
+        let m = meta("x", body, "").unwrap();
+        assert_eq!(m.gated, "auto");
+        assert_eq!(m.license, "(not declared in cardData)");
+        assert_eq!(m.downloads, 17);
+        assert_eq!(m.sha, "");
+        assert_eq!(m.last_modified, "");
+        assert_eq!(m.configs, ["c1"]);
+        assert_eq!(m.splits, ["s1"]);
+        assert!(m.config_files.is_empty());
         // sha falls back to lastModified when sha is missing or null; gated defaults to "false".
         let body = r#"{"lastModified":"2024-01-04","sha":null,"gated":true,"downloads":1.9}"#;
-        let v: Value = serde_json::from_str(&meta_json("y", body, "")).unwrap();
-        assert_eq!(v["sha"], json!("2024-01-04"));
-        assert_eq!(v["gated"], json!("true"));
-        assert_eq!(v["downloads"], json!(1));
-        assert_eq!(v["configs"], json!([]));
-        assert_eq!(v["splits"], json!([]));
+        let m = meta("y", body, "").unwrap();
+        assert_eq!(m.sha, "2024-01-04");
+        assert_eq!(m.gated, "true");
+        assert_eq!(m.downloads, 1);
+        assert!(m.configs.is_empty());
+        assert!(m.splits.is_empty());
         // No cardData, non-object cardData and invalid splits bodies are tolerated.
         for b in [r#"{"id":"z"}"#, r#"{"id":"z","cardData":"nope"}"#, r#"{"id":"z","cardData":null}"#] {
-            let out = meta_json("z", b, "garbage");
-            let v: Value = serde_json::from_str(&out).unwrap();
-            assert_eq!(v["ok"], json!(true));
-            assert_eq!(v["gated"], json!("false"));
-            assert_eq!(v["license"], json!("(not declared in cardData)"));
+            let m = meta("z", b, "garbage").unwrap();
+            assert_eq!(m.gated, "false");
+            assert_eq!(m.license, "(not declared in cardData)");
         }
-        let v: Value = serde_json::from_str(&meta_json("z", r#"{"id":"z"}"#, r#"{"splits":"nope"}"#)).unwrap();
-        assert_eq!(v["splits"], json!([]));
-        // An invalid metadata body gives "" (the caller reports "parse error").
-        assert_eq!(meta_json("x", "", ""), "");
-        assert_eq!(meta_json("x", "garbage", ""), "");
-        assert_eq!(meta_json("x", "[1,2]", ""), "");
-        assert_eq!(meta_json("x", "null", ""), "");
+        assert!(meta("z", r#"{"id":"z"}"#, r#"{"splits":"nope"}"#).unwrap().splits.is_empty());
+        // Empty metadata fields: header (with defaults), then three zero counts.
+        let f = meta_fields(&meta("z", r#"{"id":"z"}"#, "").unwrap());
+        assert_eq!(f, ["z", "", "(not declared in cardData)", "false", "", "0", "0", "0", "0"]);
+        // An invalid metadata body gives None (the caller reports "parse error").
+        for b in ["", "garbage", "[1,2]", "null"] {
+            assert!(meta("x", b, "").is_none());
+        }
     }
 }

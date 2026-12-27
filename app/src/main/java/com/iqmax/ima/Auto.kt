@@ -394,8 +394,8 @@ object AutoPrototype {
     /** Downloads the small public default text file into the current storage target and verifies it. */
     private fun downloadDefault(ctx: Context, onProg: (Long, Long) -> Unit): Src {
         val meta = Datasets.fetchMeta(ctx, DATASET_ID)
-        if (!meta.optBoolean("ok")) throw RuntimeException("$DATASET_ID: ${meta.optString("error")}")
-        val rev = meta.optString("sha").ifEmpty { "main" }
+        if (!meta.ok) throw RuntimeException("$DATASET_ID: ${meta.error}")
+        val rev = meta.sha.ifEmpty { "main" }
         val (arr, err) = Datasets.fetchTree(ctx, DATASET_ID, rev)
         if (err != null) throw RuntimeException("Hugging Face file list error: $err")
         var size = 0L; var sha = ""

@@ -11,9 +11,10 @@
 //! tools/TreeBench.java); the printed checksum must equal the one from tools/TreeBench.java
 //! (Java org.json baseline) and tools/CoreBench.java (through JNI). The step 3b inputs are
 //! given with `IMA_META_BENCH="search|<file>;meta|<id>|<meta.json>|<splits.json>;..."`
-//! (saved API responses, see tools/MetaBench.java); the field digests must equal the ones
-//! from tools/MetaBench.java (Java org.json baseline), and the text digest must equal the JNI
-//! one from tools/CoreBench.java (`-Dima.meta=` with the same entries). The step 3d workload
+//! (saved API responses, see tools/MetaBench.java); the meta digest (computed from the typed
+//! `hfmeta::Meta` struct since v1.41.0, step 4a) must equal the ones from tools/MetaBench.java
+//! (Java org.json baseline) and tools/CoreBench.java (`-Dima.meta=` with the same entries,
+//! through `CoreNative.metaFields`). The step 3d workload
 //! (v1.40.0) times the five saved screen forms (`IMA_FORMS_BENCH=1`): fromJson -> toJson ->
 //! fromJson of each form plus the Training engine config; the digest must equal the ones from
 //! tools/FormsBench.java (Java org.json baseline) and tools/CoreBench.java (`-Dima.forms=1`).
@@ -200,10 +201,11 @@ fn bench_tree() {
 }
 
 
-/// Step 3b bench: catalogue search rows and metadata objects from saved API responses.
-/// Entries in `IMA_META_BENCH`, separated by `;`: `search|<search.json>` or
+/// Step 3b bench: catalogue search rows and metadata from saved API responses. Entries in
+/// `IMA_META_BENCH`, separated by `;`: `search|<search.json>` or
 /// `meta|<id>|<meta.json>|<splits.json>`. Prints the same canonical field digests as
-/// tools/MetaBench.java and, for meta, the SHA-256 of the output text (compared with JNI).
+/// tools/MetaBench.java and tools/CoreBench.java; since v1.41.0 (step 4a) the meta path is
+/// `hfmeta::meta` plus `hfmeta::meta_fields` (the flat JNI form), not JSON text.
 fn bench_meta() {
     use sha2::{Digest, Sha256};
     let list = std::env::var("IMA_META_BENCH").unwrap_or_default();
@@ -244,36 +246,30 @@ fn bench_meta() {
                 let id = f[1];
                 let body = std::fs::read_to_string(f[2]).unwrap();
                 let splits = std::fs::read_to_string(f[3]).unwrap();
-                let mut out = String::new();
+                let mut fields: Vec<String> = Vec::new();
                 for _ in 0..3 {
-                    out = ima_core::hfmeta::meta_json(id, &body, &splits);
+                    let m = ima_core::hfmeta::meta(id, &body, &splits).unwrap();
+                    fields = ima_core::hfmeta::meta_fields(&m);
                 }
                 let mut best = f64::MAX;
                 let mut sum = 0.0;
                 for _ in 0..runs {
                     let t = Instant::now();
-                    out = ima_core::hfmeta::meta_json(id, &body, &splits);
+                    let m = ima_core::hfmeta::meta(id, &body, &splits).unwrap();
+                    fields = ima_core::hfmeta::meta_fields(&m);
                     let ms = t.elapsed().as_secs_f64() * 1000.0;
                     best = best.min(ms);
                     sum += ms;
                 }
-                let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-                let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
-                let cfg: Vec<String> = v["configs"].as_array().unwrap().iter().map(|x| x.as_str().unwrap_or("").to_string()).collect();
-                let spl: Vec<String> = v["splits"].as_array().unwrap().iter().map(|x| x.as_str().unwrap_or("").to_string()).collect();
-                let cf: Vec<String> = v["configFiles"].as_array().unwrap().iter()
-                    .map(|x| format!("{}|{}|{}", x["config"].as_str().unwrap_or(""), x["split"].as_str().unwrap_or(""), x["path"].as_str().unwrap_or("")))
-                    .collect();
+                let m = ima_core::hfmeta::meta(id, &body, &splits).unwrap();
+                let cf: Vec<String> = m.config_files.iter().map(|f| format!("{}|{}|{}", f.config, f.split, f.path)).collect();
                 let canon = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n--\n{}\n--\n{}",
-                    s("id"), s("sha"), s("license"), s("gated"), s("lastModified"), v["downloads"], cfg.join("\n"), spl.join("\n"), cf.join("\n"));
+                    m.id, m.sha, m.license, m.gated, m.last_modified, m.downloads, m.configs.join("\n"), m.splits.join("\n"), cf.join("\n"));
                 let mut h = Sha256::new();
                 h.update(canon.as_bytes());
-                let mut ht = Sha256::new();
-                ht.update(out.as_bytes());
-                println!("Rust meta {}: {} + {} bytes, {} configs, {} splits, {} configFiles, {} out bytes, mean {:.2} ms, best {:.2} ms",
-                    id, body.len(), splits.len(), cfg.len(), spl.len(), cf.len(), out.len(), sum / runs as f64, best);
+                println!("Rust meta {}: {} + {} bytes, {} configs, {} splits, {} configFiles, {} fields, mean {:.2} ms, best {:.2} ms",
+                    id, body.len(), splits.len(), m.configs.len(), m.splits.len(), m.config_files.len(), fields.len(), sum / runs as f64, best);
                 println!("  digest {}", hex(h));
-                println!("  text digest {}", hex(ht));
             }
             _ => println!("meta parse: bad IMA_META_BENCH entry: {}", entry),
         }

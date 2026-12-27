@@ -2,7 +2,6 @@ package com.iqmax.ima
 
 import android.content.Context
 import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * Saved Datasets-tab facts for the Hardware-tab System checks card (v1.34.0; storage split and
@@ -54,9 +53,9 @@ object DatasetSummary {
 
     fun save(ctx: Context, s: Summary) { PrefsJson.save(ctx, KEY, toJson(s)) }
 
-    /** [Meta] of a Hugging Face metadata object ([Datasets.fetchMeta] output). */
-    fun metaOf(id: String, meta: JSONObject): Meta =
-        Meta(id.trim().take(200), meta.optString("gated", "false").trim().take(20), meta.optString("sha", "").trim().take(64))
+    /** [Meta] of a `Datasets.fetchMeta` result (v1.41.0: typed [Datasets.Meta]). */
+    fun metaOf(id: String, meta: Datasets.Meta): Meta =
+        Meta(id.trim().take(200), meta.gated.trim().take(20), meta.sha.trim().take(64))
 
     fun metaToJson(m: Meta): String = CoreNative.metaSavedJson(m.id, m.gated, m.sha)
 

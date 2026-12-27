@@ -27,7 +27,8 @@ import java.security.MessageDigest;
 // pages with -Dima.tree=<file>[;<file>...] (same files as tools/TreeBench.java); the printed
 // row checksum must equal the Java baseline and the Rust bench.
 //
-// v1.38.0 adds -Dima.meta= (search|<file>;meta|<id>|<meta.json>|<splits.json>) and v1.39.0
+// v1.38.0 adds -Dima.meta= (search|<file>;meta|<id>|<meta.json>|<splits.json>; since v1.41.0
+// the meta path is CoreNative.metaFields, flat fields, and it prints the field digest) and v1.39.0
 // adds -Dima.saved=<search.json> (saved Datasets results: resultsFromSearch -> resultsJson ->
 // resultsFromJson; digest compared with tools/SavedBench.java and IMA_SAVED_BENCH).
 // v1.40.0 adds -Dima.forms=1 (the five saved screen forms: CoreNative.*FormFromJson ->
@@ -307,21 +308,31 @@ public class CoreBench {
                     String id = mf[1];
                     String body = new String(Files.readAllBytes(Paths.get(mf[2])), StandardCharsets.UTF_8);
                     String splits = new String(Files.readAllBytes(Paths.get(mf[3])), StandardCharsets.UTF_8);
-                    String out = c.metaJson(id, body, splits);
-                    for (int i = 0; i < 3; i++) out = c.metaJson(id, body, splits);
+                    java.util.List<String> fields = c.metaFields(id, body, splits);
+                    for (int i = 0; i < 3; i++) fields = c.metaFields(id, body, splits);
                     double bestM = Double.MAX_VALUE, sumM = 0;
                     int runs = 15;
                     for (int i = 0; i < runs; i++) {
                         long t = System.nanoTime();
-                        out = c.metaJson(id, body, splits);
+                        fields = c.metaFields(id, body, splits);
                         double ms = (System.nanoTime() - t) / 1e6;
                         bestM = Math.min(bestM, ms);
                         sumM += ms;
                     }
-                    System.out.printf("JNI metaJson %s: %d + %d bytes, %d out bytes, mean %.2f ms, best %.2f ms%n",
+                    int p = 6;
+                    int nCfg = Integer.parseInt(fields.get(p++));
+                    java.util.List<String> cfgs = new java.util.ArrayList<>(fields.subList(p, p + nCfg)); p += nCfg;
+                    int nSpl = Integer.parseInt(fields.get(p++));
+                    java.util.List<String> spls = new java.util.ArrayList<>(fields.subList(p, p + nSpl)); p += nSpl;
+                    int nCf = Integer.parseInt(fields.get(p++));
+                    java.util.List<String> cfs = new java.util.ArrayList<>();
+                    for (int k = 0; k < nCf; k++) { cfs.add(fields.get(p) + "|" + fields.get(p + 1) + "|" + fields.get(p + 2)); p += 3; }
+                    String canon = fields.get(0) + "\n" + fields.get(1) + "\n" + fields.get(2) + "\n" + fields.get(3) + "\n" + fields.get(4) + "\n" + fields.get(5) + "\n"
+                            + String.join("\n", cfgs) + "\n--\n" + String.join("\n", spls) + "\n--\n" + String.join("\n", cfs);
+                    System.out.printf("JNI metaFields %s: %d + %d bytes, %d configs, %d splits, %d configFiles, %d fields, mean %.2f ms, best %.2f ms%n",
                             id, body.getBytes(StandardCharsets.UTF_8).length, splits.getBytes(StandardCharsets.UTF_8).length,
-                            out.getBytes(StandardCharsets.UTF_8).length, sumM / runs, bestM);
-                    System.out.println("  text digest " + hexDigest(MessageDigest.getInstance("SHA-256").digest(out.getBytes(StandardCharsets.UTF_8))));
+                            nCfg, nSpl, nCf, fields.size(), sumM / runs, bestM);
+                    System.out.println("  digest " + hexDigest(MessageDigest.getInstance("SHA-256").digest(canon.getBytes(StandardCharsets.UTF_8))));
                 } else {
                     System.out.println("meta parse: bad -Dima.meta entry: " + entry);
                 }

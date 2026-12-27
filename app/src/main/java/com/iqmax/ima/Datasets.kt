@@ -15,6 +15,31 @@ import java.net.URLEncoder
 object Datasets {
     data class Entry(val id: String, val category: String, val note: String)
 
+    /**
+     * Dataset metadata of [fetchMeta]: id, revision, license, gated flag, plus the config and
+     * split names and the card's `configs[].data_files` path patterns ([configFiles]). The names
+     * come from the datasets-server splits list and the card (`configs`, `dataset_info`); a name
+     * neither source reports is left out. An error result has [ok] false and `error` text
+     * ("parse error" for an invalid metadata body). Typed object since v1.41.0 (migration step
+     * 4a); before, it was a `JSONObject` built from core JSON text.
+     */
+    data class Meta(
+        val ok: Boolean = false,
+        val error: String = "",
+        val id: String = "",
+        val sha: String = "",
+        val license: String = "",
+        val gated: String = "false",
+        val lastModified: String = "",
+        val downloads: Int = 0,
+        val configs: List<String> = emptyList(),
+        val splits: List<String> = emptyList(),
+        val configFiles: List<ConfigFile> = emptyList()
+    ) {
+        /** One card pattern: a repository path glob and the config and split it declares. */
+        data class ConfigFile(val config: String, val split: String, val path: String)
+    }
+
     val CATALOG: List<Entry> = listOf(
         Entry("HuggingFaceFW/fineweb", "Language", "Web text; prefer individual shards"),
         Entry("HuggingFaceFW/fineweb-edu", "Language", "Derived from FineWeb: check overlap before adding"),
@@ -54,20 +79,10 @@ object Datasets {
     }
 
     /** Builds the config/split resolver ([ConfigSplitIndex], ConfigSplit.kt) from `fetchMeta` metadata. */
-    fun configSplitIndex(meta: JSONObject): ConfigSplitIndex {
-        val configs = ArrayList<String>()
-        val splits = ArrayList<String>()
-        val patterns = ArrayList<ConfigSplitIndex.Pattern>()
-        val ca = meta.optJSONArray("configs")
-        if (ca != null) for (i in 0 until ca.length()) ca.optString(i, "").takeIf { it.isNotEmpty() }?.let { configs.add(it) }
-        val sa = meta.optJSONArray("splits")
-        if (sa != null) for (i in 0 until sa.length()) sa.optString(i, "").takeIf { it.isNotEmpty() }?.let { splits.add(it) }
-        val pa = meta.optJSONArray("configFiles")
-        if (pa != null) for (i in 0 until pa.length()) {
-            val o = pa.optJSONObject(i) ?: continue
-            patterns.add(ConfigSplitIndex.Pattern(o.optString("path"), o.optString("config"), o.optString("split")))
-        }
-        return ConfigSplitIndex(configs, splits, patterns)
+    fun configSplitIndex(meta: Meta): ConfigSplitIndex {
+        val patterns = ArrayList<ConfigSplitIndex.Pattern>(meta.configFiles.size)
+        for (f in meta.configFiles) patterns.add(ConfigSplitIndex.Pattern(f.path, f.config, f.split))
+        return ConfigSplitIndex(meta.configs, meta.splits, patterns)
     }
 
     /** Text of an error code returned by [get] when the request did not reach the server (v1.31.1). */
@@ -131,10 +146,10 @@ object Datasets {
      * datasets-server splits list and the card (`configs`, `dataset_info`); a name neither source
      * reports is left out.
      */
-    fun fetchMeta(ctx: Context, id: String): JSONObject {
+    fun fetchMeta(ctx: Context, id: String): Meta {
         val (code, body, _) = get(ctx, "https://huggingface.co/api/datasets/$id")
         if (code != 200) {
-            return JSONObject().put("ok", false).put("error", when {
+            return Meta(ok = false, error = when {
                 code == 0 -> NET_ERROR
                 code == 401 || code == 403 -> "gated or unauthorized (HTTP $code): add a read token in Settings"
                 else -> "HTTP $code"
@@ -144,29 +159,62 @@ object Datasets {
         // error" without a splits request. Since v1.38.1 the core parses the body here (empty
         // splits) before the splits request, so that order holds for every invalid body
         // (v1.38.0 checked only the first character and still sent the request for "{...").
-        val pre = CoreNative.metaJson(id, body, "")
-        if (pre.isEmpty()) return JSONObject().put("ok", false).put("error", "parse error")
+        val pre = CoreNative.metaFields(id, body, "")
+        if (pre.isEmpty()) return Meta(ok = false, error = "parse error")
         // Short timeouts: inspect and the Automatic prototype must not wait long on this service.
         val splitsUrl = "https://datasets-server.huggingface.co/splits?dataset=" + URLEncoder.encode(id, "UTF-8").replace("+", "%20")
         val (scode, sbody, _) = get(ctx, splitsUrl, connectMs = 4000, readMs = 8000)
-        if (scode != 200) return metaFromText(pre)
+        if (scode != 200) return metaFromFields(pre)
         return metaFromBodies(id, body, sbody)
     }
 
     /**
-     * Metadata object of a dataset from the API body and the datasets-server splits body ("" when
-     * that request failed). Since v1.38.0 the Rust core builds it (`appcore/src/hfmeta.rs`):
-     * id, sha, license, gated, lastModified, downloads, configs, splits, configFiles (served
-     * names first, card names fill gaps). An invalid metadata body gives
-     * {"ok":false,"error":"parse error"}; an invalid splits body adds no served names.
+     * Metadata of a dataset from the API body and the datasets-server splits body ("" when that
+     * request failed). Since v1.38.0 the Rust core reads it (`appcore/src/hfmeta.rs`; typed
+     * `Meta` and flat fields since v1.41.0, step 4a): id, sha, license, gated, lastModified,
+     * downloads, configs, splits, configFiles (served names first, card names fill gaps). An
+     * invalid metadata body gives `Meta(ok = false, error = "parse error")`; an invalid splits
+     * body adds no served names.
      */
-    internal fun metaFromBodies(id: String, body: String, splitsBody: String): JSONObject =
-        metaFromText(CoreNative.metaJson(id, body, splitsBody))
+    internal fun metaFromBodies(id: String, body: String, splitsBody: String): Meta =
+        metaFromFields(CoreNative.metaFields(id, body, splitsBody))
 
-    /** Reads the metadata text returned by the core; empty or unreadable text → parse error. */
-    private fun metaFromText(text: String): JSONObject {
-        if (text.isEmpty()) return JSONObject().put("ok", false).put("error", "parse error")
-        return runCatching { JSONObject(text) }.getOrElse { JSONObject().put("ok", false).put("error", "parse error") }
+    /**
+     * Reads the flat field list of `CoreNative.metaFields` into a [Meta]. Fewer than 6 fields
+     * (empty = the core could not parse the metadata body, or the call failed) is the "parse
+     * error" result; a short or odd list never throws (missing fields stay defaults).
+     */
+    internal fun metaFromFields(f: List<String>): Meta {
+        if (f.size < 6) return Meta(ok = false, error = "parse error")
+        var i = 6
+        fun count(): Int {
+            val v = if (i < f.size) f[i].toIntOrNull() ?: 0 else 0
+            i++
+            return v.coerceIn(0, f.size)
+        }
+        fun items(n: Int): List<String> {
+            val out = ArrayList<String>(minOf(n, maxOf(0, f.size - i)))
+            for (k in 0 until n) {
+                if (i < f.size) out.add(f[i])
+                i++
+            }
+            return out
+        }
+        val configs = items(count())
+        val splits = items(count())
+        val nFiles = count()
+        val files = ArrayList<Meta.ConfigFile>(minOf(nFiles, maxOf(0, (f.size - i) / 3)))
+        for (k in 0 until nFiles) {
+            val c = if (i < f.size) f[i] else ""
+            val s = if (i + 1 < f.size) f[i + 1] else ""
+            val p = if (i + 2 < f.size) f[i + 2] else ""
+            i += 3
+            files.add(Meta.ConfigFile(c, s, p))
+        }
+        return Meta(
+            ok = true, id = f[0], sha = f[1], license = f[2], gated = f[3], lastModified = f[4],
+            downloads = f[5].toIntOrNull() ?: 0, configs = configs, splits = splits, configFiles = files
+        )
     }
 
     /** Lists files with real sizes from the Hugging Face tree API (never invented). */

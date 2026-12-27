@@ -26,11 +26,11 @@ class DatasetSummaryTest {
     }
 
     @Test fun inspectedMetaRoundTrip() {
-        val meta = JSONObject().put("gated", "manual").put("sha", "200748d9d3cd").put("license", "x")
+        val meta = Datasets.Meta(ok = true, gated = "manual", sha = "200748d9d3cd", license = "x")
         val m = DatasetSummary.metaOf(" lmsys/lmsys-chat-1m ", meta)
         assertEquals(DatasetSummary.Meta("lmsys/lmsys-chat-1m", "manual", "200748d9d3cd"), m)
         assertEquals(m, DatasetSummary.metaFromJson(DatasetSummary.metaToJson(m)))
-        assertEquals(DatasetSummary.Meta("x", "false", ""), DatasetSummary.metaOf("x", JSONObject()))
+        assertEquals(DatasetSummary.Meta("x", "false", ""), DatasetSummary.metaOf("x", Datasets.Meta(ok = true)))
         assertEquals("", DatasetSummary.metaFromJson("").id)
         assertEquals("", DatasetSummary.metaFromJson("garbage").id)
         assertEquals("", DatasetSummary.metaFromJson("""{"id": 7}""").id)

@@ -6,8 +6,9 @@
 //! tree rows cross as a flat `String[]`, four strings per file (`hf::tree_row_fields`:
 //! path, size decimal text, sha256, `1`/`0`; v1.37.0, flat since v1.37.1); search rows cross
 //! as a flat `String[]`, three strings per row (`hfmeta::search_row_fields`: id, downloads,
-//! likes), and the metadata object as its JSON text (`hfmeta::meta_json`, empty = parse
-//! error; v1.38.0, step 3b); saved Datasets results cross as a flat `String[]` (query, savedAt,
+//! likes), and the metadata as a flat `String[]` (`hfmeta::meta_fields`: id, sha, license,
+//! gated, lastModified, downloads, counts and items; empty = parse error; JSON text until
+//! v1.40.1, flat since v1.41.0, step 4a); saved Datasets results cross as a flat `String[]` (query, savedAt,
 //! row count, then id, downloads, likes per row: `prefs::results_fields`), saved summary and
 //! metadata facts as `String[5]` / `String[3]`, and the stored prefs JSON is built from those
 //! fields (`prefs.rs`; v1.39.0, step 3c). Saved screen forms cross as flat `String[]` fields and
@@ -295,12 +296,17 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeSearchRows(mut env: J
     str_array(&mut env, &rows)
 }
 
+// Step 4a (v1.41.0): the metadata fields are flat strings; empty = the metadata body is not
+// a JSON object (Kotlin reports "parse error").
 #[no_mangle]
-pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeMetaJson(mut env: JNIEnv, _this: JObject, id: JString, body: JString, splits_body: JString) -> jstring {
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeMetaFields(mut env: JNIEnv, _this: JObject, id: JString, body: JString, splits_body: JString) -> jobjectArray {
     let id = jstr(&mut env, &id);
     let b = jstr(&mut env, &body);
     let s = jstr(&mut env, &splits_body);
-    new_jstr(&mut env, &hfmeta::meta_json(&id, &b, &s))
+    match hfmeta::meta(&id, &b, &s) {
+        Some(m) => str_array(&mut env, &hfmeta::meta_fields(&m)),
+        None => str_array(&mut env, &[]),
+    }
 }
 
 // ---- Step 3c (v1.39.0): saved Datasets-tab JSON (`prefs.rs`) ----

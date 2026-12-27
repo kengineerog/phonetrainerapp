@@ -25,7 +25,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
     private lateinit var statusText: TextView
     private lateinit var downloadText: TextView
     private lateinit var manifestText: TextView
-    private var currentMeta: JSONObject? = null
+    private var currentMeta: Datasets.Meta? = null
     private var currentId: String = ""
     private var currentFiles: JSONArray? = null
     private var selected: MutableSet<String> = mutableSetOf()
@@ -238,8 +238,8 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
             main.post {
                 // A late response for an older inspection is ignored (v1.31.0).
                 if (currentId != id) return@post
-                if (!meta.optBoolean("ok")) {
-                    statusText.text = "$id: ${meta.optString("error")}"
+                if (!meta.ok) {
+                    statusText.text = "$id: ${meta.error}"
                     return@post
                 }
                 currentMeta = meta
@@ -249,18 +249,18 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    private fun renderMeta(meta: JSONObject) {
+    private fun renderMeta(meta: Datasets.Meta) {
         detailBox.removeAllViews()
         // v1.34.1: id, gated flag and revision for the System checks token test (saved before the
         // listing, so a gated dataset whose listing fails without a token is still known).
         DatasetSummary.metaSave(act, DatasetSummary.metaOf(currentId, meta))
         val card = act.card("Dataset: $currentId", "Inspection only; choose files below.")
-        val lic = meta.optString("license")
-        val gated = meta.optString("gated", "false")
+        val lic = meta.license
+        val gated = meta.gated
         val cs = Datasets.configSplitIndex(meta)
         val cfgLine = if (cs.configs.isEmpty()) "Configs: not reported by Hugging Face metadata" else "Configs (${cs.configs.size}): " + namesPreview(cs.configs)
         val splLine = if (cs.splits.isEmpty()) "Splits: not reported by Hugging Face metadata" else "Splits (${cs.splits.size}): " + namesPreview(cs.splits)
-        card.addV(act.label("Revision: ${meta.optString("sha")}\nLicense: $lic\nGated: $gated\nLast modified: ${meta.optString("lastModified")}\n$cfgLine\n$splLine", 12f, Palette.text, mono = true))
+        card.addV(act.label("Revision: ${meta.sha}\nLicense: $lic\nGated: $gated\nLast modified: ${meta.lastModified}\n$cfgLine\n$splLine", 12f, Palette.text, mono = true))
         card.addV(act.label("File rows show the config/split when the metadata identifies it; downloads store it in the manifest.", 11f, Palette.dim))
         if (lic.contains("not declared") || lic.isEmpty()) {
             card.addV(act.label("⚠ License not declared in cardData. Check the dataset page before using it in training.", 11f, Palette.warn))
@@ -272,8 +272,8 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         if (pendingScroll) scrollToDetail()
     }
 
-    private fun loadTree(id: String, meta: JSONObject) {
-        val rev = meta.optString("sha")
+    private fun loadTree(id: String, meta: Datasets.Meta) {
+        val rev = meta.sha
         statusText.text = "Listing files of $id @ ${rev.take(10)} …"
         thread {
             val (arr, err) = Datasets.fetchTree(act, id, rev)
@@ -284,7 +284,7 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
                 if (err != null) { statusText.text = "Tree error for $id: $err"; return@post }
                 currentFiles = arr
                 // v1.34.0: total files and bytes of this dataset for the System checks card (no file names).
-                DatasetSummary.save(act, DatasetSummary.fromTree(id, meta.optString("gated", "false"), arr, System.currentTimeMillis()))
+                DatasetSummary.save(act, DatasetSummary.fromTree(id, meta.gated, arr, System.currentTimeMillis()))
                 val card = act.card("Files (${arr.length()})", "Real sizes from the HF tree API. Select individual shards; total is computed from selected files. Config/split comes from the dataset card patterns and served splits when known.")
                 val sorted = ArrayList<JSONObject>()
                 for (i in 0 until arr.length()) sorted.add(arr.getJSONObject(i))
@@ -381,8 +381,8 @@ class DatasetsScreen(act: MainActivity) : Screen(act) {
         val need = files.sumOf { it.optLong("size") }
         if (target.freeKnown && need > target.freeBytes) { act.toast("Not enough free space on ${target.label}: need ${fmtBytes(need)}, free ${fmtBytes(target.freeBytes)}"); return }
         if (need > 180L * Storage.GB) { act.toast("A single acquisition above 180 GB is not allowed"); return }
-        val rev = meta.optString("sha")
-        val lic = meta.optString("license")
+        val rev = meta.sha
+        val lic = meta.license
         val id = currentId
         val cs = Datasets.configSplitIndex(meta)
         // v1.33.0: the batch status lives in DatasetsDownloads (DatasetsScreen shows it through
