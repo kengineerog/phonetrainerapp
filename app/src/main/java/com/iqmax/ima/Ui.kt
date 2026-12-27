@@ -1,6 +1,9 @@
 package com.iqmax.ima
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -335,4 +338,36 @@ fun Spinner.onSelect(f: (Int) -> Unit) {
 
 fun Spinner.select(pos: Int) {
     setSelection(pos.coerceIn(0, (adapter?.count ?: 1) - 1))
+}
+
+/**
+ * Plain-text report dialog shared by the dashboard and experiment reports: selectable mono text
+ * with Copy (clipboard, labelled [subject]), Share (text intent, subject [subject]) and Close.
+ */
+fun MainActivity.textReportDialog(title: String, text: String, subject: String) {
+    val tv = label(text, 10.5f, Palette.text, mono = true)
+    tv.setTextIsSelectable(true)
+    val scroll = ScrollView(this).apply {
+        setPadding(dp(14f), dp(10f), dp(14f), dp(4f))
+        addView(tv)
+    }
+    android.app.AlertDialog.Builder(this)
+        .setTitle(title)
+        .setView(scroll)
+        .setPositiveButton("Copy") { _, _ ->
+            val cm = getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText(subject, text))
+            toast("Report copied to clipboard")
+        }
+        .setNeutralButton("Share") { _, _ ->
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            runCatching { startActivity(Intent.createChooser(send, "Share $subject")) }
+                .onFailure { toast("No app available to share the report") }
+        }
+        .setNegativeButton("Close", null)
+        .show()
 }

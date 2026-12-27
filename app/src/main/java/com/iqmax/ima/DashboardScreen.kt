@@ -1,6 +1,5 @@
 package com.iqmax.ima
 
-import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
@@ -8,7 +7,6 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import org.json.JSONObject
@@ -477,34 +475,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     }
 
     /** Plain-text report dialog: selectable text with Copy (clipboard) and Share (text intent). */
-    private fun showReport() {
-        val text = PrototypeReport.report(act)
-        val tv = act.label(text, 10.5f, Palette.text, mono = true)
-        tv.setTextIsSelectable(true)
-        val scroll = ScrollView(act).apply {
-            setPadding(act.dp(14f), act.dp(10f), act.dp(14f), act.dp(4f))
-            addView(tv)
-        }
-        android.app.AlertDialog.Builder(act)
-            .setTitle("Automatic prototype report")
-            .setView(scroll)
-            .setPositiveButton("Copy") { _, _ ->
-                val cm = act.getSystemService(android.content.ClipboardManager::class.java)
-                cm?.setPrimaryClip(android.content.ClipData.newPlainText("IMA Trainer report", text))
-                act.toast("Report copied to clipboard")
-            }
-            .setNeutralButton("Share") { _, _ ->
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "IMA Trainer report")
-                    putExtra(Intent.EXTRA_TEXT, text)
-                }
-                runCatching { act.startActivity(Intent.createChooser(send, "Share IMA Trainer report")) }
-                    .onFailure { act.toast("No app available to share the report") }
-            }
-            .setNegativeButton("Close", null)
-            .show()
-    }
+    private fun showReport() = act.textReportDialog("Automatic prototype report", PrototypeReport.report(act), "IMA Trainer report")
 
     private fun startAuto() {
         if (AutoPrototype.running) { act.toast("Automatic run already active"); return }

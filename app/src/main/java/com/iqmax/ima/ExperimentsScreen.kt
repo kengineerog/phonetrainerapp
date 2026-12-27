@@ -8,7 +8,6 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import org.json.JSONObject
-import java.util.Locale
 import kotlin.concurrent.thread
 
 class ExperimentsScreen(act: MainActivity) : Screen(act) {
@@ -105,6 +104,7 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         c.addView(res)
 
         val hist = act.card("Recorded results (newest first)")
+        hist.addRow(act.button("Report (view, copy, share)") { showReport() })
         resultsBox = act.vbox()
         hist.addV(resultsBox)
         c.addView(hist)
@@ -198,16 +198,8 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    private fun armSummary(label: String, o: JSONObject): String {
-        if (o.length() == 0) return "• $label: no data"
-        if (o.optString("state") == "error") return "• $label: error ${o.optString("error")}"
-        val maskNote = PrototypeFormat.armMaskNote(o)
-        return String.format(Locale.US, "• %s: loss %.4f · next %.4f · mtp %.4f · cycles %.2f · %.3f tok/s · flips %.2e\n   top1 %.1f%% · mtp-top1 %.1f%% · scope %.1f%% · boundary %.1f%% · chunks %d×%d · file %s",
-            label, o.optDouble("loss", -1.0), o.optDouble("lossNext", -1.0), o.optDouble("lossMtp", -1.0), o.optDouble("avgCycles", 0.0),
-            o.optDouble("tokensPerSec", 0.0), o.optDouble("flipRate", 0.0), o.optDouble("top1Acc", 0.0) * 100, o.optDouble("mtpTop1Acc", 0.0) * 100,
-            o.optDouble("scopeAcc", 0.0) * 100, o.optDouble("boundaryAcc", 0.0) * 100, o.optInt("chunksDone"), o.optInt("chunkTokens"), o.optString("tokenFile")) +
-            maskNote
-    }
+    /** Plain-text report of the recorded experiments: selectable text with Copy and Share. */
+    private fun showReport() = act.textReportDialog("Experiment report", ExperimentReport.report(act), "IMA Trainer experiment report")
 
     private fun showResults() {
         if (!::resultsBox.isInitialized) return
@@ -232,7 +224,7 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
                 while (keys.hasNext()) {
                     val k = keys.next()
                     val a = arms.optJSONObject(k) ?: continue
-                    sb.append(armSummary(k, a)).append("\n")
+                    sb.append(ExperimentReport.armSummary(k, a)).append("\n")
                     if (firstSeries == null && i == arr.length() - 1) {
                         val s = a.optJSONArray("lossNextSeries")
                         if (s != null && s.length() > 0) {
