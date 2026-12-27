@@ -35,7 +35,7 @@ are short file lists.
   `ima_core 0.10.0 (Rust)`; `appcore/Cargo.toml` / `Cargo.lock`: 0.10.0, description updated.
 - `CoreNative.kt`: fail-safe wrapper `restoreIndex`, private external `nativeRestoreIndex`
   (52 in total), header doc, KDoc example `ima_core 0.10.0 (Rust)`.
-- `RestoreIndex.kt` (20 lines): thin wrapper; maps the items to their keys and calls
+- `RestoreIndex.kt` (15 lines): thin wrapper; maps the items to their keys and calls
   `CoreNative.restoreIndex`. Callers unchanged.
 - `RestoreIndexTest.kt`: 3 new tests (7 total); the 4 v1.29.1 tests unchanged.
 - `app/build.gradle.kts`: 1.44.0 / versionCode 77. Android libraries rebuilt for both ABIs.

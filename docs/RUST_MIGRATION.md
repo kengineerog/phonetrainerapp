@@ -692,7 +692,7 @@ stays the parity oracle through the host library.
   Audit fixes v1.43.1: build 522 (3m 9s, 0 warnings, 159 JVM tests), 41 Rust tests on Windows
   (42 on Unix), libraries 678,952 / 760,640 B (51 exports each), APK 12,519,197 B `70d92320e098674df2fff349c8a3094dc63b2a4a792b5268883d507746553be6`,
   `ima_core` 0.9.1, versionCode 76; emulator: install over v1.43.0 data, subtitle `ima_core 0.9.1
-  (Rust)`, restored Datasets card intact, restored Datasets card intact; file row tag `· wikitext-2-v1/validation`; manifest labels `[default/test]` / `[default/train]` / `[config/split unknown]`; 0 crash lines.; docs: ARCHITECTURE "pure Kotlin" notes fixed,
+  (Rust)`, restored Datasets card intact; file row tag `· wikitext-2-v1/validation`; manifest labels `[default/test]` / `[default/train]` / `[config/split unknown]`; 0 crash lines; docs: ARCHITECTURE "pure Kotlin" notes fixed,
   `CoreNative.kt` KDoc example 0.9.1, v1.43.0 release note correction line.
 
 ## Step 4d (v1.44.0): spinner index restore (`RestoreIndex`)
@@ -715,7 +715,7 @@ the other pickers the file key, and a rebuilt spinner passes 0. The rule moved t
   prevPos) -> Int`; a null `prevKey` skips the key search (checked on the raw `jstring`
   pointer), an empty one searches for `""`.
 - Kotlin: `CoreNative.kt` adds the fail-safe wrapper `restoreIndex(keys, prevKey, prevPos)`
-  (0 when the call fails or the result is not a valid index). `RestoreIndex.kt` (20 lines) is
+  (0 when the call fails or the result is not a valid index). `RestoreIndex.kt` (15 lines) is
   a thin wrapper: `restoreIndex(items, key, prevKey, prevPos)` maps the items to their keys
   once (`Array(items.size) { key(items[it]) }`) and delegates; the three callers are unchanged.
 - Tests: `RestoreIndexTest` 7 tests — the 4 v1.29.1 tests are unchanged and now run through
@@ -727,7 +727,9 @@ the other pickers the file key, and a rebuilt spinner passes 0. The rule moved t
   the old Kotlin rule against the new core through the host library: 300,016 checks (16 hand
   cases + 300,000 random cases: list sizes 0–12 with duplicates and empty, Unicode and digit
   keys; `null`, missing and listed stored keys; positions from -3 to 13, `Int.MIN_VALUE`,
-  `Int.MAX_VALUE` and random ints), 0 differences.
+  `Int.MAX_VALUE` and random ints), 0 differences. The keys in the probe are valid Unicode: a key
+  with an unpaired UTF-16 surrogate fails `get_string` in `jstr` and reaches the core as an
+  empty string (file and SAF names are valid Unicode).
 - No benchmark: the rule runs once per spinner rebuild over a few items; the step is for one
   core in Rust, not for speed.
 - Checks: build 523 (3m 32s, 0 warnings, 162 JVM tests in 23 classes), 44 Rust tests on
