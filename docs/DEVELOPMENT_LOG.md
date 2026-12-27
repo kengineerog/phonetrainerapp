@@ -5,6 +5,72 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.44.0: Rust core step 4d — spinner index restore in the core (`RestoreIndex`)
+
+### 1. What problem or opportunity was identified
+
+The Rust migration roadmap (item 4) lists the remaining small pure modules after step 4c:
+`RestoreIndex` and the prefs glue. `restoreIndex` (v1.29.1) was the smallest pure Kotlin rule
+left: it selects the spinner item after a list rebuild or a Rescan in the Training, Vocabulary
+and Experiments file pickers (saved key if still listed, else the previous position clamped).
+Moving it puts another small rule in the core with its JUnit test as the parity oracle. The
+v1.43.1 patch also recorded the Step 4c final state (no open step 4c item).
+
+### 2. Investigation
+
+`RestoreIndex.kt` is generic (`restoreIndex(items, key, prevKey, prevPos)`) with a key
+selector: Training and Vocabulary use the file key, Experiments `tokenKey`. The rule itself only
+needs the keys in list order: an empty list gives 0; `items.indexOfFirst { key(it) == prevKey }`
+when `prevKey != null`; else `prevPos.coerceIn(0, items.size - 1)`. Kotlin `Int` positions fit
+`i64`; clamping in Rust covers `Int.MIN_VALUE` / `Int.MAX_VALUE`. `prevKey == null` and
+`prevKey == ""` differ (an empty key can match), so the JNI null `jstring` is checked on the raw
+pointer and mapped to `None`. The Kotlin wrapper builds the key array once per call; the lists
+are short file lists.
+
+### 3. Changes
+
+- `appcore/src/restoreindex.rs` (new, 87 lines): `restore_index`; 3 tests.
+- `appcore/src/bridge.rs`: 1 export `nativeRestoreIndex` (52 in total); module doc.
+- `appcore/src/lib.rs`: `pub mod restoreindex;`, module doc bullet, version test
+  `ima_core 0.10.0 (Rust)`; `appcore/Cargo.toml` / `Cargo.lock`: 0.10.0, description updated.
+- `CoreNative.kt`: fail-safe wrapper `restoreIndex`, private external `nativeRestoreIndex`
+  (52 in total), header doc, KDoc example `ima_core 0.10.0 (Rust)`.
+- `RestoreIndex.kt` (20 lines): thin wrapper; maps the items to their keys and calls
+  `CoreNative.restoreIndex`. Callers unchanged.
+- `RestoreIndexTest.kt`: 3 new tests (7 total); the 4 v1.29.1 tests unchanged.
+- `app/build.gradle.kts`: 1.44.0 / versionCode 77. Android libraries rebuilt for both ABIs.
+- No new benchmark: the rule runs once per spinner rebuild over a few items; the step is for
+  one core in Rust, not for speed.
+
+### 4. Checks and results
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 44 passed on Windows (45 on
+  Unix hosts), 0 warnings (`restoreindex.rs` 3 tests; `lib.rs` version test 0.10.0).
+- Host-JNI parity probe (temporary Java file, not in the repo): 300,016 checks, 0 differences.
+- Host JVM: 162 tests in 23 classes, 0 failed (`RestoreIndexTest` 7, `ConfigSplitIndexTest` 12,
+  `DownloadTextTest` 4).
+- Build 523: BUILD SUCCESSFUL in 3m 32s, 0 warnings, 162 tests.
+- Android libraries: arm64-v8a 679,736 B (`61c6ca34…`), x86_64 761,568 B (`7ec807b9…`), 52 JNI
+  exports each (the new `nativeRestoreIndex` present); NDK 28.2.13676358, Android 29, stripped.
+- APK: 12,520,089 B, SHA-256 `6d911c7e0bbc50d023b57c3ef4b76468688478a97cb8c691caaa2a0bf558974f`, versionName 1.44.0, versionCode 77, cert
+  `ee3194a2…dc40853` (unchanged), ABIs arm64-v8a + x86_64, packaged `libima_core.so`
+  679,736 / 761,568 B.
+- Emulator: install Success; versionCode 77 / 1.44.0; subtitle `ima_core 0.10.0 (Rust)`; restored Datasets inspection card intact (Configs (4), Splits (3)); file row `wikitext-2-v1/validation-00000-of-00001.parquet … · wikitext-2-v1/validation`; download `Download finished: 1/1 files verified → microSD (SDCARD).` with manifest `5 verified files · 2.9 MB · 0 duplicates` and labels `[default/test]`, `[default/train]`, `[config/split unknown]`; Training tab token picker `[internal] input.txt_82186.tokens (1.8 MB · ~480812 tokens)` before and after `Rescan files`; Experiments tab token picks listed; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Updater: before publish, stored last check 2026-12-26 21:54:22 `Installed: v1.44.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.44.0 (latest release: v1.43.1). / Last check: 2026-12-26 21:54:22`; four `Check now` taps before publishing (22:02:32, 22:03:03, 22:03:31, 22:04:02) all read `latest release: v1.43.1`; after publish attempt 0 (22:06:00) still `latest release: v1.43.1` (publish lag), attempt 1 (22:06:28) `Up to date: v1.44.0 (latest release: v1.44.0). / Last check: 2026-12-26 22:06:28`; 0 crash lines.
+- Release: v1.44.0, id `499234873`, tag `v1.44.0`, asset `IMA-Trainer-1.44.0.apk` 12,520,089 B
+  digest `sha256:6d911c7e0bbc50d023b57c3ef4b76468688478a97cb8c691caaa2a0bf558974f`; body with the updater line. Code commit `080f5aa`.
+
+### 5. What remains open
+
+- Not exercised: a device with very long file lists (the host probe covers lists of 0–12 items
+  and a 120-item test); arm64 device, physical phone, phone-side benchmark, gated-access path;
+  no new benchmark.
+- Next roadmap item: the remaining prefs glue (`PrefsJson` load/save, `PrototypePrefs`
+  primitives), one at a time; then the later items of `docs/RUST_MIGRATION.md`.
+- Not changed: `PrefsJson` and `PrototypePrefs` (still Kotlin); the C++ engine unchanged.
+
+---
+
 ## 2026-12-27 — v1.43.1: Audit fixes for Rust core step 4c (`ConfigSplit`)
 
 ### 1. What problem or opportunity was identified

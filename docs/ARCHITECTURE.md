@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
@@ -44,7 +44,7 @@ app/src/main/java/com/iqmax/ima/
   Experiments.kt            TokenSrc, Experiments: runner and file I/O of the controlled experiments (run, streamMask, streamVocabMask, results.json)
   ExperimentDefs.kt         catalog (no Android classes): Arm, ExperimentDef, ExperimentDefs (13 definitions, cfg, CHUNK_TOKENS, describe, needsTwoFiles, label, chunkTokensIndex) (v1.29.0)
   ExperimentForm.kt         saved Experiments-tab setup: Form (expId, chunks, chunkTokens, fileA, fileB), clamped, toJson/fromJson, load/save in prefs key exp_form_json (v1.29.0)
-  RestoreIndex.kt           restoreIndex: spinner index after a rebuild or Rescan (key match, else previous position clamped), pure Kotlin, host-tested (v1.29.1)
+  RestoreIndex.kt           restoreIndex: spinner index after a rebuild or Rescan (key match, else previous position clamped), thin wrapper over the Rust core since v1.44.0, host-tested (v1.29.1)
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
@@ -483,7 +483,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.9.1, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.10.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -495,7 +495,8 @@ JSON: DatasetsForm, TrainingForm with its engine config JSON, TrainingExtras, Vo
 ExperimentForm); step 4b (v1.42.0) added `src/download.rs` (Datasets download status lines of
 `DownloadText`); step 4c (v1.43.0, audit fixes v1.43.1) added `src/configsplit.rs` (dataset config/split
 resolution of `ConfigSplitIndex`, dynamic-programming glob matcher, no `Index` type, literal
-non-BMP glob characters match as one character):
+non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/restoreindex.rs`
+(spinner index restore of `RestoreIndex`):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -614,8 +615,16 @@ non-BMP glob characters match as one character):
   caller: `ConfigSplitIndex` (thin wrapper: `configSplitFixed` → `parseConfigSplitFixed`, flat
   pattern triples; `resolve`, `isDataName`, `label`, `tag` delegate; `Datasets.configSplitIndex`,
   `DatasetsScreen`).
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (51 functions since
-  v1.43.0: `nativeConfigSplitFixed` (normalized lists as flat fields), `nativeConfigSplitResolve`
+* `appcore/src/restoreindex.rs` (v1.44.0, step 4d): `restore_index(keys: &[String],
+  prev_key: Option<&str>, prev_pos: i64) -> usize`: an empty list gives 0; the first key equal
+  to `prev_key` wins in list order (`None` never searches, `""` is a key); else `prev_pos`
+  clamped to `0..=len-1`. 3 host unit tests. Kotlin caller: `restoreIndex(items, key,
+  prevKey, prevPos)` (`RestoreIndex.kt`) maps the items to their keys through `key` and
+  delegates to `CoreNative.restoreIndex` (fail-safe: 0 on failure or an out-of-range result;
+  `TrainingScreen`, `VocabularyScreen`, `ExperimentsScreen`).
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (52 functions since
+  v1.44.0: `nativeRestoreIndex(keys, prevKey, prevPos)` returns the index to select, a null
+  `prevKey` skips the key search; 51 since v1.43.0: `nativeConfigSplitFixed` (normalized lists as flat fields), `nativeConfigSplitResolve`
   (`String[2]` = config, split), `nativeConfigSplitLabel`, `nativeConfigSplitTag` and
   `nativeConfigSplitIsDataName`; 46 since v1.42.0: `nativeDownloadBegin`, `nativeDownloadProgress`, `nativeDownloadFailed`,
   `nativeDownloadFinished` (texts) and `nativeDownloadFixed` (`String[2]` = idle, busy); 41 since
@@ -685,14 +694,16 @@ non-BMP glob characters match as one character):
   the v1.33.0 texts, byte units against `fmtBytes`, flat fixed list, unit sizes under
   `Locale.GERMANY`) calls the download functions; since v1.43.0 `ConfigSplitIndexTest` (12 tests:
   the 9 v1.11.0 resolver tests unchanged, normalized lists and fail-safe field parsing, tie/glob
-  edge rules, data-name edges) calls the config/split functions. 159 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
+  edge rules, data-name edges) calls the config/split functions; since v1.44.0 `RestoreIndexTest`
+  (7 tests: the 4 v1.29.1 tests unchanged, duplicate/empty keys, extreme positions, exact
+  Unicode/case/digit keys) calls `restoreIndex`. 162 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
   typed `Datasets.Meta` with the org.json oracle and pins the flat JNI layout; since v1.40.0 `CoreFormsTest` compares the
   five saved forms with the v1.39.1 org.json code; v1.40.1 inlines the old clamp bodies in
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (678,952 B) and `x86_64`
-  (760,640 B), NDK 28.2.13676358, Android 29, 51 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (679,736 B) and `x86_64`
+  (761,568 B), NDK 28.2.13676358, Android 29, 52 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
@@ -784,7 +795,7 @@ before a run (prefs key `exp_form_json`, `Storage.prefs`); the chunks field keep
 number while it is empty and shows the clamped count (1..256) when `Run experiment` starts; the
 `loadingForm` guard keeps the restore and `refreshFiles()` from saving half-restored values; a
 stored file key is the internal path or the SAF URI; `restoreIndex` (`RestoreIndex.kt`,
-host-tested in `RestoreIndexTest` since v1.29.1) selects the listed file with that key, else the
+host-tested in `RestoreIndexTest` since v1.29.1; the rule runs in the Rust core since v1.44.0) selects the listed file with that key, else the
 previous position clamped (the first file after a rebuild).
 
 ### CheckpointStore (CheckpointStore.kt)

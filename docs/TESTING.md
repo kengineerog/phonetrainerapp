@@ -81,7 +81,9 @@ lists) calls `searchRows` and
 (4 tests since v1.42.1: the batch status lines and byte units through `CoreNative.download*`, flat fixed list, unit sizes under `Locale.GERMANY`)
 calls the download functions; since v1.43.0 `ConfigSplitIndexTest` (12 tests: the 9 v1.11.0
 resolver tests unchanged, normalized lists and fail-safe field parsing, tie/glob edge rules,
-data-name edges) calls the config/split functions; since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
+data-name edges) calls the config/split functions; since v1.44.0 `RestoreIndexTest` (7 tests:
+the 4 v1.29.1 tests unchanged, duplicate/empty keys, extreme positions, exact Unicode/case/digit
+keys) calls `restoreIndex`; since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
 against the v1.38.1 composed path `oldFromSearch(q, Datasets.searchRowsOf(body), …)` since
 v1.39.1 (numeric ids, numeric-string counts, non-object stop) on 10 search bodies × 3 queries,
 `resultsJson` and `resultsFromJson` against the replaced Kotlin code with org.json on stored
@@ -876,6 +878,35 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.44.0 Rust core step 4d: spinner index restore (`RestoreIndex`, emulator API 37, x86_64, build 523)
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 44 passed on Windows (45 on Unix
+  hosts), 0 warnings; `restoreindex.rs` 3 tests (the v1.29.1 cases, duplicate/empty/Unicode/digit
+  keys, extreme positions and an empty list); `lib.rs` version test `ima_core 0.10.0 (Rust)`.
+- Host JVM: 162 tests in 23 classes, 0 failed (`RestoreIndexTest` 7 tests: the 4 v1.29.1 tests
+  unchanged through JNI plus `duplicateAndEmptyKeysPickTheFirstMatch`,
+  `extremePositionsAndSingleItemListsStayInRange`, `keysMatchExactlyAcrossUnicodeCaseAndDigits`;
+  `ConfigSplitIndexTest` 12 and `DownloadTextTest` 4 unchanged).
+- Host-JNI parity probe (temporary Java file, not in the repo): a Java translation of the old
+  Kotlin rule against the new core through the host library: 300,016 checks (16 hand cases +
+  300,000 random cases: list sizes 0–12 with duplicates and empty, Unicode and digit keys; `null`,
+  missing and listed stored keys; positions from -3 to 13, `Int.MIN_VALUE`, `Int.MAX_VALUE` and
+  random ints), 0 differences.
+- Build 523: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 3m 32s, 0 warnings, 162 tests.
+- Android libraries rebuilt (NDK 28.2.13676358, Android 29, 52 JNI exports each, `nativeRestoreIndex`
+  present): `libima_core.so` arm64-v8a 679,736 B, x86_64 761,568 B; stripped with
+  `llvm-strip --strip-unneeded`.
+- APK: 12,520,089 B, SHA-256 `6d911c7e0bbc50d023b57c3ef4b76468688478a97cb8c691caaa2a0bf558974f`, versionName 1.44.0, versionCode 77, cert
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`, ABIs arm64-v8a + x86_64,
+  packaged `libima_core.so` 679,736 / 761,568 B.
+- Emulator (v1.44.0 over v1.43.1 data; crash buffer cleared): install Success; versionCode 77 / 1.44.0; Hardware subtitle `ima_core 0.10.0 (Rust)`; restored Datasets inspection card intact; file row tag `· wikitext-2-v1/validation`; download `Download finished: 1/1 files verified → microSD (SDCARD).`; manifest labels `[default/test]`, `[default/train]`, `[config/split unknown]`; Training tab token picker `input.txt_82186.tokens` before and after `Rescan files`; Experiments tab token picks listed; 0 crash lines.
+- Updater: Android emulator API 37, `x86_64`: before publish, stored last check 2026-12-26 21:54:22 `Installed: v1.44.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.44.0 (latest release: v1.43.1). / Last check: 2026-12-26 21:54:22`; four `Check now` taps (22:02:32, 22:03:03, 22:03:31, 22:04:02) all `latest release: v1.43.1`; after publish attempt 0 (22:06:00) still `latest release: v1.43.1` (publish lag), attempt 1 (22:06:28) `Up to date: v1.44.0 (latest release: v1.44.0). / Last check: 2026-12-26 22:06:28`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Not exercised: a device with very long file lists (the probe covers 0–12 items and a 120-item
+  test); arm64 device, physical phone, phone-side benchmark, gated-access path.
+- No new benchmark: the rule runs once per spinner rebuild over a few items; the step is for one
+  core in Rust.
 
 ### v1.43.1 Audit fixes for Rust core step 4c: non-BMP literals, matcher, single entry point (emulator API 37, x86_64, build 522)
 

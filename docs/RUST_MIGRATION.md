@@ -11,9 +11,9 @@ tested steps, one step per release, with parity tests and measurements before an
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,730 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,466 lines, 159 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 4,755 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,743 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,502 lines, 162 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 4,863 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 678,952 B | 760,640 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1) |
+| `libima_core.so` | 679,736 B | 761,568 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -50,14 +50,15 @@ is the thin JNI wrapper, or when moving it would add JNI calls for no measurable
 | Storage SAF access, token prefs, pickers (`Storage.kt`, `DatasetsScreen` pickers) | Kotlin | Stay Kotlin | Android platform APIs; tiny logic around them |
 | Tokenizer: encode, decode, parallel file encode, BPE trainer, vocab format | Rust | Already Rust | Moved in v1.10.0; host CLI and tests; measured in earlier rounds |
 | System checks texts and numbers (`SystemChecks`) | **Rust since v1.35.0** | **Moved (step 1)** | Pure deterministic logic, 6 existing JUnit tests as parity oracle, visible on the Hardware tab; small and safe first step |
-| Form and result parsing (`DatasetsForm`, `DatasetsResults`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`, `RestoreIndex`, `PrototypeStore`, `StreamIdentity`, `NetError`) | Kotlin | Candidate, step 2 | Pure logic with existing host tests; port module by module and keep the tests as the parity oracle through the host library. Measure the JSON parsing and text building before keeping it |
+| Form and result parsing (`DatasetsForm`, `DatasetsResults`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`, `PrototypeStore`, `StreamIdentity`, `NetError`) | Kotlin | Candidate, step 2 | Pure logic with existing host tests; port module by module and keep the tests as the parity oracle through the host library. Measure the JSON parsing and text building before keeping it |
 | HF tree JSON parsing (`Datasets.fetchTree` page rows, `HfAuth.firstFile`) | **Rust since v1.37.0** | **Moved (step 3a; audit fixes v1.37.1)** | `appcore/src/hf.rs` with `serde_json`: rules of the replaced Kotlin loops (trim set incl. non-breaking spaces since v1.37.1), flat 4-string row array per file; one JNI call per page; host, same session: fineweb page 2 21.97 ms (org.json) vs 4.05 ms pure, 7.70 ms through JNI (excl. JSONObject build); equal row checksums |
 | HF metadata and search JSON parsing (`Datasets.fetchMeta` pure part, `Datasets.search` rows) | **Rust since v1.38.0** | **Moved (step 3b)** | `appcore/src/hfmeta.rs` (`serde_json`): cardData configs/data_files, dataset_info object or array, served splits first, license/sha/gated/lastModified/downloads rules; search rows id/downloads/likes; baseline recorded first (org.json 20240303): search 8.38 ms → 0.49 ms pure / 1.14 ms JNI, wikitext metadata 1.63 → 0.15 / 0.14 ms, github-code 8.65 → 1.17 / 1.69 ms (host, same session); equal digests; step 4a (v1.41.0): typed `Meta`/`ConfigFile`, `meta` → `Option<Meta>`, `meta_fields` flat JNI form, `nativeMetaFields` replaces `nativeMetaJson`, Kotlin `Datasets.Meta` from flat fields (host 2026-12-27: wikitext 1.024 → 0.13 → 0.21 ms mean, equal field digests) | Audit fixes v1.41.1: `meta_fields` preallocates the exact field count (same output; `ima_core` 0.7.1); `Datasets.metaFromFields` fail-safe lists pinned in `CoreMetaTest` (5 tests) and exact KDoc; README release record, bench notes and JNI timeline corrected.
 | Saved Datasets JSON (`DatasetsResults` from the search body and stored JSON, stored dataset summary and metadata facts) | **Rust since v1.39.0; audit fixes v1.39.1** | **Moved (step 3c)** | `appcore/src/prefs.rs` (`serde_json`): results from a raw search body through `hfmeta::search_rows` (id as JSON text when not a string, counts via the 64-bit reader, non-object stops the page; v1.39.1 — v1.39.0 parsed the body itself), counts clamped 0..1e9, dedupe, 20 rows; stored results JSON (query and ids trimmed and cut, `savedAt` integer), summary (`id`, `files`, `bytes`, `gated`, `savedAt`) and metadata (`id`, `gated`, `sha`), old clamps; baseline recorded first (`tools/SavedBench.java`, org.json 20240303): saved `fineweb` response 2.325 ms → 0.395 ms pure / 0.731 ms JNI (v1.39.0 session), v1.39.1 session 2.810 → 0.565 / 0.822 ms; digest equal in all three |
 | Saved screen-form JSON (`DatasetsForm`, `TrainingForm` incl. engine `configJson`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`) | **Rust since v1.40.0** | **Moved (step 3d)** | `appcore/src/forms.rs` (`serde_json` 1.0.157 with `arbitrary_precision`): clamps, defaults, `from_json` / `to_json` and the Training engine config with the old org.json 20240303 field rules (`optInt` = `BigDecimal.intValue()`: `1e30` → 1073741824, `1e32` → 0; numeric strings strict, no spaces or `+`; `optBoolean` strings `"true"`/`"false"`); baseline recorded first (`tools/FormsBench.java`, org.json 20240303): fixed five-form workload host one session 1.649 / 0.901 ms → 0.067 / 0.058 ms pure / 0.582 / 0.282 ms JNI; digest `159e8f75…` equal in all three |
 | Datasets download status lines (`DownloadText`) | **Rust since v1.42.0** | **Moved (step 4b)** | `appcore/src/download.rs`: `IDLE`/`BUSY`, `begin`, `progress` (with `fmt_bytes`), `failed`, `finished`; 5 JNI exports (`nativeDownloadFixed` = `String[2]`), 46 in total; `CoreNative.download*` fail-safe wrappers, `DownloadText` thin wrapper; `DownloadTextTest` 3 tests as the parity oracle; no benchmark (text formatting far below one progress tick) |
 | Dataset config/split resolution (`ConfigSplit`) | **Rust since v1.43.0** | **Moved (step 4c, audit fixes v1.43.1)** | `appcore/src/configsplit.rs`: resolver rules (card globs, longest split prefix or folder, config folder or single config), globs `*` / `**` / `?` as tokens (no regex crate; `**` keeps the Java `.` line-terminator rule, literal count in UTF-16 code units) matched by a dynamic-programming matcher (no backtracking; literal non-BMP glob characters match as one character, one documented difference), `is_data_name`, `label`, `tag`, `fixed_fields`, `patterns_from_fields`, `resolve` as the single entry point; 5 JNI exports (51 in total); `CoreNative.configSplit*` fail-safe wrappers, `ConfigSplitIndex` thin wrapper; `ConfigSplitIndexTest` 12 tests as the parity oracle; host-JNI parity probe 219,929 checks, 0 differences + 4 documented non-BMP cases; no benchmark (60 rows per screen) |
-| Remaining prefs glue and small pure modules (`PrefsJson` load/save, `PrototypePrefs` primitives; `RestoreIndex`) | Kotlin | Candidate, later step | Small shapes read once per action; `PrefsJson.str` is gone since v1.40.0; `DatasetsResults` / `DatasetSummary` JSON moved in step 3c; the metadata `JSONObject(text)` read moved in step 4a (v1.41.0); `DownloadText` moved in step 4b (v1.42.0); `ConfigSplit` moved in step 4c (v1.43.0) |
+| Spinner index restore (`RestoreIndex`) | **Rust since v1.44.0** | **Moved (step 4d)** | `appcore/src/restoreindex.rs`: `restore_index(keys, prev_key: Option<&str>, prev_pos: i64)` — empty list 0; first key equal to `prev_key` (None never matches, `""` is a key); else `prev_pos` clamped to `0..=len-1`; 1 JNI export (52 in total) `nativeRestoreIndex`; `CoreNative.restoreIndex` fail-safe wrapper, `RestoreIndex.kt` thin wrapper; `RestoreIndexTest` 7 tests as the parity oracle; host-JNI parity probe 300,016 checks, 0 differences; no benchmark (once per spinner rebuild) |
+| Remaining prefs glue and small pieces (`PrefsJson` load/save, `PrototypePrefs` primitives) | Kotlin | Candidate, later step | Small shapes read once per action; `PrefsJson.str` is gone since v1.40.0; `DatasetsResults` / `DatasetSummary` JSON moved in step 3c; the metadata `JSONObject(text)` read moved in step 4a (v1.41.0); `DownloadText` moved in step 4b (v1.42.0); `ConfigSplit` moved in step 4c (v1.43.0); `RestoreIndex` moved in step 4d (v1.44.0) |
 | Manifest verification and file SHA-256 (`Datasets.sha256File`, SAF verify step of `Datasets.download`, `CheckpointStore.verifyManifest`, `StreamIdentity.hash(File)`) | **Rust since v1.36.0** | **Moved (step 2)** | Streaming `sha2` hashing of files and detached SAF descriptors plus the checkpoint manifest rules in `appcore/src/hash.rs`; Java baseline recorded first (124–134 ms vs 85–96 ms per 64 MiB, host); `MessageDigest` remains in `StreamIdentity.hash(InputStream)` and in `Update.kt` (see its row) |
 | Checkpoint archive manifest check (`CheckpointStore.verifyManifest`) | **Rust since v1.36.0** | **Moved (step 2)** | Rules and hashing of `manifest.sha256` (same messages as before) in `appcore/src/hash.rs`; the 64 KiB cap is enforced in Rust since v1.36.1 too; Kotlin keeps its own cap as the first check, the manifest read, zip extraction and `BadArchive` |
 | APK update hash (`Update.kt`: `MessageDigest` while downloading and `sha256Hex(File)`) | Kotlin | Candidate, step 3 | One update download per release; the size and SHA-256 check of the downloaded APK is security-relevant and cannot be triggered on the emulator without a newer version. Listed in the inventory since the v1.36.1 audit; move only with a testable update path |
@@ -694,6 +695,46 @@ stays the parity oracle through the host library.
   (Rust)`, restored Datasets card intact, restored Datasets card intact; file row tag `· wikitext-2-v1/validation`; manifest labels `[default/test]` / `[default/train]` / `[config/split unknown]`; 0 crash lines.; docs: ARCHITECTURE "pure Kotlin" notes fixed,
   `CoreNative.kt` KDoc example 0.9.1, v1.43.0 release note correction line.
 
+## Step 4d (v1.44.0): spinner index restore (`RestoreIndex`)
+
+The Rust migration roadmap item 4 lists the remaining small pure modules one at a time;
+`RestoreIndex` is next after `ConfigSplit`. The Kotlin `restoreIndex` (v1.29.1) chooses the
+spinner item after a list rebuild or a Rescan in the Training, Vocabulary and Experiments file
+pickers: the item whose key equals the saved key if it is still listed, else the previous
+position clamped to the list (0 when the list is empty). `ExperimentsScreen` passes `tokenKey`,
+the other pickers the file key, and a rebuilt spinner passes 0. The rule moved to the core;
+`RestoreIndexTest` (4 tests, v1.29.1) stays the parity oracle through the host library.
+
+- `appcore/src/restoreindex.rs` (87 lines): `restore_index(keys: &[String], prev_key:
+  Option<&str>, prev_pos: i64) -> usize`. Rules: an empty list gives 0; the first key equal
+  to `prev_key` wins in list order (`None` never searches; an empty key is a key); otherwise
+  `prev_pos` clamped to `0..=len-1` (`i64::clamp`, so `Int.MIN_VALUE` / `Int.MAX_VALUE` land
+  in the list). 3 host unit tests (the v1.29.1 cases; duplicate, empty, Unicode and digit
+  keys; extreme positions and an empty list).
+- `appcore/src/bridge.rs`: 1 new export (52 in total): `nativeRestoreIndex(keys, prevKey,
+  prevPos) -> Int`; a null `prevKey` skips the key search (checked on the raw `jstring`
+  pointer), an empty one searches for `""`.
+- Kotlin: `CoreNative.kt` adds the fail-safe wrapper `restoreIndex(keys, prevKey, prevPos)`
+  (0 when the call fails or the result is not a valid index). `RestoreIndex.kt` (20 lines) is
+  a thin wrapper: `restoreIndex(items, key, prevKey, prevPos)` maps the items to their keys
+  once (`Array(items.size) { key(items[it]) }`) and delegates; the three callers are unchanged.
+- Tests: `RestoreIndexTest` 7 tests — the 4 v1.29.1 tests are unchanged and now run through
+  the host library; new `duplicateAndEmptyKeysPickTheFirstMatch`,
+  `extremePositionsAndSingleItemListsStayInRange` and
+  `keysMatchExactlyAcrossUnicodeCaseAndDigits`. 3 Rust tests in `restoreindex.rs` pin the
+  same rules; 44 Rust tests on Windows (45 on Unix).
+- Parity probe on the host JVM (temporary Java file, not in the repo): a Java translation of
+  the old Kotlin rule against the new core through the host library: 300,016 checks (16 hand
+  cases + 300,000 random cases: list sizes 0–12 with duplicates and empty, Unicode and digit
+  keys; `null`, missing and listed stored keys; positions from -3 to 13, `Int.MIN_VALUE`,
+  `Int.MAX_VALUE` and random ints), 0 differences.
+- No benchmark: the rule runs once per spinner rebuild over a few items; the step is for one
+  core in Rust, not for speed.
+- Checks: build 523 (3m 32s, 0 warnings, 162 JVM tests in 23 classes), 44 Rust tests on
+  Windows (45 on Unix), libraries 679,736 / 761,568 B (52 exports each), APK 12,520,089 B
+  `6d911c7e…`, `ima_core` 0.10.0, versionCode 77; emulator: install over v1.43.1 data,
+  subtitle `ima_core 0.10.0 (Rust)`, restored Datasets card intact; file row tag `· wikitext-2-v1/validation`; manifest labels `[default/test]` / `[default/train]` / `[config/split unknown]`; token picker kept after `Rescan files`; 0 crash lines.
+
 ## Benchmarks
 
 ### Step 1 (System checks)
@@ -936,7 +977,7 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    saved rows, 4 `prefs.rs` tests — 27 on Windows —, `ima_core` 0.5.1). Form modules moved in step 3d
    (v1.40.0) and the metadata read in step 4a (v1.41.0); the remaining prefs glue is listed under
    item 4.
-4. **v1.41.0 (step 4a), v1.42.0 (step 4b) and the remaining small pure modules** — the dataset
+4. **v1.41.0 (step 4a), v1.42.0 (step 4b), v1.43.0 (step 4c), v1.44.0 (step 4d) and the remaining prefs glue** — the dataset
    metadata read moved in **v1.41.0** (typed `Datasets.Meta` from the core's flat fields; the
    `JSONObject(text)` read is gone); the Datasets download status lines (`DownloadText`) moved
    in **v1.42.0** (`appcore/src/download.rs`, 5 JNI exports, 46 in total, `DownloadText` thin
@@ -953,12 +994,15 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    difference; Rust test), `ima_core` 0.9.1, libraries 678,952 / 760,640 B (51 exports each),
    41 Rust tests on Windows (42 on Unix), APK 12,519,197 B `70d92320e098674df2fff349c8a3094dc63b2a4a792b5268883d507746553be6`; emulator verified; parity
    probe 219,929 checks, 0 differences + 4 of 7 non-BMP cases as documented; ARCHITECTURE /
-   KDoc / release-note corrections. Next: `RestoreIndex`
-   (`DatasetsResults` and
-   `DatasetSummary` JSON moved in step 3c; all five screen forms moved in step 3d;
-   `PrototypePrefs` stays Kotlin because it stores primitives, not JSON), keeping their JUnit
-   tests as the parity oracle through the host library; these small modules move for one core in
-   Rust, not for speed.
+   KDoc / release-note corrections. Step 4d **v1.44.0**: `RestoreIndex` spinner index restore
+   in `restoreindex.rs` (1 JNI export, 52 in total, `RestoreIndexTest` 7 tests, 162 JVM tests,
+   44 Rust tests on Windows, `ima_core` 0.10.0, libraries 679,736 / 761,568 B, APK 12,520,089 B;
+   emulator verified; host-JNI parity probe 300,016 checks, 0 differences). Next: the remaining
+   prefs glue (`PrefsJson` load/save, `PrototypePrefs` primitives), one at a time
+   (`DatasetsResults` and `DatasetSummary` JSON moved in step 3c; all five screen forms moved
+   in step 3d; `PrototypePrefs` stays Kotlin because it stores primitives, not JSON), keeping
+   their JUnit tests as the parity oracle through the host library; these small modules move
+   for one core in Rust, not for speed.
 5. **C++ engine evaluation by module** — start with `spec.cpp` (golden JSON vectors) and
    `checkpoint.cpp` (golden files) only if parity is cheap; numerical kernels stay C++ unless
    a Rust port is bit-exact and faster on the phone. The engine JNI names and data formats do
@@ -980,7 +1024,9 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Core JNI change in v1.43.0: 5 new functions `nativeConfigSplitFixed`, `nativeConfigSplitResolve`,
   `nativeConfigSplitLabel`, `nativeConfigSplitTag`, `nativeConfigSplitIsDataName` (51 exports;
   only `CoreNative.kt` calls them).
-* The APK carries one new library (`libima_core.so`: 678,952 B arm64-v8a, 760,640 B x86_64 in v1.43.1 (678,664 / 759,896 B in v1.43.0, 651,384 / 729,880 B in v1.42.0, 645,056 / 722,944 B in v1.41.1, 645,056 / 722,928 B in v1.41.0, 649,848 / 726,320 B in v1.40.1, 649,176 / 725,616 B in v1.40.0), 46 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
+  Core JNI change in v1.44.0: 1 new function `nativeRestoreIndex` (52 exports; only
+  `CoreNative.kt` calls it).
+* The APK carries one new library (`libima_core.so`: 679,736 B arm64-v8a, 761,568 B x86_64 in v1.44.0 (678,952 / 760,640 B in v1.43.1, 678,664 / 759,896 B in v1.43.0, 651,384 / 729,880 B in v1.42.0, 645,056 / 722,944 B in v1.41.1, 645,056 / 722,928 B in v1.41.0, 649,848 / 726,320 B in v1.40.1, 649,176 / 725,616 B in v1.40.0), 46 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface
   depends on the Rust library. Each later step is similarly reversible because the Kotlin
@@ -1013,8 +1059,11 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Java parity probe follows the old rules) and drop the five `nativeConfigSplit*` exports; the
   manifest `config`/`split` keys, stored data and the engine interface are unchanged, so the Rust
   library can stay.
+  Step 4d rollback: restore the pure Kotlin `restoreIndex` (the v1.43.1 code in `RestoreIndex.kt`)
+  and drop the `nativeRestoreIndex` export; the file keys, stored prefs and the engine interface
+  are unchanged, so the Rust library can stay.
 
-## Build and test commands (steps 1–4c)
+## Build and test commands (steps 1–4d)
 
 ```bash
 # host unit tests + benchmarks of the Rust core (in appcore/)

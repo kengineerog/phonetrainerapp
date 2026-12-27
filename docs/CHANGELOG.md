@@ -4,7 +4,19 @@ Chronological record of meaningful application changes. Dates are UTC dates from
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0, v1.39.1 and v1.40.0 work;
-2026-12-27 for the v1.40.1, v1.41.0, v1.41.1, v1.42.0, v1.42.1, v1.43.0 and v1.43.1 work).
+2026-12-27 for the v1.40.1, v1.41.0, v1.41.1, v1.42.0, v1.42.1, v1.43.0, v1.43.1 and v1.44.0 work).
+
+## v1.44.0 — 2026-12-27
+
+**Rust core step 4d: spinner index restore (`RestoreIndex`) in the core.** `ima_core` 0.10.0, versionCode 77. No change to the model specification, weights, checkpoints, dataset downloads, stored JSON shapes, prefs keys or the JNI names of earlier steps.
+
+- **Rust core (`appcore/src/restoreindex.rs`, new, 87 lines).** The rule of the Kotlin `restoreIndex` (v1.29.1): `restore_index(keys: &[String], prev_key: Option<&str>, prev_pos: i64) -> usize`. An empty list gives 0; the first key equal to `prev_key` wins in list order (`None` never searches, an empty key is a key); otherwise `prev_pos` clamped to `0..=len-1`. 3 Rust tests (44 Rust tests on Windows, 45 on Unix hosts).
+- **JNI (`appcore/src/bridge.rs`, 52 exports, +1).** `nativeRestoreIndex(keys, prevKey, prevPos) -> Int` returns the index to select; a null `prevKey` skips the key search.
+- **Kotlin.** `CoreNative.kt` adds the fail-safe wrapper `restoreIndex(keys, prevKey, prevPos)` (0 on failure or an out-of-range result). `RestoreIndex.kt` is a thin wrapper: `restoreIndex(items, key, prevKey, prevPos)` maps the items to their keys through `key` and delegates; the three callers (`TrainingScreen`, `VocabularyScreen`, `ExperimentsScreen`) are unchanged.
+- **Tests.** `RestoreIndexTest` 7 tests: the 4 v1.29.1 tests are unchanged and now run through the host library, plus `duplicateAndEmptyKeysPickTheFirstMatch`, `extremePositionsAndSingleItemListsStayInRange` and `keysMatchExactlyAcrossUnicodeCaseAndDigits`. 162 JVM tests in 23 classes.
+- **Parity probe.** Temporary Java translation of the old Kotlin rule against the core through the host library: 300,016 checks (16 hand cases + 300,000 random cases), 0 differences. Not in the repo.
+- **No new benchmark.** The rule runs once per spinner rebuild over a few items; the step is for one core in Rust.
+- **Checks.** Build 523 (3m 32s, 0 warnings, 162 tests); Rust 44 tests on Windows (45 on Unix); libraries 679,736 / 761,568 B (52 exports); APK 12,520,089 B `6d911c7e…f558974f`, versionCode 77; emulator: install over v1.43.1 data, subtitle `ima_core 0.10.0 (Rust)`, restored card intact, file row tag `· wikitext-2-v1/validation`, download finished `1/1 files verified → microSD (SDCARD)`, manifest labels from the core, token picker kept after `Rescan files`, 0 crash lines.
 
 ## v1.43.1 — 2026-12-27
 
