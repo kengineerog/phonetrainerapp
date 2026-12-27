@@ -4,7 +4,45 @@ Chronological record of meaningful application changes. Dates are UTC dates from
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0, v1.39.1 and v1.40.0 work;
-2026-12-27 for the v1.40.1, v1.41.0, v1.41.1, v1.42.0 and v1.42.1 work).
+2026-12-27 for the v1.40.1, v1.41.0, v1.41.1, v1.42.0, v1.42.1 and v1.43.0 work).
+
+## v1.43.0 — 2026-12-27
+
+**Rust core step 4c: dataset config/split resolution (`ConfigSplit`) in the core.** `ima_core`
+0.9.0, versionCode 75. No change to the model specification, weights, checkpoints, dataset
+downloads, stored JSON shapes, prefs keys or the JNI names of earlier steps.
+
+- **Rust core (`appcore/src/configsplit.rs`, new, 481 lines).** The rules of the Kotlin
+  `ConfigSplitIndex` (v1.11.0): `Pattern { path, config, split }`, `patterns_from_fields` (flat
+  triples), `normalize` (empty names dropped, duplicates keep their first position),
+  `fixed_fields` (`[config count, configs…, split count, splits…]`), `is_data_name`, `label`,
+  `tag`, `Index::new` / `resolve` and `resolve(...)`. Card globs: the match with the most literal
+  characters wins (UTF-16 code units; a tie keeps the earlier pattern); `*` = `[^/]*`, `**` =
+  `.*` without DOTALL (no line terminator) and `?` = `[^/]` as tokens (no regex crate, no new
+  dependency), all other characters literal. A data-file name gives the split from the longest
+  served split prefix or a split folder; the config comes from a folder or the only config. 3 Rust
+  tests (40 Rust tests on Windows, 41 on Unix hosts).
+- **JNI (`appcore/src/bridge.rs`, 51 exports, +5).** `nativeConfigSplitFixed(configs, splits)`
+  returns the normalized lists as flat fields; `nativeConfigSplitResolve(configs, splits,
+  patterns, path)` returns `String[2]` = config, split; `nativeConfigSplitLabel` and
+  `nativeConfigSplitTag` return the display texts; `nativeConfigSplitIsDataName` returns a
+  boolean.
+- **Kotlin.** `CoreNative.kt` adds fail-safe wrappers (`configSplitFixed` / `configSplitResolve`:
+  empty list on failure; `configSplitLabel` / `configSplitTag`: `""`; `configSplitIsDataName`:
+  `false`). `ConfigSplit.kt` becomes a thin wrapper: `configs` / `splits` come from
+  `configSplitFixed` through the fail-safe `parseConfigSplitFixed`; `resolve` returns
+  `Pair(r[0], r[1])`; `isDataName`, `label` and `tag` delegate. `Datasets.configSplitIndex` and
+  `DatasetsScreen` are unchanged.
+- **Tests.** `ConfigSplitIndexTest`: the 9 v1.11.0 tests are unchanged through the host library,
+  plus `normalizedListsAndFixedFieldsComeFromTheCore` (normalization, flat layout, short/odd/
+  negative/huge count lists), `tieAndEdgeRulesComeFromTheCore` (equal-literal tie, ignored
+  patterns, slash trim, `*` / `**` / `?`, line terminator, regex metacharacters, longest split
+  prefix, last config folder) and `dataNameEdgeRulesComeFromTheCore` (upper case, compression
+  suffixes, dot edges). 12 tests, 159 JVM tests in 23 classes.
+- **Parity probe.** Temporary Java translation of the old Kotlin rules (Java regex globs) against
+  the core through the host library: 219,926 checks (40,000 random cases + hand cases), 0
+  differences. Not in the repo.
+- **Checks.** Build 521 (4m 24s, 0 warnings, 159 tests); Rust 40 tests on Windows (41 on Unix); libs 678,664 / 759,896 B (51 exports); APK 12,518,265 B `4a2218ff…9dc541a`, versionCode 75; emulator: install over v1.42.1 data, subtitle `ima_core 0.9.0 (Rust)`, restored card intact, file row tag `· wikitext-2-v1/validation`, download finished `1/1 files verified → microSD (SDCARD)`, manifest labels from the core, 0 crash lines; release id 499199654.
 
 ## v1.42.1 — 2026-12-27
 

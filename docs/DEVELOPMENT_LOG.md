@@ -5,6 +5,83 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.43.0: Rust core step 4c — dataset config/split resolution in the core (`ConfigSplit`)
+
+### 1. What problem or opportunity was identified
+
+The Rust migration roadmap (item 4) lists the remaining small pure modules after step 4b:
+`ConfigSplit`, `RestoreIndex`, one at a time. `ConfigSplit` (v1.11.0) was the last Datasets-tab
+logic outside the core: `ConfigSplitIndex` resolves a repository file path to its dataset config
+and split from the card globs and the served names, and builds the `label` / `tag` display texts.
+`DatasetsScreen` calls it for each shown file row (60 rows), for the manifest text and for the
+dataset card. Moving it puts the last Datasets-tab rule in the core and keeps the existing
+`ConfigSplitIndexTest` (9 tests) as the parity oracle through the host library.
+
+### 2. Investigation
+
+`ConfigSplit.kt` (102 lines) normalized the config and split lists, compiled each card glob into
+a Java regex (`*` → `[^/]*`, `**` → `.*`, `?` → `[^/]`, `Regex.escape` per other character) with a
+literal-character count, and resolved a path in three rules (best glob, split from the data-file
+name or a split folder, config from a folder or the only config), then `isDataName`, `label` and
+`tag`. Kotlin `Regex` is `java.util.regex`, so `.*` does not match a line terminator without
+DOTALL and `[^/]*` does; `lowercase()` is locale-invariant; `String.length` counts UTF-16 code
+units. The port keeps those exact rules with a small token matcher (`Lit`, `One`, `Seg`, `Any`)
+instead of adding the `regex` crate: no new dependency, no binary growth, and full control over
+the line-terminator and UTF-16 details. Before the Kotlin side was replaced, a temporary Java
+translation of the old logic (with Java regex globs, as the Kotlin code used) was compared to the
+new core through the host library on 40,000 random cases and hand cases: 219,926 checks
+(`configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`,
+`configSplitIsDataName`), 0 differences.
+
+### 3. Changes
+
+- `appcore/src/configsplit.rs` (new, 481 lines): `Pattern`, `patterns_from_fields`, `normalize`,
+  `fixed_fields`, `is_data_name`, `label`, `tag`, `Index::new` / `resolve`, `resolve`; 3 tests.
+- `appcore/src/bridge.rs`: 5 exports (`nativeConfigSplitFixed`, `nativeConfigSplitResolve`,
+  `nativeConfigSplitLabel`, `nativeConfigSplitTag`, `nativeConfigSplitIsDataName`; 51 in total).
+- `appcore/src/lib.rs`: `pub mod configsplit;`, module doc bullet, version test
+  `ima_core 0.9.0 (Rust)`; `appcore/Cargo.toml` / `Cargo.lock`: 0.9.0, description updated.
+- `CoreNative.kt`: fail-safe wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`,
+  `configSplitTag`, `configSplitIsDataName`; 5 private externals (51 in total); header doc.
+- `ConfigSplit.kt` (87 lines): thin wrapper; normalized lists via `parseConfigSplitFixed`
+  (fail-safe: counts clamped to the available items, a non-numeric count reads as 0); flat
+  pattern triples; `resolve`, `isDataName`, `label`, `tag` delegate. `Datasets.configSplitIndex`
+  and `DatasetsScreen` unchanged.
+- `ConfigSplitIndexTest.kt`: 3 new tests (12 total); the 9 existing tests unchanged.
+- `app/build.gradle.kts`: 1.43.0 / versionCode 75. Android libraries rebuilt for both ABIs.
+- No new benchmark: the rules run once per shown file row (60 rows) and once per manifest entry;
+  the step is for one core in Rust, not for speed.
+
+### 4. Checks and results
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 40 passed on Windows (41 on
+  Unix hosts), 0 warnings (`configsplit.rs` 3 tests; `lib.rs` version test 0.9.0).
+- Host-JNI parity probe (temporary Java file, not in the repo): 219,926 checks, 0 differences.
+- Host JVM: 159 tests in 23 classes, 0 failed (`ConfigSplitIndexTest` 12, `DownloadTextTest` 4).
+- Build 521: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 4m 24s, 0 warnings, 159 tests.
+- Android libraries: arm64-v8a 678,664 B (`3ca8bbd0…`), x86_64 759,896 B (`541295ac…`), 51 JNI
+  exports each (the five `nativeConfigSplit*` present); NDK 28.2.13676358, Android 29, stripped.
+- APK: 12,518,265 B, SHA-256 `4a2218ff5add95a85b63c75f7fe1c8d901d690403b52ac31f8222b7df9dc541a`,
+  versionName 1.43.0, versionCode 75, cert `ee3194a2…dc40853` (unchanged), ABIs arm64-v8a +
+  x86_64, packaged `libima_core.so` 678,664 / 759,896 B.
+- Emulator: install Success; versionCode 75 / 1.43.0; subtitle `ima_core 0.9.0 (Rust)`; restored Datasets inspection card intact (Configs (4), Splits (3)); file row `wikitext-2-v1/validation-00000-of-00001.parquet … · wikitext-2-v1/validation`; download `Download finished: 1/1 files verified → microSD (SDCARD).`; manifest 5 verified files with labels `[default/test]`, `[default/train]`, `[config/split unknown]`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Updater: before publish, stored last check 2026-12-26 21:01:38 `Installed: v1.43.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.43.0 (latest release: v1.42.1). / Last check: 2026-12-26 21:01:38`; four `Check now` taps before publishing (21:07:33, 21:08:04, 21:08:32, 21:09:02) all read `latest release: v1.42.1`; after publish attempt 0 (21:10:28) `Up to date: v1.43.0 (latest release: v1.43.0). / Last check: 2026-12-26 21:10:28`; 0 crash lines.
+- Release: v1.43.0, id `499199654`, tag `v1.43.0`, asset `IMA-Trainer-1.43.0.apk` 12,518,265 B
+  digest `sha256:4a2218ff…9dc541a`; body with the updater line. Code commit `b902274`.
+- Docs correction: the `docs/PROJECT_STATUS.md` head test breakdown now lists every class count
+  (the v1.42.1 edit had appended `+ 4 DownloadTextTest` to a sum that already included it; the
+  stated total 156 was right). No code or test changed.
+
+### 5. What remains open
+
+- Not exercised: a device with more than the 60 shown file rows; arm64 device, physical phone,
+  phone-side benchmark, gated-access path; no new benchmark.
+- Next roadmap item: the remaining small pure module `RestoreIndex`; then the later items of
+  `docs/RUST_MIGRATION.md`. No second audit (one audit per round).
+
+---
+
 ## 2026-12-27 — v1.42.1: Audit fixes for Rust core step 4b — locale-independent `fmtBytes`, doc artifacts
 
 ### 1. What problem or opportunity was identified

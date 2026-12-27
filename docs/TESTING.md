@@ -79,7 +79,9 @@ metadata, the flat JNI field layout through `metaFields`, and `metaFromFields` f
 lists) calls `searchRows` and
 `metaFields` (the flat `Meta` fields since v1.41.0; `metaJson` text until v1.40.1); since v1.42.0 `DownloadTextTest`
 (4 tests since v1.42.1: the batch status lines and byte units through `CoreNative.download*`, flat fixed list, unit sizes under `Locale.GERMANY`)
-calls the download functions; since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
+calls the download functions; since v1.43.0 `ConfigSplitIndexTest` (12 tests: the 9 v1.11.0
+resolver tests unchanged, normalized lists and fail-safe field parsing, tie/glob edge rules,
+data-name edges) calls the config/split functions; since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
 against the v1.38.1 composed path `oldFromSearch(q, Datasets.searchRowsOf(body), …)` since
 v1.39.1 (numeric ids, numeric-string counts, non-object stop) on 10 search bodies × 3 queries,
 `resultsJson` and `resultsFromJson` against the replaced Kotlin code with org.json on stored
@@ -874,6 +876,36 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.43.0 Rust core step 4c: config/split resolution (`ConfigSplit`, emulator API 37, x86_64, build 521)
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 40 passed on Windows (41 on Unix
+  hosts), 0 warnings; `configsplit.rs` 3 tests (card globs and the v1.11.0 rules, wildcards, tie,
+  trim, line terminator and metacharacter edges, data names, labels, tags, flat fields, short
+  pattern triples); `lib.rs` version test `ima_core 0.9.0 (Rust)`.
+- Host JVM: 159 tests in 23 classes, 0 failed (`ConfigSplitIndexTest` 12 tests: the 9 v1.11.0
+  tests unchanged through JNI plus `normalizedListsAndFixedFieldsComeFromTheCore`,
+  `tieAndEdgeRulesComeFromTheCore`, `dataNameEdgeRulesComeFromTheCore`; `DownloadTextTest` 4
+  unchanged).
+- Host-JNI parity probe (temporary Java file, not in the repo): a Java translation of the old
+  Kotlin rules (Java regex globs built like `ConfigSplit.kt`) against the new core through the
+  host library: 219,926 checks (40,000 random cases plus hand cases; randomized configs, splits,
+  glob patterns with `*`, `**`, `?` and regex metacharacters, paths with slashes, Unicode and
+  newlines; fixed lists, resolve, label, tag, isDataName), 0 differences.
+- Build 521: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 4m 24s, 0 warnings, 159 tests.
+- Android libraries rebuilt (NDK 28.2.13676358, Android 29, 51 JNI exports each, the five
+  `nativeConfigSplit*` present): `libima_core.so` arm64-v8a 678,664 B, x86_64 759,896 B; stripped
+  with `llvm-strip --strip-unneeded`.
+- APK: 12,518,265 B, SHA-256 `4a2218ff5add95a85b63c75f7fe1c8d901d690403b52ac31f8222b7df9dc541a`,
+  versionName 1.43.0, versionCode 75, cert `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`,
+  ABIs arm64-v8a + x86_64, packaged `libima_core.so` sizes 678,664 / 759,896 B.
+- Emulator (v1.43.0 over v1.42.1 data; crash buffer cleared): install Success; versionCode 75 / 1.43.0; Hardware subtitle `ima_core 0.9.0 (Rust)`; restored Datasets inspection card intact; file row tag `· wikitext-2-v1/validation`; download `Download finished: 1/1 files verified → microSD (SDCARD).`; manifest labels `[default/test]`, `[default/train]`, `[config/split unknown]`; 0 crash lines.
+- Updater: Android emulator API 37, `x86_64`: before publish, stored last check 2026-12-26 21:01:38 `Up to date: v1.43.0 (latest release: v1.42.1)`; four `Check now` taps (21:07:33, 21:08:04, 21:08:32, 21:09:02) all `latest release: v1.42.1`; after publish attempt 0 (21:10:28) `Up to date: v1.43.0 (latest release: v1.43.0). / Last check: 2026-12-26 21:10:28`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Not exercised: a device with more than the 60 shown file rows; arm64 device, physical phone,
+  phone-side benchmark, gated-access path.
+- No new benchmark: the config/split rules run once per shown file row (60 rows) and once per
+  manifest entry; the step is for one core in Rust.
 
 ### v1.42.1 Audit fixes for Rust core step 4b (emulator API 37, x86_64, build 520)
 

@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
@@ -483,7 +483,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.8.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.9.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -493,7 +493,8 @@ the flat `meta_fields` JNI form); step 3c (v1.39.0, audit fixes v1.39.1) added `
 results, summary and metadata JSON); step 3d (v1.40.0) added `src/forms.rs` (saved screen-form
 JSON: DatasetsForm, TrainingForm with its engine config JSON, TrainingExtras, VocabularyForm,
 ExperimentForm); step 4b (v1.42.0) added `src/download.rs` (Datasets download status lines of
-`DownloadText`):
+`DownloadText`); step 4c (v1.43.0) added `src/configsplit.rs` (dataset config/split resolution
+of `ConfigSplitIndex`):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -597,8 +598,21 @@ ExperimentForm); step 4b (v1.42.0) added `src/download.rs` (Datasets download st
   caller: `DownloadText` (thin wrapper; `DatasetsScreen`). `Ui.fmtBytes` formats with `Locale.US`
   since v1.42.1, the same `.` decimal separator as `fmt_bytes`, so UI sizes and core sizes match
   on every locale.
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (46 functions since
-  v1.42.0: `nativeDownloadBegin`, `nativeDownloadProgress`, `nativeDownloadFailed`,
+* `appcore/src/configsplit.rs` (v1.43.0, step 4c): `Pattern { path, config, split }`,
+  `patterns_from_fields` (flat triples), `normalize` (non-empty, first position kept),
+  `fixed_fields` (`[config count, configs…, split count, splits…]`), `is_data_name`, `label`,
+  `tag`, `Index::new` / `resolve(configs, splits, patterns, path) -> (config, split)` and
+  `resolve`: the card glob with the most literal characters wins (UTF-16 code units; a tie keeps
+  the earlier pattern); globs `*` = `[^/]*`, `**` = `.*` without DOTALL (no line terminator),
+  `?` = `[^/]`, other characters literal (tokens, no regex crate); then the split from a
+  data-file name prefix or a split folder, and the config from a folder or the only config.
+  3 host unit tests. Kotlin caller: `ConfigSplitIndex` (thin wrapper: `configSplitFixed` →
+  `parseConfigSplitFixed`, flat pattern triples; `resolve`, `isDataName`, `label`, `tag`
+  delegate; `Datasets.configSplitIndex`, `DatasetsScreen`).
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (51 functions since
+  v1.43.0: `nativeConfigSplitFixed` (normalized lists as flat fields), `nativeConfigSplitResolve`
+  (`String[2]` = config, split), `nativeConfigSplitLabel`, `nativeConfigSplitTag` and
+  `nativeConfigSplitIsDataName`; 46 since v1.42.0: `nativeDownloadBegin`, `nativeDownloadProgress`, `nativeDownloadFailed`,
   `nativeDownloadFinished` (texts) and `nativeDownloadFixed` (`String[2]` = idle, busy); 41 since
   v1.40.0: `nativeDatasetsFormFromJson`, `nativeDatasetsFormJson`,
   `nativeTrainingFormFromJson`, `nativeTrainingFormJson`, `nativeTrainingConfigJson`,
@@ -662,14 +676,16 @@ ExperimentForm); step 4b (v1.42.0) added `src/download.rs` (Datasets download st
   functions; `StreamIdentityTest.hashFile*` runs
   the Rust file hash; since v1.42.0 `DownloadTextTest` (4 tests since v1.42.1: the batch status lines against
   the v1.33.0 texts, byte units against `fmtBytes`, flat fixed list, unit sizes under
-  `Locale.GERMANY`) calls the download functions. 156 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
+  `Locale.GERMANY`) calls the download functions; since v1.43.0 `ConfigSplitIndexTest` (12 tests:
+  the 9 v1.11.0 resolver tests unchanged, normalized lists and fail-safe field parsing, tie/glob
+  edge rules, data-name edges) calls the config/split functions. 159 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
   typed `Datasets.Meta` with the org.json oracle and pins the flat JNI layout; since v1.40.0 `CoreFormsTest` compares the
   five saved forms with the v1.39.1 org.json code; v1.40.1 inlines the old clamp bodies in
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (651,384 B) and `x86_64`
-  (729,880 B), NDK 28.2.13676358, Android 29, 46 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (678,664 B) and `x86_64`
+  (759,896 B), NDK 28.2.13676358, Android 29, 51 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
