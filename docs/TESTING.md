@@ -49,9 +49,9 @@ classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `Vocabul
 `android.content.Context` for `load`/`save` only, and since v1.30.1 these call `PrefsJson`
 (`Storage.prefs`); the parse, clamp and JSON code they test runs on the host JVM.
 Since v1.35.0 the Rust core crate `appcore/` has host unit tests (`cargo test --release` in
-`appcore/`): 26 since v1.39.0 (23 since v1.38.1, 22 since v1.38.0, 19 since v1.37.1, 14 since v1.36.0) — numbers
+`appcore/`): 27 since v1.39.1 (26 since v1.39.0, 23 since v1.38.1, 22 since v1.38.0, 19 since v1.37.1, 14 since v1.36.0) — numbers
 and mask, storage targets, dataset share, token row and result, GPU stages, CPU and RAM, JNI
-field order, 7 hash and manifest, 5 HF tree, 4 HF metadata/search and 3 saved Datasets JSON tests
+field order, 7 hash and manifest, 5 HF tree, 4 HF metadata/search and 4 saved Datasets JSON tests
 (`hash.rs`, `hf.rs`, `hfmeta.rs`, `prefs.rs`)
 (known SHA-256 vectors, trickling and interrupted readers, error results, descriptor ownership,
 valid/CRLF manifest, bad lines, duplicates, missing file, hash mismatch, blob sizes, empty
@@ -73,11 +73,13 @@ flat row layout, `firstFile` against the replaced Kotlin oracle incl. non-breaki
 the 512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (3 tests:
 `searchRowsOf` and `metaFromBodies` against the replaced Kotlin oracles with org.json on 11
 metadata cases and invalid bodies, `configSplitIndex` on the Rust-built metadata) calls
-`searchRows` and `metaJson`; since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`,
-`resultsJson` and `resultsFromJson` against the replaced Kotlin code with org.json on 10
-search bodies × 3 queries and stored results JSON, `summaryFromJson` / `summaryJson` /
-`metaSavedFromJson` / `metaSavedJson` on stored summary and metadata cases, invalid bodies
-and stored values) calls the saved-JSON functions; and `StreamIdentityTest.hashFile*` runs
+`searchRows` and `metaJson`; since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
+against the v1.38.1 composed path `oldFromSearch(q, Datasets.searchRowsOf(body), …)` since
+v1.39.1 (numeric ids, numeric-string counts, non-object stop) on 10 search bodies × 3 queries,
+`resultsJson` and `resultsFromJson` against the replaced Kotlin code with org.json on stored
+results JSON, `summaryFromJson` / `summaryJson` / `metaSavedFromJson` / `metaSavedJson` on
+stored summary and metadata cases, invalid bodies and stored values) calls the saved-JSON
+functions; and `StreamIdentityTest.hashFile*` runs
 the Rust file hash.
 The tokenizer crate has two host tests (`cargo test --release` in `tokenizer/`, added in v1.10.0);
 other verification relies on the build, the host harness/CLI, and emulator runs.
@@ -862,18 +864,67 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.39.1 Audit fixes for Rust core step 3c (emulator API 37, x86_64, build 514)
+
+- What the audit found: `prefs::results_from_search` parsed the raw body itself, unlike the
+  v1.38.1 composed path (`Datasets.search` → `searchRowsOf` → `fromSearch`): `{"id":5}` gave
+  `"5"` before and was dropped; numeric-string counts gave 12 before and 0; a non-object
+  stopped the page before and was skipped. Fixed: `results_from_search` maps
+  `hfmeta::search_rows` and clamps each `i64` count through a double to `0..MAX_COUNT` (the old
+  `intOf` on the `Long`).
+- Rust host tests: `cargo test --release --offline --locked` → 27 passed, 0 failed on Windows
+  (28 on Unix hosts); 4 tests in `prefs.rs`: updated row-rules test (`"5"` row, `"12"` → 12,
+  `" 3 "` → 3, decimals, non-object stops the page), new `utf16_cuts_end_in_replacement_char`
+  (199 characters + emoji cut at 200 UTF-16 units → U+FFFD for query and id; short pair kept),
+  stored `rows` non-array → no rows, stored `savedAt` above `i64` → 0.
+- Host JVM tests: 144 in 22 classes, 0 failed. `CoreSavedTest.resultsFromSearchMatchesTheOldKotlin`
+  compares with the v1.38.1 composed path (`oldFromSearch(q, Datasets.searchRowsOf(body), …)`)
+  plus numeric-string counts and `{"id":7}` → `"7"`; `DatasetsResultsTest` expects the `"5"`
+  row.
+- Benchmarks (host, one session, mean / best): saved `fineweb` response: Java org.json
+  2.810 / 2.343 ms, pure Rust 0.565 / 0.397 ms, JNI 0.822 / 0.688 ms; digest `66eacf65…1ff28`
+  equal in all three; `SavedBench` now prints the UTF-8 size (50,198 bytes, was 50,080 chars).
+- Build 514: BUILD SUCCESSFUL in 3m 44s, 0 warnings, 144 tests; APK 12,391,577 B, SHA-256
+  `7d76562bb3d34c65fb14aa684109892b20dc882bffa7382993285ab19fec373b`, versionCode 68,
+  versionName 1.39.1, cert SHA-256 `ee3194a2…40853`; `libima_core.so` in the APK 563,224 B
+  (arm64-v8a) and 629,720 B (x86_64), 30 exports each.
+- Emulator (install `Success` over v1.39.0 data, crash buffer cleared):
+  - The first script run installed nothing at once (`adb install` printed only "Performing
+    Streamed Install"); a second install returned `Success`, `dumpsys package` showed
+    versionCode 68 / versionName 1.39.1. In the next run the typed query came out as `finee`
+    (dropped input), so the search step was repeated (`/tmp/imatest/hw1391b.txt`).
+  - Hardware subtitle "...Computed by the Rust core: ima_core 0.5.1 (Rust)."; saved summary
+    `Dataset: Salesforce/wikitext` "1 of 16 files on disk · 603.3 KB of 613.9 MB verified (0%)
+    · not gated".
+  - Settings → Check now before the release: `Installed: v1.39.1 · Up to date: v1.39.1
+    (latest release: v1.39.0). / Last check: 2026-12-26 17:04:37`.
+  - Datasets → Search `fineweb`: 14 rows in the visible window (`anisoleai/fineweb-tokenized`
+    ↓990558 ♥26, `HuggingFaceFW/fineweb-edu` ↓815743 ♥1540, `HuggingFaceFW/fineweb` ↓523436
+    ♥4039, `epfml/FineWeb-HQ` ↓515092 ♥18); Tab switch to Hardware and back → caption `Saved
+    results for "fineweb" · 2026-12-26 17:08 — tap Search to refresh` and 14 rows again (count
+    and first three rows compared).
+  - Add by ID `Salesforce/wikitext`: metadata (4 configs, 3 splits) and row
+    `wikitext-2-v1/validation-00000-of-00001.parquet 603.3 KB [LFS sha256] · wikitext-2-v1/validation`;
+    Hardware after unchanged.
+  - Settings → Check now after the release (attempt 0, 17:11:10): `Up to date: v1.39.1 (latest
+    release: v1.39.1). / Last check: 2026-12-26 17:11:10`.
+  - 0 `iqmax`/FATAL lines in `logcat -b crash`.
+- Not checked: arm64 device, phone benchmark, gated-access path.
+
 ### v1.39.0 Rust migration step 3c: saved Datasets JSON (emulator API 37, x86_64, build 513)
 
 - Rust host tests: `cargo test --release --offline --locked` → 26 passed, 0 failed on Windows
-  (27 tests exist on Unix hosts). New `prefs.rs` tests cover the results clamps and stored JSON
-  round trip (quotes, newlines, emoji, 200-unit cuts, dedupe, 20-row cap, counts), the search
-  body rules (string ids only, JSON-number-only counts, 3,000,000,000 → `MAX_COUNT`, decimal
-  truncation, invalid body) and the summary / metadata defaults, gates, string-only sha and
-  `to_json` clamps.
+  (27 tests exist on Unix hosts). The 3 new `prefs.rs` tests covered the stored results JSON
+  round trip and defaults, count clamps (3,000,000,000 → `MAX_COUNT`, decimals truncated,
+  negatives → 0), dedupe and the 20-row cap, invalid bodies, the flat rows writer, the summary
+  / metadata defaults and clamps (id 200, gated 20, gated strings only, string-only sha) and
+  the `to_json` clamps. Quotes, newlines, emoji, 200-unit cuts and the saved-row rules of the
+  old composed path were covered by the JVM `CoreSavedTest` and `DatasetsResultsTest`; the
+  `prefs.rs` search-body rules changed in v1.39.1 (see below).
 - Host JVM tests: 144 in 22 classes, 0 failed. New `CoreSavedTest` (3 tests, old-Kotlin oracles
-  with org.json 20240303): search bodies × queries, stored results JSON cases and round trips,
-  summary and metadata stored JSON cases. `DatasetsResultsTest` (3 tests) passes with raw-body
-  inputs.
+  with org.json 20240303): search rows, stored results JSON cases and round trips, summary and
+  metadata stored JSON cases. `DatasetsResultsTest` (3 tests) passes with raw-body inputs
+  (expectations updated in v1.39.1).
 - Benchmarks (host, one session, mean / best): saved `fineweb` search response (50,198 B,
   20 rows): Java org.json 2.325 / 1.793 ms, pure Rust 0.395 / 0.352 ms, JNI 0.731 / 0.665 ms;
   digest `66eacf65…1ff28` equal in all three.
@@ -891,7 +942,8 @@ verified build): 11,625,772 bytes, SHA-256
     window (`anisoleai/fineweb-tokenized` ↓990558 ♥26, `HuggingFaceFW/fineweb-edu` ↓815743
     ♥1540, `HuggingFaceFW/fineweb` ↓523436 ♥4037, `epfml/FineWeb-HQ` ↓515092 ♥18); Tab switch
     to Hardware and back → caption `Saved results for "fineweb" · 2026-12-26 16:29 — tap Search
-    to refresh` and the same 14 rows (saved results JSON written and read by the Rust core).
+    to refresh` and 14 rows again (count and first three rows compared; saved results JSON
+    written and read by the Rust core).
   - Add by ID `Salesforce/wikitext`: metadata "Revision: b08601e0… / License:
     ["cc-by-sa-3.0","gfdl"] / Gated: false / Last modified: 2024-01-04T16:49:18.000Z /
     Configs (4): wikitext-103-raw-v1, wikitext-103-v1, wikitext-2-raw-v1, wikitext-2-v1 /

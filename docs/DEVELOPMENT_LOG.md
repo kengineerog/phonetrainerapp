@@ -5,6 +5,110 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-26 — v1.39.1: audit fixes for Rust core step 3c
+
+### 1. What problem or opportunity was identified
+
+The independent audit of v1.39.0 confirmed the stored-JSON parity and the numbers, and found
+one behavioural difference: `prefs::results_from_search` parsed the raw search body itself
+instead of using the parser of the display rows. The v1.38.1 saved rows came from the composed
+path `Datasets.search` → `searchRowsOf` (`hfmeta::search_rows`) → `DatasetsResults.fromSearch
+(JSONArray)`. On edge inputs the saved result differed: `{"id":5}` was saved as `"5"` before
+and dropped in v1.39.0; a numeric-string count (`"downloads":"12"`) was saved as 12 before and
+0 in v1.39.0; a non-object element stopped the page before and was skipped in v1.39.0. The
+v1.39.0 notes listed only serde strictness and the `files`/`bytes` numeric-string rule as
+differences. Smaller findings: `TESTING.md` credited `prefs.rs` tests with coverage that is in
+the JVM tests; stale comments (`CoreNative.kt` example version, `Datasets.kt` `intOf` comment,
+`DatasetsResults.kt` doc); the `DatasetSummary.kt` row of `ARCHITECTURE.md` lacked the
+v1.39.0 note; `tools/SavedBench.java` printed UTF-16 length as "bytes"; no pinned test for a
+U+FFFD surrogate cut in `prefs.rs`, a stored non-array `rows` or `savedAt` above `i64`.
+
+### 2. What was investigated
+
+Re-read the v1.39.0 `prefs.rs`, the v1.38.1 `DatasetsResults.kt` / `Datasets.kt` /
+`DatasetsScreen.kt` (`git show 20e6e20`) and `Datasets.searchRowsOf` with `hfmeta::search_rows`
+(`json_string`, `json_long`, non-object `break`), the old `DatasetsResults.intOf` on the `Long`
+value, `CoreSavedTest` / `DatasetsResultsTest`, `tools/SavedBench.java`, the v1.39.0 logs and
+docs, and the audit's examples.
+
+### 3. What changes were implemented
+
+- `appcore/src/prefs.rs`: `results_from_search` now maps `hfmeta::search_rows(body)` and clamps
+  each `i64` count with `count_long` (`(v as f64).clamp(0.0, MAX_COUNT as f64) as i32`, the old
+  `intOf` on the `Long`), then `results_clamped`. Module docs updated. Tests: 4 in `prefs.rs`
+  (updated row-rules test with the composed-path expectations and non-object stop; new
+  `utf16_cuts_end_in_replacement_char`; stored `rows` non-array and `savedAt` > `i64`
+  assertions).
+- `Cargo.toml` / `Cargo.lock` / `lib.rs` version test: `ima_core` 0.5.1. App 1.39.1 /
+  versionCode 68. Android libraries rebuilt: 563,224 B / 629,720 B, 30 exports each.
+- `CoreSavedTest`: the search parity oracle is now the v1.38.1 composed path
+  (`oldFromSearch(q, Datasets.searchRowsOf(body), …)`) plus numeric-string counts and a
+  numeric id. `DatasetsResultsTest`: expects `Row("5", 9, 0)` and the comment updated.
+- `tools/SavedBench.java`: prints the UTF-8 byte count (50,198). Comments fixed in
+  `CoreNative.kt`, `Datasets.kt`, `DatasetsResults.kt`.
+
+### 4. Which files and components were affected
+
+`appcore/src/prefs.rs`, `appcore/src/lib.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`,
+`app/src/main/java/com/iqmax/ima/CoreNative.kt`, `Datasets.kt`, `DatasetsResults.kt`,
+`app/src/test/java/com/iqmax/ima/CoreSavedTest.kt`, `DatasetsResultsTest.kt`,
+`app/build.gradle.kts`, `app/src/main/jniLibs/*/libima_core.so`, `tools/SavedBench.java`,
+`dist/`, docs; both release bodies PATCHed.
+
+### 5. Why the chosen implementation was appropriate
+
+One parser for search rows means shown and saved rows cannot disagree and the stored output of
+v1.38.1 is restored for every body; `count_long` reproduces the old `intOf` clamp on the parsed
+`Long` without duplicating the JSON field reading. The parity tests now compare with the real
+composed path, and the new edge assertions pin the remaining documented behaviour.
+
+### 6. What tests or checks were performed
+
+`cargo test --release --offline --locked` (27 passed on Windows); Android libraries rebuilt,
+sizes and export count; pure Rust, Java and JNI benches in one session; Gradle build 514
+`:app:assembleRelease :app:testDebugUnitTest` (log `/tmp/imatest/g1391.log`); APK size, SHA-256,
+cert, badging, library sizes; emulator (API 37, x86_64) Hardware subtitle, Settings Check now
+before the release, Datasets search `fineweb`, tab switch and back (saved results; rerun in
+`/tmp/imatest/hw1391b.txt` after the script typed `finee`), Add by ID `Salesforce/wikitext`,
+Hardware after, crash buffer; GitHub release v1.39.1 digest check; updater check after
+publish; release body PATCH for v1.39.0 (correction) and v1.39.1 (updater line).
+
+### 7. What the results were
+
+- Rust host tests: 27 passed on Windows (7 sys + 7 hash + 5 hf + 4 hfmeta + 4 prefs; 28 on
+  Unix hosts), 0 failed. JVM: 144 tests in 22 classes, 0 failed.
+- Libraries: arm64-v8a 563,224 B (−2,592), x86_64 629,720 B (−3,696), 30 exports each.
+  Bench (one session, mean / best): Java 2.810 / 2.343 ms, pure Rust 0.565 / 0.397 ms, JNI
+  0.822 / 0.688 ms; digest `66eacf65…` equal in all three; `SavedBench` prints 50,198 bytes.
+- Build 514: BUILD SUCCESSFUL in 3m 44s, 0 warnings, 144 tests. APK 12,391,577 B,
+  SHA-256 `7d76562bb3d34c65fb14aa684109892b20dc882bffa7382993285ab19fec373b`, versionCode 68,
+  versionName 1.39.1, cert `ee3194a2…40853`.
+- Emulator: first script run did not apply the install at once (`adb install` printed only
+  "Performing Streamed Install"); a second install returned `Success` and `dumpsys package`
+  showed versionCode 68 / versionName 1.39.1. Then: Hardware subtitle "...Computed by the Rust
+  core: ima_core 0.5.1 (Rust)."; saved summary `Dataset: Salesforce/wikitext` "1 of 16 files on
+  disk · 603.3 KB of 613.9 MB verified (0%) · not gated"; Settings before: `Installed: v1.39.1 ·
+  Up to date: v1.39.1 (latest release: v1.39.0). / Last check: 2026-12-26 17:04:37`; search
+  `fineweb` (second run, `/tmp/imatest/hw1391b.txt`) → 14 rows in the visible window
+  (`anisoleai/fineweb-tokenized` ↓990558 ♥26, `HuggingFaceFW/fineweb-edu` ↓815743 ♥1540,
+  `HuggingFaceFW/fineweb` ↓523436 ♥4039, `epfml/FineWeb-HQ` ↓515092 ♥18); tab switch and back
+  → caption `Saved results for "fineweb" · 2026-12-26 17:08 — tap Search to refresh` and 14
+  rows again (count and first three rows compared); Add by ID `Salesforce/wikitext` → metadata
+  (4 configs, 3 splits) and row loaded; Hardware after unchanged; updater after publish
+  attempt 0 (17:11:10): `Up to date: v1.39.1 (latest release: v1.39.1). / Last check:
+  2026-12-26 17:11:10`; 0 crash lines. Release 499043413, asset digest `sha256:7d76562b…ec373b`.
+
+### 8. What remains unresolved
+
+- The other prefs JSON (`datasets_form_json`, training, experiment and vocabulary forms
+  through `PrefsJson`, `PrototypePrefs`) and the `JSONObject(text)` read of the metadata text
+  stay in Kotlin for a later step.
+- Left optional per the audit: `DatasetsResults.clamped` remains a thin test-used wrapper;
+  `results_json` clamps twice.
+- Not checked: arm64 device, phone benchmark, gated-access path; no physical phone.
+
+---
+
 ## 2026-12-26 — v1.39.0: Rust core step 3c (saved Datasets JSON: search results, summary, metadata)
 
 ### 1. What problem or opportunity was identified

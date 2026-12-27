@@ -1,19 +1,19 @@
 # Rust-first migration: evaluation, plan and step record (steps 1–3c, audit fixes)
 
-Updated: 2026-12-26 (v1.39.0: step 3c, saved Datasets JSON — search results, dataset summary and metadata).
+Updated: 2026-12-26 (v1.39.1: step 3c audit fixes — saved search rows use the display-row parser `hfmeta::search_rows`).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.39.0)
+## Where the code is (v1.39.1)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
 | UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,649 lines | ART (JVM) | Gradle |
 | Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 22 files, 2,882 lines, 144 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` Java baselines) | Rust | 2,645 lines + 358-line bench, 317/86/84/191/146-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` Java baselines) | Rust | 3,144 lines + 358-line bench, 317/86/84/191/146-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 565,816 B | 633,416 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0) |
+| `libima_core.so` | 563,224 B | 629,720 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -42,7 +42,7 @@ It stays Kotlin when it needs Android APIs (Activity, Views, SAF `DocumentFile`,
 `SharedPreferences`, `NotificationManager`, `Service`, `Process.getElapsedCpuTime()`), when it
 is the thin JNI wrapper, or when moving it would add JNI calls for no measurable benefit.
 
-## Component evaluation (v1.35.0, updated in v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0 and v1.39.0)
+## Component evaluation (v1.35.0, updated in v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.39.0 and v1.39.1)
 
 | Component | Where | Decision | Reason / step |
 |---|---|---|---|
@@ -53,7 +53,7 @@ is the thin JNI wrapper, or when moving it would add JNI calls for no measurable
 | Form and result parsing (`DatasetsForm`, `DatasetsResults`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`, `DownloadText`, `ConfigSplit`, `RestoreIndex`, `PrototypeStore`, `StreamIdentity`, `NetError`) | Kotlin | Candidate, step 2 | Pure logic with existing host tests; port module by module and keep the tests as the parity oracle through the host library. Measure the JSON parsing and text building before keeping it |
 | HF tree JSON parsing (`Datasets.fetchTree` page rows, `HfAuth.firstFile`) | **Rust since v1.37.0** | **Moved (step 3a; audit fixes v1.37.1)** | `appcore/src/hf.rs` with `serde_json`: rules of the replaced Kotlin loops (trim set incl. non-breaking spaces since v1.37.1), flat 4-string row array per file; one JNI call per page; host, same session: fineweb page 2 21.97 ms (org.json) vs 4.05 ms pure, 7.70 ms through JNI (excl. JSONObject build); equal row checksums |
 | HF metadata and search JSON parsing (`Datasets.fetchMeta` pure part, `Datasets.search` rows) | **Rust since v1.38.0** | **Moved (step 3b)** | `appcore/src/hfmeta.rs` (`serde_json`): cardData configs/data_files, dataset_info object or array, served splits first, license/sha/gated/lastModified/downloads rules; search rows id/downloads/likes; baseline recorded first (org.json 20240303): search 8.38 ms → 0.49 ms pure / 1.14 ms JNI, wikitext metadata 1.63 → 0.15 / 0.14 ms, github-code 8.65 → 1.17 / 1.69 ms (host, same session); equal digests |
-| Saved Datasets JSON (`DatasetsResults` from the search body and stored JSON, stored dataset summary and metadata facts) | **Rust since v1.39.0** | **Moved (step 3c)** | `appcore/src/prefs.rs` (`serde_json`): results from a raw search body (rows need a JSON string id, counts JSON numbers clamped 0..1e9, dedupe, 20 rows), stored results JSON (query and ids trimmed and cut, `savedAt` integer), summary (`id`, `files`, `bytes`, `gated`, `savedAt`) and metadata (`id`, `gated`, `sha`), old clamps; baseline recorded first (`tools/SavedBench.java`, org.json 20240303): saved `fineweb` response 2.325 ms → 0.395 ms pure / 0.731 ms JNI (host, same session); digest equal in all three |
+| Saved Datasets JSON (`DatasetsResults` from the search body and stored JSON, stored dataset summary and metadata facts) | **Rust since v1.39.0; audit fixes v1.39.1** | **Moved (step 3c)** | `appcore/src/prefs.rs` (`serde_json`): results from a raw search body through `hfmeta::search_rows` (id as JSON text when not a string, counts via the 64-bit reader, non-object stops the page; v1.39.1 — v1.39.0 parsed the body itself), counts clamped 0..1e9, dedupe, 20 rows; stored results JSON (query and ids trimmed and cut, `savedAt` integer), summary (`id`, `files`, `bytes`, `gated`, `savedAt`) and metadata (`id`, `gated`, `sha`), old clamps; baseline recorded first (`tools/SavedBench.java`, org.json 20240303): saved `fineweb` response 2.325 ms → 0.395 ms pure / 0.731 ms JNI (v1.39.0 session), v1.39.1 session 2.810 → 0.565 / 0.822 ms; digest equal in all three |
 | Form and remaining prefs JSON (`DatasetsForm`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`, `PrefsJson`, `PrototypePrefs`) and the `JSONObject(text)` read of the metadata text | Kotlin + `org.json` | Candidate, later step | Small shapes read once per action; the Datasets results/summary JSON moved in step 3c |
 | Manifest verification and file SHA-256 (`Datasets.sha256File`, SAF verify step of `Datasets.download`, `CheckpointStore.verifyManifest`, `StreamIdentity.hash(File)`) | **Rust since v1.36.0** | **Moved (step 2)** | Streaming `sha2` hashing of files and detached SAF descriptors plus the checkpoint manifest rules in `appcore/src/hash.rs`; Java baseline recorded first (124–134 ms vs 85–96 ms per 64 MiB, host); `MessageDigest` remains in `StreamIdentity.hash(InputStream)` and in `Update.kt` (see its row) |
 | Checkpoint archive manifest check (`CheckpointStore.verifyManifest`) | **Rust since v1.36.0** | **Moved (step 2)** | Rules and hashing of `manifest.sha256` (same messages as before) in `appcore/src/hash.rs`; the 64 KiB cap is enforced in Rust since v1.36.1 too; Kotlin keeps its own cap as the first check, the manifest read, zip extraction and `BadArchive` |
@@ -337,19 +337,20 @@ were fixed:
   card/served/assembly helpers, merging `json_long` / `json_int`, CoreNative per-domain
   facades.
 
-## Step 3c (v1.39.0): saved Datasets JSON (search results, summary, metadata)
+## Step 3c (v1.39.0, audit fixes v1.39.1): saved Datasets JSON (search results, summary, metadata)
 
 The last Datasets-tab JSON slice of step 3: the saved search results and the stored dataset
 summary / metadata facts. New file `appcore/src/prefs.rs` (same `serde_json` 1.0.157; no new
 crate):
 
 * `Results`, `Row` (`query`, `saved_at`, rows `id`, `downloads`, `likes`).
-  `results_from_search(query, body, saved_at)` maps a raw search API body: every element must
-  be an object with a JSON string `id` (non-object rows and rows without a string id are
-  skipped); `id` is trimmed and cut to 200 UTF-16 units; counts count only as JSON numbers,
-  read through a double, clamped to 0..1,000,000,000 and truncated (strings, booleans and
-  missing counts are 0); duplicate ids keep the first place; at most 20 rows; an invalid body
-  gives no rows. `results_from_json` / `results_to_json` read and write the stored object
+  `results_from_search(query, body, saved_at)` maps the rows of `hfmeta::search_rows(body)`
+  (since v1.39.1: the same parser as the display rows — id as JSON text when not a string,
+  counts through the 64-bit reader with numeric strings, a non-object stops the page; v1.39.0
+  parsed the raw body itself with string-only ids and JSON-number-only counts), reads each
+  `i64` count through a double, clamps it to 0..1,000,000,000 and truncates (the old `intOf`
+  on the `Long`), then applies the result clamps; ids are trimmed and cut to 200 UTF-16 units,
+  duplicate ids keep the first place, at most 20 rows; an invalid body gives no rows. `results_from_json` / `results_to_json` read and write the stored object
   `{query, savedAt, rows}` (keys written alphabetically by the serde map, read by name); query
   trimmed and cut to 200, `savedAt` at least 0 (a stored `savedAt` must be a JSON integer in
   `i64` range, else 0, as in the old `when`), ids trimmed and cut to 200, empty ids dropped,
@@ -381,22 +382,55 @@ crate):
   `fromTree`, `metaOf`, `countVerified` stay in Kotlin. Stored JSON shapes and prefs keys
   (`datasets_results_json`, `datasets_summary_json`, `datasets_meta_json`) are unchanged; the
   summary JSON written by v1.38.1 is read by the Rust core (emulator check).
-* Tests: 3 new Rust tests in `prefs.rs` (26 host tests on Windows: 7 System checks + 7 hash +
-  5 hf + 4 hfmeta + 3 prefs; 27 on Unix hosts). New host JVM test `CoreSavedTest` (3 tests,
-  old-Kotlin oracles with org.json): `resultsFromSearchMatchesTheOldKotlin` (10 bodies × 3
-  queries: string, decimal, boolean, huge and negative counts, 25 rows, long and emoji ids,
-  invalid bodies), `resultsJsonMatchesTheOldKotlin` (stored JSON cases and round trips; quotes
-  and newlines survive), `summaryAndMetaJsonMatchTheOldKotlin` (8 + 8 stored JSON cases).
+* Tests: 4 Rust tests in `prefs.rs` since v1.39.1 (27 host tests on Windows: 7 System checks +
+  7 hash + 5 hf + 4 hfmeta + 4 prefs; 28 on Unix hosts): row rules of the composed path (`"5"`
+  row, `"12"` → 12, `" 3 "` → 3, decimals, non-object stops the page, invalid bodies),
+  `utf16_cuts_end_in_replacement_char` (U+FFFD), stored JSON round trip, defaults and edge
+  cases (`rows` non-array, `savedAt` above `i64`, `5.5` → 0), summary / metadata clamps. New
+  host JVM test `CoreSavedTest` (3 tests): `resultsFromSearchMatchesTheOldKotlin` (10 bodies ×
+  3 queries against the v1.38.1 composed path `oldFromSearch(q, Datasets.searchRowsOf(body), …)`
+  since v1.39.1), `resultsJsonMatchesTheOldKotlin` (13 stored JSON cases and round trips;
+  quotes and newlines survive), `summaryAndMetaJsonMatchTheOldKotlin` (9 summary + 8 metadata
+  stored JSON cases).
   `DatasetsResultsTest` inputs are raw bodies; 144 JVM tests in 22 classes.
 * Benchmarks: `tools/SavedBench.java` (new; org.json 20240303, the replaced Kotlin code),
   `tools/CoreBench.java` (`-Dima.saved=`; JNI `resultsFromSearch` -> `resultsJson` ->
   `resultsFromJson` with the Kotlin list decode), `appcore/examples/bench.rs` (`IMA_SAVED_BENCH`)
   — numbers below.
 * Sizes: v1.39.0 `libima_core.so` 565,816 B (arm64-v8a, +31,408), 633,416 B (x86_64,
-  +38,904); APK 12,394,653 B (+27,880); build 513, 54s, 0 warnings.
+  +38,904); APK 12,394,653 B (+27,880); build 513, 54s; v1.39.1: 563,224 B and 629,720 B
+  (30 exports), APK 12,391,577 B, build 514, 3m 44s; 0 warnings in both., 0 warnings.
 * Not done: the other prefs JSON (`datasets_form_json`, training, experiment and vocabulary
   forms through `PrefsJson`, `PrototypePrefs`) and the `JSONObject(text)` read of the metadata
   text stay in Kotlin for a later step; no phone benchmark.
+
+### v1.39.1 audit fixes (step 3c)
+
+The independent audit found one behavioural difference and smaller gaps; all were fixed:
+
+* Saved-row parity: v1.38.1 saved the rows built by `Datasets.search` → `searchRowsOf`
+  (`hfmeta::search_rows`) → `DatasetsResults.fromSearch(JSONArray)`. v1.39.0's
+  `results_from_search` parsed the raw body itself, so `{"id":5}` was saved as `"5"` before and
+  dropped, numeric-string counts (`"12"`) were read before and gave 0, and a non-object element
+  stopped the page before but was skipped. Since v1.39.1 `results_from_search` maps
+  `hfmeta::search_rows` and clamps each `i64` count through a double (the old `intOf` on the
+  `Long`): one owner for search rows, the v1.38.1 saved output is restored for every body.
+* Tests: `prefs.rs` 4 tests (new `utf16_cuts_end_in_replacement_char`; stored `rows` non-array
+  and `savedAt` above `i64`); `CoreSavedTest` oracle is the composed v1.38.1 path;
+  `DatasetsResultsTest` expects the `"5"` row. `tools/SavedBench.java` prints UTF-8 bytes
+  (50,198, was 50,080 chars); stale comments fixed (`CoreNative.kt`, `Datasets.kt`,
+  `DatasetsResults.kt`); `TESTING.md` overclaim about which `prefs.rs` tests cover quotes,
+  newlines, emoji and 200-unit cuts corrected.
+* Sizes and bench: libraries 563,224 B / 629,720 B (−2,592 / −3,696; the composed parser
+  removes the duplicate body parsing), APK 12,391,577 B, build 514, 3m 44s, 0 warnings, `ima_core`
+  0.5.1; bench one session mean / best Java 2.810 / 2.343 ms, pure Rust 0.565 / 0.397 ms, JNI
+  0.822 / 0.688 ms, digest `66eacf65…1ff28` equal in all three.
+* Emulator (build 514 over v1.39.0 data): `ima_core 0.5.1 (Rust)`, updater before `latest
+  release: v1.39.0` (17:04:37), `fineweb` rows, saved caption and 14 rows again after a tab
+  switch, wikitext metadata and row, updater after `latest release: v1.39.1` (17:11:10),
+  0 crash lines. The v1.39.0 release body is PATCHed with a correction note.
+* Left optional (audit design notes, no behaviour gain): dropping the test-only
+  `DatasetsResults.clamped` round-trip wrapper; removing the double clamp in `results_json`.
 
 ## Benchmarks
 
@@ -540,7 +574,10 @@ best of repeated calls:
 
 The digest is SHA-256 over `query`, `savedAt`, the row count and the rows `id|downloads|likes`.
 Reading: in this session pure Rust is about 5.9× faster than the replaced org.json code and
-through JNI 3.2× (single small workload, noisy). The JNI time covers three calls and the
+through JNI 3.2× (single small workload, noisy). The v1.39.1 audit-fix session on the same
+response measured Java 2.810 / 2.343 ms, pure Rust 0.565 / 0.397 ms and JNI 0.822 / 0.688 ms
+(about 5.0× pure, 3.4× through JNI; same digest `66eacf65…1ff28`); `SavedBench` now prints
+the UTF-8 size, 50,198 bytes. The JNI time covers three calls and the
 Kotlin mapping; the step is for one core in Rust, not for speed — this JSON is read once per
 tab open or screen refresh. No phone benchmark exists.
 
@@ -561,8 +598,10 @@ tab open or screen refresh. No phone benchmark exists.
    **v1.38.1**: `fetchMeta` parses the body before the splits request for every invalid body,
    numeric rules pinned and documented, docs corrected; **3c (v1.39.0, done)** saved Datasets
    JSON in `prefs.rs`: host Java org.json 2.325 ms → 0.395 ms pure / 0.731 ms JNI (same
-   digest), 30 JNI functions, `CoreSavedTest`, 144 JVM tests; emulator verified; **next**: form
-   modules and the remaining prefs JSON.
+   digest), 30 JNI functions, `CoreSavedTest`, 144 JVM tests; emulator verified; audit fixes
+   **v1.39.1**: saved rows use `hfmeta::search_rows` (one parser, v1.38.1 output restored),
+   U+FFFD cut test, 4 `prefs.rs` tests (27 Rust tests on Windows), libraries 563,224 / 629,720
+   B, APK 12,391,577 B; **next**: form modules and the remaining prefs JSON.
 3. **v1.37.0 (done, step 3a)** — Hugging Face tree JSON parsing in `ima_core`
    (`appcore/src/hf.rs`): page rows for `Datasets.fetchTree` and `firstFile` for
    `HfAuth.firstFile`, one JNI call per page; baseline recorded first (v1.37.0 host: 29.5–29.0 ms
@@ -573,8 +612,9 @@ tab open or screen refresh. No phone benchmark exists.
    served splits) and `Datasets.search` in `hfmeta.rs` (23 JNI functions in total, 23 Rust
    tests since v1.38.1, `CoreMetaTest`, 141 JVM tests; emulator verified). Step 3c **v1.39.0**:
    saved Datasets JSON in `prefs.rs` (30 JNI functions, 26 Rust tests on Windows, `CoreSavedTest`,
-   144 JVM tests; emulator verified). **Next**: form modules and the remaining prefs JSON
-   (`datasets_form_json`, the metadata `JSONObject` read).
+   144 JVM tests; emulator verified); audit fixes **v1.39.1** (composed `hfmeta::search_rows`
+   saved rows, 4 `prefs.rs` tests — 27 on Windows —, `ima_core` 0.5.1). **Next**: form modules and
+   the remaining prefs JSON (`datasets_form_json`, the metadata `JSONObject` read).
 4. **Pure parsing and form modules** — `DownloadText`, `ConfigSplit`, `RestoreIndex`, the
    remaining prefs JSON, `DatasetsForm` and the remaining form modules one at a time
    (`DatasetsResults` and `DatasetSummary` JSON moved in step 3c), keeping
@@ -592,7 +632,7 @@ tab open or screen refresh. No phone benchmark exists.
   `hf_token`, `datasets_form_json`, `datasets_summary_json`, `datasets_meta_json`), checkpoints.
 * JNI interfaces unchanged: `Native.*` (engine, 21 functions) and `TokNative.*` (tokenizer).
   New interface: `CoreNative.*` in `libima_core.so`.
-* The APK carries one new library (`libima_core.so`: 565,816 B arm64-v8a, 633,416 B x86_64 in v1.39.0; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157).
+* The APK carries one new library (`libima_core.so`: 563,224 B arm64-v8a, 629,720 B x86_64 in v1.39.1; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface
   depends on the Rust library. Each later step is similarly reversible because the Kotlin
@@ -607,7 +647,9 @@ tab open or screen refresh. No phone benchmark exists.
   Step 3c rollback: restore the Kotlin org.json code of `DatasetsResults.fromSearch` / `toJson`
   / `fromJson` and `DatasetSummary.toJson` / `fromJson` / `metaToJson` / `metaFromJson`
   (reproduced in `CoreSavedTest` and `tools/SavedBench.java`); the stored JSON shapes and prefs
-  keys are unchanged, so the Rust library can stay.
+  keys are unchanged, so the Rust library can stay. v1.39.1 only changes `results_from_search`
+  to the composed `hfmeta::search_rows` path; rolling back step 3c also restores the v1.38.1
+  Kotlin path.
 
 ## Build and test commands (steps 1–3c)
 

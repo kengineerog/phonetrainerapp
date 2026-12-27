@@ -3,7 +3,59 @@
 Chronological record of meaningful application changes. Dates are UTC dates from the commit
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
-2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1 and v1.39.0 work).
+2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0 and v1.39.1 work).
+
+## v1.39.1 — 2026-12-26
+
+**Audit-fix release for Rust migration step 3c: the saved search rows use the same parser as
+the display rows (`hfmeta::search_rows`), so shown and saved rows always agree and the v1.38.1
+saved output is restored for every search body.** No change to the model spec, weights,
+checkpoints, stored JSON shapes, prefs keys, the dataset manifest JSON or the engine/tokenizer
+JNI names. Version code 68, `ima_core` 0.5.1.
+
+What the audit found and what changed:
+- **One owner for search rows.** v1.38.1 saved the rows that `Datasets.search` had built
+  through `hfmeta::search_rows` (`searchRowsOf` → `DatasetsResults.fromSearch(JSONArray)`).
+  v1.39.0's `prefs::results_from_search` parsed the raw body itself with narrower rules, so
+  edge inputs got a different saved result than v1.38.1: `{"id":5}` was saved as `"5"` before
+  and dropped; a numeric-string count (`"downloads":"12"`) was saved as 12 before and 0;
+  a non-object element stopped the page before and was skipped in v1.39.0 (later rows kept).
+  Real Hugging Face responses were not affected, but the v1.39.0 notes did not list this
+  deviation as deliberate. Since v1.39.1 `results_from_search(query, body, saved_at)` maps
+  the rows of `hfmeta::search_rows(body)` and clamps each count through a double to
+  `0..1,000,000,000` (the old `intOf` on the `Long`), then applies `results_clamped`.
+- **Tests.** `prefs.rs` now has 4 tests (27 host tests on Windows, 28 on Unix hosts): updated
+  row-rules test (`"5"` row, `"12"` → 12, `" 3 "` → 3, decimals truncated, non-object stops the
+  page), new `utf16_cuts_end_in_replacement_char` (199 characters + emoji cut at 200 UTF-16
+  units ends in U+FFFD for query and id; a short pair is kept), stored `rows` non-array → no
+  rows, stored `savedAt` above `i64` → 0. `CoreSavedTest.resultsFromSearchMatchesTheOldKotlin`
+  now compares with the v1.38.1 composed path (`oldFromSearch(q, Datasets.searchRowsOf(body),
+  …)`) plus numeric-string counts; `DatasetsResultsTest` expects the `"5"` row. 144 JVM tests
+  in 22 classes.
+- **Cleanups.** `tools/SavedBench.java` printed UTF-16 length (50,080) as "bytes"; it now
+  prints the UTF-8 size (50,198). Stale comments fixed (`CoreNative.kt` example, `Datasets.kt`
+  `searchRowsOf` comment, `DatasetsResults.kt` docs), the `ARCHITECTURE.md` row for
+  `DatasetSummary.kt`, and the `TESTING.md` overclaim about which `prefs.rs` tests cover
+  quotes, newlines, emoji and 200-unit cuts.
+
+Checks: Rust host tests 27 passed on Windows (28 on Unix hosts); build 514 `BUILD SUCCESSFUL
+in 3m 44s`, 0 warnings, 144 JVM tests in 22 classes, 0 failed; libraries 563,224 B
+(arm64-v8a, −2,592) and 629,720 B (x86_64, −3,696), 30 JNI exports each; APK 12,391,577 B
+`7d76562bb3d34c65fb14aa684109892b20dc882bffa7382993285ab19fec373b`, versionCode 68, cert
+`ee3194a2…40853`; bench in one host session (mean / best): Java org.json 2.810 / 2.343 ms,
+pure Rust 0.565 / 0.397 ms, JNI 0.822 / 0.688 ms, digest `66eacf65…` equal in all three;
+emulator (API 37, x86_64, build 514 over v1.39.0 data): `ima_core 0.5.1 (Rust)`, updater
+before `Installed: v1.39.1 · Up to date: v1.39.1 (latest release: v1.39.0)` (17:04:37),
+search `fineweb` rows, a tab switch and back showed the saved caption and 14 rows again,
+Add by ID `Salesforce/wikitext` metadata and row, Hardware after unchanged, updater after
+`Up to date: v1.39.1 (latest release: v1.39.1)` (17:11:10), 0 crash lines; release 499043413;
+the v1.39.0 release body is PATCHed with a correction note and the v1.39.1 body with the
+updater line. Not checked: arm64 device, phone benchmark, gated-access path.
+
+Components: `appcore/src/prefs.rs`, `appcore/src/lib.rs`, `appcore/Cargo.toml`,
+`appcore/Cargo.lock`, `CoreNative.kt`, `Datasets.kt`, `DatasetsResults.kt`,
+`app/build.gradle.kts`, `tools/SavedBench.java`, tests, libraries, `dist/`, docs.
+Compatibility: stored JSON, prefs keys and JNI names unchanged.
 
 ## v1.39.0 — 2026-12-26
 
