@@ -100,15 +100,9 @@ object PrototypeReport {
     fun report(ctx: Context): String {
         val sb = StringBuilder()
         val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-        val pi = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
-        val device = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
-            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" ")
         sb.append("IMA Trainer — automatic prototype report\n")
-        sb.append("app: ").append(pi?.versionName ?: "?").append(" (versionCode ").append(pi?.longVersionCode ?: -1)
-            .append(") · package ").append(ctx.packageName).append("\n")
-        sb.append("device: ").append(device.ifEmpty { "unknown" }).append(" · Android ").append(android.os.Build.VERSION.RELEASE)
-            .append(" (API ").append(android.os.Build.VERSION.SDK_INT).append(") · ")
-            .append(android.os.Build.SUPPORTED_ABIS.joinToString("+")).append("\n")
+        sb.append("app: ").append(ReportEnv.app(ctx)).append("\n")
+        sb.append("device: ").append(ReportEnv.device()).append("\n")
         sb.append("generated: ").append(stamp.format(java.util.Date())).append("\n")
         val spec = runCatching { JSONObject(Native.specJson()) }.getOrNull()
         if (spec != null) {

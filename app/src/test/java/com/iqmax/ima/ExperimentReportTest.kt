@@ -34,12 +34,15 @@ class ExperimentReportTest {
         Locale.setDefault(locale)
     }
 
-    /** A finished arm with every metric, a 11,262-id vocabulary mask and file tiny.tokens. */
+    /** Saved arm config of the helpers below. */
+    private val cfg = "{\"optimizer\":\"diode\",\"flipScale\":1.0}"
+
+    /** A finished arm with every metric, a 11,262-id vocabulary mask, file tiny.tokens and a saved config. */
     private fun arm(): JSONObject = JSONObject().apply {
         put("state", "done"); put("loss", 8.1234); put("lossNext", 7.5); put("lossMtp", 6.25); put("avgCycles", 2.5)
         put("tokensPerSec", 3.4567); put("flipRate", 0.01234); put("top1Acc", 0.1234); put("mtpTop1Acc", 0.0567)
         put("scopeAcc", 0.5); put("boundaryAcc", 0.75); put("chunksDone", 32); put("chunkTokens", 16)
-        put("tokenFile", "tiny.tokens"); put("vocabMaskHi", 11262)
+        put("tokenFile", "tiny.tokens"); put("vocabMaskHi", 11262); put("config", cfg)
     }
 
     private val armText = "• scale 1.0: loss 8.1234 · next 7.5000 · mtp 6.2500 · cycles 2.50 · 3.457 tok/s · flips 1.23e-02\n" +
@@ -93,12 +96,13 @@ class ExperimentReportTest {
             .put("tokenA", "tiny.tokens").put("tokenB", "").put("status", "done")
             .put("note", "Same seed and stream; only flipScale differs.")
         r.put("arms", JSONObject().put("scale 1.0", arm()))
-        // An extra arm field (vocabMaskHi is read; unknown keys are ignored) does not change the summary.
+        // The arm summary keeps its two metric lines; the saved engine config follows on an indented line.
         assertEquals(
             "#13 Learning-rate multiplier · 2026-12-25 14:04 · done\n" +
                 "question: Does a smaller flip scale train better?\n" +
                 "setup: 32 chunks × 16 tokens per chunk · files A=tiny.tokens B=–\n" +
                 "$armText\n" +
+                "   config: $cfg\n" +
                 "note: Same seed and stream; only flipScale differs.\n",
             ExperimentReport.runBlock(r)
         )
@@ -112,10 +116,57 @@ class ExperimentReportTest {
         r.put("arms", JSONObject().put("scale 1.0", arm()).put("scale 0.5",
             JSONObject().put("state", "error").put("error", "No tokenized file selected for scale 0.5")))
         val b = ExperimentReport.runBlock(r)
-        assertTrue(b.contains("$armText\n"))
+        assertTrue(b.contains("$armText\n   config: $cfg\n"))
         assertTrue(b.contains("• scale 0.5: error No tokenized file selected for scale 0.5\n"))
         assertEquals(1, Regex("• scale 1\\.0: loss ").findAll(b).count())
         assertEquals(1, Regex("• scale 0\\.5: error ").findAll(b).count())
+    }
+
+    @Test fun runBlockPrintsTheSavedConfigOnlyForArmsThatHaveOne() {
+        val ok = JSONObject().put("state", "done").put("loss", 8.1234)
+            .put("config", "{\"optimizer\":\"diode\",\"engramEnabled\":true}")
+        val failed = JSONObject().put("state", "error").put("error", "No tokenized file selected for arm B")
+        val r = JSONObject().put("expId", 12).put("title", "Optimizers").put("time", t1404).put("status", "done")
+            .put("chunks", 1).put("chunkTokens", 8)
+        r.put("arms", JSONObject().put("arm A", ok).put("arm B", failed).put("arm C", JSONObject()))
+        val b = ExperimentReport.runBlock(r)
+        assertTrue(b.contains("   config: {\"optimizer\":\"diode\",\"engramEnabled\":true}\n"))
+        assertEquals(1, Regex("^   config: ", RegexOption.MULTILINE).findAll(b).count())
+        // An arm without a config, a failed arm and a no-data arm print no config line; an empty config string too.
+        assertTrue(b.contains("• arm B: error No tokenized file selected for arm B\n"))
+        assertTrue(b.contains("• arm C: no data\n"))
+        val blank = JSONObject().put("state", "done").put("config", "")
+        val b2 = ExperimentReport.runBlock(JSONObject().put("arms", JSONObject().put("arm A", blank)))
+        assertFalse(b2.contains("config:"))
+    }
+
+    @Test fun runBlockSkipsNonObjectArmEntries() {
+        val r = JSONObject().put("expId", 13).put("title", "Learning-rate multiplier").put("time", t1404)
+            .put("status", "done").put("chunks", 32).put("chunkTokens", 16)
+        r.put("arms", JSONObject().put("scale 1.0", arm()).put("junk", "text").put("num", 7))
+        val b = ExperimentReport.runBlock(r)
+        assertTrue(b.contains("$armText\n   config: $cfg\n"))
+        assertEquals(1, Regex("^• ", RegexOption.MULTILINE).findAll(b).count())
+        assertFalse(b.contains("junk"))
+        assertFalse(b.contains("• num"))
+    }
+
+    @Test fun bodyCountsOnlyJsonObjectRuns() {
+        val mixed = JSONArray().put(run(1, "Older", t1404 - 60000L)).put("junk")
+            .put(run(2, "Newer", t1404)).put(7)
+        val b = ExperimentReport.body(mixed)
+        assertTrue(b.startsWith("RECORDED EXPERIMENTS (newest first, 2 runs)\n\n#2 Newer · "))
+        assertEquals(2, Regex("^#\\d+ ", RegexOption.MULTILINE).findAll(b).count())
+        // An array with no JSON object reads as no experiments, not as an N-run list with no blocks.
+        assertEquals("RECORDED EXPERIMENTS\nNo recorded experiments. Run one on the Experiments tab first.\n",
+            ExperimentReport.body(JSONArray().put("junk").put(7).put(JSONObject.NULL)))
+        // The cap counts valid objects only: 13 runs plus non-object entries reads "newest 12 of 13 runs".
+        val many = JSONArray().put("head")
+        for (i in 1..13) many.put(run(i, "Exp $i", t1404 + i * 60000L))
+        many.put("tail")
+        val m = ExperimentReport.body(many)
+        assertTrue(m.startsWith("RECORDED EXPERIMENTS (newest first, newest 12 of 13 runs)\n\n#13 Exp 13 · "))
+        assertFalse(m.contains("#1 Exp 1"))
     }
 
     @Test fun runBlockShowsSavedErrorsAndKeepsDefaultsForMissingFields() {

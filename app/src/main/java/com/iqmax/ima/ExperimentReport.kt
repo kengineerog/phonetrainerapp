@@ -13,24 +13,17 @@ import java.util.Locale
  * and prints the newest runs, newest first, with the same arm summary as the Experiments card
  * ([armSummary], one owner for both). Inputs are saved records only; nothing is pre-filled.
  * [header] and [body] take plain text and JSON, so host JVM tests (`ExperimentReportTest`) run
- * them without Android classes.
+ * them without Android classes; the app/device header values come from [ReportEnv].
  */
 object ExperimentReport {
-    /** Recorded results printed in one report (the Experiments card lists the newest 12 too). */
+    /** Recorded results kept by the Experiments card and printed in one report. */
     internal const val REPORT_MAX = 12
 
-    /** Plain-text report: app/device header plus the newest recorded experiments. */
+    /** Plain-text report: app/device header ([ReportEnv]) plus the newest recorded experiments. */
     fun report(ctx: Context): String {
         val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-        val pi = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
-        val device = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
-            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" ")
-        val app = (pi?.versionName ?: "?") + " (versionCode " + (pi?.longVersionCode ?: -1) +
-            ") · package " + ctx.packageName
-        val dev = device.ifEmpty { "unknown" } + " · Android " + android.os.Build.VERSION.RELEASE +
-            " (API " + android.os.Build.VERSION.SDK_INT + ") · " + android.os.Build.SUPPORTED_ABIS.joinToString("+")
-        val results = runCatching { Experiments.loadResults(ctx) }.getOrElse { JSONArray() }
-        return header(app, dev, stamp.format(Date())) + "\n" + body(results)
+        return header(ReportEnv.app(ctx), ReportEnv.device(), stamp.format(Date())) + "\n" +
+            body(Experiments.loadResults(ctx))
     }
 
     /** Report title and environment lines, the same header style as the automatic prototype report. */
@@ -42,11 +35,15 @@ object ExperimentReport {
 
     /**
      * Recorded results, newest first: at most the newest [REPORT_MAX] runs, each with its title
-     * line, question, error, setup, arms and note. An empty list says so; when older runs exist
-     * beyond the cap, the section title counts them ("newest 12 of 15 runs").
+     * line, question, error, setup, arms and note. Only JSON object entries count as runs (other
+     * entries are skipped, and an array without any object reads as no experiments). An empty
+     * list says so; when older runs exist beyond the cap, the section title counts them ("newest
+     * 12 of 15 runs"). The counts always match the printed blocks.
      */
     internal fun body(results: JSONArray): String {
-        val n = results.length()
+        val runs = ArrayList<JSONObject>()
+        for (i in 0 until results.length()) results.optJSONObject(i)?.let { runs.add(it) }
+        val n = runs.size
         val sb = StringBuilder()
         if (n == 0) {
             sb.append("RECORDED EXPERIMENTS\nNo recorded experiments. Run one on the Experiments tab first.\n")
@@ -56,17 +53,15 @@ object ExperimentReport {
         sb.append("RECORDED EXPERIMENTS (newest first, ")
         if (shown < n) sb.append("newest ").append(shown).append(" of ").append(n).append(" runs)\n")
         else sb.append(shown).append(if (shown == 1) " run)\n" else " runs)\n")
-        for (k in 0 until shown) {
-            val r = results.optJSONObject(n - 1 - k) ?: continue
-            sb.append("\n").append(runBlock(r))
-        }
+        for (k in 0 until shown) sb.append("\n").append(runBlock(runs[n - 1 - k]))
         return sb.toString()
     }
 
     /**
      * One recorded experiment: `#id title · time · status`, the question and error lines when
-     * saved, the setup line (budget and files A/B), one [armSummary] per arm in saved order and
-     * the note line when saved.
+     * saved, the setup line (budget and files A/B), one [armSummary] per arm in saved order
+     * (followed by `   config: <config>` when the arm saved its engine config; non-object arm
+     * entries are skipped) and the note line when saved.
      */
     internal fun runBlock(r: JSONObject): String {
         val sb = StringBuilder()
@@ -92,6 +87,8 @@ object ExperimentReport {
                 val k = keys.next()
                 val o = arms.optJSONObject(k) ?: continue
                 sb.append(armSummary(k, o)).append("\n")
+                val cfg = o.optString("config")
+                if (cfg.isNotEmpty()) sb.append("   config: ").append(cfg).append("\n")
             }
         }
         val note = r.optString("note")

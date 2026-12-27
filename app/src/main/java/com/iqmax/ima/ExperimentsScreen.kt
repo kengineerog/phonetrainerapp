@@ -208,7 +208,7 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         var shown = 0
         var firstSeries: List<Float>? = null
         for (i in arr.length() - 1 downTo 0) {
-            if (shown >= 12) break
+            if (shown >= ExperimentReport.REPORT_MAX) break
             shown++
             val r = arr.getJSONObject(i)
             val box = act.vbox()
