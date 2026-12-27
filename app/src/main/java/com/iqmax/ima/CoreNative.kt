@@ -35,8 +35,10 @@ package com.iqmax.ima
  * surface is 59 functions).
  * Since v1.49.10 (step 4i) the mask and evaluation rules of the automatic prototype are built
  * in the core (`eval*`; `appcore/src/protoeval.rs`); since v1.49.11 (step 4i audit follow-up)
- * `evalReference` gets the value as a JNI `double` and the label as a string (the JNI surface
- * is 67 functions).
+ * `evalReference` gets the value as a JNI `double` and the label as a string.
+ * Since v1.49.12 (step 4j) the rate, budget and label texts of the automatic prototype are
+ * built in the core too (`proto*` and the arm mask note `evalArmMaskNote`;
+ * `appcore/src/protoformat.rs`; the JNI surface is 84 functions).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -416,6 +418,82 @@ object CoreNative {
         value to label
     }.getOrNull()
 
+    /**
+     * Mask note of one experiment arm JSON text: "" without `vocabMaskHi`, else " · loss masked
+     * to <ids> ids" for a mask above 0, else " · NOT masked (all 256,000 ids: <maskError>)" with
+     * the trimmed reason when present; "" on failure.
+     */
+    fun evalArmMaskNote(armJson: String): String =
+        runCatching { nativeEvalArmMaskNote(armJson) ?: "" }.getOrElse { "" }
+
+    // ---- Step 4j (v1.49.12): rate, budget and label texts of the automatic prototype (appcore/src/protoformat.rs) ----
+
+    /** Engine learning-rate rule: non-finite or <= 0 gives 1.0, else clamped to 0.0625..16; 1.0 on failure. */
+    fun protoRateScale(scale: Double): Double =
+        runCatching { nativeProtoRateScale(scale) }.getOrElse { 1.0 }
+
+    /** Rate text of a multiplier after the engine rule (0.5 → "0.5", 2 → "2", 0.01 → "0.0625"); "" on failure. */
+    fun protoRateLabel(scale: Double): String =
+        runCatching { nativeProtoRateLabel(scale) ?: "" }.getOrElse { "" }
+
+    /** " · learning rate ×<rate>" for a normalized scale other than 1.0, else ""; "" on failure. */
+    fun protoRateNote(scale: Double): String =
+        runCatching { nativeProtoRateNote(scale) ?: "" }.getOrElse { "" }
+
+    /** Training-tab rate spinner label: "1.0× (default)" for 1.0, else "<rate>×"; "" on failure. */
+    fun protoRateChoiceLabel(scale: Double): String =
+        runCatching { nativeProtoRateChoiceLabel(scale) ?: "" }.getOrElse { "" }
+
+    /** Experiment-arm label of a rate: "×1.0 (default)" for 1.0, else "×<rate>"; "" on failure. */
+    fun protoRateArmLabel(scale: Double): String =
+        runCatching { nativeProtoRateArmLabel(scale) ?: "" }.getOrElse { "" }
+
+    /** Index of the offered rate closest to the normalized scale (a tie keeps the earlier offer); 0 on failure. */
+    fun protoRateChoiceIndex(scale: Double): Int =
+        runCatching { nativeProtoRateChoiceIndex(scale) }.getOrElse { 0 }
+
+    /** Preset budget name of a chunk count ("Quick", "Standard", "Long"), "" for other counts; "" on failure. */
+    fun protoBudgetName(chunks: Int): String =
+        runCatching { nativeProtoBudgetName(chunks) ?: "" }.getOrElse { "" }
+
+    /** Learning-rate scale of the preset rule for a chunk count (Quick 1.0 below 128 chunks, else 0.5); 1.0 on failure. */
+    fun protoBudgetScale(budgetChunks: Int): Double =
+        runCatching { nativeProtoBudgetScale(budgetChunks) }.getOrElse { 1.0 }
+
+    /** Budget spinner label: "<name>: <chunks> chunks × <chunkTokens> tokens (<total> tokens)"; "" on failure. */
+    fun protoBudgetLabel(name: String, chunks: Int, chunkTokens: Int): String =
+        runCatching { nativeProtoBudgetLabel(name, chunks, chunkTokens) ?: "" }.getOrElse { "" }
+
+    /** Custom budget label (clamped chunks, rate note when the rate is not 1.0); "" on failure. */
+    fun protoCustomLabel(chunks: Int, chunkTokens: Int): String =
+        runCatching { nativeProtoCustomLabel(chunks, chunkTokens) ?: "" }.getOrElse { "" }
+
+    /** Custom budget chunk count clamped to 1..4,096; on failure the same clamp of the Kotlin constants. */
+    fun protoClampCustomChunks(chunks: Int): Int =
+        runCatching { nativeProtoClampCustomChunks(chunks) }.getOrElse {
+            chunks.coerceIn(PrototypeFormat.CUSTOM_CHUNKS_MIN, PrototypeFormat.CUSTOM_CHUNKS_MAX)
+        }
+
+    /** "Train more (continue, N chunks)" button text (clamped, grouped); "" on failure. */
+    fun protoTrainMoreLabel(chunks: Int): String =
+        runCatching { nativeProtoTrainMoreLabel(chunks) ?: "" }.getOrElse { "" }
+
+    /** Stable settings key of budget spinner [index] (clamped); "quick" on failure. */
+    fun protoBudgetPrefKey(index: Int): String =
+        runCatching { nativeProtoBudgetPrefKey(index) ?: "quick" }.getOrElse { "quick" }
+
+    /** Budget spinner index of a saved settings key; -1 when the key is null or unknown, and on failure. */
+    fun protoBudgetPrefIndex(key: String?): Int =
+        runCatching { nativeProtoBudgetPrefIndex(key ?: "") }.getOrElse { -1 }
+
+    /** Custom chunk count from typed text (Kotlin trim and Long parse rules, then clamped); clamped [lastValid] on failure. */
+    fun protoCustomChunksFromTyped(typed: String?, lastValid: Int): Int =
+        runCatching { nativeProtoCustomChunksFromTyped(typed ?: "", lastValid) }.getOrElse { protoClampCustomChunks(lastValid) }
+
+    /** ETA text: "m:ss" below one hour, else "h:mm:ss"; "" on failure. */
+    fun protoFmtEta(sec: Long): String =
+        runCatching { nativeProtoFmtEta(sec) ?: "" }.getOrElse { "" }
+
     private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
     private external fun nativeDatasetsFormJson(fields: Array<String>): String?
     private external fun nativeTrainingFormFromJson(json: String): Array<String>?
@@ -453,4 +531,21 @@ object CoreNative {
     private external fun nativeEvalMask(evalJson: String): Int
     private external fun nativeEvalReferenceValue(resultJson: String): Double
     private external fun nativeEvalReferenceLabel(resultJson: String): String?
+    private external fun nativeEvalArmMaskNote(armJson: String): String?
+    private external fun nativeProtoRateScale(scale: Double): Double
+    private external fun nativeProtoRateLabel(scale: Double): String?
+    private external fun nativeProtoRateNote(scale: Double): String?
+    private external fun nativeProtoRateChoiceLabel(scale: Double): String?
+    private external fun nativeProtoRateArmLabel(scale: Double): String?
+    private external fun nativeProtoRateChoiceIndex(scale: Double): Int
+    private external fun nativeProtoBudgetName(chunks: Int): String?
+    private external fun nativeProtoBudgetScale(budgetChunks: Int): Double
+    private external fun nativeProtoBudgetLabel(name: String, chunks: Int, chunkTokens: Int): String?
+    private external fun nativeProtoCustomLabel(chunks: Int, chunkTokens: Int): String?
+    private external fun nativeProtoClampCustomChunks(chunks: Int): Int
+    private external fun nativeProtoTrainMoreLabel(chunks: Int): String?
+    private external fun nativeProtoBudgetPrefKey(index: Int): String?
+    private external fun nativeProtoBudgetPrefIndex(key: String): Int
+    private external fun nativeProtoCustomChunksFromTyped(typed: String, lastValid: Int): Int
+    private external fun nativeProtoFmtEta(sec: Long): String?
 }

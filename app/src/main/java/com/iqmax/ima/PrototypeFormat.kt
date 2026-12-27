@@ -10,6 +10,14 @@ import java.util.Locale
  * summary, the number formatters, the continued-run offset rules and the Continue hint. They take
  * JSON values or plain fields and return strings; no files, no state, no Android calls, so host
  * JVM tests can call them.
+ *
+ * Since v1.49.12 (Rust core migration step 4j) the engine learning-rate rule and its texts, the
+ * budget table rules and labels, the Custom budget rules, the stable budget settings keys and
+ * the ETA text run in the Rust core (`appcore/src/protoformat.rs`; `CoreNative.proto*`), and
+ * the arm mask note runs in `protoeval.rs` (`CoreNative.evalArmMaskNote`); this object keeps
+ * the UI tables (locked to the core rules by `CoreProtoTest`) and the delegates. `f3` and `pct`
+ * stay Kotlin (`String.format(Locale.US, ...)`; the tie rounding belongs to the platform
+ * Formatter) and `floats` stays Kotlin (a `JSONArray` accessor of a chart series).
  */
 object PrototypeFormat {
     /** Number of output ids of the model head. */
@@ -31,18 +39,13 @@ object PrototypeFormat {
      */
     fun normalizeMask(mask: Int): Int = CoreNative.evalNormalizeMask(mask)
 
-    /** Smallest learning-rate multiplier (`flipScale`) the engine accepts: 1/16. */
-    const val SCALE_MIN = 0.0625
-
-    /** Largest learning-rate multiplier (`flipScale`) the engine accepts: 16. */
-    const val SCALE_MAX = 16.0
-
     /**
      * Learning-rate multiplier rule, the same one `Model::setConfig` uses: non-finite or <= 0 is
-     * 1.0 (the original bases), everything else is clamped to [SCALE_MIN, SCALE_MAX].
+     * 1.0 (the original bases), everything else is clamped to 0.0625..16. Since v1.49.12 the
+     * rule runs in the Rust core (`CoreNative.protoRateScale`; `appcore/src/protoformat.rs` owns
+     * the limits `SCALE_MIN` and `SCALE_MAX`).
      */
-    fun normalizeScale(scale: Double): Double =
-        if (!scale.isFinite() || scale <= 0.0) 1.0 else scale.coerceIn(SCALE_MIN, SCALE_MAX)
+    fun normalizeScale(scale: Double): Double = CoreNative.protoRateScale(scale)
 
     /**
      * Normalized loss mask of a result: 0 = the loss covers all 256,000 output ids (older results
@@ -111,20 +114,20 @@ object PrototypeFormat {
     /**
      * Learning-rate multiplier label (engine flipScale) after the engine rule: 0.5 -> "0.5",
      * 0.25 -> "0.25", 2 -> "2"; out-of-range values show the rate the engine would use
-     * (0.01 -> "0.0625", 100 -> "16").
+     * (0.01 -> "0.0625", 100 -> "16"). Since v1.49.12 the text is built in the Rust core
+     * (`CoreNative.protoRateLabel`): the shortest decimal text of the normalized scale without
+     * trailing zeros, like `BigDecimal.valueOf(s).stripTrailingZeros().toPlainString()` in the
+     * engine range 0.0625..16.
      */
-    fun rateLabel(scale: Double): String =
-        java.math.BigDecimal.valueOf(normalizeScale(scale)).stripTrailingZeros().toPlainString()
+    fun rateLabel(scale: Double): String = CoreNative.protoRateLabel(scale)
 
     /**
      * Learning-rate note shown after a result detail or a budget label (v1.27.1; one owner for
      * the text): "" for 1.0 (also for 0 and NaN, which the engine rule normalizes to 1.0), else
-     * " · learning rate ×<rateLabel>" (for example " · learning rate ×0.5").
+     * " · learning rate ×<rateLabel>" (for example " · learning rate ×0.5"). Since v1.49.12 in
+     * the Rust core (`CoreNative.protoRateNote`).
      */
-    fun rateNote(scale: Double): String {
-        val s = normalizeScale(scale)
-        return if (s == 1.0) "" else " · learning rate ×" + rateLabel(s)
-    }
+    fun rateNote(scale: Double): String = CoreNative.protoRateNote(scale)
 
     /**
      * Learning-rate choices offered by the Training tab and experiment 13 (v1.25.0): one list for
@@ -136,11 +139,11 @@ object PrototypeFormat {
     /** Rates compared by experiment 13: a subset of [RATE_CHOICES]. */
     val RATE_EXPERIMENT: List<Double> = RATE_CHOICES.filter { it == 1.0 || it == 0.5 || it == 0.25 }
 
-    /** Training-tab spinner label of one offered rate: "1.0× (default)", "0.5×", "0.125×", "2×". */
-    fun rateChoiceLabel(scale: Double): String = if (scale == 1.0) "1.0× (default)" else rateLabel(scale) + "×"
+    /** Training-tab spinner label of one offered rate: "1.0× (default)", "0.5×", "0.125×", "2×". Since v1.49.12 in the Rust core (`CoreNative.protoRateChoiceLabel`). */
+    fun rateChoiceLabel(scale: Double): String = CoreNative.protoRateChoiceLabel(scale)
 
-    /** Experiment-arm label of one offered rate: "×1.0 (default)", "×0.5", "×0.25". */
-    fun rateArmLabel(scale: Double): String = if (scale == 1.0) "×1.0 (default)" else "×" + rateLabel(scale)
+    /** Experiment-arm label of one offered rate: "×1.0 (default)", "×0.5", "×0.25". Since v1.49.12 in the Rust core (`CoreNative.protoRateArmLabel`). */
+    fun rateArmLabel(scale: Double): String = CoreNative.protoRateArmLabel(scale)
 
     /** Spinner labels of [RATE_CHOICES]. */
     val RATE_CHOICE_LABELS: List<String> = RATE_CHOICES.map { rateChoiceLabel(it) }
@@ -149,14 +152,11 @@ object PrototypeFormat {
      * Spinner index in [RATE_CHOICES] for an engine-reported flipScale, so the Training tab shows
      * the rate the native session holds after a tab switch. Returns the choice closest to
      * [normalizeScale] of the value (a custom rate such as 0.3 or 3 maps to the nearest offer; a
-     * tie keeps the earlier offer in [RATE_CHOICES] order).
+     * tie keeps the earlier offer in [RATE_CHOICES] order). Since v1.49.12 the rule runs in the
+     * Rust core (`CoreNative.protoRateChoiceIndex`; its choice table mirrors [RATE_CHOICES],
+     * locked by `CoreProtoTest`).
      */
-    fun rateChoiceIndex(scale: Double): Int {
-        val s = normalizeScale(scale)
-        // minByOrNull keeps the first minimum: a tie keeps the earlier offer in RATE_CHOICES
-        // order (3.0 -> 2x, not 4x; 0.375 -> 0.5x, not 0.25x).
-        return RATE_CHOICES.indices.minByOrNull { Math.abs(RATE_CHOICES[it] - s) } ?: 0
-    }
+    fun rateChoiceIndex(scale: Double): Int = CoreNative.protoRateChoiceIndex(scale)
 
     /** One automatic-prototype budget (v1.28.0, the single owner): its name, chunk count (16 tokens per chunk) and learning-rate scale. */
     data class AutoBudget(val name: String, val chunks: Int, val rate: Double)
@@ -169,7 +169,9 @@ object PrototypeFormat {
      * experiment 13 at 2,048 tokens per arm (0.5 next 8.8233 vs 9.0803 at 1.0, 0.257 below; the
      * Dashboard Standard run at 0.5x gave next 8.933 and unseen 9.016 vs 9.329). Long is the same
      * longer-budget setting and is not measured on a device yet. The Dashboard budget labels, the
-     * run's `flipScale`, the rate rule and the report's budget name all read this list.
+     * run's `flipScale`, the rate rule and the report's budget name all read this table; since
+     * v1.49.12 the rules and labels run in the Rust core (`appcore/src/protoformat.rs` mirrors
+     * the names, chunk counts and rates; `CoreProtoTest` locks the copies).
      */
     val AUTO_BUDGETS: List<AutoBudget> = listOf(
         AutoBudget("Quick", 32, 1.0),
@@ -182,21 +184,21 @@ object PrototypeFormat {
      * total with `Locale.US` grouping, so a comma-decimal locale cannot change it).
      */
     fun autoBudgetLabel(b: AutoBudget, chunkTokens: Int): String =
-        "${b.name}: ${b.chunks} chunks × $chunkTokens tokens (" + String.format(Locale.US, "%,d", b.chunks * chunkTokens) + " tokens)"
+        CoreNative.protoBudgetLabel(b.name, b.chunks, chunkTokens)
 
     /** Budget entry of a run with [chunks] chunks, or null for another chunk count (for example older 16-chunk runs). */
     fun autoBudget(chunks: Int): AutoBudget? = AUTO_BUDGETS.firstOrNull { it.chunks == chunks }
 
-    /** Budget name of a run with [chunks] chunks ("Quick", "Standard", "Long"), or "" when no budget has that chunk count. */
-    fun autoBudgetName(chunks: Int): String = autoBudget(chunks)?.name ?: ""
+    /** Budget name of a run with [chunks] chunks ("Quick", "Standard", "Long"), or "" when no budget has that chunk count. Since v1.49.12 in the Rust core (`CoreNative.protoBudgetName`). */
+    fun autoBudgetName(chunks: Int): String = CoreNative.protoBudgetName(chunks)
 
     /**
      * Learning-rate scale of the automatic prototype for a run of [budgetChunks] chunks: the rate
      * of the largest budget whose chunk count is at most [budgetChunks], or the first budget's
      * rate below that (Quick 1.0 for 32..127 chunks, Standard/Long 0.5 from 128 chunks up).
+     * Since v1.49.12 the rule runs in the Rust core (`CoreNative.protoBudgetScale`).
      */
-    fun autoLearnScale(budgetChunks: Int): Double =
-        (AUTO_BUDGETS.lastOrNull { it.chunks <= budgetChunks } ?: AUTO_BUDGETS.first()).rate
+    fun autoLearnScale(budgetChunks: Int): Double = CoreNative.protoBudgetScale(budgetChunks)
 
     /**
      * Custom budget limits of the Automatic prototype (v1.47.0): 1..4,096 chunks of 16 tokens
@@ -209,8 +211,8 @@ object PrototypeFormat {
     /** Chunk count shown in the Custom budget field when none was typed yet (1,024 chunks = 16,384 tokens). */
     const val CUSTOM_CHUNKS_DEFAULT = 1024
 
-    /** Clamps a Custom budget chunk count to [CUSTOM_CHUNKS_MIN]..[CUSTOM_CHUNKS_MAX]. */
-    fun clampCustomChunks(chunks: Int): Int = chunks.coerceIn(CUSTOM_CHUNKS_MIN, CUSTOM_CHUNKS_MAX)
+    /** Clamps a Custom budget chunk count to [CUSTOM_CHUNKS_MIN]..[CUSTOM_CHUNKS_MAX]. Since v1.49.12 in the Rust core (`CoreNative.protoClampCustomChunks`; the limits are mirrored there, locked by `CoreProtoTest`). */
+    fun clampCustomChunks(chunks: Int): Int = CoreNative.protoClampCustomChunks(chunks)
 
     /**
      * Label of the Custom budget for [chunks] chunks with [chunkTokens] tokens per chunk (v1.47.0):
@@ -218,13 +220,10 @@ object PrototypeFormat {
      * token total is) plus the rate note of [autoLearnScale]
      * (" · learning rate ×0.5" from 128 chunks up, no note at 1.0). The value is clamped with
      * [clampCustomChunks]. A custom chunk count has no preset name, so saved results, history and
-     * the report show it as "N chunks".
+     * the report show it as "N chunks". Since v1.49.12 the text is built in the Rust core
+     * (`CoreNative.protoCustomLabel`).
      */
-    fun autoCustomLabel(chunks: Int, chunkTokens: Int): String {
-        val c = clampCustomChunks(chunks)
-        val rate = autoLearnScale(c)
-        return autoBudgetLabel(AutoBudget("Custom", c, rate), chunkTokens) + rateNote(rate)
-    }
+    fun autoCustomLabel(chunks: Int, chunkTokens: Int): String = CoreNative.protoCustomLabel(chunks, chunkTokens)
 
     /**
      * Stable settings keys of the Automatic budget spinner (v1.49.0), in [AUTO_BUDGETS] order
@@ -232,49 +231,32 @@ object PrototypeFormat {
      * next to the old spinner index, so inserting a preset cannot turn a saved Custom choice into
      * the new preset; the index key stays for older versions.
      */
-    val AUTO_BUDGET_PREF_KEYS: List<String> = AUTO_BUDGETS.map { it.name.lowercase(Locale.US) } + "custom"
+    val AUTO_BUDGET_PREF_KEYS: List<String> = (0..AUTO_BUDGETS.size).map { budgetPrefKey(it) }
 
-    /** Settings key of budget spinner [index] (0..AUTO_BUDGETS.size, clamped); an out-of-range index gives the last key (Custom). */
-    fun budgetPrefKey(index: Int): String = AUTO_BUDGET_PREF_KEYS[index.coerceIn(0, AUTO_BUDGETS.size)]
+    /** Settings key of budget spinner [index] (0..AUTO_BUDGETS.size, clamped); an out-of-range index gives the last key (Custom). Since v1.49.12 in the Rust core (`CoreNative.protoBudgetPrefKey`; the key table lives in `protoformat.rs`). */
+    fun budgetPrefKey(index: Int): String = CoreNative.protoBudgetPrefKey(index)
 
-    /** Budget spinner index of a saved settings key; -1 when the key is null or unknown, so the caller falls back to the old index key (v1.49.1). */
-    fun budgetPrefIndex(key: String?): Int = AUTO_BUDGET_PREF_KEYS.indexOf(key)
+    /** Budget spinner index of a saved settings key; -1 when the key is null or unknown, so the caller falls back to the old index key (v1.49.1). Since v1.49.12 in the Rust core (`CoreNative.protoBudgetPrefIndex`). */
+    fun budgetPrefIndex(key: String?): Int = CoreNative.protoBudgetPrefIndex(key)
 
     /**
      * Custom budget chunk count after editing ends (v1.49.0): the typed number clamped to
      * [CUSTOM_CHUNKS_MIN]..[CUSTOM_CHUNKS_MAX], with any Long value safe (a very long digit string
      * gives the limit, not an overflow); text that is empty or not a number gives [lastValid]
      * (clamped). The Dashboard writes the result into the field when the field loses focus or
-     * the edit is confirmed, so out-of-range typed text does not stay visible.
+     * the edit is confirmed, so out-of-range typed text does not stay visible. Since v1.49.12
+     * the rule runs in the Rust core (`CoreNative.protoCustomChunksFromTyped`: Kotlin `trim()`
+     * set, `toLongOrNull()` sign and Unicode-digit rules, `Long` range, then the clamp).
      */
-    fun customChunksFromTyped(typed: String?, lastValid: Int): Int {
-        val t = typed?.trim() ?: return clampCustomChunks(lastValid)
-        if (t.isEmpty()) return clampCustomChunks(lastValid)
-        val n = t.toLongOrNull() ?: run {
-            // Not a Long: a digit string that overflows gives the limit on its side of the range;
-            // any other text (letters, punctuation) keeps the last valid count.
-            // A leading sign is accepted as by toLongOrNull; Unicode digits count (v1.49.1).
-            val negative = t.startsWith("-")
-            val digits = if (negative || t.startsWith("+")) t.substring(1) else t
-            if (digits.isEmpty() || !digits.all { it.isDigit() }) return clampCustomChunks(lastValid)
-            return if (negative) CUSTOM_CHUNKS_MIN else CUSTOM_CHUNKS_MAX
-        }
-        return when {
-            n < CUSTOM_CHUNKS_MIN -> CUSTOM_CHUNKS_MIN
-            n > CUSTOM_CHUNKS_MAX -> CUSTOM_CHUNKS_MAX
-            else -> n.toInt()
-        }
-    }
+    fun customChunksFromTyped(typed: String?, lastValid: Int): Int = CoreNative.protoCustomChunksFromTyped(typed, lastValid)
 
     /**
      * Label of the Dashboard "Train more" button for the current budget (v1.49.0):
      * "Train more (continue, 16 chunks)" or "Train more (continue, 1 chunk)"; the count is clamped
-     * with [clampCustomChunks] and grouped with `Locale.US` (for example 4,096 chunks).
+     * with [clampCustomChunks] and grouped with `Locale.US` (for example 4,096 chunks). Since
+     * v1.49.12 in the Rust core (`CoreNative.protoTrainMoreLabel`).
      */
-    fun trainMoreLabel(chunks: Int): String {
-        val c = clampCustomChunks(chunks)
-        return "Train more (continue, " + String.format(Locale.US, "%,d", c) + (if (c == 1) " chunk)" else " chunks)")
-    }
+    fun trainMoreLabel(chunks: Int): String = CoreNative.protoTrainMoreLabel(chunks)
 
     /**
      * Mask note of one experiment arm result (v1.26.0; one owner, shared with the arm row):
@@ -282,15 +264,11 @@ object PrototypeFormat {
      * v1.25.0), " · loss masked to 11,259 ids" when the mask is applied (through [vocabLabel]),
      * and " · NOT masked (all 256,000 ids: <maskError>)" when the stored mask is 0, because the
      * stream could not be read or its id range was not maskable, so the loss covers all
-     * 256,000 ids. A mask-0 arm without `maskError` prints without the reason.
+     * 256,000 ids. A mask-0 arm without `maskError` prints without the reason. Since v1.49.12
+     * the read and the text run in the Rust core (`CoreNative.evalArmMaskNote`;
+     * `appcore/src/protoeval.rs`).
      */
-    fun armMaskNote(o: JSONObject): String {
-        if (!o.has("vocabMaskHi")) return ""
-        val mask = o.optInt("vocabMaskHi", 0)
-        if (mask > 0) return " · loss masked to ${vocabLabel(mask)} ids"
-        val why = o.optString("maskError", "").trim()
-        return " · NOT masked (all 256,000 ids" + (if (why.isEmpty()) ")" else ": $why)")
-    }
+    fun armMaskNote(o: JSONObject): String = CoreNative.evalArmMaskNote(o.toString())
 
     /** Three-decimal number, or "–" for a missing negative value. */
     fun f3(v: Double): String = if (v < 0) "–" else String.format(Locale.US, "%.3f", v)
@@ -298,10 +276,8 @@ object PrototypeFormat {
     /** Percent with one decimal. */
     fun pct(v: Double): String = String.format(Locale.US, "%.1f%%", v * 100.0)
 
-    /** Time left as m:ss or h:mm:ss. */
-    fun fmtEta(sec: Long): String =
-        if (sec >= 3600) String.format(Locale.US, "%d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60)
-        else String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
+    /** Time left as m:ss or h:mm:ss. Since v1.49.12 in the Rust core (`CoreNative.protoFmtEta`; `protoformat.rs`, integer arithmetic only). */
+    fun fmtEta(sec: Long): String = CoreNative.protoFmtEta(sec)
 
     /** Values of a JSON number array as floats; empty for null or empty input. */
     fun floats(a: JSONArray?): List<Float> =

@@ -44,7 +44,17 @@
 //! rules; `nativeEvalLossMask` and `nativeEvalMask` read a mask field from a result / evaluator
 //! JSON text; `nativeEvalReferenceValue` returns the uniform reference as a JNI `double` (exact
 //! IEEE-754) and `nativeEvalReferenceLabel` its ln label text (the held-out reference choice;
-//! Kotlin formats the number text).
+//! Kotlin formats the number text); since v1.49.12 (step 4j) `nativeEvalArmMaskNote` returns
+//! the mask note of one experiment arm JSON text.
+//! Rate, budget and label texts of the automatic prototype (`protoformat.rs`; v1.49.12, step
+//! 4j): `nativeProtoRateScale`, `nativeProtoRateLabel`, `nativeProtoRateNote`,
+//! `nativeProtoRateChoiceLabel`, `nativeProtoRateArmLabel` and `nativeProtoRateChoiceIndex` are
+//! the engine learning-rate rule and its texts; `nativeProtoBudgetName`, `nativeProtoBudgetScale`,
+//! `nativeProtoBudgetLabel`, `nativeProtoCustomLabel`, `nativeProtoClampCustomChunks` and
+//! `nativeProtoTrainMoreLabel` are the budget table, labels and Custom budget rules;
+//! `nativeProtoBudgetPrefKey`, `nativeProtoBudgetPrefIndex` and
+//! `nativeProtoCustomChunksFromTyped` are the stable budget settings keys and the typed Custom
+//! chunk field rule; `nativeProtoFmtEta` is the ETA text.
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -769,4 +779,102 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeEvalReferenceValue(mu
 pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeEvalReferenceLabel(mut env: JNIEnv, _this: JObject, result: JString) -> jstring {
     let r = jstr(&mut env, &result);
     new_jstr(&mut env, &protoeval::eval_reference_label(&r))
+}
+
+// ---- Step 4j (v1.49.12): rate, budget and label texts of the automatic prototype (appcore/src/protoformat.rs) ----
+// The arm mask note of step 4i (`protoeval::arm_mask_note`) is part of this step's JNI group.
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeEvalArmMaskNote(mut env: JNIEnv, _this: JObject, arm: JString) -> jstring {
+    let a = jstr(&mut env, &arm);
+    new_jstr(&mut env, &protoeval::arm_mask_note(&a))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoRateScale(_env: JNIEnv, _this: JObject, scale: jdouble) -> jdouble {
+    protoformat::normalize_scale(scale)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoRateLabel(mut env: JNIEnv, _this: JObject, scale: jdouble) -> jstring {
+    new_jstr(&mut env, &protoformat::rate_label(scale))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoRateNote(mut env: JNIEnv, _this: JObject, scale: jdouble) -> jstring {
+    new_jstr(&mut env, &protoformat::rate_note(scale))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoRateChoiceLabel(mut env: JNIEnv, _this: JObject, scale: jdouble) -> jstring {
+    new_jstr(&mut env, &protoformat::rate_choice_label(scale))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoRateArmLabel(mut env: JNIEnv, _this: JObject, scale: jdouble) -> jstring {
+    new_jstr(&mut env, &protoformat::rate_arm_label(scale))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoRateChoiceIndex(_env: JNIEnv, _this: JObject, scale: jdouble) -> jint {
+    protoformat::rate_choice_index(scale)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoBudgetName(mut env: JNIEnv, _this: JObject, chunks: jint) -> jstring {
+    new_jstr(&mut env, &protoformat::budget_name(chunks))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoBudgetScale(_env: JNIEnv, _this: JObject, budget_chunks: jint) -> jdouble {
+    protoformat::budget_learn_scale(budget_chunks)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoBudgetLabel(
+    mut env: JNIEnv,
+    _this: JObject,
+    name: JString,
+    chunks: jint,
+    chunk_tokens: jint,
+) -> jstring {
+    let n = jstr(&mut env, &name);
+    new_jstr(&mut env, &protoformat::budget_label(&n, chunks, chunk_tokens))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoCustomLabel(mut env: JNIEnv, _this: JObject, chunks: jint, chunk_tokens: jint) -> jstring {
+    new_jstr(&mut env, &protoformat::custom_label(chunks, chunk_tokens))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoClampCustomChunks(_env: JNIEnv, _this: JObject, chunks: jint) -> jint {
+    protoformat::clamp_custom_chunks(chunks)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoTrainMoreLabel(mut env: JNIEnv, _this: JObject, chunks: jint) -> jstring {
+    new_jstr(&mut env, &protoformat::train_more_label(chunks))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoBudgetPrefKey(mut env: JNIEnv, _this: JObject, index: jint) -> jstring {
+    new_jstr(&mut env, &protoformat::budget_pref_key(index))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoBudgetPrefIndex(mut env: JNIEnv, _this: JObject, key: JString) -> jint {
+    let k = jstr(&mut env, &key); // a null key reads as "", which is no key: -1
+    protoformat::budget_pref_index(&k)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoCustomChunksFromTyped(mut env: JNIEnv, _this: JObject, typed: JString, last_valid: jint) -> jint {
+    let t = jstr(&mut env, &typed); // null reads as "", which keeps clamped last_valid, like Kotlin null
+    protoformat::custom_chunks_from_typed(&t, last_valid)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoFmtEta(mut env: JNIEnv, _this: JObject, sec: jlong) -> jstring {
+    new_jstr(&mut env, &protoformat::fmt_eta(sec))
 }

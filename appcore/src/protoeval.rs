@@ -1,10 +1,12 @@
 //! Mask and evaluation rules of the automatic prototype (Rust migration step 4i, v1.49.10;
-//! audit follow-up v1.49.11).
+//! audit follow-up v1.49.11; the mask note of an experiment arm since v1.49.12, step 4j).
 //!
 //! Replaces the rule logic of `PrototypeFormat` (`PrototypeFormat.kt`): which vocabulary mask is
 //! valid, how a mask or a uniform-reference label is printed or read, the org.json mask reads of
-//! a saved result and which uniform reference the held-out line shows. The KDoc of the replaced
-//! Kotlin functions was the specification; the function docs below state each rule once.
+//! a saved result, which uniform reference the held-out line shows and the mask note of one
+//! experiment arm. The KDoc of the replaced Kotlin functions was the specification; the function
+//! docs below state each rule once. The integer grouping (`%,d`) lives in `protoformat.rs` since
+//! v1.49.12 (one owner, shared with the budget labels).
 //!
 //! The constants mirror the spec values of `PrototypeFormat` (`VOCAB_SIZE`, `MASK_MIN`,
 //! `VOCAB_LABEL`, `UNIFORM_NLL`); `CoreEvalTest.specConstantsMatchTheCoreRules` locks the Kotlin
@@ -26,6 +28,7 @@
 use crate::hf::trim_kotlin;
 use crate::jsonfields::{opt_bool, opt_double, opt_int, opt_string};
 use crate::netupdate::nd_digit;
+use crate::protoformat::group_int;
 use serde_json::{Map, Value};
 
 /// Output ids of the model head (`PrototypeFormat.VOCAB_SIZE`).
@@ -48,24 +51,6 @@ pub fn normalize_mask(mask: i32) -> i32 {
     } else {
         0
     }
-}
-
-/// Java `String.format(Locale.US, "%,d", n)` for a 32-bit int: decimal digits grouped by three
-/// with commas (`11262` → `"11,262"`, `-1234567` → `"-1,234,567"`, `i32::MIN` included).
-fn group_int(n: i32) -> String {
-    let digits = (n as i64).unsigned_abs().to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
-    if n < 0 {
-        out.push('-');
-    }
-    let head = digits.len() % 3;
-    for (i, c) in digits.chars().enumerate() {
-        if i != 0 && i % 3 == head {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// Id-count label for a uniform reference: `256,000` for a normalized mask of 0, the grouped mask
@@ -174,6 +159,28 @@ pub fn eval_reference_label(result_json: &str) -> String {
     reference(&object_of(result_json)).1
 }
 
+/// Mask note of one experiment arm result (v1.49.12, step 4j; was `PrototypeFormat.armMaskNote`):
+/// no `vocabMaskHi` key (old results of experiments 1-12) → `""`; a mask above 0 →
+/// `" · loss masked to <vocabLabel(mask)> ids"`; else `" · NOT masked (all 256,000 ids"` plus
+/// `": <maskError>"` when the trimmed `maskError` text is not empty, then `")"`.
+pub fn arm_mask_note(arm_json: &str) -> String {
+    let o = object_of(arm_json);
+    if !o.contains_key("vocabMaskHi") {
+        return String::new();
+    }
+    let mask = opt_int(&o, "vocabMaskHi", 0);
+    if mask > 0 {
+        return format!(" · loss masked to {} ids", vocab_label(mask));
+    }
+    let raw = opt_string(o.get("maskError"), "");
+    let why = trim_kotlin(&raw);
+    if why.is_empty() {
+        " · NOT masked (all 256,000 ids)".to_string()
+    } else {
+        format!(" · NOT masked (all 256,000 ids: {})", why)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,12 +216,35 @@ mod tests {
         assert_eq!(vocab_label(1000), "1,000");
         assert_eq!(vocab_label(11262), "11,262");
         assert_eq!(vocab_label(256000), "256,000");
-        // Java %,d grouping of a negative int and of Int.MIN_VALUE.
-        assert_eq!(group_int(-1234567), "-1,234,567");
-        assert_eq!(group_int(0), "0");
-        assert_eq!(group_int(i32::MIN), "-2,147,483,648");
-        assert_eq!(group_int(123), "123");
-        assert_eq!(group_int(1234), "1,234");
+    }
+
+    #[test]
+    fn arm_mask_note_follows_the_arm_rule() {
+        assert_eq!(arm_mask_note(r#"{"vocabMaskHi":11259}"#), " · loss masked to 11,259 ids");
+        assert_eq!(arm_mask_note(r#"{"vocabMaskHi":11262}"#), " · loss masked to 11,262 ids");
+        assert_eq!(
+            arm_mask_note(r#"{"vocabMaskHi":0,"maskError":"stream unreadable or id range not maskable"}"#),
+            " · NOT masked (all 256,000 ids: stream unreadable or id range not maskable)"
+        );
+        assert_eq!(arm_mask_note(r#"{"vocabMaskHi":0}"#), " · NOT masked (all 256,000 ids)");
+        assert_eq!(arm_mask_note(r#"{"vocabMaskHi":0,"maskError":""}"#), " · NOT masked (all 256,000 ids)");
+        assert_eq!(arm_mask_note(r#"{"vocabMaskHi":0,"maskError":"  \t "}"#), " · NOT masked (all 256,000 ids)");
+        assert_eq!(
+            arm_mask_note(r#"{"vocabMaskHi":0,"maskError":"\u00a0padded\u00a0"}"#),
+            " · NOT masked (all 256,000 ids: padded)"
+        );
+        assert_eq!(arm_mask_note(r#"{"vocabMaskHi":0,"maskError":null}"#), " · NOT masked (all 256,000 ids)");
+        assert_eq!(arm_mask_note(r#"{"vocabMaskHi":0,"maskError":42}"#), " · NOT masked (all 256,000 ids: 42)");
+        // A mask above 0 prints through the label rule (a mask of 1 or above the head is 256,000).
+        assert_eq!(arm_mask_note(r#"{"vocabMaskHi":1}"#), " · loss masked to 256,000 ids");
+        assert_eq!(arm_mask_note(r#"{"vocabMaskHi":300000}"#), " · loss masked to 256,000 ids");
+        assert_eq!(arm_mask_note(r#"{"vocabMaskHi":"11262"}"#), " · loss masked to 11,262 ids");
+        assert_eq!(arm_mask_note(r#"{"vocabMaskHi":-4}"#), " · NOT masked (all 256,000 ids)");
+        // No mask key (experiments 1-12, old results) or unusable text: no note.
+        assert_eq!(arm_mask_note(r#"{"loss":12.5}"#), "");
+        assert_eq!(arm_mask_note("{}"), "");
+        assert_eq!(arm_mask_note("not json"), "");
+        assert_eq!(arm_mask_note("[1]"), "");
     }
 
     #[test]
