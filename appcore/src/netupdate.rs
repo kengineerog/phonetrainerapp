@@ -50,7 +50,8 @@ const ND_ZEROS: [u32; 36] = [
 ];
 
 /// Decimal digit value of a non-ASCII BMP decimal digit, like Java `Character.digit(c, 10)`.
-fn nd_digit(c: char) -> Option<u32> {
+/// Shared with `protoeval.rs` since v1.49.10 (`ids_from_label` accepts the same digits).
+pub(crate) fn nd_digit(c: char) -> Option<u32> {
     let u = c as u32;
     ND_ZEROS.iter().find(|&&z| u >= z && u <= z + 9).map(|&z| u - z)
 }

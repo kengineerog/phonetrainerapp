@@ -33,6 +33,8 @@ package com.iqmax.ima
  * Since v1.49.8 (step 4h) the run-history JSON of the automatic prototype is built in the core
  * (`historyEntry`, `historyAppend`, `historySeed`; `appcore/src/protohistory.rs`; the JNI
  * surface is 59 functions).
+ * Since v1.49.10 (step 4i) the mask and evaluation rules of the automatic prototype are built
+ * in the core (`eval*`; `appcore/src/protoeval.rs`; the JNI surface is 66 functions).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -367,6 +369,51 @@ object CoreNative {
     fun historySeed(resultJson: String): String? =
         runCatching { nativeHistorySeed(resultJson) }.getOrNull()
 
+    // ---- Step 4i (v1.49.10): mask and evaluation rules of the automatic prototype (appcore/src/protoeval.rs) ----
+
+    /**
+     * Normalized vocabulary mask: a value in 2..256,000 is a mask, anything else (0, 1, negative,
+     * above the head) is 0 = off; 0 on failure.
+     */
+    fun evalNormalizeMask(mask: Int): Int =
+        runCatching { nativeEvalNormalizeMask(mask) }.getOrElse { 0 }
+
+    /**
+     * Mask of an automatic run for a vocabulary of [vocabSize] ids: the vocabulary size when it
+     * is above [minVocab] and below 256,000, else 0; 0 on failure.
+     */
+    fun evalVocabMask(vocabSize: Int, minVocab: Int): Int =
+        runCatching { nativeEvalVocabMask(vocabSize, minVocab) }.getOrElse { 0 }
+
+    /** Id-count label of a uniform reference: "256,000" for mask 0, else the grouped mask; "" on failure. */
+    fun evalVocabLabel(mask: Int): String =
+        runCatching { nativeEvalVocabLabel(mask) ?: "" }.getOrElse { "" }
+
+    /** Id count parsed from a uniform-reference label such as "11,262"; 0 when not usable or on failure. */
+    fun evalIdsFromLabel(label: String): Int =
+        runCatching { nativeEvalIdsFromLabel(label) }.getOrElse { 0 }
+
+    /** Normalized loss mask read from a result JSON text (`vocabLossMask`); 0 when none or on failure. */
+    fun evalLossMask(resultJson: String): Int =
+        runCatching { nativeEvalLossMask(resultJson) }.getOrElse { 0 }
+
+    /** Normalized mask read from an evaluator result JSON text (`ok`, then `vocabMaskHi`); 0 when none or on failure. */
+    fun evalMask(evalJson: String): Int =
+        runCatching { nativeEvalMask(evalJson) }.getOrElse { 0 }
+
+    /**
+     * Uniform reference of the held-out line from a result JSON text as (uniform value, ln label):
+     * a valid `evalUniformLabel` gives ln(ids) with the label text; else a stored `evalUniformNll`
+     * within 5e-4 of ln 256,000 gives the full head; else a positive stored value alone (label "");
+     * else the full head. null on failure.
+     */
+    fun evalReference(resultJson: String): Pair<Double, String>? = runCatching {
+        val a = nativeEvalReference(resultJson) ?: return null
+        if (a.size != 2) return null
+        val bits = a[0]?.toLongOrNull() ?: return null
+        Double.fromBits(bits) to (a[1] ?: "")
+    }.getOrNull()
+
     private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
     private external fun nativeDatasetsFormJson(fields: Array<String>): String?
     private external fun nativeTrainingFormFromJson(json: String): Array<String>?
@@ -396,4 +443,11 @@ object CoreNative {
     private external fun nativeHistoryEntry(resultJson: String, fallbackTime: Long): String?
     private external fun nativeHistoryAppend(oldJson: String, resultJson: String, now: Long): String?
     private external fun nativeHistorySeed(resultJson: String): String?
+    private external fun nativeEvalNormalizeMask(mask: Int): Int
+    private external fun nativeEvalVocabMask(vocabSize: Int, minVocab: Int): Int
+    private external fun nativeEvalVocabLabel(mask: Int): String?
+    private external fun nativeEvalIdsFromLabel(label: String): Int
+    private external fun nativeEvalLossMask(resultJson: String): Int
+    private external fun nativeEvalMask(evalJson: String): Int
+    private external fun nativeEvalReference(resultJson: String): Array<String>?
 }

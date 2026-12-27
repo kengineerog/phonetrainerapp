@@ -27,8 +27,9 @@ object PrototypeFormat {
     /**
      * Normalized mask count, the same rule the engine uses in `Model::setConfig`: a value in
      * `[MASK_MIN, VOCAB_SIZE]` is a mask, anything else (0, 1, negative, above the head) is 0 = off.
+     * Since v1.49.10 the rule runs in the Rust core (`CoreNative.evalNormalizeMask`).
      */
-    fun normalizeMask(mask: Int): Int = if (mask in MASK_MIN..VOCAB_SIZE) mask else 0
+    fun normalizeMask(mask: Int): Int = CoreNative.evalNormalizeMask(mask)
 
     /** Smallest learning-rate multiplier (`flipScale`) the engine accepts: 1/16. */
     const val SCALE_MIN = 0.0625
@@ -46,40 +47,41 @@ object PrototypeFormat {
     /**
      * Normalized loss mask of a result: 0 = the loss covers all 256,000 output ids (older results
      * have no `vocabLossMask`), otherwise the scored id count (since v1.22.0). One owner for the
-     * mask rule in the report, history, comparison line and detail text.
+     * mask rule in the report, history, comparison line and detail text. Since v1.49.10 the read
+     * and the rule run in the Rust core (`CoreNative.evalLossMask`).
      */
-    fun lossMask(r: JSONObject): Int = normalizeMask(r.optInt("vocabLossMask", 0))
+    fun lossMask(r: JSONObject): Int = CoreNative.evalLossMask(r.toString())
 
     /**
      * Mask an automatic run uses for a vocabulary of [vocabSize] ids: the vocabulary size when it is
      * larger than [minVocab] (the smallest vocabulary that supports masked sampling) and smaller than
      * the full head, else 0. A vocabulary of exactly 256,000 ids is the full head already (the
-     * engine's unmasked path), so it is not recorded as a mask (v1.23.0).
+     * engine's unmasked path), so it is not recorded as a mask (v1.23.0). Since v1.49.10 the rule
+     * runs in the Rust core (`CoreNative.evalVocabMask`).
      */
-    fun vocabMask(vocabSize: Int, minVocab: Int): Int =
-        if (vocabSize > minVocab && vocabSize < VOCAB_SIZE) vocabSize else 0
+    fun vocabMask(vocabSize: Int, minVocab: Int): Int = CoreNative.evalVocabMask(vocabSize, minVocab)
 
     /**
      * Normalized mask an evaluator result scored with: reads `vocabMaskHi` (0 = the full 256,000
      * ids or no result; other out-of-range values are normalized to 0, as the engine does).
+     * Since v1.49.10 the read and the rule run in the Rust core (`CoreNative.evalMask`).
      */
-    fun evalMask(e: JSONObject): Int =
-        if (e.optBoolean("ok")) normalizeMask(e.optInt("vocabMaskHi", 0)) else 0
+    fun evalMask(e: JSONObject): Int = CoreNative.evalMask(e.toString())
 
-    /** Id-count label for a uniform reference: `256,000` for mask 0, `11,262` for a masked run. */
-    fun vocabLabel(mask: Int): String =
-        if (normalizeMask(mask) > 0) String.format(Locale.US, "%,d", mask) else VOCAB_LABEL
+    /**
+     * Id-count label for a uniform reference: `256,000` for mask 0, `11,262` for a masked run.
+     * Since v1.49.10 the text is built in the Rust core (`CoreNative.evalVocabLabel`, Java `%,d`
+     * grouping).
+     */
+    fun vocabLabel(mask: Int): String = CoreNative.evalVocabLabel(mask)
 
     /**
      * Id count parsed from a uniform-reference label such as "11,262" or "256,000"; 0 when the
-     * label is empty, not a number or outside the valid mask range.
+     * label is empty, not a number or outside the valid mask range. Since v1.49.10 the rule runs
+     * in the Rust core (`CoreNative.evalIdsFromLabel`: commas and spaces removed, Kotlin
+     * `String.trim()` set, Unicode `Nd` digits, `Int` range, then the mask rule).
      */
-    fun idsFromLabel(label: String): Int {
-        val digits = label.replace(",", "").replace(" ", "").trim()
-        if (digits.isEmpty() || !digits.all { it.isDigit() }) return 0
-        val n = digits.toIntOrNull() ?: return 0
-        return normalizeMask(n)
-    }
+    fun idsFromLabel(label: String): Int = CoreNative.evalIdsFromLabel(label)
 
     /**
      * One line for the held-out evaluation: NLL, bits/token, token count and the uniform reference
@@ -90,20 +92,17 @@ object PrototypeFormat {
      * stored NLL is used, otherwise ln 256,000 as before v1.22.0. Since v1.24.0 the value and its
      * label always come from the same source: a stored NLL that is not ln 256,000 and has no valid
      * label is printed without an "(ln …)" suffix (no guessed id count). Shared by the `unseen`
-     * check and the `unseen:` line of the card detail and report.
+     * check and the `unseen:` line of the card detail and report. Since v1.49.10 the reference
+     * choice (label → ln ids, stored NLL fallbacks) runs in the Rust core
+     * (`CoreNative.evalReference`); this function formats the numbers with
+     * `String.format(Locale.US, ...)`, because the rounding of `%.3f` / `%.2f` at a tie belongs
+     * to the platform `Formatter`.
      */
     fun unseenSummary(r: JSONObject): String {
         val nll = r.optDouble("evalNll", -1.0)
-        val label = r.optString("evalUniformLabel", "")
-        val ids = idsFromLabel(label)
-        val stored = if (r.has("evalUniformNll")) r.optDouble("evalUniformNll", -1.0) else -1.0
-        // Value and label from one source (see above); an unknown id count prints no "(ln …)".
-        val (uniform, ln) = when {
-            ids > 0 -> Math.log(ids.toDouble()) to label
-            stored > 0.0 && Math.abs(stored - UNIFORM_NLL) < 5e-4 -> UNIFORM_NLL to VOCAB_LABEL
-            stored > 0.0 -> stored to ""
-            else -> UNIFORM_NLL to VOCAB_LABEL
-        }
+        // Reference value and label from one source (see above); a missing reference falls back
+        // to the full head.
+        val (uniform, ln) = CoreNative.evalReference(r.toString()) ?: (UNIFORM_NLL to VOCAB_LABEL)
         val ref = String.format(Locale.US, "uniform reference %.3f", uniform) + (if (ln.isEmpty()) "" else " (ln $ln)")
         return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · %s",
             nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), ref)

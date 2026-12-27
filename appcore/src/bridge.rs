@@ -38,6 +38,12 @@
 //! clock and returns the new array text (newest first, at most 12); `nativeHistorySeed` takes
 //! the saved result text and returns the one-entry array text of a ready result. The three
 //! return null when the entry cannot be written (a non-finite number).
+//! Mask and evaluation rules of the automatic prototype (`protoeval.rs`; v1.49.10, step 4i):
+//! `nativeEvalNormalizeMask`, `nativeEvalVocabMask`, `nativeEvalVocabLabel` and
+//! `nativeEvalIdsFromLabel` are the mask and uniform-reference label rules;
+//! `nativeEvalLossMask` and `nativeEvalMask` read a mask field from a result / evaluator JSON
+//! text; `nativeEvalReference` returns `String[2]` = [uniform `f64` bits as decimal text, ln
+//! label] (the held-out reference choice; Kotlin formats the number text).
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -715,4 +721,45 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeHistorySeed(
         Some(s) => new_jstr(&mut env, &s),
         None => std::ptr::null_mut(),
     }
+}
+
+// ---- Step 4i (v1.49.10): mask and evaluation rules of the automatic prototype (appcore/src/protoeval.rs) ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeEvalNormalizeMask(_env: JNIEnv, _this: JObject, mask: jint) -> jint {
+    protoeval::normalize_mask(mask)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeEvalVocabMask(_env: JNIEnv, _this: JObject, vocab_size: jint, min_vocab: jint) -> jint {
+    protoeval::vocab_mask(vocab_size, min_vocab)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeEvalVocabLabel(mut env: JNIEnv, _this: JObject, mask: jint) -> jstring {
+    new_jstr(&mut env, &protoeval::vocab_label(mask))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeEvalIdsFromLabel(mut env: JNIEnv, _this: JObject, label: JString) -> jint {
+    let l = jstr(&mut env, &label);
+    protoeval::ids_from_label(&l)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeEvalLossMask(mut env: JNIEnv, _this: JObject, result: JString) -> jint {
+    let r = jstr(&mut env, &result);
+    protoeval::loss_mask(&r)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeEvalMask(mut env: JNIEnv, _this: JObject, eval: JString) -> jint {
+    let e = jstr(&mut env, &eval);
+    protoeval::eval_mask(&e)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeEvalReference(mut env: JNIEnv, _this: JObject, result: JString) -> jobjectArray {
+    let r = jstr(&mut env, &result);
+    str_array(&mut env, &protoeval::eval_reference(&r))
 }
