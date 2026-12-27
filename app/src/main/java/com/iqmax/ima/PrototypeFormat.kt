@@ -228,6 +228,54 @@ object PrototypeFormat {
     }
 
     /**
+     * Stable settings keys of the Automatic budget spinner (v1.49.0), in [AUTO_BUDGETS] order
+     * followed by Custom: "quick", "standard", "long", "custom". The Dashboard saves the key
+     * next to the old spinner index, so inserting a preset cannot turn a saved Custom choice into
+     * the new preset; the index key stays for older versions.
+     */
+    val AUTO_BUDGET_PREF_KEYS: List<String> = AUTO_BUDGETS.map { it.name.lowercase(Locale.US) } + "custom"
+
+    /** Settings key of budget spinner [index] (0..AUTO_BUDGETS.size, clamped); an out-of-range index gives the last key (Custom). */
+    fun budgetPrefKey(index: Int): String = AUTO_BUDGET_PREF_KEYS[index.coerceIn(0, AUTO_BUDGETS.size)]
+
+    /** Budget spinner index of a saved settings key; 0 (Quick) when the key is null or unknown. */
+    fun budgetPrefIndex(key: String?): Int = AUTO_BUDGET_PREF_KEYS.indexOf(key).coerceAtLeast(0)
+
+    /**
+     * Custom budget chunk count after editing ends (v1.49.0): the typed number clamped to
+     * [CUSTOM_CHUNKS_MIN]..[CUSTOM_CHUNKS_MAX], with any Long value safe (a very long digit string
+     * gives the limit, not an overflow); text that is empty or not a number gives [lastValid]
+     * (clamped). The Dashboard writes the result into the field when the field loses focus or
+     * the edit is confirmed, so out-of-range typed text does not stay visible.
+     */
+    fun customChunksFromTyped(typed: String?, lastValid: Int): Int {
+        val t = typed?.trim() ?: return clampCustomChunks(lastValid)
+        if (t.isEmpty()) return clampCustomChunks(lastValid)
+        val n = t.toLongOrNull() ?: run {
+            // Not a Long: a digit string that overflows gives the limit on its side of the range;
+            // any other text (letters, punctuation) keeps the last valid count.
+            val digits = if (t.startsWith("-")) t.substring(1) else t
+            if (digits.isEmpty() || !digits.all { it in '0'..'9' }) return clampCustomChunks(lastValid)
+            return if (t.startsWith("-")) CUSTOM_CHUNKS_MIN else CUSTOM_CHUNKS_MAX
+        }
+        return when {
+            n < CUSTOM_CHUNKS_MIN -> CUSTOM_CHUNKS_MIN
+            n > CUSTOM_CHUNKS_MAX -> CUSTOM_CHUNKS_MAX
+            else -> n.toInt()
+        }
+    }
+
+    /**
+     * Label of the Dashboard "Train more" button for the current budget (v1.49.0):
+     * "Train more (continue, 16 chunks)" or "Train more (continue, 1 chunk)"; the count is clamped
+     * with [clampCustomChunks] and grouped with `Locale.US` (for example 4,096 chunks).
+     */
+    fun trainMoreLabel(chunks: Int): String {
+        val c = clampCustomChunks(chunks)
+        return "Train more (continue, " + String.format(Locale.US, "%,d", c) + (if (c == 1) " chunk)" else " chunks)")
+    }
+
+    /**
      * Mask note of one experiment arm result (v1.26.0; one owner, shared with the arm row):
      * "" when the arm has no `vocabMaskHi` (experiments 1-12, and failed arms saved before
      * v1.25.0), " · loss masked to 11,259 ids" when the mask is applied (through [vocabLabel]),

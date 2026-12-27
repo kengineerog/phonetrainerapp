@@ -771,6 +771,63 @@ class PrototypeTextTest {
         assertEquals("Quick", PrototypeFormat.autoBudgetName(32))
     }
 
+    @Test fun budgetPrefKeysAreStableAndUnknownKeysGiveQuick() {
+        // v1.49.0: the saved budget choice is a stable key, not the spinner index.
+        assertEquals(listOf("quick", "standard", "long", "custom"), PrototypeFormat.AUTO_BUDGET_PREF_KEYS)
+        assertEquals("quick", PrototypeFormat.budgetPrefKey(0))
+        assertEquals("standard", PrototypeFormat.budgetPrefKey(1))
+        assertEquals("long", PrototypeFormat.budgetPrefKey(2))
+        assertEquals("custom", PrototypeFormat.budgetPrefKey(3))
+        // Out-of-range indexes clamp instead of throwing: below 0 gives Quick, above Custom gives Custom.
+        assertEquals("quick", PrototypeFormat.budgetPrefKey(-1))
+        assertEquals("custom", PrototypeFormat.budgetPrefKey(4))
+        assertEquals("custom", PrototypeFormat.budgetPrefKey(Int.MAX_VALUE))
+        // Round trip for every spinner entry.
+        for (i in 0..PrototypeFormat.AUTO_BUDGETS.size) assertEquals(i, PrototypeFormat.budgetPrefIndex(PrototypeFormat.budgetPrefKey(i)))
+        // Null, empty or unknown keys give Quick (0).
+        assertEquals(0, PrototypeFormat.budgetPrefIndex(null))
+        assertEquals(0, PrototypeFormat.budgetPrefIndex(""))
+        assertEquals(0, PrototypeFormat.budgetPrefIndex("Standard"))
+        assertEquals(0, PrototypeFormat.budgetPrefIndex("custom "))
+    }
+
+    @Test fun customFieldAfterEditClampsAndKeepsLastValidOnNonNumbers() {
+        // v1.49.0: typed text is normalized when editing ends.
+        assertEquals(16, PrototypeFormat.customChunksFromTyped("16", 1024))
+        assertEquals(24, PrototypeFormat.customChunksFromTyped(" 24 ", 1024))
+        assertEquals(42, PrototypeFormat.customChunksFromTyped("0042", 1024))
+        assertEquals(1, PrototypeFormat.customChunksFromTyped("0", 1024))
+        assertEquals(4096, PrototypeFormat.customChunksFromTyped("4097", 1024))
+        assertEquals(4096, PrototypeFormat.customChunksFromTyped("99999", 1024))
+        // Any Long value is safe: a very long digit string gives the limit, not an overflow or the old value.
+        assertEquals(4096, PrototypeFormat.customChunksFromTyped("99999999999", 1024))
+        assertEquals(4096, PrototypeFormat.customChunksFromTyped("9223372036854775807", 1024)) // Long.MAX_VALUE
+        assertEquals(4096, PrototypeFormat.customChunksFromTyped("9223372036854775808", 1024)) // one above Long.MAX_VALUE
+        assertEquals(4096, PrototypeFormat.customChunksFromTyped("99999999999999999999999999", 1024))
+        assertEquals(1, PrototypeFormat.customChunksFromTyped("-99999999999999999999", 1024)) // below Long.MIN_VALUE
+        assertEquals(1, PrototypeFormat.customChunksFromTyped("-5", 1024))
+        assertEquals(1024, PrototypeFormat.customChunksFromTyped("-12a", 1024))
+        // Empty, blank or non-numeric text keeps the last valid count (clamped).
+        assertEquals(24, PrototypeFormat.customChunksFromTyped("", 24))
+        assertEquals(24, PrototypeFormat.customChunksFromTyped("   ", 24))
+        assertEquals(24, PrototypeFormat.customChunksFromTyped(null, 24))
+        assertEquals(24, PrototypeFormat.customChunksFromTyped("abc", 24))
+        assertEquals(24, PrototypeFormat.customChunksFromTyped("12.5", 24))
+        assertEquals(1, PrototypeFormat.customChunksFromTyped("", 0))
+        assertEquals(4096, PrototypeFormat.customChunksFromTyped("", 99999))
+    }
+
+    @Test fun trainMoreLabelNamesTheBudgetChunks() {
+        // v1.49.0: the button names the spinner budget in chunks, not the old "same budget" text.
+        assertEquals("Train more (continue, 16 chunks)", PrototypeFormat.trainMoreLabel(16))
+        assertEquals("Train more (continue, 32 chunks)", PrototypeFormat.trainMoreLabel(32))
+        assertEquals("Train more (continue, 128 chunks)", PrototypeFormat.trainMoreLabel(128))
+        assertEquals("Train more (continue, 1 chunk)", PrototypeFormat.trainMoreLabel(1))
+        assertEquals("Train more (continue, 1 chunk)", PrototypeFormat.trainMoreLabel(0))
+        assertEquals("Train more (continue, 4,096 chunks)", PrototypeFormat.trainMoreLabel(4096))
+        assertEquals("Train more (continue, 4,096 chunks)", PrototypeFormat.trainMoreLabel(99999))
+    }
+
     @Test fun automaticStreamChoiceSkipsTooShortNewestStreams() {
         // v1.47.1: the automatic run needs minStreamTokens(chunks, 16) tokens to fill a budget;
         // one owner for the need, shared with the short-stream error.

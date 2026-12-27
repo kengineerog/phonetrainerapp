@@ -11,6 +11,7 @@ import android.content.Context
  */
 object PrototypePrefs {
     private const val KEY_BUDGET = "proto_budget"
+    private const val KEY_BUDGET_KEY = "proto_budget_key"
     private const val KEY_CUSTOM_CHUNKS = "proto_custom_chunks"
     private const val KEY_START_MODE = "proto_start_mode"
     private const val KEY_CHECKPOINT = "proto_continue_ckpt"
@@ -20,10 +21,22 @@ object PrototypePrefs {
     /** Manual-check length choices in tokens (spinner order; index 0 is also the sample length). */
     val MANUAL_LENGTHS = intArrayOf(AutoPrototype.SAMPLE_TOKENS, 64, AutoPrototype.MAX_CHECK_TOKENS)
 
-    /** Budget spinner index (0 = Quick, 1 = Standard, 2 = Long, 3 = Custom, which follows Long); 0 when unset or out of range. */
-    fun budget(ctx: Context): Int = Storage.prefs(ctx).getInt(KEY_BUDGET, 0).coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size)
+    /**
+     * Budget spinner index (0 = Quick, 1 = Standard, 2 = Long, 3 = Custom, which follows Long).
+     * Since v1.49.0 the choice is saved as the stable key `proto_budget_key` ("quick",
+     * "standard", "long", "custom"); the old index key `proto_budget` is still written for older
+     * versions and is read when no key exists (an install from v1.47.0–v1.48.0). 0 when unset or
+     * out of range.
+     */
+    fun budget(ctx: Context): Int {
+        val all = Storage.prefs(ctx).all
+        val key = all[KEY_BUDGET_KEY] as? String
+        if (key != null) return PrototypeFormat.budgetPrefIndex(key)
+        return (all[KEY_BUDGET] as? Int ?: 0).coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size)
+    }
     fun setBudget(ctx: Context, index: Int) {
-        Storage.prefs(ctx).edit().putInt(KEY_BUDGET, index.coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size)).apply()
+        val i = index.coerceIn(0, PrototypeFormat.AUTO_BUDGETS.size)
+        Storage.prefs(ctx).edit().putInt(KEY_BUDGET, i).putString(KEY_BUDGET_KEY, PrototypeFormat.budgetPrefKey(i)).apply()
     }
 
     /** Last valid Custom budget chunk count (1..4,096), saved while typing; 1,024 when unset. */
