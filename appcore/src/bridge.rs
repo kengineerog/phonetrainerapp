@@ -14,7 +14,9 @@
 //! fields (`prefs.rs`; v1.39.0, step 3c). Saved screen forms cross as flat `String[]` fields and
 //! their stored JSON text is built and read by `forms.rs` (five forms, `from_json` returns
 //! fields, `*Json` takes fields; the Training engine config takes fields plus `flipScale`;
-//! v1.40.0, step 3d).
+//! v1.40.0, step 3d). Download status lines cross as plain `String` texts (`download.rs`; v1.42.0,
+//! step 4b: `nativeDownloadBegin`, `nativeDownloadProgress`, `nativeDownloadFailed`,
+//! `nativeDownloadFinished`, and `nativeDownloadFixed` as `String[2]` = idle, busy).
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -455,4 +457,62 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeExperimentFormFromJso
 pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeExperimentFormJson(mut env: JNIEnv, _this: JObject, fields: JObjectArray) -> jstring {
     let f = jstrs(&mut env, &fields);
     new_jstr(&mut env, &forms::experiment_form_to_json(&forms::experiment_form_from_fields(&f)))
+}
+
+// ---- Step 4b (v1.42.0): download status lines (appcore/src/download.rs) ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeDownloadBegin(
+    mut env: JNIEnv,
+    _this: JObject,
+    files: jint,
+    target: JString,
+) -> jstring {
+    let target = jstr(&mut env, &target);
+    new_jstr(&mut env, &download::begin(files, &target))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeDownloadProgress(
+    mut env: JNIEnv,
+    _this: JObject,
+    index: jint,
+    files: jint,
+    target: JString,
+    path: JString,
+    have: jlong,
+    total: jlong,
+) -> jstring {
+    let target = jstr(&mut env, &target);
+    let path = jstr(&mut env, &path);
+    new_jstr(&mut env, &download::progress(index, files, &target, &path, have, total))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeDownloadFailed(
+    mut env: JNIEnv,
+    _this: JObject,
+    path: JString,
+    error: JString,
+) -> jstring {
+    let path = jstr(&mut env, &path);
+    let error = jstr(&mut env, &error);
+    new_jstr(&mut env, &download::failed(&path, &error))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeDownloadFinished(
+    mut env: JNIEnv,
+    _this: JObject,
+    ok: jint,
+    files: jint,
+    target: JString,
+) -> jstring {
+    let target = jstr(&mut env, &target);
+    new_jstr(&mut env, &download::finished(ok, files, &target))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeDownloadFixed(mut env: JNIEnv, _this: JObject) -> jobjectArray {
+    str_array(&mut env, &[download::IDLE.to_string(), download::BUSY.to_string()])
 }

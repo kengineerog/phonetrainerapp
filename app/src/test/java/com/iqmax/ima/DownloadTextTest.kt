@@ -3,6 +3,11 @@ package com.iqmax.ima
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+/**
+ * Host JVM tests of the Datasets-tab download status lines (v1.33.0). Since v1.42.0 (Rust
+ * migration step 4b) the texts are built by the Rust core (`appcore/src/download.rs`) and these
+ * assertions are the parity oracle through the host library (`CoreNative.download*`).
+ */
 class DownloadTextTest {
     @Test fun batchLines() {
         val target = "microSD (SDCARD)"
@@ -27,5 +32,20 @@ class DownloadTextTest {
             "Downloading 1/1 → microSD (SDCARD): input.txt\n0 B / 1 B",
             DownloadText.progress(1, 1, "microSD (SDCARD)", "input.txt", 0, 1)
         )
+    }
+
+    @Test fun byteUnitsAndFixedLinesComeFromTheCore() {
+        assertEquals(listOf("Idle.", "A download is already running"), CoreNative.downloadFixed())
+        // Every unit boundary matches the UI fmtBytes and the manifest text (Rust fmt_bytes).
+        for (b in longArrayOf(0L, 1L, 1023L, 1024L, 2048L, 1_048_575L, 1_048_576L, 1_610_612_736L)) {
+            assertEquals(
+                "Downloading 1/1 → t: p\n" + fmtBytes(0) + " / " + fmtBytes(b),
+                DownloadText.progress(1, 1, "t", "p", 0, b)
+            )
+        }
+        assertEquals("Downloading 1/1 → t: p\n1.00 GB / 1.0 KB", DownloadText.progress(1, 1, "t", "p", 1_073_741_824, 1024))
+        // Unicode, emoji and newlines pass through; counts are not clamped.
+        assertEquals("Failed dir/😀.parquet: bad\nline", DownloadText.failed("dir/😀.parquet", "bad\nline"))
+        assertEquals("Downloading 0 file(s) → internal storage…", DownloadText.begin(0, "internal storage"))
     }
 }

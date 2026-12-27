@@ -18,7 +18,8 @@ package com.iqmax.ima
  * Since v1.39.0 (step 3c) it reads and writes the saved Datasets-tab JSON (`results*`,
  * `summary*`, `metaSaved*`). Since v1.40.0 (step 3d) it reads and writes the five saved screen
  * forms (`datasetsForm*`, `trainingForm*`, `trainingConfigJson`, `trainingExtras*`,
- * `vocabularyForm*`, `experimentForm*`; `appcore/src/forms.rs`).
+ * `vocabularyForm*`, `experimentForm*`; `appcore/src/forms.rs`). Since v1.42.0 (step 4b) it
+ * builds the Datasets-tab download status lines (`download*`; `appcore/src/download.rs`).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -235,6 +236,28 @@ object CoreNative {
     fun experimentFormJson(fields: Array<String>): String =
         runCatching { nativeExperimentFormJson(fields) ?: "" }.getOrElse { "" }
 
+    // ---- Step 4b (v1.42.0): download status lines (appcore/src/download.rs) ----
+
+    /** Status line of the batch start: "Downloading N file(s) → target…"; "" on failure. */
+    fun downloadBegin(files: Int, target: String): String =
+        runCatching { nativeDownloadBegin(files, target) ?: "" }.getOrElse { "" }
+
+    /** Status line of file [index] (1-based) of [files]: name and byte sizes; "" on failure. */
+    fun downloadProgress(index: Int, files: Int, target: String, path: String, have: Long, total: Long): String =
+        runCatching { nativeDownloadProgress(index, files, target, path, have, total) ?: "" }.getOrElse { "" }
+
+    /** Status line of one failed file: "Failed path: error"; "" on failure. */
+    fun downloadFailed(path: String, error: String): String =
+        runCatching { nativeDownloadFailed(path, error) ?: "" }.getOrElse { "" }
+
+    /** Final status line of the batch: "Download finished: ok/files files verified → target."; "" on failure. */
+    fun downloadFinished(ok: Int, files: Int, target: String): String =
+        runCatching { nativeDownloadFinished(ok, files, target) ?: "" }.getOrElse { "" }
+
+    /** Fixed download texts as a flat list: [IDLE, BUSY]; failure → empty list. */
+    fun downloadFixed(): List<String> =
+        runCatching { nativeDownloadFixed()?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
     private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
     private external fun nativeDatasetsFormJson(fields: Array<String>): String?
     private external fun nativeTrainingFormFromJson(json: String): Array<String>?
@@ -246,4 +269,9 @@ object CoreNative {
     private external fun nativeVocabularyFormJson(fields: Array<String>): String?
     private external fun nativeExperimentFormFromJson(json: String): Array<String>?
     private external fun nativeExperimentFormJson(fields: Array<String>): String?
+    private external fun nativeDownloadBegin(files: Int, target: String): String?
+    private external fun nativeDownloadProgress(index: Int, files: Int, target: String, path: String, have: Long, total: Long): String?
+    private external fun nativeDownloadFailed(path: String, error: String): String?
+    private external fun nativeDownloadFinished(ok: Int, files: Int, target: String): String?
+    private external fun nativeDownloadFixed(): Array<String>?
 }
