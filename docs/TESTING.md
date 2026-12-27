@@ -72,10 +72,11 @@ JNI, `-Dima.tree=`, `-Dima.meta=`, `-Dima.saved=`, `-Dima.forms=1`; commands in 
 folder verified with fault messages) calls `sha256File` and `verifyManifest` through
 `CoreNative`; since v1.37.0 `CoreHfTest` (3 tests: parity with the replaced `fetchTree` loop,
 flat row layout, `firstFile` against the replaced Kotlin oracle incl. non-breaking spaces and
-the 512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (4 tests
-since v1.41.0: `searchRowsOf` and typed `metaFromBodies` against the replaced Kotlin oracles
+the 512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (5 tests
+since v1.41.1: `searchRowsOf` and typed `metaFromBodies` against the replaced Kotlin oracles
 with org.json on 11 metadata cases and invalid bodies, `configSplitIndex` on the typed
-metadata, and the flat JNI field layout through `metaFields`) calls `searchRows` and
+metadata, the flat JNI field layout through `metaFields`, and `metaFromFields` fail-safe
+lists) calls `searchRows` and
 `metaFields` (the flat `Meta` fields since v1.41.0; `metaJson` text until v1.40.1); since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
 against the v1.38.1 composed path `oldFromSearch(q, Datasets.searchRowsOf(body), …)` since
 v1.39.1 (numeric ids, numeric-string counts, non-object stop) on 10 search bodies × 3 queries,
@@ -871,6 +872,36 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.41.1 Audit fixes for Rust core step 4a (emulator API 37, x86_64, build 518)
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 35 passed on Windows (36 on Unix
+  hosts), 0 warnings; `lib.rs` version test `ima_core 0.7.1 (Rust)`; `hfmeta.rs` 4 tests
+  unchanged (`meta_fields` preallocates `9 + …`, output identical).
+- Host JVM: 154 tests in 23 classes, 0 failed (`CoreMetaTest` 5 tests: the four v1.41.0 tests
+  plus `metaFromFieldsIsFailSafeOnShortAndOddLists` — 0..5 fields → `Meta(ok = false, error =
+  "parse error")`; header only → ok with defaults; non-numeric downloads/counts → 0; negative
+  counts → 0; huge count capped to the list size and bounded; truncated config-file triples and
+  an extra tail field never throw; `ConfigSplitIndexTest` 9 tests unchanged).
+- Build 518: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 4m 59s, 0 warnings, 154 tests. No behavior change; benches not re-run (`meta_fields` output
+  identical, the v1.41.0 table and digests stay the reference).
+- Android libraries rebuilt (NDK 28.2.13676358, Android 29, 41 JNI exports each,
+  `nativeMetaFields` present): `libima_core.so` arm64-v8a 645,056 B, x86_64 722,944 B; stripped
+  with `llvm-strip --strip-unneeded`.
+- APK: 12,473,897 B, SHA-256 `14405f8f126d2b977fc3f5611dfb8e3d1ca7757c912840b01ccc9e34d3a2fa02`,
+  versionName 1.41.1, versionCode 72, cert `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`,
+  ABIs arm64-v8a + x86_64, packaged `libima_core.so` sizes 645,056 / 722,944 B.
+- Emulator (v1.41.1 over v1.41.0 data; crash buffer cleared): install Success, `dumpsys package`
+  versionCode 72 / versionName 1.41.1; restored saved Datasets inspection `Salesforce/wikitext`
+  shows the typed metadata card `Revision: b08601e04326c79dfdd32d625aee71d232d685c3 | License:
+  ["cc-by-sa-3.0","gfdl"] | Gated: false | Last modified: 2024-01-04T16:49:18.000Z | Configs (4):
+  wikitext-103-raw-v1, wikitext-103-v1, wikitext-2-raw-v1, wikitext-2-v1 | Splits (3): test, train,
+  validation`; Hardware subtitle `Computed by the Rust core: ima_core 0.7.1 (Rust).` (the first
+  scripted Hardware tap missed; a direct second tap read it); 0 crash-buffer lines.
+- Updater: Updater: before `Check now` the stored check (2026-12-26 19:44:05) read `Installed: v1.41.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.41.1 (latest release: v1.41.0). / Last check: 2026-12-26 19:44:05`; after attempt 0 (19:51:38) `Up to date: v1.41.1 (latest release: v1.41.1). / Last check: 2026-12-26 19:51:38`; 0 crash lines..
+- Not exercised: arm64 device, physical phone, phone-side benchmark, gated-access path; the
+  Automatic prototype download path was not re-run on the emulator.
 
 ### v1.41.0 Rust core step 4a (emulator API 37, x86_64, build 517)
 

@@ -6,6 +6,41 @@ v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.1
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0, v1.39.1 and v1.40.0 work;
 2026-12-27 for the v1.40.1, v1.41.0 and v1.41.1 work).
 
+## v1.41.1 — 2026-12-27
+
+**Audit fixes for Rust core step 4a: `metaFromFields` fail-safe test, exact KDoc, README release
+record, bench/doc corrections.** `ima_core` 0.7.1, versionCode 72. No change to the model
+specification, weights, checkpoints, dataset downloads, stored JSON shapes, prefs keys or JNI
+names; the only core change is the exact preallocation in `hfmeta::meta_fields` (output
+identical).
+
+- **`metaFromFields` fail-safe paths tested (`CoreMetaTest.kt`, `Datasets.kt`).** New test
+  `metaFromFieldsIsFailSafeOnShortAndOddLists` calls `Datasets.metaFromFields` directly: 0..5
+  fields → `Meta(ok = false, error = "parse error")`; header-only → ok with defaults and empty
+  lists; non-numeric downloads/counts → 0; negative counts → 0; a huge count (`999999999`) is
+  capped to the list size and bounded; a list truncated inside the config-file triples and an
+  extra tail field never throw. `CoreMetaTest` 5 tests, 154 JVM tests in 23 classes. The KDoc
+  now states the exact behaviour (absent, negative or non-numeric count reads 0; counts capped
+  to the list size; a list truncated before a count slot reads that slot as an item, safe and
+  bounded).
+- **README release record.** Install section names `dist/IMA-Trainer-1.41.1.apk` (version
+  1.41.1, versionCode 72, 154 tests); Releases table adds v1.41.1 and the missing v1.41.0 row;
+  project layout line describes `hfmeta.rs` as "HF search and typed metadata"; CHANGELOG intro
+  dates include 2026-12-27 (v1.40.1, v1.41.0, v1.41.1).
+- **Bench and doc corrections.** Pure Rust bench runs are 3 warm-up + 15 runs (was 7); speed
+  wording matches the table (wikitext 7.9× pure / 4.9× JNI, github-code 3.9× / 4.1×, small
+  inputs 9-18× pure, noisy); the 85-byte splits body is described as the dolma viewer-disabled
+  error reused for lmsys and Trelis as a same-length input; `docs/ARCHITECTURE.md` puts
+  `nativeMetaJson` at v1.38.0 and `nativeMetaFields` at v1.41.0.
+- **Core nit.** `hfmeta::meta_fields` preallocates `9 + …` instead of `16 + …`; `ima_core` 0.7.1,
+  libraries 645,056 / 722,944 B.
+- **Checks.** 35 Rust tests on Windows (36 on Unix), 0 warnings; build 518
+  `:app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL in 4m 59s, 0 warnings, 154
+  tests; APK 12,473,897 B `14405f8f…d3a2fa02` (versionCode 72, cert unchanged); emulator (API 37,
+  x86_64, over v1.41.0 data): install Success, subtitle `ima_core 0.7.1 (Rust)`, restored
+  `Salesforce/wikitext` typed metadata card, 0 crash lines; updater before `latest release:
+  v1.41.0`, after `v1.41.1`.
+
 ## v1.41.0 — 2026-12-27
 
 **Rust migration step 4a: dataset metadata read in the Rust core as a typed `Datasets.Meta`.**

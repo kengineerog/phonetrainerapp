@@ -5,6 +5,100 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.41.1: audit fixes for Rust core step 4a (fail-safe test, KDoc, README record, bench notes)
+
+### 1. What problem or opportunity was identified
+
+The v1.41.0 audit (one run, after the code and docs were pushed) scored spec 7, design 7,
+correctness 8, quality 7. It confirmed the step 4a work (typed `Meta`, flat `meta_fields`,
+`nativeMetaFields` replacing `nativeMetaJson` with 41 exports, equal field digests, 153 JVM
+tests, build 517 with 0 warnings, emulator + updater, release asset digest) and named these
+gaps: the `Datasets.metaFromFields` fail-safe paths ("short or odd lists never throw",
+"counts capped", "missing fields stay defaults") rested on manual probing only and the KDoc
+wording was not exact; the README install section still named the deleted v1.40.1 APK and the
+Releases table had no v1.41.0 row; `docs/CHANGELOG.md` intro dates stopped at v1.40.0; two docs
+said the pure Rust meta bench used 7 runs (it uses 15); the speed sentence did not match the
+table; the 85-byte splits note called all three datasets viewer-disabled (only dolma is; the
+file is reused for lmsys and Trelis); `docs/ARCHITECTURE.md` listed `nativeMetaFields` under
+v1.38.0; `meta_fields` preallocated 7 slots too many; README described `hfmeta.rs` as "HF
+search and metadata JSON". Design notes (mirrored flat-layout decoders, the size of
+`Datasets.kt`, dead text in the oracle) were left: no behavior risk, small cost, and a patch
+should stay small.
+
+### 2. Investigation
+
+- Read `appcore/src/hfmeta.rs` (`meta_fields`), `app/src/main/java/com/iqmax/ima/Datasets.kt`
+  (`metaFromFields`), `CoreNative.kt` (`metaFields`), `CoreMetaTest.kt` and the bench harnesses.
+- Probed `Datasets.metaFromFields` and `CoreNative.metaFields` through the host library
+  (temp `AuditProbe.java`, outside the repo): 0/5-field lists → parse error; header only → ok
+  with defaults; non-numeric and negative counts → 0; counts `999999999` complete at once
+  (capped to the list size); a 10-field list `…,"2","c1","0","0"` gives `configs=[c1, 0]` (a
+  count slot read as an item), which the KDoc now states; invalid JNI bodies → `[]`; wikitext
+  → 52 fields with header `[Salesforce/wikitext, b08601…, ["cc-by-sa-3.0","gfdl"], false,
+  2024-01-04T16:49:18.000Z, 4492747]`.
+- Checked `examples/bench.rs` (meta and search use `runs = 15`; Java `MetaBench` 4 warm-up +
+  7 runs), the Step 4a table ratios (wikitext 1.024/0.13 = 7.9× pure, 1.024/0.21 = 4.9× JNI;
+  github-code 4.833/1.25 = 3.9×, 4.833/1.17 = 4.1×; small inputs 9-18× pure) and the saved
+  splits files (`splits_dolma.json` 85 B error text reused for lmsys and Trelis).
+
+### 3. Changes
+
+- `app/src/test/java/com/iqmax/ima/CoreMetaTest.kt`: new test
+  `metaFromFieldsIsFailSafeOnShortAndOddLists` (0..5 fields → `Meta(ok = false, error = "parse
+  error")`; header only → ok with defaults; non-numeric downloads/counts → 0; negative counts →
+  0; huge count capped to the list size and bounded; truncated config-file triples and an extra
+  tail field never throw). `CoreMetaTest` 5 tests, 154 JVM tests in 23 classes.
+- `app/src/main/java/com/iqmax/ima/Datasets.kt`: exact `metaFromFields` KDoc (absent, negative
+  or non-numeric count reads as 0; counts capped to the list size; a list truncated before a
+  count slot reads that slot as an item, safe and bounded).
+- `appcore/src/hfmeta.rs`: `meta_fields` preallocates
+  `9 + configs + splits + 3 * config_files` instead of `16 + … + 4 * config_files`; output
+  unchanged. Version: `ima_core` 0.7.0 → 0.7.1 (`Cargo.toml`, `Cargo.lock`, lib.rs version
+  test), app 1.41.0 → 1.41.1, versionCode 71 → 72 (`app/build.gradle.kts`). Android libraries
+  rebuilt (both ABIs, stripped): `645,056` / `722,944` B, 41 exports each. APK rebuilt to
+  `dist/IMA-Trainer-1.41.1.apk` (old APK removed).
+- Docs: README (v1.41.1 bullet, 154 tests, `ima_core` 0.7.1 / lib sizes, `hfmeta.rs`
+  description, install `dist/IMA-Trainer-1.41.1.apk` / version 1.41.1 / versionCode 72,
+  Releases table v1.41.1 + v1.41.0 rows, emulator v1.41.1 row), CHANGELOG (v1.41.1 section,
+  intro dates incl. v1.40.1/v1.41.0/v1.41.1), DEVELOPMENT_LOG (this entry), PROJECT_STATUS
+  (1.41.1/72, build 518, 154 tests, emulator/updater, Done in v1.41.1), TESTING (v1.41.1
+  section, `CoreMetaTest` 5 tests, bench counts), ARCHITECTURE (`ima_core` 0.7.1, 154 tests,
+  722,944 B, JNI timeline), FEATURES (ima_core 0.7.1, sizes, v1.41.1 row), RUST_MIGRATION
+  (sizes, code size, step 4a audit-fix bullet, roadmap, rollback, component table).
+
+### 4. Checks and results
+
+- Rust: `cargo test --release --offline --locked` → 35 passed on Windows (36 on Unix hosts),
+  0 warnings.
+- Build 518: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 4m 59s, 0 warnings, 154 tests in 23 classes, 0 failed (`CoreMetaTest` 5).
+- Android libraries rebuilt (NDK 28.2.13676358, Android 29, 41 JNI exports each,
+  `nativeMetaFields` present): arm64-v8a 645,056 B, x86_64 722,944 B; stripped.
+- APK 12,473,897 B, SHA-256 `14405f8f126d2b977fc3f5611dfb8e3d1ca7757c912840b01ccc9e34d3a2fa02`,
+  versionCode 72 / versionName 1.41.1, cert SHA-256 `ee3194a2…40853` (unchanged), both ABIs,
+  packaged `libima_core.so` 645,056 / 722,944 B.
+- Benchmarks: not re-run; `meta_fields` output is unchanged, the v1.41.0 numbers and equal
+  digests stay the reference.
+- Emulator (API 37, x86_64, over the v1.41.0 data, crash buffer cleared): install Success;
+  `dumpsys package` versionCode 72 / versionName 1.41.1; Hardware subtitle `Computed by the
+  Rust core: ima_core 0.7.1 (Rust).` (a direct second tap read it; the first scripted tap
+  missed); restored Datasets inspection `Salesforce/wikitext`: `Revision: b08601e0… | License:
+  ["cc-by-sa-3.0","gfdl"] | Gated: false | Last modified: 2024-01-04T16:49:18.000Z | Configs
+  (4): wikitext-103-raw-v1, wikitext-103-v1, wikitext-2-raw-v1, wikitext-2-v1 | Splits (3):
+  test, train, validation`; crash buffer: 0 `iqmax` / `FATAL` lines.
+- Updater: Updater: before the release, the stored check at 19:44:05 read `Installed: v1.41.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.41.1 (latest release: v1.41.0). / Last check: 2026-12-26 19:44:05`. After publishing: attempt 0 (19:51:38) `Up to date: v1.41.1 (latest release: v1.41.1). / Last check: 2026-12-26 19:51:38`, 0 crash lines..
+- Release: v1.41.1, id `499147384`, tag `v1.41.1`, asset `IMA-Trainer-1.41.1.apk` 12,473,897 B
+  digest `sha256:14405f8f…d3a2fa02`; body PATCHed with the updater line (starts with
+  `rel_1411.md`). Commit `cd70ff2` (code) and the docs commit; remote main verified.
+
+### 5. What remains open
+
+The remaining prefs/JSON glue (`PrototypePrefs` stays Kotlin) and the small pure modules
+(`DownloadText`, `ConfigSplit`, `RestoreIndex`, roadmap item 4); arm64 device check, phone
+benchmark and gated-access path are still not covered. Mirrored flat-layout decoders (the
+Java bench decoder can drift if the layout grows; the test pin catches it) and the size of
+`Datasets.kt` stay as they are. No second audit of this patch (one audit per round).
+
 ## 2026-12-27 — v1.41.0: Rust core step 4a — dataset metadata read in the core (typed `Datasets.Meta`)
 
 ### 1. What problem or opportunity was identified

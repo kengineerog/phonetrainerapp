@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` with typed `Meta` fields since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
@@ -483,7 +483,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.7.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.7.1, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -635,7 +635,7 @@ ExperimentForm):
   manifest verified and fault messages; v1.36.1 adds cap and UTF-16 assertions) calls `sha256File` and `verifyManifest` through
   `CoreNative`; since v1.37.0 `CoreHfTest` (3 tests: parity with the replaced tree loop and the
   old-Kotlin `firstFile` oracle, flat 4-field row layout, non-breaking-space trim and the
-  512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (4 tests
+  512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (5 tests since v1.41.1, incl. the `metaFromFields` fail-safe lists
   since v1.41.0: search rows and typed metadata against the replaced Kotlin oracles, parse
   errors, the typed metadata read by `configSplitIndex`, the flat JNI field layout) calls
   `searchRows` and `metaFields`; since v1.39.0
@@ -646,14 +646,14 @@ ExperimentForm):
   with its clamp bodies inlined, every Kotlin choice list and default pinned through the
   core, numeric-string rules, duplicate-key difference, `null` input) calls the form
   functions; `StreamIdentityTest.hashFile*` runs
-  the Rust file hash. 153 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
+  the Rust file hash. 154 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
   typed `Datasets.Meta` with the org.json oracle and pins the flat JNI layout; since v1.40.0 `CoreFormsTest` compares the
   five saved forms with the v1.39.1 org.json code; v1.40.1 inlines the old clamp bodies in
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
 * Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (645,056 B) and `x86_64`
-  (722,928 B), NDK 28.2.13676358, Android 29, 41 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+  (722,944 B), NDK 28.2.13676358, Android 29, 41 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
