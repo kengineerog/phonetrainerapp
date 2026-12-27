@@ -147,7 +147,6 @@ class CoreReportTest {
             JSONObject().put("sampleCandidates", JSONArray().put(JSONObject().put("inMask", JSONObject.NULL).put("readable", 3))))
         for (r in results) assertEquals("summary $r", oldSampleSummary(r), PrototypeReport.sampleSummary(r))
         assertEquals("", CoreNative.protoReportSampleSummary("not json"))
-        assertEquals(oldLongSampleMeta(JSONObject()), CoreNative.protoReportLongSampleMeta("not json"))
     }
 
     @Test fun longSampleMetaAndBlockMatchTheReplacedKotlinRules() {
@@ -179,6 +178,7 @@ class CoreReportTest {
             JSONObject())
         for (r in results) assertEquals("block $r", oldLongSampleBlock(r), PrototypeReport.longSampleBlock(r))
         assertEquals("", CoreNative.protoReportLongSampleBlock("not json"))
+        assertEquals(oldLongSampleMeta(JSONObject()), CoreNative.protoReportLongSampleMeta("not json"))
     }
 
     @Test fun manualLineMatchesTheReplacedKotlinRule() {

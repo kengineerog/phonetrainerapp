@@ -724,7 +724,8 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   field readers `opt_int` (`optInt`), `opt_long` (`optLong`), `opt_bool` (`optBoolean`) and
   `opt_string` (`optString`), moved from `forms.rs` and `hf.rs` without behavior change;
   `decimal_low::<BITS>` (const generic, 32 or 64 bits) is the number core. 2 host unit tests.
-  Used by `forms.rs`, `hf.rs`, `hfmeta.rs` and `streamidentity.rs`.
+  Used by `forms.rs`, `hf.rs`, `hfmeta.rs`, `streamidentity.rs`, `protohistory.rs`, `protoeval.rs`
+  and `protoreport.rs`.
 * `appcore/src/netupdate.rs` (v1.49.6, step 4g): `version_newer(remote, local)` (the `Updates.isNewer`
   rule: trim, one leading `v`, then one leading `V`, cut at the first `-`, then the first `+`,
   numeric dot parts as 32-bit numbers, a missing or non-numeric part counts as 0, equal is not
@@ -768,7 +769,7 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   `CUSTOM_CHUNKS_MAX` (4,096), `RATE_CHOICES` (1.0, 0.5, 0.25, 0.125, 2.0, 4.0), `AUTO_BUDGETS`
   (Quick 32 / Standard 128 / Long 512 chunks; rate 1.0, 0.5, 0.5) and `BUDGET_PREF_KEYS` (`quick`,
   `standard`, `long`, `custom`). `group_int(n)` and `group_long(n)` (Java `%,d` grouping for an
-  `Int` / a `Long`; shared with `protoeval.rs` and `protostream.rs`),
+  `Int` / a `Long`; shared with `protoeval.rs`, `protostream.rs` and `protoreport.rs`),
   `normalize_scale(scale)` (non-finite or <= 0 → 1.0, else clamped: the engine rule),
   `rate_label(scale)` (BigDecimal-style plain text of the normalized scale: 0.5 → "0.5", 2.0 → "2"),
   `rate_note(scale)` (" · learning rate ×<rate>" for a scale other than 1.0, else ""),
