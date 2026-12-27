@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
@@ -483,7 +483,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.7.1, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.8.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -492,7 +492,8 @@ dataset metadata; step 4a in v1.41.0 changed the metadata read to the typed `Met
 the flat `meta_fields` JNI form); step 3c (v1.39.0, audit fixes v1.39.1) added `src/prefs.rs` (saved Datasets
 results, summary and metadata JSON); step 3d (v1.40.0) added `src/forms.rs` (saved screen-form
 JSON: DatasetsForm, TrainingForm with its engine config JSON, TrainingExtras, VocabularyForm,
-ExperimentForm):
+ExperimentForm); step 4b (v1.42.0) added `src/download.rs` (Datasets download status lines of
+`DownloadText`):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -587,7 +588,16 @@ ExperimentForm):
   `DatasetsForm`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`
   (`toJson` / `fromJson` / `configJson` call the core; `clamped` = `fromJson(toJson(f))`;
   data classes, constants, spinner helpers, `DatasetsForm.keepListed` and prefs glue stay).
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (41 functions since
+* `appcore/src/download.rs` (v1.42.0, step 4b): `IDLE` = `"Idle."`, `BUSY` = `"A download is
+  already running"`, `begin(files, target)` (`"Downloading N file(s) → target…"`),
+  `progress(index, files, target, path, have, total)` (`"Downloading i/N → target: path\n"` +
+  `fmt_bytes(have)` + `" / "` + `fmt_bytes(total)`), `failed(path, error)` (`"Failed path:
+  error"`) and `finished(ok, files, target)` (`"Download finished: ok/N files verified →
+  target."`); counts, Unicode and newlines pass through unchanged; 2 host unit tests. Kotlin
+  caller: `DownloadText` (thin wrapper; `DatasetsScreen`).
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (46 functions since
+  v1.42.0: `nativeDownloadBegin`, `nativeDownloadProgress`, `nativeDownloadFailed`,
+  `nativeDownloadFinished` (texts) and `nativeDownloadFixed` (`String[2]` = idle, busy); 41 since
   v1.40.0: `nativeDatasetsFormFromJson`, `nativeDatasetsFormJson`,
   `nativeTrainingFormFromJson`, `nativeTrainingFormJson`, `nativeTrainingConfigJson`,
   `nativeTrainingExtrasFromJson`, `nativeTrainingExtrasJson`, `nativeVocabularyFormFromJson`,
@@ -624,7 +634,9 @@ ExperimentForm):
   `metaSavedFromJson` and `metaSavedJson`; since v1.40.0 the fail-safe `datasetsFormFromJson` /
   `datasetsFormJson`, `trainingFormFromJson` / `trainingFormJson` / `trainingConfigJson`,
   `trainingExtrasFromJson` / `trainingExtrasJson`, `vocabularyFormFromJson` /
-  `vocabularyFormJson`, `experimentFormFromJson` / `experimentFormJson`.
+  `vocabularyFormJson`, `experimentFormFromJson` / `experimentFormJson`; since v1.42.0 the
+  fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`,
+  `downloadFinished` and `downloadFixed` (`DownloadText` wraps them).
 * Host tests: Gradle task `buildCoreHost` (`cargo build --release --locked --lib` in
   `appcore/`; `--locked` since v1.35.1, no `--offline`, so a fresh clone can fetch the crates
   once and `Cargo.lock` stays exact) runs before `testDebugUnitTest` and sets `ima.core.dir` to
@@ -646,14 +658,16 @@ ExperimentForm):
   with its clamp bodies inlined, every Kotlin choice list and default pinned through the
   core, numeric-string rules, duplicate-key difference, `null` input) calls the form
   functions; `StreamIdentityTest.hashFile*` runs
-  the Rust file hash. 154 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
+  the Rust file hash; since v1.42.0 `DownloadTextTest` (3 tests: the batch status lines against
+  the v1.33.0 texts, byte units against `fmtBytes`, flat fixed list) calls the download
+  functions. 155 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
   typed `Datasets.Meta` with the org.json oracle and pins the flat JNI layout; since v1.40.0 `CoreFormsTest` compares the
   five saved forms with the v1.39.1 org.json code; v1.40.1 inlines the old clamp bodies in
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (645,056 B) and `x86_64`
-  (722,944 B), NDK 28.2.13676358, Android 29, 41 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (651,384 B) and `x86_64`
+  (729,880 B), NDK 28.2.13676358, Android 29, 46 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software

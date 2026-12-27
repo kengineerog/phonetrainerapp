@@ -77,7 +77,9 @@ since v1.41.1: `searchRowsOf` and typed `metaFromBodies` against the replaced Ko
 with org.json on 11 metadata cases and invalid bodies, `configSplitIndex` on the typed
 metadata, the flat JNI field layout through `metaFields`, and `metaFromFields` fail-safe
 lists) calls `searchRows` and
-`metaFields` (the flat `Meta` fields since v1.41.0; `metaJson` text until v1.40.1); since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
+`metaFields` (the flat `Meta` fields since v1.41.0; `metaJson` text until v1.40.1); since v1.42.0 `DownloadTextTest`
+(3 tests: the batch status lines and byte units through `CoreNative.download*`, flat fixed list)
+calls the download functions; since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
 against the v1.38.1 composed path `oldFromSearch(q, Datasets.searchRowsOf(body), …)` since
 v1.39.1 (numeric ids, numeric-string counts, non-object stop) on 10 search bodies × 3 queries,
 `resultsJson` and `resultsFromJson` against the replaced Kotlin code with org.json on stored
@@ -872,6 +874,50 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.42.0 Rust core step 4b: download status lines (`DownloadText`, emulator API 37, x86_64, build 519)
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 37 passed on Windows (38 on Unix
+  hosts), 0 warnings; `download.rs` 2 tests (batch lines of the v1.33.0 Kotlin object, fixed
+  texts, byte units, negative size as plain bytes, emoji/newline pass-through, zero counts);
+  `lib.rs` version test `ima_core 0.8.0 (Rust)`.
+- Host JVM: 155 tests in 23 classes, 0 failed (`DownloadTextTest` 3 tests: the two v1.33.0 tests
+  unchanged through JNI plus `byteUnitsAndFixedLinesComeFromTheCore`: flat fixed list
+  `[Idle., A download is already running]`, unit boundaries 0 B / 1 B / 1023 B / 1024 B / 2.0 KB
+  / 1 MB / 1.50 GB against the UI `fmtBytes`, literal `1.00 GB / 1.0 KB`, Unicode/emoji/newline
+  pass-through, zero count; `ConfigSplitIndexTest` 9 unchanged).
+- Build 519: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 4m 43s, 0 warnings, 155 tests.
+- Android libraries rebuilt (NDK 28.2.13676358, Android 29, 46 JNI exports each, the five
+  `nativeDownload*` present): `libima_core.so` arm64-v8a 651,384 B, x86_64 729,880 B; stripped
+  with `llvm-strip --strip-unneeded`.
+- APK: 12,480,461 B, SHA-256 `ef2af69531306ee20bfe4ec61637e264a6f384ec3cc10daf7bc670af08b6951e`,
+  versionName 1.42.0, versionCode 73, cert `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`,
+  ABIs arm64-v8a + x86_64, packaged `libima_core.so` sizes 651,384 / 729,880 B.
+- Emulator (v1.42.0 over v1.41.1 data; crash buffer cleared): install Success, `dumpsys package`
+  versionCode 73 / versionName 1.42.0; Hardware subtitle `Computed by the Rust core: ima_core
+  0.8.0 (Rust).`; restored Datasets inspection `Salesforce/wikitext` shows the typed metadata
+  card `Revision: b08601e04326c79dfdd32d625aee71d232d685c3 | License: ["cc-by-sa-3.0","gfdl"] |
+  Gated: false | Last modified: 2024-01-04T16:49:18.000Z | Configs (4): wikitext-103-raw-v1,
+  wikitext-103-v1, wikitext-2-raw-v1, wikitext-2-v1 | Splits (3): test, train, validation`.
+  Selected `wikitext-2-v1/validation-00000-of-00001.parquet  603.3 KB  [LFS sha256] ·
+  wikitext-2-v1/validation` (`Selected: 1 files · 603.3 KB`), tapped `Download selected`: the
+  transfer status showed `Download finished: 1/1 files verified → microSD (SDCARD).` (the
+  `DownloadText.finished` text built by the Rust core), then the manifest card `Target: microSD
+  (SDCARD) · free 508.0 MB of 510.0 MB | manifest: 5 verified files · 2.9 MB · 0 duplicates`
+  with the file row verified; the `Downloading …` progress line of the 603.3 KB file was too
+  fast to capture in a UI dump (begin and progress run in the same batch); 0 crash-buffer lines.
+- Updater: before the release, the stored check (2026-12-26 20:06:30) read `Installed: v1.42.0 ·
+  source: github.com/kengineerog/phonetrainerapp / Up to date: v1.42.0 (latest release: v1.41.1).`;
+  four `Check now` taps before publishing (20:10:09, 20:10:38, 20:11:13, 20:11:49) all read
+  `latest release: v1.41.1`. After publishing: attempt 0 (20:14:50) still `latest release: v1.41.1`
+  (publish lag); attempt 1 (20:15:19) `Up to date: v1.42.0 (latest release: v1.42.0). / Last check:
+  2026-12-26 20:15:19`; 0 crash lines.
+- Not exercised: the `Failed path: error` line on a device (host-tested in `DownloadTextTest`
+  through the core), the `BUSY` toast; arm64 device, physical phone, phone-side benchmark,
+  gated-access path.
+- No new benchmark: the four status lines are plain text formatting, far below one progress
+  tick (120 ms throttle per file); the step is for one core in Rust, not for speed.
 
 ### v1.41.1 Audit fixes for Rust core step 4a (emulator API 37, x86_64, build 518)
 

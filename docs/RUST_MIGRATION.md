@@ -7,13 +7,13 @@ rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permiss
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.41.1)
+## Where the code is (v1.42.0)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,669 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,362 lines, 154 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 4,028 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,703 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,382 lines, 155 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 4,190 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 645,056 B | 722,944 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1) |
+| `libima_core.so` | 651,384 B | 729,880 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -42,7 +42,7 @@ It stays Kotlin when it needs Android APIs (Activity, Views, SAF `DocumentFile`,
 `SharedPreferences`, `NotificationManager`, `Service`, `Process.getElapsedCpuTime()`), when it
 is the thin JNI wrapper, or when moving it would add JNI calls for no measurable benefit.
 
-## Component evaluation (v1.35.0, updated in v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.39.0, v1.39.1, v1.40.0, v1.40.1, v1.41.0 and v1.41.1)
+## Component evaluation (v1.35.0, updated in v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.39.0, v1.39.1, v1.40.0, v1.40.1, v1.41.0, v1.41.1 and v1.42.0)
 
 | Component | Where | Decision | Reason / step |
 |---|---|---|---|
@@ -50,12 +50,13 @@ is the thin JNI wrapper, or when moving it would add JNI calls for no measurable
 | Storage SAF access, token prefs, pickers (`Storage.kt`, `DatasetsScreen` pickers) | Kotlin | Stay Kotlin | Android platform APIs; tiny logic around them |
 | Tokenizer: encode, decode, parallel file encode, BPE trainer, vocab format | Rust | Already Rust | Moved in v1.10.0; host CLI and tests; measured in earlier rounds |
 | System checks texts and numbers (`SystemChecks`) | **Rust since v1.35.0** | **Moved (step 1)** | Pure deterministic logic, 6 existing JUnit tests as parity oracle, visible on the Hardware tab; small and safe first step |
-| Form and result parsing (`DatasetsForm`, `DatasetsResults`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`, `DownloadText`, `ConfigSplit`, `RestoreIndex`, `PrototypeStore`, `StreamIdentity`, `NetError`) | Kotlin | Candidate, step 2 | Pure logic with existing host tests; port module by module and keep the tests as the parity oracle through the host library. Measure the JSON parsing and text building before keeping it |
+| Form and result parsing (`DatasetsForm`, `DatasetsResults`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`, `ConfigSplit`, `RestoreIndex`, `PrototypeStore`, `StreamIdentity`, `NetError`) | Kotlin | Candidate, step 2 | Pure logic with existing host tests; port module by module and keep the tests as the parity oracle through the host library. Measure the JSON parsing and text building before keeping it |
 | HF tree JSON parsing (`Datasets.fetchTree` page rows, `HfAuth.firstFile`) | **Rust since v1.37.0** | **Moved (step 3a; audit fixes v1.37.1)** | `appcore/src/hf.rs` with `serde_json`: rules of the replaced Kotlin loops (trim set incl. non-breaking spaces since v1.37.1), flat 4-string row array per file; one JNI call per page; host, same session: fineweb page 2 21.97 ms (org.json) vs 4.05 ms pure, 7.70 ms through JNI (excl. JSONObject build); equal row checksums |
 | HF metadata and search JSON parsing (`Datasets.fetchMeta` pure part, `Datasets.search` rows) | **Rust since v1.38.0** | **Moved (step 3b)** | `appcore/src/hfmeta.rs` (`serde_json`): cardData configs/data_files, dataset_info object or array, served splits first, license/sha/gated/lastModified/downloads rules; search rows id/downloads/likes; baseline recorded first (org.json 20240303): search 8.38 ms → 0.49 ms pure / 1.14 ms JNI, wikitext metadata 1.63 → 0.15 / 0.14 ms, github-code 8.65 → 1.17 / 1.69 ms (host, same session); equal digests; step 4a (v1.41.0): typed `Meta`/`ConfigFile`, `meta` → `Option<Meta>`, `meta_fields` flat JNI form, `nativeMetaFields` replaces `nativeMetaJson`, Kotlin `Datasets.Meta` from flat fields (host 2026-12-27: wikitext 1.024 → 0.13 → 0.21 ms mean, equal field digests) | Audit fixes v1.41.1: `meta_fields` preallocates the exact field count (same output; `ima_core` 0.7.1); `Datasets.metaFromFields` fail-safe lists pinned in `CoreMetaTest` (5 tests) and exact KDoc; README release record, bench notes and JNI timeline corrected.
 | Saved Datasets JSON (`DatasetsResults` from the search body and stored JSON, stored dataset summary and metadata facts) | **Rust since v1.39.0; audit fixes v1.39.1** | **Moved (step 3c)** | `appcore/src/prefs.rs` (`serde_json`): results from a raw search body through `hfmeta::search_rows` (id as JSON text when not a string, counts via the 64-bit reader, non-object stops the page; v1.39.1 — v1.39.0 parsed the body itself), counts clamped 0..1e9, dedupe, 20 rows; stored results JSON (query and ids trimmed and cut, `savedAt` integer), summary (`id`, `files`, `bytes`, `gated`, `savedAt`) and metadata (`id`, `gated`, `sha`), old clamps; baseline recorded first (`tools/SavedBench.java`, org.json 20240303): saved `fineweb` response 2.325 ms → 0.395 ms pure / 0.731 ms JNI (v1.39.0 session), v1.39.1 session 2.810 → 0.565 / 0.822 ms; digest equal in all three |
 | Saved screen-form JSON (`DatasetsForm`, `TrainingForm` incl. engine `configJson`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`) | **Rust since v1.40.0** | **Moved (step 3d)** | `appcore/src/forms.rs` (`serde_json` 1.0.157 with `arbitrary_precision`): clamps, defaults, `from_json` / `to_json` and the Training engine config with the old org.json 20240303 field rules (`optInt` = `BigDecimal.intValue()`: `1e30` → 1073741824, `1e32` → 0; numeric strings strict, no spaces or `+`; `optBoolean` strings `"true"`/`"false"`); baseline recorded first (`tools/FormsBench.java`, org.json 20240303): fixed five-form workload host one session 1.649 / 0.901 ms → 0.067 / 0.058 ms pure / 0.582 / 0.282 ms JNI; digest `159e8f75…` equal in all three |
-| Remaining prefs glue and small pure modules (`PrefsJson` load/save, `PrototypePrefs` primitives; `DownloadText`, `ConfigSplit`, `RestoreIndex`) | Kotlin | Candidate, later step | Small shapes read once per action; `PrefsJson.str` is gone since v1.40.0; `DatasetsResults` / `DatasetSummary` JSON moved in step 3c; the metadata `JSONObject(text)` read moved in step 4a (v1.41.0) |
+| Datasets download status lines (`DownloadText`) | **Rust since v1.42.0** | **Moved (step 4b)** | `appcore/src/download.rs`: `IDLE`/`BUSY`, `begin`, `progress` (with `fmt_bytes`), `failed`, `finished`; 5 JNI exports (`nativeDownloadFixed` = `String[2]`), 46 in total; `CoreNative.download*` fail-safe wrappers, `DownloadText` thin wrapper; `DownloadTextTest` 3 tests as the parity oracle; no benchmark (text formatting far below one progress tick) |
+| Remaining prefs glue and small pure modules (`PrefsJson` load/save, `PrototypePrefs` primitives; `ConfigSplit`, `RestoreIndex`) | Kotlin | Candidate, later step | Small shapes read once per action; `PrefsJson.str` is gone since v1.40.0; `DatasetsResults` / `DatasetSummary` JSON moved in step 3c; the metadata `JSONObject(text)` read moved in step 4a (v1.41.0); `DownloadText` moved in step 4b (v1.42.0) |
 | Manifest verification and file SHA-256 (`Datasets.sha256File`, SAF verify step of `Datasets.download`, `CheckpointStore.verifyManifest`, `StreamIdentity.hash(File)`) | **Rust since v1.36.0** | **Moved (step 2)** | Streaming `sha2` hashing of files and detached SAF descriptors plus the checkpoint manifest rules in `appcore/src/hash.rs`; Java baseline recorded first (124–134 ms vs 85–96 ms per 64 MiB, host); `MessageDigest` remains in `StreamIdentity.hash(InputStream)` and in `Update.kt` (see its row) |
 | Checkpoint archive manifest check (`CheckpointStore.verifyManifest`) | **Rust since v1.36.0** | **Moved (step 2)** | Rules and hashing of `manifest.sha256` (same messages as before) in `appcore/src/hash.rs`; the 64 KiB cap is enforced in Rust since v1.36.1 too; Kotlin keeps its own cap as the first check, the manifest read, zip extraction and `BadArchive` |
 | APK update hash (`Update.kt`: `MessageDigest` while downloading and `sha256Hex(File)`) | Kotlin | Candidate, step 3 | One update download per release; the size and SHA-256 check of the downloaded APK is security-relevant and cannot be triggered on the emulator without a newer version. Listed in the inventory since the v1.36.1 audit; move only with a testable update path |
@@ -575,6 +576,48 @@ The first item of roadmap 4: the `Datasets.metaFromBodies` `JSONObject(text)` re
   restored, 0 crash lines; updater before `latest release: v1.40.1`, after `v1.41.0`.
 * Audit fixes (v1.41.1): `CoreMetaTest` 5 tests — new `metaFromFieldsIsFailSafeOnShortAndOddLists` calls `Datasets.metaFromFields` directly (0..5 fields → parse error; absent, negative or non-numeric counts → 0; huge counts capped to the list size; truncated triples and extra tail fields never throw), KDoc exact; `meta_fields` preallocates `9 + …` (same output, `ima_core` 0.7.1); README install/Releases record, CHANGELOG dates, bench counts and wording, the 85-byte splits note and the JNI timeline corrected. Build 518 (4m 59s, 0 warnings, 154 JVM tests), libraries 645,056 / 722,944 B, APK 12,473,897 B `14405f8f…d3a2fa02`, versionCode 72; emulator: install over v1.41.0 data, `ima_core 0.7.1 (Rust)`, restored typed metadata card, 0 crash lines; benches not re-run (output unchanged).
 
+## Step 4b (v1.42.0): Datasets download status lines (`DownloadText`)
+
+The Rust migration roadmap item 4 lists the remaining small pure modules one at a time;
+`DownloadText` is the first. The Kotlin object built four status lines and two fixed texts for
+the Datasets-tab download batch (v1.33.0); the strings are UI text only and no data format
+depends on them. Moving them puts all Datasets-tab text in the core and keeps the existing
+`DownloadTextTest` as the parity oracle through the host library.
+
+- `appcore/src/download.rs` (99 lines): `IDLE` = `"Idle."`, `BUSY` = `"A download is already
+  running"`; `begin(files, target)` = `"Downloading N file(s) → target…"`;
+  `progress(index, files, target, path, have, total)` = `"Downloading i/N → target: path\n"` +
+  `fmt_bytes(have)` + `" / "` + `fmt_bytes(total)` (the shared `fmt_bytes` of `lib.rs`, the same
+  sizes as the manifest text and UI `fmtBytes`); `failed(path, error)` = `"Failed path: error"`;
+  `finished(ok, files, target)` = `"Download finished: ok/N files verified → target."`. Counts
+  are `i32` and sizes `i64`, matching the Kotlin signatures; counts, Unicode (arrow, ellipsis,
+  emoji) and newlines pass through unchanged; the core does not clamp caller numbers. 2 host
+  unit tests.
+- `appcore/src/bridge.rs`: 5 new exports (46 in total): `nativeDownloadBegin(files, target)`,
+  `nativeDownloadProgress(index, files, target, path, have, total)`,
+  `nativeDownloadFailed(path, error)`, `nativeDownloadFinished(ok, files, target)` return the
+  text; `nativeDownloadFixed()` returns `String[2]` = idle, busy.
+- Kotlin: `CoreNative.kt` adds fail-safe wrappers (`downloadBegin`, `downloadProgress`,
+  `downloadFailed`, `downloadFinished` → `""` on a failed call; `downloadFixed` → empty list);
+  `DownloadText.kt` becomes a thin wrapper: `IDLE`/`BUSY` read lazily from the core (`""` on a
+  failed call), the four functions delegate. `DatasetsScreen` is unchanged.
+- Tests: `DownloadTextTest` (3 tests) — the two v1.33.0 tests are unchanged and now run through
+  JNI; new `byteUnitsAndFixedLinesComeFromTheCore` checks the flat fixed list, unit boundaries
+  0 B / 1 B / 1023 B / 1024 B / 2.0 KB / 1 MB / 1.50 GB against the UI `fmtBytes`, a literal
+  `1.00 GB / 1.0 KB`, Unicode/emoji/newline pass-through and a zero count. Rust tests in
+  `download.rs` (2) pin the same lines; 37 Rust tests on Windows (38 on Unix).
+- No benchmark: the four status lines are plain text formatting (microseconds at most) and run
+  at most once per progress tick (120 ms throttle) per file; the step is for one core in Rust,
+  not for speed.
+- Checks: build 519 (4m 43s, 0 warnings, 155 JVM tests in 23 classes), 37 Rust tests on Windows
+  (38 on Unix), libraries 651,384 / 729,880 B (46 exports each), APK 12,480,461 B
+  `ef2af695…08b6951e`, `ima_core` 0.8.0, versionCode 73; emulator: install over v1.41.1 data,
+  subtitle `ima_core 0.8.0 (Rust)`, restored Datasets card, a real download of
+  `wikitext-2-v1/validation-00000-of-00001.parquet` (603.3 KB) showed `Download finished: 1/1
+  files verified → microSD (SDCARD).` from the core, the progress line was too fast to capture in a UI dump, manifest `5 verified files · 2.9 MB · 0 duplicates`, 0 crash lines; updater before
+  `latest release: v1.41.1`, after `v1.42.0`. No behavior change; stored data, prefs keys and
+  the engine interface are unchanged.
+
 ## Benchmarks
 
 ### Step 1 (System checks)
@@ -816,13 +859,17 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    144 JVM tests; emulator verified); audit fixes **v1.39.1** (composed `hfmeta::search_rows`
    saved rows, 4 `prefs.rs` tests — 27 on Windows —, `ima_core` 0.5.1). **Next**: form modules and
    the remaining prefs JSON (`datasets_form_json`, the metadata `JSONObject` read).
-4. **v1.41.0 (done, step 4a) and the remaining small pure modules** — the dataset metadata
-   read moved in **v1.41.0** (typed `Datasets.Meta` from the core's flat fields; the
-   `JSONObject(text)` read is gone). Next: `DownloadText`, `ConfigSplit`, `RestoreIndex` one at a
-   time (`DatasetsResults` and `DatasetSummary` JSON moved in step 3c; all five screen forms
-   moved in step 3d; `PrototypePrefs` stays Kotlin because it stores primitives, not JSON), keeping
-   their JUnit tests as the parity oracle through the host library; these small modules move
-   for one core in Rust, not for speed.
+4. **v1.41.0 (step 4a), v1.42.0 (step 4b) and the remaining small pure modules** — the dataset
+   metadata read moved in **v1.41.0** (typed `Datasets.Meta` from the core's flat fields; the
+   `JSONObject(text)` read is gone); the Datasets download status lines (`DownloadText`) moved
+   in **v1.42.0** (`appcore/src/download.rs`, 5 JNI exports, 46 in total, `DownloadText` thin
+   wrapper, `DownloadTextTest` 3 tests, 37 Rust tests on Windows, 155 JVM tests, `ima_core`
+   0.8.0, libraries 651,384 / 729,880 B, APK 12,480,461 B; emulator verified with a real
+   download). Next: `ConfigSplit`, `RestoreIndex` one at a time (`DatasetsResults` and
+   `DatasetSummary` JSON moved in step 3c; all five screen forms moved in step 3d;
+   `PrototypePrefs` stays Kotlin because it stores primitives, not JSON), keeping their JUnit
+   tests as the parity oracle through the host library; these small modules move for one core in
+   Rust, not for speed.
 5. **C++ engine evaluation by module** — start with `spec.cpp` (golden JSON vectors) and
    `checkpoint.cpp` (golden files) only if parity is cheap; numerical kernels stay C++ unless
    a Rust port is bit-exact and faster on the phone. The engine JNI names and data formats do
@@ -838,7 +885,10 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   New interface: `CoreNative.*` in `libima_core.so`. Core JNI change in v1.41.0:
   `nativeMetaJson(id, body, splits) -> String` is replaced by `nativeMetaFields(id, body, splits)
   -> String[]` (flat fields); only `CoreNative.kt` calls it (41 exports, unchanged count).
-* The APK carries one new library (`libima_core.so`: 645,056 B arm64-v8a, 722,944 B x86_64 in v1.41.1 (645,056 / 722,928 B in v1.41.0, 649,848 / 726,320 B in v1.40.1, 649,176 / 725,616 B in v1.40.0), 41 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
+  Core JNI change in v1.42.0: 5 new functions `nativeDownloadBegin`, `nativeDownloadProgress`,
+  `nativeDownloadFailed`, `nativeDownloadFinished`, `nativeDownloadFixed` (46 exports; only
+  `CoreNative.kt` calls them).
+* The APK carries one new library (`libima_core.so`: 651,384 B arm64-v8a, 729,880 B x86_64 in v1.42.0 (645,056 / 722,944 B in v1.41.1, 645,056 / 722,928 B in v1.41.0, 649,848 / 726,320 B in v1.40.1, 649,176 / 725,616 B in v1.40.0), 46 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface
   depends on the Rust library. Each later step is similarly reversible because the Kotlin
@@ -863,8 +913,12 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   `CoreNative.metaJson` + `metaFromText` `JSONObject` read of `fetchMeta` (the v1.40.1 code; the
   org.json oracle is still in `CoreMetaTest.oldMeta`); metadata keys, stored data and the
   manifest are unchanged, so the Rust library can stay.
+  Step 4b rollback: restore the pure Kotlin `DownloadText` object (the v1.41.1 code, reproduced
+  in `DownloadTextTest`) and drop the five `nativeDownload*` exports; the texts are UI text only
+  and no data format, stored key or engine interface depends on them, so the Rust library can
+  stay.
 
-## Build and test commands (steps 1–4a)
+## Build and test commands (steps 1–4b)
 
 ```bash
 # host unit tests + benchmarks of the Rust core (in appcore/)

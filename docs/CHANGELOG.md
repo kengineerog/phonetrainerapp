@@ -4,7 +4,39 @@ Chronological record of meaningful application changes. Dates are UTC dates from
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0, v1.39.1 and v1.40.0 work;
-2026-12-27 for the v1.40.1, v1.41.0 and v1.41.1 work).
+2026-12-27 for the v1.40.1, v1.41.0, v1.41.1 and v1.42.0 work).
+
+## v1.42.0 — 2026-12-27
+
+**Rust core step 4b: Datasets download status lines (`DownloadText`) built in the core.**
+`ima_core` 0.8.0, versionCode 73. No change to the model specification, weights, checkpoints,
+dataset downloads, stored JSON shapes, prefs keys or the JNI names of earlier steps.
+
+- **Rust core (`appcore/src/download.rs`, new).** `IDLE` (`"Idle."`), `BUSY` (`"A download is
+  already running"`), `begin(files, target)`, `progress(index, files, target, path, have, total)`
+  (uses `fmt_bytes`, the shared byte-size text), `failed(path, error)` and `finished(ok, files,
+  target)`: the exact texts of the Kotlin object `DownloadText` (v1.33.0). Counts, Unicode
+  (arrow, ellipsis, emoji) and newlines pass through unchanged; the core does not clamp caller
+  numbers. 2 Rust tests (`download.rs`; 37 Rust tests on Windows, 38 on Unix hosts).
+- **JNI (`appcore/src/bridge.rs`, 46 exports, +5).** `nativeDownloadBegin`,
+  `nativeDownloadProgress`, `nativeDownloadFailed`, `nativeDownloadFinished` return the text
+  (`String`); `nativeDownloadFixed` returns `String[2]` = idle, busy.
+- **Kotlin.** `CoreNative.kt` adds fail-safe wrappers (`downloadBegin`, `downloadProgress`,
+  `downloadFailed`, `downloadFinished` return `""` on a failed call; `downloadFixed` returns an
+  empty list); `DownloadText.kt` becomes a thin wrapper (`IDLE`/`BUSY` read lazily from the core;
+  the four functions delegate). `DatasetsScreen` is unchanged.
+- **Tests.** `DownloadTextTest` stays the parity oracle through the host library: the two
+  v1.33.0 tests are unchanged, plus `byteUnitsAndFixedLinesComeFromTheCore` (flat fixed list;
+  unit boundaries 0 B / 1 B / 1023 B / 1024 B / 2.0 KB / 1 MB / 1.50 GB against the UI
+  `fmtBytes`; literal `1.00 GB / 1.0 KB`; Unicode, emoji and newline pass-through; zero
+  count). 3 tests, 155 JVM tests in 23 classes.
+- **Checks.** 37 Rust tests on Windows (38 Unix), 0 warnings; build 519
+  `:app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL in 4m 43s, 0 warnings, 155
+  tests; libraries 651,384 / 729,880 B (46 exports each); APK 12,480,461 B
+  `ef2af695…08b6951e`, versionCode 73, cert unchanged; emulator (API 37, x86_64, over v1.41.1
+  data): install Success, subtitle `ima_core 0.8.0 (Rust)`, restored Datasets card intact, a real download of `wikitext-2-v1/validation-00000-of-00001.parquet` (603.3 KB) showed `Download finished: 1/1 files verified → microSD (SDCARD).` from the core, 0 crash lines; updater
+  before `latest release: v1.41.1`, after `v1.42.0`. No new benchmark (text formatting far below
+  one progress tick; the step is for one core in Rust).
 
 ## v1.41.1 — 2026-12-27
 

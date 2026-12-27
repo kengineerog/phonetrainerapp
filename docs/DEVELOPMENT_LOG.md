@@ -5,6 +5,100 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.42.0: Rust core step 4b — Datasets download status lines in the core (`DownloadText`)
+
+### 1. What problem or opportunity was identified
+
+The Rust migration roadmap (item 4) lists the remaining small pure modules after step 4a:
+`DownloadText`, `ConfigSplit`, `RestoreIndex`, one at a time. `DownloadText` (v1.33.0) built the
+four status lines and two fixed texts of the Datasets-tab download batch in Kotlin; it was the
+first of the three and a clean, low-risk move: plain strings, the existing `fmt_bytes` helper
+in `lib.rs` for the byte sizes (already shared with the manifest text), and the existing host
+tests `DownloadTextTest` as the parity oracle. The goal is one owner for the Datasets-tab
+download texts in the Rust core and no behavior change.
+
+### 2. Investigation
+
+- `app/src/main/java/com/iqmax/ima/DownloadText.kt` (object: `IDLE`, `BUSY`, `begin`,
+  `progress`, `failed`, `finished`), `DownloadTextTest.kt` (2 tests), `DatasetsScreen.kt` (the
+  call sites: initial `IDLE` status line, `BUSY` toast, batch `begin`, `progress` with a 120 ms
+  throttle, `failed`, `finished`), `DatasetsDownloads.kt` (status kept in process-wide state).
+- `Ui.kt` `fmtBytes` and `appcore/src/lib.rs` `fmt_bytes` / `fmt_fixed` (Java-compatible half-up
+  rounding: B, KB 1 decimal, MB 1 decimal, GB 2 decimals), so the lines can use the core's own
+  formatter without a second size rule.
+- `CoreNative.kt` and `appcore/src/bridge.rs` patterns of steps 3c/3d: private externals with
+  fail-safe wrappers; flat `String[]` for fixed values (`hfmeta::meta_fields` as the model of a
+  small flat list).
+
+### 3. Changes
+
+- New `appcore/src/download.rs` (99 lines): `IDLE` = `"Idle."`, `BUSY` = `"A download is already
+  running"`, `begin(files, target)` = `"Downloading N file(s) → target…"`,
+  `progress(index, files, target, path, have, total)` = `"Downloading i/N → target: path\n"` +
+  `fmt_bytes(have)` + `" / "` + `fmt_bytes(total)`, `failed(path, error)` = `"Failed path:
+  error"`, `finished(ok, files, target)` = `"Download finished: ok/N files verified → target."`.
+  Counts are `i32`, sizes `i64`, matching the Kotlin signatures; counts, Unicode and newlines
+  pass through unchanged (no clamping). 2 Rust tests pin the same lines as the Kotlin oracle
+  plus unit boundaries, GB/KB sizes, a negative size (plain bytes), emoji/newline pass-through
+  and zero counts.
+- `appcore/src/bridge.rs`: 5 new exports (46 total): `nativeDownloadBegin`,
+  `nativeDownloadProgress`, `nativeDownloadFailed`, `nativeDownloadFinished` (texts) and
+  `nativeDownloadFixed` (`String[2]` = idle, busy). `lib.rs`: `pub mod download;`, module doc
+  bullet. `Cargo.toml` description updated.
+- `CoreNative.kt`: fail-safe wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`,
+  `downloadFinished` (`""` on failure) and `downloadFixed` (empty list on failure); 5 private
+  externals. KDoc header updated.
+- `DownloadText.kt`: thin wrapper; `IDLE`/`BUSY` read lazily from `CoreNative.downloadFixed()`
+  (`""` on a failed call), the four functions delegate. `DatasetsScreen.kt` unchanged.
+- `DownloadTextTest.kt`: class KDoc updated; the two v1.33.0 tests unchanged (now through JNI);
+  new `byteUnitsAndFixedLinesComeFromTheCore` (flat fixed list `[Idle., A download is already
+  running]`; sizes 0, 1, 1023, 1024, 2048, 1,048,575, 1,048,576 and 1,610,612,736 against the UI
+  `fmtBytes`; literal `1.00 GB / 1.0 KB`; Unicode/emoji/newline pass-through; zero count).
+- Version: `ima_core` 0.7.1 → 0.8.0 (`Cargo.toml`, `Cargo.lock`, lib.rs version test), app
+  1.41.1 → 1.42.0, versionCode 72 → 73 (`app/build.gradle.kts`). Android libraries rebuilt (both
+  ABIs, stripped): `651,384` / `729,880` B, 46 exports each. APK rebuilt to
+  `dist/IMA-Trainer-1.42.0.apk` (old APK removed).
+- Docs: README, CHANGELOG, DEVELOPMENT_LOG (this entry), PROJECT_STATUS, TESTING, ARCHITECTURE,
+  FEATURES, RUST_MIGRATION (step 4b section, component table, roadmap, sizes, rollback).
+
+### 4. Checks and results
+
+- Rust: `cargo test --release --offline --locked` → 37 passed on Windows (38 on Unix hosts),
+  0 warnings (`download.rs` 2 tests).
+- Host JVM: 155 tests in 23 classes, 0 failed (`DownloadTextTest` 3; the first Gradle run,
+  no test fixes needed).
+- Build 519: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 4m 43s, 0 warnings, 155 tests.
+- Android libraries rebuilt (NDK 28.2.13676358, Android 29, 46 JNI exports each, the five
+  `nativeDownload*` present): arm64-v8a 651,384 B, x86_64 729,880 B; stripped.
+- APK 12,480,461 B, SHA-256 `ef2af69531306ee20bfe4ec61637e264a6f384ec3cc10daf7bc670af08b6951e`,
+  versionCode 73 / versionName 1.42.0, cert SHA-256 `ee3194a2…40853` (unchanged), both ABIs,
+  packaged `libima_core.so` 651,384 / 729,880 B.
+- Benchmarks: no new benchmark (the four status lines are text formatting far below one
+  progress tick; the step is for one core in Rust); earlier benches not re-run.
+- Emulator (API 37, x86_64, over the v1.41.1 data, crash buffer cleared): install Success;
+  `dumpsys package` versionCode 73 / versionName 1.42.0; Hardware subtitle `Computed by the
+  Rust core: ima_core 0.8.0 (Rust).`; restored Datasets inspection `Salesforce/wikitext` card
+  intact (`Revision: b08601e0… | License: ["cc-by-sa-3.0","gfdl"] | Gated: false | Last
+  modified: 2024-01-04T16:49:18.000Z | Configs (4) … | Splits (3) …`); selected row
+  `wikitext-2-v1/validation-00000-of-00001.parquet  603.3 KB  [LFS sha256] · wikitext-2-v1/validation`
+  (`Selected: 1 files · 603.3 KB`), tapped `Download selected`: the transfer status showed
+  `Download finished: 1/1 files verified → microSD (SDCARD).` (the `DownloadText.finished`
+  text built by the Rust core), manifest `5 verified files · 2.9 MB · 0 duplicates`; the
+  progress line of the 603.3 KB file was too fast to capture in a UI dump (begin and progress
+  run in the same batch); crash buffer: 0 `iqmax` / `FATAL` lines.
+- Updater: before the release, the stored check at 20:06:30 read `Installed: v1.42.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.42.0 (latest release: v1.41.1). / Last check: 2026-12-26 20:06:30`; four checks before publishing (20:10:09, 20:10:38, 20:11:13, 20:11:49) all read `latest release: v1.41.1`. After publishing: attempt 0 (20:14:50) still `latest release: v1.41.1` (publish lag); attempt 1 (20:15:19) `Up to date: v1.42.0 (latest release: v1.42.0). / Last check: 2026-12-26 20:15:19`, 0 crash lines..
+- Release: v1.42.0, id `499163843`, tag `v1.42.0`, asset `IMA-Trainer-1.42.0.apk` 12,480,461 B
+  digest `sha256:ef2af695…08b6951e`; body PATCHed with the updater line (starts with
+  `rel_1420.md`). Commit `df5a22a` (code) and the docs commit; remote main verified.
+
+### 5. What remains open
+
+The remaining small pure modules `ConfigSplit` and `RestoreIndex` (roadmap item 4), the
+`PrefsJson` / `PrototypePrefs` prefs glue, and the C++ engine evaluation (item 5); arm64 device
+check, phone benchmark and gated-access path are still not covered. No second audit of this
+step (one audit per round).
+
 ## 2026-12-27 — v1.41.1: audit fixes for Rust core step 4a (fail-safe test, KDoc, README record, bench notes)
 
 ### 1. What problem or opportunity was identified
