@@ -5,6 +5,76 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.5: stop when no stream can be read, name skipped streams in the short-stream refusal, pure selection helpers
+
+### 1. What problem or opportunity was identified
+The audit of v1.49.4 named three gaps. (1) The "else the default dataset" leg was asserted but
+never exercised, and it was wrong: with streams that all cannot be read and no raw file, the run
+downloaded the default dataset under a false "No data yet" label. (2) A short readable stream
+plus unreadable fitting streams ended in a short-stream refusal that named only the short stream.
+(3) The new selection rules (recorded-name-unreadable for a continued run, skipped-name
+collection) lived inline in `AutoPrototype.findTokenStream` with a mutating out-parameter and no
+host test; the docs also duplicated the lead-in text of the v1.49.4 emulator lines.
+
+### 2. What was investigated
+`AutoPrototype.run` data step (no raw file branch), `findTokenStream`, `newestTokenStream`,
+`buildChecks`, `PrototypeFormat.pickReadableStream` / `isCheckpointStream`, the
+`shortStreamError` call, and the v1.49.4 docs and release body.
+
+### 3. What changes were implemented
+- `PrototypeFormat`: `savedStreamIndex(names, shas, savedSha, savedName)` (a candidate with the
+  recorded SHA-256 wins; otherwise a candidate with the recorded name whose SHA-256 is empty is
+  the checkpoint's unreadable own stream; a recorded name alone matches by name),
+  `skippedUnreadable(tokens, readable, need, chosen)` and `skippedUnreadableNote(names)`.
+- `Auto.kt`: `findTokenStream` uses the helpers and probes candidates one by one (open/close, no
+  read) until the first readable stream that fills the budget; after the fresh fallback, if
+  streams exist but none is readable and no raw file exists, the run throws
+  `PrototypeFormat.unreadableStreamError(newest stream name)` instead of downloading the default
+  dataset; the short-stream refusal appends `Skipped unreadable streams: <names>.` when unreadable
+  streams were skipped; `buildChecks` uses `skippedUnreadableNote`.
+- Tests `savedStreamIndexTakesTheRecordedStream` and
+  `skippedUnreadableListsNewerUnreadableFittingStreams`; versionCode 91 / "1.49.5".
+- Docs: v1.49.5 entries; v1.49.4 correction note in CHANGELOG and README; duplicated v1.49.4
+  emulator lead-ins fixed in README, CHANGELOG, DEVELOPMENT_LOG, TESTING and PROJECT_STATUS.
+
+### 4. Files and components affected
+`app/src/main/java/com/iqmax/ima/Auto.kt`, `app/src/main/java/com/iqmax/ima/PrototypeFormat.kt`,
+`app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`, `app/build.gradle.kts` (91 / 1.49.5),
+`dist/IMA-Trainer-1.49.5.apk`, README and `docs/`.
+
+### 5. Why this implementation was appropriate
+The three rules are now pure functions with host tests, so the bounds of the skipped list and the
+continued-run match order are verified without a device; `findTokenStream` only probes candidates
+until the first readable stream that fits (streams after it are not opened). Stopping with the
+unreadable-stream error when every stream is unreadable keeps the message accurate (the default
+dataset is not the answer when data exists) and uses the existing helper.
+
+### 6. Checks performed
+Build 537: the first run compiled the code with 0 Kotlin warnings and failed
+`savedStreamIndexTakesTheRecordedStream` on a wrong test expectation (the candidate list had a
+SHA-256 match, so the expected unreadable-name index was wrong); the test data was corrected, the
+source was not changed. Rerun: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease`
+→ BUILD SUCCESSFUL in 59 s, 185 tests in 24 classes, 0 failed, `grep -c '^w: '` = 0, no `warning`
+lines. Debug build (`assembleDebug`): BUILD SUCCESSFUL in 34 s, 0 warnings. Rust unchanged. APK
+12,542,417 B `e0cdd57b…9ea51898`, versionCode 91 / 1.49.5, cert unchanged, `libima_core.so`
+688,008 / 770,216 B. Emulator, debug build (same source, `run-as`), `ima_test2`, versionCode 91 /
+1.49.5 `install -r`: versionCode 91 / 1.49.5 `install -r` over the debug v1.49.4 build's data; all three `files/tokenized` streams chmod 000 and `files/imported/tiny.txt` moved out, fresh Custom 1 → ERROR `The token stream auto_1227_062141.tokens cannot be read (no read permission, or the file or document is missing). …` (newest stream), no new checkpoint; readable 2-token `zz_short.tokens` plus the three unreadable 163-token streams and no raw file, fresh Custom 2 → ERROR `The token stream zz_short.tokens has only 2 tokens left from token 0; the 2-chunk budget needs at least 18 tokens. Pick another token stream or checkpoint, or use a larger dataset. Skipped unreadable streams: auto_1227_062141.tokens, zz_check_1494.tokens, auto_1227_050340.tokens.`; streams restored to 644, `zz_short.tokens` removed, raw file back → fresh Custom 1 READY 23 s, `proto_1227_065957`, card `token stream auto_1227_062141.tokens · 163 tokens` (no skipped note); reset Quick/fresh; crash buffer 0 lines. Release APK on the main AVD `ima_test` (versionCode 91 / 1.49.5,
+installed over v1.49.4 data): versionCode 91 / 1.49.5; Custom 1 chunk, Continue from `proto_1227_063715` (304 tokens) → READY 25 s → `proto_1227_071208` (320 tokens, starts at token 304, 2.08 tok/s, 9,982 ms/chunk, EMA 15.324); card `✓ data: token stream input.txt_74793.tokens · 480,812 tokens` (no skipped note); reset to Quick/fresh; crash buffer 0 lines (one System UI ANR "Close app" on cold boot).
+
+### 7. Results
+v1.49.5 released: commit `181f927`, tag `v1.49.5`, release id `499684726`. The three audit gaps are
+closed; the next pass returns to priority 3 (declared tensors) or priority 2 (lower loss at small
+budgets).
+
+### 8. What remains unresolved
+- The error text still ends "or pick another stream"; the automatic flow has no stream picker,
+  but a fresh run falls back by itself and a continued run keeps the checkpoint's stream.
+- A SAF document that turns unreadable while the tree permission still checks as valid follows
+  the same probe path (the open fails), but only the internal-file case was exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.4: a fresh run skips an unreadable token stream and falls back
 
 ### 1. What problem or opportunity was identified
@@ -57,8 +127,8 @@ data was corrected, the source was not changed). Rerun:
 tests in 24 classes, 0 failed, `grep -c '^w: '` = 0, no `warning` lines. Debug build
 (`assembleDebug`): BUILD SUCCESSFUL in 34 s, 0 warnings. Rust unchanged. APK 12,541,153 B
 `a0fc51d3…ab822d64`, versionCode 90 / 1.49.4, cert unchanged, `libima_core.so` 688,008 / 770,216
-B. Emulator, debug build (same source, `run-as`), `ima_test2`: debug build (versionCode 90 / 1.49.4, `install -r` over the earlier debug build's data): `files/tokenized` held `auto_1227_050340.tokens` (652 B, 163 tokens) and a newer copy `zz_check_1494.tokens` made unreadable (`chmod 000`). Fresh Custom 1 chunk: READY in 20 s using the older readable `auto_1227_050340.tokens` (163 tokens, internal; 3.18 tok/s, 6,175 ms/chunk, EMA 10.312, next-token 6.701; vocabulary 357 reused; checkpoint `proto_1227_062037`), card data line `token stream auto_1227_050340.tokens · 163 tokens · skipped unreadable: zz_check_1494.tokens`. Both streams `chmod 000`: fresh run tokenized the raw `tiny.txt` into `auto_1227_062141.tokens` (163 tokens) → READY in 24 s (3.49 tok/s, 6,192 ms/chunk, EMA 10.312, next-token 6.701; checkpoint `proto_1227_062142`), data line `token stream auto_1227_062141.tokens · 163 tokens · skipped unreadable: zz_check_1494.tokens, auto_1227_050340.tokens`. Continued run with the recorded stream `auto_1227_062141.tokens` `chmod 000` while two readable streams fit: Continue → ERROR `Last automatic run failed: The token stream auto_1227_062141.tokens cannot be read (no read permission, or the file or document is missing). The run cannot train on it: restore read access, tokenize the file again, or pick another stream.` (it did not switch to another stream). `chmod 644` → Continue READY in 26 s → `proto_1227_062728` (`continued from proto_1227_062142 (16 tokens trained before this run)`, `starts at token 16`, 3.44 tok/s, 5,563 ms/chunk, EMA 10.475, next-token 6.177), data line without a skipped note. 0 crash lines. Release APK on the
-main AVD `ima_test` over v1.49.3 data: installed over v1.49.3 data (versionCode 90 / 1.49.4); Custom 1 chunk, Continue from `proto_1227_060325` (288 tokens trained) → READY in 27 s → `proto_1227_063715` (304 tokens, `starts at token 288`, 2.75 tok/s, 7,321 ms/chunk, EMA 15.104, next-token 9.235; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok), data line without a skipped note; spinners reset to Quick / fresh weights; crash buffer 0 lines (cold boot on the slow AVD showed a System UI ANR dialog, dismissed with "Close app").
+B. Emulator, debug build (same source, `run-as`), `ima_test2`, versionCode 90 / 1.49.4 `install -r` over the earlier debug build's data: `files/tokenized` held `auto_1227_050340.tokens` (652 B, 163 tokens) and a newer copy `zz_check_1494.tokens` made unreadable (`chmod 000`). Fresh Custom 1 chunk: READY in 20 s using the older readable `auto_1227_050340.tokens` (163 tokens, internal; 3.18 tok/s, 6,175 ms/chunk, EMA 10.312, next-token 6.701; vocabulary 357 reused; checkpoint `proto_1227_062037`), card data line `token stream auto_1227_050340.tokens · 163 tokens · skipped unreadable: zz_check_1494.tokens`. Both streams `chmod 000`: fresh run tokenized the raw `tiny.txt` into `auto_1227_062141.tokens` (163 tokens) → READY in 24 s (3.49 tok/s, 6,192 ms/chunk, EMA 10.312, next-token 6.701; checkpoint `proto_1227_062142`), data line `token stream auto_1227_062141.tokens · 163 tokens · skipped unreadable: zz_check_1494.tokens, auto_1227_050340.tokens`. Continued run with the recorded stream `auto_1227_062141.tokens` `chmod 000` while two readable streams fit: Continue → ERROR `Last automatic run failed: The token stream auto_1227_062141.tokens cannot be read (no read permission, or the file or document is missing). The run cannot train on it: restore read access, tokenize the file again, or pick another stream.` (it did not switch to another stream). `chmod 644` → Continue READY in 26 s → `proto_1227_062728` (`continued from proto_1227_062142 (16 tokens trained before this run)`, `starts at token 16`, 3.44 tok/s, 5,563 ms/chunk, EMA 10.475, next-token 6.177), data line without a skipped note. 0 crash lines. Release APK on the
+main AVD `ima_test` (versionCode 90 / 1.49.4, installed over v1.49.3 data): Custom 1 chunk, Continue from `proto_1227_060325` (288 tokens trained) → READY in 27 s → `proto_1227_063715` (304 tokens, `starts at token 288`, 2.75 tok/s, 7,321 ms/chunk, EMA 15.104, next-token 9.235; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok), data line without a skipped note; spinners reset to Quick / fresh weights; crash buffer 0 lines (cold boot on the slow AVD showed a System UI ANR dialog, dismissed with "Close app").
 
 ### 7. Results
 v1.49.4 released: commit `910dc90`, tag `v1.49.4`, release id `499650046`. The fresh-run fallback
