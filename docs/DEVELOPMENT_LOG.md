@@ -5,6 +5,110 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.13: Rust core migration step 4k — stream-choice rules and refusal texts of the automatic prototype in the core
+
+### 1. What problem or opportunity was identified
+After step 4j the automatic prototype still kept its stream rules and refusal texts in Kotlin
+(`PrototypeFormat`): `minStreamTokens`, `pickStream`, `pickReadableStream`, `savedStreamIndex`,
+`skippedUnreadable`, `skippedUnreadableNote`, `isCheckpointStream`, `offsetError`,
+`shortStreamError`, `streamMismatchError`, `unreadableStreamError` and `continueHint`. The
+migration plan moves these pure rules into the Rust core in step 4k, with behaviour unchanged.
+
+### 2. What was investigated
+`PrototypeFormat.kt` (lines 286-442), the callers (`AutoPrototype`, the Dashboard hint, the
+run card, the report), `PrototypeTextTest` (64 tests, the parity oracle), `protoformat.rs`
+(`group_int` / `group_digits`; the removed `group_long`), `hf.rs` (`trim_kotlin`,
+`take_utf16`), `bridge.rs` export and array patterns, `CoreNative.kt`, the `jni` 0.21 array
+API and the v1.49.12 docs. The stream texts group a `Long` (`%,d`), so a 64-bit grouping
+function is needed in `protoformat.rs`; the fingerprint cut of the mismatch text is Kotlin
+`String.take(12)`, which `hf::take_utf16` already matches.
+
+### 3. What changes were implemented
+- `appcore/src/protostream.rs` (new, 381 lines, 5 Rust tests): `min_stream_tokens`,
+  `pick_stream`, `pick_readable_stream`, `is_checkpoint_stream`, `saved_stream_index`,
+  `skipped_unreadable`, `skipped_unreadable_note`, `offset_error`, `short_stream_error`,
+  `stream_mismatch_error`, `unreadable_stream_error` and `continue_hint`. The three refusal
+  texts return "" when the run may start; counts are grouped with `protoformat::group_long`;
+  the fingerprint cut uses `hf::take_utf16`; `unreadable_stream_error` trims with Kotlin
+  `String.trim()` (`hf::trim_kotlin`).
+- `appcore/src/protoformat.rs` (498 lines, was 487, 5 tests): new `group_long(n: i64)`
+  (`pub(crate)`, `%,d` for a Long on the same `group_digits` helper); the grouping test now
+  covers `0`, `1,234,567`, `-1,234`, `i64::MAX` and `i64::MIN`.
+- `appcore/src/bridge.rs` (1,068 lines, was 880): `long[]` / `boolean[]` / `int[]` helpers
+  (`jlongs`, `jbools`, `int_array`) and 12 new `nativeProto*` exports:
+  `nativeProtoMinStreamTokens`, `nativeProtoPickStream`, `nativeProtoPickReadableStream`,
+  `nativeProtoSavedStreamIndex`, `nativeProtoSkippedUnreadable`, `nativeProtoSkippedUnreadableNote`,
+  `nativeProtoIsCheckpointStream`, `nativeProtoOffsetError`, `nativeProtoShortStreamError`,
+  `nativeProtoStreamMismatchError`, `nativeProtoUnreadableStreamError`,
+  `nativeProtoContinueHint`; 84 → 96 exports.
+- `appcore/src/lib.rs` (772 lines), `Cargo.toml`, `Cargo.lock`: `ima_core` 0.19.0, new module
+  in the crate docs, version test 0.19.0.
+- `CoreNative.kt` (640 lines, was 551): 12 fail-safe `proto*` wrappers (the Kotlin rule as
+  fallback for `protoMinStreamTokens`, `protoPickStream`, `protoPickReadableStream`,
+  `protoSavedStreamIndex`, `protoSkippedUnreadable`, `protoSkippedUnreadableNote`,
+  `protoIsCheckpointStream`; "" for `protoOffsetError`, `protoShortStreamError`,
+  `protoStreamMismatchError`, `protoUnreadableStreamError`, `protoContinueHint`);
+  `protoContinueHint` passes a `hasCount` flag and 0 for a null count.
+- `PrototypeFormat.kt` (411 lines, was 442): the 12 functions delegate; the Kotlin stream
+  rules and texts are removed; `offsetError`, `shortStreamError` and `streamMismatchError`
+  map an empty core text to `null`.
+- Tests: new `CoreStreamTest.kt` (195 lines, 4 tests):
+  `minStreamTokensAndPickStreamMatchTheReplacedKotlinRules`,
+  `readableAndSavedStreamChoiceMatchTheReplacedKotlinRules`,
+  `skippedUnreadableListAndNoteMatchTheReplacedKotlinRules`,
+  `refusalTextsMatchTheReplacedKotlinRules`; the oracle is the replaced Kotlin code and
+  `String.format(Locale.US, "%,d", …)`.
+- `app/build.gradle.kts`: versionCode 99, versionName 1.49.13; rebuilt `libima_core.so`;
+  `dist/IMA-Trainer-1.49.13.apk`.
+
+### 4. Which files and components were affected
+Rust: `appcore/src/protostream.rs` (new), `protoformat.rs`, `bridge.rs`, `lib.rs`,
+`Cargo.toml`, `Cargo.lock`. Kotlin: `CoreNative.kt`, `PrototypeFormat.kt`; test:
+`CoreStreamTest.kt` (new). Libraries: `jniLibs/{arm64-v8a,x86_64}/libima_core.so`.
+`app/build.gradle.kts`; `dist/IMA-Trainer-1.49.13.apk`; docs (README, CHANGELOG,
+DEVELOPMENT_LOG, PROJECT_STATUS, FEATURES, ARCHITECTURE, TESTING, RUST_MIGRATION).
+
+### 5. Why the chosen implementation was appropriate
+The stream rules and texts are pure functions with no Android dependency, so they fit the
+core under the migration plan. One `protostream.rs` module keeps the choice rules and the
+refusal texts together; the Kotlin API of `PrototypeFormat` stays the same, so callers do
+not change and the 64 existing `PrototypeTextTest` cases test the core through the same
+surface. Passing `LongArray` / `BooleanArray` / `Array<String>` keeps the bridge plain; the
+`int[]` return of `skippedUnreadable` needs one small array helper. Sharing `group_digits`
+keeps one decimal grouping rule for Int and Long counts.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --locked --offline` in `appcore/` → 78 passed on Windows (79 on
+  Unix hosts), 0 failed, no warnings (5 tests in `protostream.rs`, 5 in `protoformat.rs`, 5 in
+  `protoeval.rs`).
+- Libraries: rebuilt with NDK 28.2.13676358: arm64-v8a 753,616 B (+21,904), x86_64 844,736 B
+  (+25,944), 96 Java exports each (`llvm-nm -D`; 12 `nativeProto*` new); engine and tokenizer
+  unchanged.
+- Build 545: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 4m 17s, EXIT=0, 222 tests in 30 classes, 0 failed (`CoreStreamTest` 4 tests),
+  `grep -c '^w: '` = 0. APK 12,604,945 B `12dcbd683cedf666a9409a4bc3aab77caeda372f1223eaa21f776ec2b193c628`, versionCode 99 / 1.49.13, cert
+  unchanged, packaged `libima_core.so` 753,616 / 844,736 B.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.12 with its data): the v1.49.13 release APK (versionCode 99) was installed with `adb install -r` over the v1.49.12 app (versionCode 98) on its data (5 history entries, checkpoint proto_1227_125546, stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens); the v1.49.12 launch check at 13:39:21 downloaded v1.49.13 (`Update v1.49.13 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 13:45:46 and 13:45:51 served the cached APK (`Update v1.49.13 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.13 launch check at 13:46:04 and Check now at 13:47:20 showed `Installed: v1.49.13 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.13 (latest release: v1.49.13).`; Hardware card: `Computed by the Rust core: ima_core 0.19.0 (Rust).`; the saved v1.49.12 result card shown by the v1.49.13 app carried `✓ training: 32 / 32 chunks · 512 tokens of max 512 (chunks stop at EOS)` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; the automatic-prototype Continue hint (core `continue_hint`) read `Fresh: reset the session to the same deterministic weights before training. Continue (latest valid checkpoint): load proto_1227_125546 (512 tokens trained) first, then train the selected budget on the next part of the token stream` before the run and named `proto_1227_134902` after it; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 151 s → checkpoint `proto_1227_134902` (512 tokens, 3.69 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (6 runs)` and report `RUN HISTORY (newest first, 6 runs)` (4,738 characters, 81 lines) with the new `#1  12-27 13:51 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.69 tok/s · proto_1227_134902 · loss masked to 11,262 ids` first and the earlier entries `#2`–`#5` after it in the report (`#1`–`#6` on the Dashboard card); the short-stream, offset, mismatch and unreadable-stream refusal texts and the skipped-unreadable note did not occur in this run (host-tested only); the crash buffer was cleared at the start of the run and was empty at the end; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
+
+### 7. Results
+v1.49.13 released: commit `975064c`, tag `v1.49.13`, release id `500031192`. The
+stream-choice rules and refusal texts of the automatic prototype and the 64-bit grouping now
+run in the Rust core (`ima_core` 0.19.0, 96 JNI exports). Behaviour, stored data and formats
+are unchanged. The next candidate is step 4l: the pure text helpers of `PrototypeReport`.
+
+### 8. What remains unresolved
+- The short-stream, offset, mismatch and unreadable-stream refusal texts and the
+  skipped-unreadable note with a skipped stream were not exercised on the device (the device
+  run had no refusal); they are host-tested (`CoreStreamTest`, `PrototypeTextTest`).
+- The `CoreNative.proto*` failure fallbacks were not provoked on the device (JNI calls succeed
+  on the device path); the rules are host-tested.
+- `f3`, `pct`, `floats` stay Kotlin by decision; the `PrototypeReport` text helpers stay Kotlin
+  until step 4l.
+- Tapping `Install update` through the Android system installer was not exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.12: Rust core migration step 4j — rate, budget and label rules of the automatic prototype in the core
 
 ### 1. What problem or opportunity was identified

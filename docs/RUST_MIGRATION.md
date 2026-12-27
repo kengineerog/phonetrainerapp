@@ -1,19 +1,19 @@
-# Rust-first migration: evaluation, plan and step record (steps 1–4j, audit fixes)
+# Rust-first migration: evaluation, plan and step record (steps 1–4k, audit fixes)
 
-Updated: 2026-12-27 (v1.49.12: step 4j — rate, budget and label rules of the automatic prototype in `appcore/src/protoformat.rs` and `arm_mask_note` in `protoeval.rs`; `ima_core` 0.18.0, 84 JNI functions).
+Updated: 2026-12-27 (v1.49.13: step 4k — stream-choice rules and refusal texts of the automatic prototype in `appcore/src/protostream.rs` and `group_long` in `protoformat.rs`; `ima_core` 0.19.0, 96 JNI functions).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.49.12)
+## Where the code is (v1.49.13)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 47 files, 9522 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 29 files, 4716 lines, 218 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `src/protoformat.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 7,054 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 47 files, 9580 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 30 files, 4911 lines, 222 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `src/protoformat.rs`, `src/protostream.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 7,639 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 731,712 B | 818,792 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8 and v1.49.9, 0.16.0 in v1.49.10, 0.17.0 in v1.49.11, 0.18.0 in v1.49.12) |
+| `libima_core.so` | 753,616 B | 844,736 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8 and v1.49.9, 0.16.0 in v1.49.10, 0.17.0 in v1.49.11, 0.18.0 in v1.49.12, 0.19.0 in v1.49.13) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -1027,6 +1027,35 @@ New module `appcore/src/protoformat.rs` (487 lines, 5 Rust tests) plus `arm_mask
   warnings, 218 JVM tests in 29 classes); libraries 731,712 / 818,792 B (84 exports each);
   APK 12,585,277 B `3036940e…`, versionCode 98. Emulator: the v1.49.12 release APK (versionCode 98) was installed with `adb install -r` over the v1.49.11 app (versionCode 97) on its data (4 history entries, checkpoint proto_1227_121250); the v1.49.11 launch check at 12:51:17 downloaded v1.49.12 (`Update v1.49.12 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 12:52:05 and 12:52:15 served the cached APK (`Update v1.49.12 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.12 launch check at 12:52:46 and Check now at 12:54:04 showed `Installed: v1.49.12 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.12 (latest release: v1.49.12).`; Hardware card: `Computed by the Rust core: ima_core 0.18.0 (Rust).`; the saved v1.49.11 result card shown by the v1.49.12 app carried `loss masked to 11,262 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 167 s → checkpoint `proto_1227_125546` (512 tokens, 3.44 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (5 runs)` and report `RUN HISTORY (newest first, 5 runs)` with the new `#1  12-27 12:58 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.44 tok/s · proto_1227_125546 · loss masked to 11,262 ids` first and the earlier `#2`–`#5` entries after it; the crash buffer was cleared at the start of the run and was empty at the end; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
 
+### Step 4k (v1.49.13): stream-choice rules and refusal texts of the automatic prototype
+
+New module `appcore/src/protostream.rs` (381 lines, 5 Rust tests) plus `group_long` in
+`protoformat.rs` (498 lines, 5 tests). Behaviour is unchanged.
+
+- `protostream.rs`: `min_stream_tokens` ((chunks − 1) × chunk_tokens + 2 in 64-bit math; 1 chunk
+  or less gives 2), `pick_stream`, `pick_readable_stream`, `is_checkpoint_stream`,
+  `saved_stream_index`, `skipped_unreadable`, `skipped_unreadable_note`, `offset_error`,
+  `short_stream_error`, `stream_mismatch_error`, `unreadable_stream_error`, `continue_hint`; the
+  three refusal texts return "" when the run may start; counts grouped with
+  `protoformat::group_long`; the fingerprint cut uses `hf::take_utf16`.
+- `protoformat.rs`: `group_long(n: i64)` (`pub(crate)`, `%,d` for a Long, same `group_digits`
+  helper as `group_int`); the grouping test covers Long values.
+- `bridge.rs` (1,068 lines): `long[]` / `boolean[]` / `int[]` helpers and 12 `nativeProto*`
+  functions (`nativeProtoMinStreamTokens`, `nativeProtoPickStream`,
+  `nativeProtoPickReadableStream`, `nativeProtoSavedStreamIndex`, `nativeProtoSkippedUnreadable`,
+  `nativeProtoSkippedUnreadableNote`, `nativeProtoIsCheckpointStream`, `nativeProtoOffsetError`,
+  `nativeProtoShortStreamError`, `nativeProtoStreamMismatchError`,
+  `nativeProtoUnreadableStreamError`, `nativeProtoContinueHint`); 84 → 96 exports. `lib.rs`
+  version test and `Cargo.toml` / `Cargo.lock` 0.19.0.
+- `CoreNative.kt` (640 lines): 12 fail-safe `proto*` wrappers; `PrototypeFormat.kt` (411 lines)
+  delegates and the Kotlin stream rules and texts are removed (`offsetError`, `shortStreamError`,
+  `streamMismatchError` map an empty core text to null).
+- `CoreStreamTest` (4 tests): the replaced Kotlin code as the oracle for the choice rules, the
+  skipped-unreadable list and note, and the refusal and hint texts.
+- Checks: Rust 78 passed on Windows (79 on Unix hosts); build 545 (BUILD SUCCESSFUL in 4m 17s, 0
+  warnings, 222 JVM tests in 30 classes); libraries 753,616 / 844,736 B (96 exports each);
+  APK 12,604,945 B `12dcbd68…`, versionCode 99. Emulator: the v1.49.13 release APK (versionCode 99) was installed with `adb install -r` over the v1.49.12 app (versionCode 98) on its data (5 history entries, checkpoint proto_1227_125546, stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens); the v1.49.12 launch check at 13:39:21 downloaded v1.49.13 (`Update v1.49.13 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 13:45:46 and 13:45:51 served the cached APK (`Update v1.49.13 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.13 launch check at 13:46:04 and Check now at 13:47:20 showed `Installed: v1.49.13 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.13 (latest release: v1.49.13).`; Hardware card: `Computed by the Rust core: ima_core 0.19.0 (Rust).`; the saved v1.49.12 result card shown by the v1.49.13 app carried `✓ training: 32 / 32 chunks · 512 tokens of max 512 (chunks stop at EOS)` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; the automatic-prototype Continue hint (core `continue_hint`) read `Fresh: reset the session to the same deterministic weights before training. Continue (latest valid checkpoint): load proto_1227_125546 (512 tokens trained) first, then train the selected budget on the next part of the token stream` before the run and named `proto_1227_134902` after it; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 151 s → checkpoint `proto_1227_134902` (512 tokens, 3.69 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (6 runs)` and report `RUN HISTORY (newest first, 6 runs)` (4,738 characters, 81 lines) with the new `#1  12-27 13:51 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.69 tok/s · proto_1227_134902 · loss masked to 11,262 ids` first and the earlier entries `#2`–`#5` after it in the report (`#1`–`#6` on the Dashboard card); the short-stream, offset, mismatch and unreadable-stream refusal texts and the skipped-unreadable note did not occur in this run (host-tested only); the crash buffer was cleared at the start of the run and was empty at the end; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
+
 ## Benchmarks
 
 
@@ -1339,8 +1368,12 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    `PrototypeFormat` in `protoformat.rs` (16 JNI exports) plus `arm_mask_note` in `protoeval.rs`
    (1 export), 84 in total, `ima_core` 0.18.0; 5 + 1 new Rust tests, 73 Rust tests on Windows (74 on
    Unix hosts); 3 new JVM tests in `CoreProtoTest`, 218 JVM tests in 29 classes; Rust 7,054
-   lines; libraries 731,712 / 818,792 B; APK 12,585,277 B `3036940e…`, versionCode 98; emulator: the v1.49.12 release APK (versionCode 98) was installed with `adb install -r` over the v1.49.11 app (versionCode 97) on its data (4 history entries, checkpoint proto_1227_121250); the v1.49.11 launch check at 12:51:17 downloaded v1.49.12 (`Update v1.49.12 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 12:52:05 and 12:52:15 served the cached APK (`Update v1.49.12 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.12 launch check at 12:52:46 and Check now at 12:54:04 showed `Installed: v1.49.12 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.12 (latest release: v1.49.12).`; Hardware card: `Computed by the Rust core: ima_core 0.18.0 (Rust).`; the saved v1.49.11 result card shown by the v1.49.12 app carried `loss masked to 11,262 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 167 s → checkpoint `proto_1227_125546` (512 tokens, 3.44 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (5 runs)` and report `RUN HISTORY (newest first, 5 runs)` with the new `#1  12-27 12:58 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.44 tok/s · proto_1227_125546 · loss masked to 11,262 ids` first and the earlier `#2`–`#5` entries after it; the crash buffer was cleared at the start of the run and was empty at the end; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested. Next candidates: the
-   stream-choice rules and refusal texts (`minStreamTokens`..`continueHint`, step 4k); `PrefsJson`
+   lines; libraries 731,712 / 818,792 B; APK 12,585,277 B `3036940e…`, versionCode 98; emulator: the v1.49.12 release APK (versionCode 98) was installed with `adb install -r` over the v1.49.11 app (versionCode 97) on its data (4 history entries, checkpoint proto_1227_121250); the v1.49.11 launch check at 12:51:17 downloaded v1.49.12 (`Update v1.49.12 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 12:52:05 and 12:52:15 served the cached APK (`Update v1.49.12 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.12 launch check at 12:52:46 and Check now at 12:54:04 showed `Installed: v1.49.12 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.12 (latest release: v1.49.12).`; Hardware card: `Computed by the Rust core: ima_core 0.18.0 (Rust).`; the saved v1.49.11 result card shown by the v1.49.12 app carried `loss masked to 11,262 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 167 s → checkpoint `proto_1227_125546` (512 tokens, 3.44 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (5 runs)` and report `RUN HISTORY (newest first, 5 runs)` with the new `#1  12-27 12:58 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.44 tok/s · proto_1227_125546 · loss masked to 11,262 ids` first and the earlier `#2`–`#5` entries after it; the crash buffer was cleared at the start of the run and was empty at the end; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested. Step 4k **v1.49.13**: stream-choice rules and refusal texts of
+   `PrototypeFormat` in `protostream.rs` (12 JNI exports) and `group_long` in `protoformat.rs`,
+   96 in total, `ima_core` 0.19.0; 5 new Rust tests, 78 Rust tests on Windows (79 on Unix hosts);
+   4 new JVM tests in `CoreStreamTest`, 222 JVM tests in 30 classes; Rust 7,639 lines;
+   libraries 753,616 / 844,736 B; APK 12,604,945 B `12dcbd68…`, versionCode 99; emulator: the v1.49.13 release APK (versionCode 99) was installed with `adb install -r` over the v1.49.12 app (versionCode 98) on its data (5 history entries, checkpoint proto_1227_125546, stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens); the v1.49.12 launch check at 13:39:21 downloaded v1.49.13 (`Update v1.49.13 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 13:45:46 and 13:45:51 served the cached APK (`Update v1.49.13 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.13 launch check at 13:46:04 and Check now at 13:47:20 showed `Installed: v1.49.13 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.13 (latest release: v1.49.13).`; Hardware card: `Computed by the Rust core: ima_core 0.19.0 (Rust).`; the saved v1.49.12 result card shown by the v1.49.13 app carried `✓ training: 32 / 32 chunks · 512 tokens of max 512 (chunks stop at EOS)` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; the automatic-prototype Continue hint (core `continue_hint`) read `Fresh: reset the session to the same deterministic weights before training. Continue (latest valid checkpoint): load proto_1227_125546 (512 tokens trained) first, then train the selected budget on the next part of the token stream` before the run and named `proto_1227_134902` after it; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 151 s → checkpoint `proto_1227_134902` (512 tokens, 3.69 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (6 runs)` and report `RUN HISTORY (newest first, 6 runs)` (4,738 characters, 81 lines) with the new `#1  12-27 13:51 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.69 tok/s · proto_1227_134902 · loss masked to 11,262 ids` first and the earlier entries `#2`–`#5` after it in the report (`#1`–`#6` on the Dashboard card); the short-stream, offset, mismatch and unreadable-stream refusal texts and the skipped-unreadable note did not occur in this run (host-tested only); the crash buffer was cleared at the start of the run and was empty at the end; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested. Next candidates: the
+   pure text helpers of `PrototypeReport` (`specSummary`, the report and detail lines); `PrefsJson`
    and `PrototypePrefs` stay Kotlin (SharedPreferences calls without JSON or rule logic). These
    small modules move for one core in Rust, not for speed.
 5. **C++ engine evaluation by module** — start with `spec.cpp` (golden JSON vectors) and
@@ -1389,6 +1422,12 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   `nativeProtoBudgetPrefKey`, `nativeProtoBudgetPrefIndex`, `nativeProtoCustomChunksFromTyped`,
   `nativeProtoFmtEta`), plus `nativeEvalArmMaskNote(armJson)` (84 exports; only `CoreNative.kt`
   calls them).
+  JNI change in v1.49.13: 12 new functions, all `nativeProto*` for `protostream.rs`
+  (`nativeProtoMinStreamTokens`, `nativeProtoPickStream`, `nativeProtoPickReadableStream`,
+  `nativeProtoSavedStreamIndex`, `nativeProtoSkippedUnreadable`, `nativeProtoSkippedUnreadableNote`,
+  `nativeProtoIsCheckpointStream`, `nativeProtoOffsetError`, `nativeProtoShortStreamError`,
+  `nativeProtoStreamMismatchError`, `nativeProtoUnreadableStreamError`,
+  `nativeProtoContinueHint`) (96 exports; only `CoreNative.kt` calls them).
 * v1.46.0 is an application feature release, not a migration step: the Rust core, its JNI
   surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin grew to 44 files /
   8871 lines with 172 tests in 24 classes (`ExperimentReport.kt`, `ExperimentReportTest`).
@@ -1412,6 +1451,12 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Windows (57 on Unix hosts), Kotlin 47 files / 9332 lines with 196 tests in 26 classes
   (`UpdateCacheTest` 6 tests, `UpdateVersionTest` 5 tests); libraries 692,328 / 774,336 B; APK
   12,548,397 B; stored data and formats unchanged.
+* v1.49.13 (step 4k: stream-choice rules and refusal texts of the automatic prototype in
+  `protostream.rs`, `group_long` in `protoformat.rs`) is a migration step: `ima_core` 0.19.0, 96
+  JNI exports, Rust core 7,639 lines with 78 Rust tests on Windows (79 on Unix hosts), Kotlin 47
+  files / 9580 lines with 222 tests in 30 classes (`CoreStreamTest` 4), libraries 753,616 /
+  844,736 B, APK 12,604,945 B `12dcbd68…`, versionCode 99; behaviour, stored data and formats
+  unchanged.
 * v1.49.12 (step 4j: rate, budget and label rules of the automatic prototype in `protoformat.rs`,
   `arm_mask_note` in `protoeval.rs`) is a migration step: `ima_core` 0.18.0, 84 JNI exports, Rust
   core 7,054 lines with 73 Rust tests on Windows (74 on Unix hosts), Kotlin 47 files / 9522 lines
@@ -1523,8 +1568,11 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Step 4j (v1.49.12) rollback: revert the commit; the JNI surface returns to 67 exports
   (`ima_core` 0.17.0) and the Kotlin rules of `PrototypeFormat` are back; stored formats, stored
   JSON and the engine interface are unchanged.
+  Step 4k (v1.49.13) rollback: revert the commit; the JNI surface returns to 84 exports
+  (`ima_core` 0.18.0) and the Kotlin stream rules and texts of `PrototypeFormat` are back; stored
+  formats, stored JSON and the engine interface are unchanged.
 
-## Build and test commands (steps 1–4j)
+## Build and test commands (steps 1–4k)
 
 ```bash
 # host unit tests + benchmarks of the Rust core (in appcore/)

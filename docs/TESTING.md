@@ -15,7 +15,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has twenty-nine JVM unit-test classes since v1.49.12 (twenty-eight since v1.49.10, twenty-seven since v1.49.8, twenty-six since v1.49.7, twenty-five since v1.49.6, twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
+The Android app module has thirty JVM unit-test classes since v1.49.13 (twenty-nine since v1.49.12, twenty-eight since v1.49.10, twenty-seven since v1.49.8, twenty-six since v1.49.7, twenty-five since v1.49.6, twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
 (12 tests since v1.43.0, added in v1.11.0, pure Kotlin), `PrototypeTextTest` (64 tests since v1.49.5, added in v1.16.0),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
@@ -28,7 +28,7 @@ rule, the seed rule and `PrototypeStore` history through the core), `CoreEvalTes
 v1.49.11, new in v1.49.10: mask rules against the replaced Kotlin rule, labels, `idsFromLabel` over
 every BMP character and 33 fixed labels, org.json mask reads, the reference choice on 20 result
 shapes and the `%.3f` text against `Math.log`; added in v1.49.11: `specConstantsMatchTheCoreRules`
-and the `Math.log` text sweep over every id 2..256,000 in place of the 561-id sample), `CoreProtoTest` (3 tests, added in v1.49.12: the Kotlin spec tables locked to the core rules (`RATE_CHOICES`, `AUTO_BUDGETS`, `AUTO_BUDGET_PREF_KEYS`, the Custom budget limits, the engine rate range), the rate texts against a `BigDecimal` oracle over the engine range, and `customChunksFromTyped` against the replaced Kotlin parsing on 43 texts × 7 last-valid values), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
+and the `Math.log` text sweep over every id 2..256,000 in place of the 561-id sample), `CoreProtoTest` (3 tests, added in v1.49.12: the Kotlin spec tables locked to the core rules (`RATE_CHOICES`, `AUTO_BUDGETS`, `AUTO_BUDGET_PREF_KEYS`, the Custom budget limits, the engine rate range), the rate texts against a `BigDecimal` oracle over the engine range, and `customChunksFromTyped` against the replaced Kotlin parsing on 43 texts × 7 last-valid values), `CoreStreamTest` (4 tests, added in v1.49.13: the replaced Kotlin rules and texts as the oracle — the budget need and stream choice, the readable / saved-stream choice, the skipped-unreadable list and note, and the offset, short-stream, mismatch, unreadable and Continue-hint texts, with `Long.MIN_VALUE` / `Long.MAX_VALUE` counts), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
 calculation) and `TrainingFormTest` (5 tests since v1.28.1, added in v1.28.0: defaults, stored-form round trip,
 engine config JSON `configJson` with the gating rules, max chunks 0 = all, clamping and
@@ -907,6 +907,37 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.13 Rust core migration step 4k: stream-choice rules and refusal texts of the automatic prototype, build 545
+
+- Rust: `cargo test --release --locked --offline` in `appcore/` → 78 passed on Windows (79 on Unix
+  hosts), 0 failed (5 tests in `protostream.rs`, 5 in `protoformat.rs`, 5 in `protoeval.rs`, no
+  warnings).
+- Host JVM: 222 tests in 30 classes, 0 failed; `CoreStreamTest` 4 tests (new):
+  `minStreamTokensAndPickStreamMatchTheReplacedKotlinRules` (`Int.MIN_VALUE` / `Int.MAX_VALUE`
+  chunks and chunk sizes; nine token lists × seven needs),
+  `readableAndSavedStreamChoiceMatchTheReplacedKotlinRules` (six token / readable sets; length
+  mismatches; recorded SHA-256 against the recorded name; name-only sidecars),
+  `skippedUnreadableListAndNoteMatchTheReplacedKotlinRules` (negative and past-the-end choices),
+  `refusalTextsMatchTheReplacedKotlinRules` (offset, short, mismatch, unreadable and hint texts;
+  `Long.MIN_VALUE` / `Long.MAX_VALUE` and negative counts grouped like Java `%,d`; blank, NBSP
+  and space names; the wrapper's null for an empty core text). `PrototypeTextTest` (64 tests)
+  passes unchanged through the core.
+- Build 545: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 4m 17s, EXIT=0; `grep -c '^w: '` = 0.
+- Libraries: `libima_core.so` rebuilt from `ima_core` 0.19.0 (NDK 28.2.13676358): 753,616 B
+  arm64-v8a (+21,904), 844,736 B x86_64 (+25,944), 96 Java exports each (12 `nativeProto*` new;
+  `llvm-nm -D`). Engine and tokenizer unchanged.
+- APK: 12,604,945 B, SHA-256 `12dcbd683cedf666a9409a4bc3aab77caeda372f1223eaa21f776ec2b193c628`,
+  versionCode 99 / 1.49.13, cert unchanged, packaged `libima_core.so` 753,616 / 844,736 B.
+- Emulator (main AVD `ima_test`, API 37): the v1.49.13 release APK (versionCode 99) was installed with `adb install -r` over the v1.49.12 app (versionCode 98) on its data (5 history entries, checkpoint proto_1227_125546, stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens); the v1.49.12 launch check at 13:39:21 downloaded v1.49.13 (`Update v1.49.13 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 13:45:46 and 13:45:51 served the cached APK (`Update v1.49.13 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.13 launch check at 13:46:04 and Check now at 13:47:20 showed `Installed: v1.49.13 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.13 (latest release: v1.49.13).`; Hardware card: `Computed by the Rust core: ima_core 0.19.0 (Rust).`; the saved v1.49.12 result card shown by the v1.49.13 app carried `✓ training: 32 / 32 chunks · 512 tokens of max 512 (chunks stop at EOS)` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; the automatic-prototype Continue hint (core `continue_hint`) read `Fresh: reset the session to the same deterministic weights before training. Continue (latest valid checkpoint): load proto_1227_125546 (512 tokens trained) first, then train the selected budget on the next part of the token stream` before the run and named `proto_1227_134902` after it; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 151 s → checkpoint `proto_1227_134902` (512 tokens, 3.69 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (6 runs)` and report `RUN HISTORY (newest first, 6 runs)` (4,738 characters, 81 lines) with the new `#1  12-27 13:51 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.69 tok/s · proto_1227_134902 · loss masked to 11,262 ids` first and the earlier entries `#2`–`#5` after it in the report (`#1`–`#6` on the Dashboard card); the short-stream, offset, mismatch and unreadable-stream refusal texts and the skipped-unreadable note did not occur in this run (host-tested only); the crash buffer was cleared at the start of the run and was empty at the end; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
+- Not exercised: the short-stream, offset, mismatch and unreadable-stream refusal texts on the
+  device (host-tested; the device run had no refusal); `skippedUnreadableNote` with a skipped
+  stream on the device (host-tested); the `CoreNative.proto*` failure fallbacks (the JNI calls
+  succeed on the device path; the rules are host-tested in `CoreStreamTest` and
+  `PrototypeTextTest`, the fallbacks are not provoked); `f3`, `pct`, `floats` stay Kotlin until
+  a later step; tapping `Install update` through the Android system installer; arm64; a
+  physical phone.
 
 ### v1.49.12 Rust core migration step 4j: rate, budget and label rules of the automatic prototype, build 544
 
