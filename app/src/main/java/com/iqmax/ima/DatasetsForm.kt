@@ -1,8 +1,6 @@
 package com.iqmax.ima
 
 import android.content.Context
-import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * Remembered Datasets-tab inputs (v1.31.0), saved in the app settings (`ima_settings`, key
@@ -13,6 +11,10 @@ import org.json.JSONObject
  * change. Missing or invalid fields fall back to the defaults: empty query, no dataset, no
  * files. Stored values over the limits clamp: query and dataset id are cut to 200 characters,
  * each path to 512, at most 200 paths are kept, and a repeated path keeps its first place.
+ *
+ * Since v1.40.0 (migration step 3d) the clamp and the JSON text live in the Rust core
+ * (`appcore/src/forms.rs`); [clamped] is the stored-form round trip, so live and stored values
+ * follow the same rules.
  */
 object DatasetsForm {
     const val KEY = "datasets_form_json"
@@ -28,37 +30,16 @@ object DatasetsForm {
     )
 
     /** Live clamp: every field is trimmed and bounded; the selection is de-duplicated in order. */
-    fun clamped(f: Form): Form = f.copy(
-        query = f.query.trim().take(MAX_QUERY_LEN),
-        datasetId = f.datasetId.trim().take(MAX_ID_LEN),
-        selected = f.selected.map { it.trim().take(MAX_PATH_LEN) }.filter { it.isNotEmpty() }.distinct().take(MAX_SELECTED)
-    )
+    fun clamped(f: Form): Form = fromJson(toJson(f))
 
-    fun toJson(f: Form): String {
-        val c = clamped(f)
-        return JSONObject()
-            .put("query", c.query)
-            .put("datasetId", c.datasetId)
-            .put("selected", JSONArray(c.selected))
-            .toString()
-    }
+    fun toJson(f: Form): String =
+        CoreNative.datasetsFormJson(arrayOf(f.query, f.datasetId, *f.selected.toTypedArray()))
 
     /** Parse [toJson] output; a missing or invalid field keeps its default (a non-string path is dropped). */
     fun fromJson(json: String?): Form {
-        val d = Form()
-        if (json.isNullOrEmpty()) return d
-        val o = runCatching { JSONObject(json) }.getOrNull() ?: return d
-        val list = ArrayList<String>()
-        val arr = o.optJSONArray("selected")
-        if (arr != null) for (i in 0 until arr.length()) {
-            val v = arr.opt(i)
-            if (v is String) list.add(v)
-        }
-        return clamped(Form(
-            query = PrefsJson.str(o, "query", MAX_QUERY_LEN),
-            datasetId = PrefsJson.str(o, "datasetId", MAX_ID_LEN),
-            selected = list
-        ))
+        val a = CoreNative.datasetsFormFromJson(json ?: "")
+        if (a.size < 2) return Form()
+        return Form(query = a[0], datasetId = a[1], selected = a.subList(2, a.size).toList())
     }
 
     /**

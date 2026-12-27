@@ -13,7 +13,10 @@
 //!   `Datasets.fetchMeta` (card configs, `data_files` patterns, `dataset_info`, served splits);
 //! - saved Datasets-tab JSON (`prefs.rs`, v1.39.0, migration step 3c): the stored search
 //!   results (`DatasetsResults`) and the saved dataset summary and metadata facts
-//!   (`DatasetSummary`).
+//!   (`DatasetSummary`);
+//! - saved screen-form JSON (`forms.rs`, v1.40.0, migration step 3d): `DatasetsForm`,
+//!   `TrainingForm` with its engine config JSON, `TrainingExtras`, `VocabularyForm` and
+//!   `ExperimentForm`, with the clamp, default and org.json field rules of the replaced code.
 //!
 //! The crate has no Android or JNI types; the JNI bridge is `bridge.rs` and the Kotlin side is
 //! `CoreNative.kt` plus the existing callers (`SystemChecks.kt`, `Datasets.kt`,
@@ -21,6 +24,7 @@
 //! library, so the same assertions check the Rust code.
 
 mod bridge;
+pub mod forms;
 pub mod hash;
 pub mod hf;
 pub mod hfmeta;
@@ -446,7 +450,7 @@ mod tests {
         assert_eq!(fmt_bytes(1_932_735_283), "1.80 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.5.1 (Rust)");
+        assert_eq!(version(), "ima_core 0.6.0 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }

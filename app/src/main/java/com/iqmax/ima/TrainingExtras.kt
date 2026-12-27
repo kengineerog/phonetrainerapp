@@ -1,7 +1,6 @@
 package com.iqmax.ima
 
 import android.content.Context
-import org.json.JSONObject
 
 /**
  * Remembered Training-tab inputs outside the Configuration form (v1.30.0), saved in the app
@@ -19,6 +18,9 @@ import org.json.JSONObject
  * 8); the live form and a generation clamp the length to 1..64 (a typed 0 is used as 1 and
  * written back to the field on `Generate`). A stored empty prompt stays empty (the prompt may be
  * cleared on purpose).
+ *
+ * Since v1.40.0 (migration step 3d) the clamp and the JSON text live in the Rust core
+ * (`appcore/src/forms.rs`); [clamped] is the stored-form round trip.
  */
 object TrainingExtras {
     const val KEY = "train_extras_json"
@@ -45,38 +47,23 @@ object TrainingExtras {
     )
 
     /** Live-form clamp: lengths stay 1..64; an unknown scope or domain falls back to its default. */
-    fun clamped(f: Form): Form = f.copy(
-        tokenKey = f.tokenKey.trim().take(MAX_KEY_LEN),
-        prompt = f.prompt.take(MAX_PROMPT_LEN),
-        scope = if (f.scope in 0 until SCOPE_COUNT) f.scope else DEFAULT_SCOPE,
-        domain = if (f.domain in 0 until DOMAIN_COUNT) f.domain else DEFAULT_DOMAIN,
-        maxTokens = f.maxTokens.coerceIn(1, GEN_MAX_LIMIT)
-    )
+    fun clamped(f: Form): Form = fromJson(toJson(f))
 
-    fun toJson(f: Form): String {
-        val c = clamped(f)
-        return JSONObject()
-            .put("tokenKey", c.tokenKey)
-            .put("prompt", c.prompt)
-            .put("scope", c.scope)
-            .put("domain", c.domain)
-            .put("maxTokens", c.maxTokens)
-            .toString()
-    }
+    fun toJson(f: Form): String =
+        CoreNative.trainingExtrasJson(arrayOf(f.tokenKey, f.prompt, f.scope.toString(), f.domain.toString(), f.maxTokens.toString()))
 
     /** Parse [toJson] output; a missing or invalid field keeps its default (see the class note). */
     fun fromJson(json: String?): Form {
+        val a = CoreNative.trainingExtrasFromJson(json ?: "")
+        if (a.size < 5) return Form()
         val d = Form()
-        if (json.isNullOrEmpty()) return d
-        val o = runCatching { JSONObject(json) }.getOrNull() ?: return d
-        val tokenKey = PrefsJson.str(o, "tokenKey", MAX_KEY_LEN)
-        val prompt = o.opt("prompt").let { if (it is String) it.take(MAX_PROMPT_LEN) else d.prompt }
-        val scope = if (o.has("scope")) o.optInt("scope", -1).let { if (it in 0 until SCOPE_COUNT) it else d.scope } else d.scope
-        val domain = if (o.has("domain")) o.optInt("domain", -1).let { if (it in 0 until DOMAIN_COUNT) it else d.domain } else d.domain
-        val maxTokens = if (o.has("maxTokens")) o.optInt("maxTokens", d.maxTokens).let {
-            if (it < 1) d.maxTokens else it.coerceAtMost(GEN_MAX_LIMIT)
-        } else d.maxTokens
-        return Form(tokenKey = tokenKey, prompt = prompt, scope = scope, domain = domain, maxTokens = maxTokens)
+        return Form(
+            tokenKey = a[0],
+            prompt = a[1],
+            scope = a[2].toIntOrNull() ?: d.scope,
+            domain = a[3].toIntOrNull() ?: d.domain,
+            maxTokens = a[4].toIntOrNull() ?: d.maxTokens
+        )
     }
 
     fun load(ctx: Context): Form = fromJson(PrefsJson.load(ctx, KEY))

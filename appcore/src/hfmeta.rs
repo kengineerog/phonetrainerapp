@@ -22,10 +22,11 @@
 //! JSON. Count rules: `search_rows` counts use the 64-bit reader (`json_long`), `meta_json`
 //! `downloads` the 32-bit reader (`json_int`); see `hf.rs` for the exact rule and the known
 //! differences from org.json 20240303 for padded, signed or out-of-range numeric strings and
-//! for numbers serde_json cannot represent (`1e400`: invalid body here, 0 in org.json).
+//! for numbers outside the finite f64 range (`1e400`: invalid body here, 0 in org.json; see
+//! `hf::parse_finite`).
 //! Hugging Face sends plain integers. There are no Android or JNI types here.
 
-use crate::hf::{json_int, json_long, json_string, opt_string};
+use crate::hf::{json_int, json_long, json_string, opt_string, parse_finite};
 use serde_json::{Map, Value};
 
 /// One row of the dataset search response.
@@ -52,8 +53,8 @@ fn push_unique(set: &mut Vec<String>, s: &str) {
 
 /// Search rows of one catalogue response, in page order. See the module docs for the rules.
 pub fn search_rows(body: &str) -> Vec<SearchRow> {
-    let arr = match serde_json::from_str::<Value>(body) {
-        Ok(Value::Array(a)) => a,
+    let arr = match parse_finite(body) {
+        Some(Value::Array(a)) => a,
         _ => return Vec::new(),
     };
     let mut out = Vec::new();
@@ -97,8 +98,8 @@ fn add_info(di: &Map<String, Value>, card_cfg: &mut Vec<String>, card_spl: &mut 
 /// Metadata object of `Datasets.fetchMeta` as JSON text, or "" when the metadata body is not
 /// a JSON object. See the module docs for the rules.
 pub fn meta_json(id: &str, body: &str, splits_body: &str) -> String {
-    let o = match serde_json::from_str::<Value>(body) {
-        Ok(Value::Object(m)) => m,
+    let o = match parse_finite(body) {
+        Some(Value::Object(m)) => m,
         _ => return String::new(),
     };
     let empty = Map::new();
@@ -147,7 +148,7 @@ pub fn meta_json(id: &str, body: &str, splits_body: &str) -> String {
     // adds none (the old code ignored parse errors there).
     let mut cfg_names: Vec<String> = Vec::new();
     let mut spl_names: Vec<String> = Vec::new();
-    if let Ok(Value::Object(so)) = serde_json::from_str::<Value>(splits_body) {
+    if let Some(Value::Object(so)) = parse_finite(splits_body) {
         if let Some(arr) = array(&so, "splits") {
             for x in arr {
                 let s = match x.as_object() {

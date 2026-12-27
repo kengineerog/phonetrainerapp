@@ -149,8 +149,8 @@ fn rows_from_value(o: &Map<String, Value>) -> Vec<Row> {
 
 /// Parses stored results JSON; missing or invalid fields keep their defaults.
 pub fn results_from_json(json: &str) -> Results {
-    let o = match serde_json::from_str::<Value>(json) {
-        Ok(Value::Object(m)) => m,
+    let o = match crate::hf::parse_finite(json) {
+        Some(Value::Object(m)) => m,
         _ => return results_clamped("", 0, &[]),
     };
     let query = match o.get("query") {
@@ -240,8 +240,8 @@ fn empty_summary() -> Summary {
 /// Parses stored summary JSON; a missing or non-string `id` (or an invalid body) gives the
 /// empty summary.
 pub fn summary_from_json(text: &str) -> Summary {
-    let o = match serde_json::from_str::<Value>(text) {
-        Ok(Value::Object(m)) => m,
+    let o = match crate::hf::parse_finite(text) {
+        Some(Value::Object(m)) => m,
         _ => return empty_summary(),
     };
     let id = match o.get("id") {
@@ -295,8 +295,8 @@ fn empty_meta() -> Meta {
 /// Parses stored metadata JSON; a missing or non-string `id` (or an invalid body) gives the
 /// empty value; `gated` and `sha` count only as JSON strings.
 pub fn meta_from_json(text: &str) -> Meta {
-    let o = match serde_json::from_str::<Value>(text) {
-        Ok(Value::Object(m)) => m,
+    let o = match crate::hf::parse_finite(text) {
+        Some(Value::Object(m)) => m,
         _ => return empty_meta(),
     };
     let id = match o.get("id") {

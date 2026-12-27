@@ -1,7 +1,6 @@
 package com.iqmax.ima
 
 import android.content.Context
-import org.json.JSONObject
 
 /**
  * Training-tab Configuration form values (v1.28.0, domain values since v1.28.1), saved in the
@@ -20,6 +19,11 @@ import org.json.JSONObject
  * the v1.28.0 keys `recurrentEnabled` ... as a fallback), and [configJson] is the engine config of
  * a run or `Apply config` (engine keys, `flipScale`, `maxCycles`, and the engine's gating rules
  * `engramNgramEnabled = engram && ngram`, `engramAssocEnabled = engram && ngram && assoc`).
+ *
+ * Since v1.40.0 (migration step 3d) both JSON shapes, the clamps and the org.json field rules
+ * live in the Rust core (`appcore/src/forms.rs`); this object keeps the choices, the spinner
+ * helpers and the prefs glue. A non-finite `flipScale` is written as 1.0 by the core (the old
+ * org.json call threw).
  */
 object TrainingForm {
     const val KEY = "train_form_json"
@@ -56,13 +60,7 @@ object TrainingForm {
     )
 
     /** Domain-value clamps: every field of a saved form is a value the UI and the engine accept. */
-    fun clamped(f: Form): Form = f.copy(
-        optimizer = if (f.optimizer in OPTIMIZERS) f.optimizer else DEFAULT_OPTIMIZER,
-        chunkTokens = if (f.chunkTokens in CHUNK_TOKENS) f.chunkTokens else DEFAULT_CHUNK_TOKENS,
-        maxChunks = f.maxChunks.coerceIn(0, MAX_CHUNKS_LIMIT),
-        fixedCycles = if (f.fixedCycles in CYCLES) f.fixedCycles else DEFAULT_CYCLES,
-        ckptEvery = if (f.ckptEvery in CKPT_EVERY) f.ckptEvery else DEFAULT_CKPT_EVERY
-    )
+    fun clamped(f: Form): Form = fromJson(toJson(f))
 
     /** Spinner positions of the form values (0 for an unknown value; [clamped] prevents that). */
     fun optimizerIndex(name: String): Int = OPTIMIZERS.indexOf(name).coerceAtLeast(0)
@@ -70,75 +68,40 @@ object TrainingForm {
     fun cyclesIndex(v: Int): Int = CYCLES.indexOf(v).coerceAtLeast(0)
     fun ckptEveryIndex(v: Int): Int = CKPT_EVERY.indexOf(v).coerceAtLeast(0)
 
+    private fun flags(b: Boolean): String = if (b) "1" else "0"
+
+    /** Flat core fields: optimizer, chunkTokens, maxChunks, fixedCycles, checkpointEvery, eight `1`/`0` flags. */
+    private fun fields(f: Form): Array<String> = arrayOf(
+        f.optimizer, f.chunkTokens.toString(), f.maxChunks.toString(), f.fixedCycles.toString(),
+        f.ckptEvery.toString(), flags(f.recurrent), flags(f.adaptive), flags(f.engram), flags(f.ngram),
+        flags(f.assoc), flags(f.mtp), flags(f.acl), flags(f.binKv)
+    )
+
     /** Saved form JSON: domain values with the raw switch states (keys `recurrent`, `adaptive` ...). */
-    fun toJson(f: Form): String {
-        val c = clamped(f)
-        return JSONObject()
-            .put("optimizer", c.optimizer)
-            .put("chunkTokens", c.chunkTokens)
-            .put("maxChunks", c.maxChunks)
-            .put("fixedCycles", c.fixedCycles)
-            .put("checkpointEvery", c.ckptEvery)
-            .put("recurrent", c.recurrent)
-            .put("adaptive", c.adaptive)
-            .put("engram", c.engram)
-            .put("ngram", c.ngram)
-            .put("assoc", c.assoc)
-            .put("mtp", c.mtp)
-            .put("acl", c.acl)
-            .put("binaryKv", c.binKv)
-            .toString()
-    }
+    fun toJson(f: Form): String = CoreNative.trainingFormJson(fields(f))
 
     /** Engine config JSON for `Apply config` and `Start training`: one owner of the engine keys. */
-    fun configJson(f: Form, flipScale: Double): String {
-        val c = clamped(f)
-        return JSONObject()
-            .put("optimizer", c.optimizer)
-            .put("flipScale", flipScale)
-            .put("recurrentEnabled", c.recurrent)
-            .put("adaptiveDepth", c.adaptive)
-            .put("fixedCycles", c.fixedCycles)
-            .put("maxCycles", 4)
-            .put("engramEnabled", c.engram)
-            .put("engramNgramEnabled", c.engram && c.ngram)
-            .put("engramAssocEnabled", c.engram && c.ngram && c.assoc)
-            .put("mtpEnabled", c.mtp)
-            .put("aclEnabled", c.acl)
-            .put("binaryKvCache", c.binKv)
-            .toString()
-    }
+    fun configJson(f: Form, flipScale: Double): String = CoreNative.trainingConfigJson(fields(f), flipScale)
 
     /** Parse [toJson] output; a missing, invalid or out-of-range field keeps its default. */
     fun fromJson(json: String?): Form {
+        val a = CoreNative.trainingFormFromJson(json ?: "")
+        if (a.size < 13) return Form()
         val d = Form()
-        if (json.isNullOrEmpty()) return d
-        val o = runCatching { JSONObject(json) }.getOrNull() ?: return d
-        val optimizer = o.optString("optimizer", "").let { if (it in OPTIMIZERS) it else d.optimizer }
-        fun pick(key: String, list: List<Int>, def: Int): Int =
-            if (!o.has(key)) def else o.optInt(key, Int.MIN_VALUE).let { if (it in list) it else def }
-        // 0 = all available chips is a valid stored value; a negative count is corrupt and
-        // falls back to the default (not to 0, which would start the longest run).
-        val maxChunks = if (o.has("maxChunks")) o.optInt("maxChunks", d.maxChunks).let {
-            if (it < 0) d.maxChunks else it.coerceAtMost(MAX_CHUNKS_LIMIT)
-        } else d.maxChunks
-        // Switch keys: v1.28.1 names first, v1.28.0 engine-like names as the fallback.
-        fun sw(key: String, oldKey: String, def: Boolean): Boolean =
-            if (o.has(key)) o.optBoolean(key, def) else o.optBoolean(oldKey, def)
         return Form(
-            optimizer = optimizer,
-            chunkTokens = pick("chunkTokens", CHUNK_TOKENS, d.chunkTokens),
-            maxChunks = maxChunks,
-            fixedCycles = pick("fixedCycles", CYCLES, d.fixedCycles),
-            ckptEvery = pick("checkpointEvery", CKPT_EVERY, d.ckptEvery),
-            recurrent = sw("recurrent", "recurrentEnabled", d.recurrent),
-            adaptive = sw("adaptive", "adaptiveDepth", d.adaptive),
-            engram = sw("engram", "engramEnabled", d.engram),
-            ngram = sw("ngram", "engramNgramEnabled", d.ngram),
-            assoc = sw("assoc", "engramAssocEnabled", d.assoc),
-            mtp = sw("mtp", "mtpEnabled", d.mtp),
-            acl = sw("acl", "aclEnabled", d.acl),
-            binKv = sw("binaryKv", "binaryKvCache", d.binKv)
+            optimizer = if (a[0] in OPTIMIZERS) a[0] else d.optimizer,
+            chunkTokens = a[1].toIntOrNull() ?: d.chunkTokens,
+            maxChunks = a[2].toIntOrNull() ?: d.maxChunks,
+            fixedCycles = a[3].toIntOrNull() ?: d.fixedCycles,
+            ckptEvery = a[4].toIntOrNull() ?: d.ckptEvery,
+            recurrent = a[5] == "1",
+            adaptive = a[6] == "1",
+            engram = a[7] == "1",
+            ngram = a[8] == "1",
+            assoc = a[9] == "1",
+            mtp = a[10] == "1",
+            acl = a[11] == "1",
+            binKv = a[12] == "1"
         )
     }
 

@@ -10,7 +10,10 @@
 //! error; v1.38.0, step 3b); saved Datasets results cross as a flat `String[]` (query, savedAt,
 //! row count, then id, downloads, likes per row: `prefs::results_fields`), saved summary and
 //! metadata facts as `String[5]` / `String[3]`, and the stored prefs JSON is built from those
-//! fields (`prefs.rs`; v1.39.0, step 3c).
+//! fields (`prefs.rs`; v1.39.0, step 3c). Saved screen forms cross as flat `String[]` fields and
+//! their stored JSON text is built and read by `forms.rs` (five forms, `from_json` returns
+//! fields, `*Json` takes fields; the Training engine config takes fields plus `flipScale`;
+//! v1.40.0, step 3d).
 //! Keep the names and signatures in sync with `app/src/main/java/com/iqmax/ima/CoreNative.kt`.
 
 use crate::*;
@@ -373,4 +376,77 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeMetaSavedJson(
     let g = jstr(&mut env, &gated);
     let s = jstr(&mut env, &sha);
     new_jstr(&mut env, &prefs::meta_json(&id, &g, &s))
+}
+
+// ---- Step 3d (v1.40.0): saved screen-form JSON (`forms.rs`) ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeDatasetsFormFromJson(mut env: JNIEnv, _this: JObject, json: JString) -> jobjectArray {
+    let j = jstr(&mut env, &json);
+    str_array(&mut env, &forms::datasets_form_fields(&forms::datasets_form_from_json(&j)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeDatasetsFormJson(mut env: JNIEnv, _this: JObject, fields: JObjectArray) -> jstring {
+    let f = jstrs(&mut env, &fields);
+    new_jstr(&mut env, &forms::datasets_form_to_json(&forms::datasets_form_from_fields(&f)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeTrainingFormFromJson(mut env: JNIEnv, _this: JObject, json: JString) -> jobjectArray {
+    let j = jstr(&mut env, &json);
+    str_array(&mut env, &forms::training_form_fields(&forms::training_form_from_json(&j)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeTrainingFormJson(mut env: JNIEnv, _this: JObject, fields: JObjectArray) -> jstring {
+    let f = jstrs(&mut env, &fields);
+    new_jstr(&mut env, &forms::training_form_to_json(&forms::training_form_from_fields(&f)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeTrainingConfigJson(
+    mut env: JNIEnv,
+    _this: JObject,
+    fields: JObjectArray,
+    flip_scale: jdouble,
+) -> jstring {
+    let f = jstrs(&mut env, &fields);
+    new_jstr(&mut env, &forms::training_config_json(&forms::training_form_from_fields(&f), flip_scale))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeTrainingExtrasFromJson(mut env: JNIEnv, _this: JObject, json: JString) -> jobjectArray {
+    let j = jstr(&mut env, &json);
+    str_array(&mut env, &forms::training_extras_fields(&forms::training_extras_from_json(&j)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeTrainingExtrasJson(mut env: JNIEnv, _this: JObject, fields: JObjectArray) -> jstring {
+    let f = jstrs(&mut env, &fields);
+    new_jstr(&mut env, &forms::training_extras_to_json(&forms::training_extras_from_fields(&f)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeVocabularyFormFromJson(mut env: JNIEnv, _this: JObject, json: JString) -> jobjectArray {
+    let j = jstr(&mut env, &json);
+    str_array(&mut env, &forms::vocabulary_form_fields(&forms::vocabulary_form_from_json(&j)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeVocabularyFormJson(mut env: JNIEnv, _this: JObject, fields: JObjectArray) -> jstring {
+    let f = jstrs(&mut env, &fields);
+    new_jstr(&mut env, &forms::vocabulary_form_to_json(&forms::vocabulary_form_from_fields(&f)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeExperimentFormFromJson(mut env: JNIEnv, _this: JObject, json: JString) -> jobjectArray {
+    let j = jstr(&mut env, &json);
+    str_array(&mut env, &forms::experiment_form_fields(&forms::experiment_form_from_json(&j)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeExperimentFormJson(mut env: JNIEnv, _this: JObject, fields: JObjectArray) -> jstring {
+    let f = jstrs(&mut env, &fields);
+    new_jstr(&mut env, &forms::experiment_form_to_json(&forms::experiment_form_from_fields(&f)))
 }

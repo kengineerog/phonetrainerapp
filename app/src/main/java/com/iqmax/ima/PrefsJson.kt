@@ -1,13 +1,13 @@
 package com.iqmax.ima
 
 import android.content.Context
-import org.json.JSONObject
 
 /**
- * Shared helpers of the saved screen forms (v1.30.1): [TrainingForm], [TrainingExtras],
- * [ExperimentForm] and [VocabularyForm] all store one JSON object under a prefs key
- * (`Storage.prefs(ctx)`) and parse string fields the same way. [str] is pure Kotlin (no Android
- * call) so the form tests cover it through the forms.
+ * Prefs glue of the saved screen screens (v1.30.1): [TrainingForm], [TrainingExtras],
+ * [ExperimentForm], [VocabularyForm], [DatasetsForm] and [DatasetsResults] each store one JSON
+ * object under a prefs key (`Storage.prefs(ctx)`). Since v1.40.0 (migration step 3d) the form
+ * JSON text is read and written by the Rust core (`appcore/src/forms.rs`); the old string-field
+ * helper `str` is gone with it.
  */
 internal object PrefsJson {
     /** Stored JSON text for prefs [key], or "" when unset. */
@@ -16,11 +16,5 @@ internal object PrefsJson {
     /** Saves [json] text asynchronously under prefs [key]. */
     fun save(ctx: Context, key: String, json: String) {
         Storage.prefs(ctx).edit().putString(key, json).apply()
-    }
-
-    /** A JSON string value of [o], trimmed and cut to [maxLen]; "" for a missing or non-string value. */
-    fun str(o: JSONObject, key: String, maxLen: Int): String {
-        val v = o.opt(key)
-        return if (v is String) v.trim().take(maxLen) else ""
     }
 }

@@ -30,8 +30,66 @@ import java.security.MessageDigest;
 // v1.38.0 adds -Dima.meta= (search|<file>;meta|<id>|<meta.json>|<splits.json>) and v1.39.0
 // adds -Dima.saved=<search.json> (saved Datasets results: resultsFromSearch -> resultsJson ->
 // resultsFromJson; digest compared with tools/SavedBench.java and IMA_SAVED_BENCH).
+// v1.40.0 adds -Dima.forms=1 (the five saved screen forms: CoreNative.*FormFromJson ->
+// *FormJson -> *FormFromJson plus trainingConfigJson; digest compared with tools/FormsBench.java
+// and IMA_FORMS_BENCH=1).
 public class CoreBench {
     interface Op { long run(); }
+
+    static final String F_DATASETS = "{\"query\":\"fineweb-edu\",\"datasetId\":\"HuggingFaceFW/fineweb-edu\",\"selected\":[\"data/train-00000-of-00001.parquet\",\"data/train-00001-of-00002.parquet\"]}";
+    static final String F_TRAINING = "{\"optimizer\":\"pbf\",\"chunkTokens\":32,\"maxChunks\":6,\"fixedCycles\":3,\"checkpointEvery\":4,\"recurrent\":true,\"adaptive\":true,\"engram\":true,\"ngram\":false,\"assoc\":false,\"mtp\":true,\"acl\":true,\"binaryKv\":true}";
+    static final String F_EXTRAS = "{\"tokenKey\":\"/data/user/0/com.iqmax.ima/files/tokenized/fineweb_edu_train.tokens\",\"prompt\":\"The quick brown fox jumps over the lazy dog.\",\"scope\":3,\"domain\":0,\"maxTokens\":24}";
+    static final String F_VOCAB = "{\"sourceKey\":\"content://com.android.externalstorage.documents/tree/primary%3AIMA/document/primary%3AIMA%2Fraw%2Ffineweb_sample.txt\",\"sampleIndex\":2}";
+    static final String F_EXPERIMENT = "{\"expId\":10,\"chunks\":8,\"chunkTokens\":32,\"fileA\":\"/data/user/0/com.iqmax.ima/files/tokenized/test.tokens\",\"fileB\":\"/data/user/0/com.iqmax.ima/files/tokenized/code.tokens\"}";
+
+    /** Raw JSON value text of a flat key in a JSON object written by the core (no spaces). */
+    static String jval(String json, String key) {
+        String pat = "\"" + key + "\":";
+        int i = json.indexOf(pat);
+        if (i < 0) return "";
+        i += pat.length();
+        if (i < json.length() && json.charAt(i) == '"') {
+            int e = json.indexOf('"', i + 1);
+            return e < 0 ? "" : json.substring(i + 1, e);
+        }
+        int e = i;
+        while (e < json.length() && ",}".indexOf(json.charAt(e)) < 0) e++;
+        return json.substring(i, e);
+    }
+
+    /** One run of the step 3d workload through the CoreNative wrappers; returns the digest. */
+    static String formsDigest(CoreNative c) throws Exception {
+        StringBuilder sb = new StringBuilder("datasets");
+        java.util.List<String> d = c.datasetsFormFromJson(F_DATASETS);
+        d = c.datasetsFormFromJson(c.datasetsFormJson(d.toArray(new String[0])));
+        for (String s : d) sb.append('|').append(s);
+        java.util.List<String> tr = c.trainingFormFromJson(F_TRAINING);
+        tr = c.trainingFormFromJson(c.trainingFormJson(tr.toArray(new String[0])));
+        sb.append("\ntraining");
+        for (int i = 0; i < tr.size(); i++) {
+            String s = tr.get(i);
+            if (i >= 5) s = "1".equals(s) ? "true" : "false";
+            sb.append('|').append(s);
+        }
+        String cfg = c.trainingConfigJson(tr.toArray(new String[0]), 0.5);
+        sb.append("\nconfig|").append(jval(cfg, "optimizer")).append('|').append(String.format(java.util.Locale.ROOT, "%.2f", Double.parseDouble(jval(cfg, "flipScale"))));
+        for (String k : new String[]{"recurrentEnabled", "adaptiveDepth", "fixedCycles", "maxCycles", "engramEnabled", "engramNgramEnabled", "engramAssocEnabled", "mtpEnabled", "aclEnabled", "binaryKvCache"}) {
+            sb.append('|').append(jval(cfg, k));
+        }
+        java.util.List<String> x = c.trainingExtrasFromJson(F_EXTRAS);
+        x = c.trainingExtrasFromJson(c.trainingExtrasJson(x.toArray(new String[0])));
+        sb.append("\nextras");
+        for (String s : x) sb.append('|').append(s);
+        java.util.List<String> v = c.vocabularyFormFromJson(F_VOCAB);
+        v = c.vocabularyFormFromJson(c.vocabularyFormJson(v.toArray(new String[0])));
+        sb.append("\nvocab");
+        for (String s : v) sb.append('|').append(s);
+        java.util.List<String> e = c.experimentFormFromJson(F_EXPERIMENT);
+        e = c.experimentFormFromJson(c.experimentFormJson(e.toArray(new String[0])));
+        sb.append("\nexperiment");
+        for (String s : e) sb.append('|').append(s);
+        return hexDigest(MessageDigest.getInstance("SHA-256").digest(sb.toString().getBytes(StandardCharsets.UTF_8)));
+    }
 
     static void bench(String name, int n, Op op) {
         long sink = 0;
@@ -312,6 +370,27 @@ public class CoreBench {
                         name, body.getBytes(StandardCharsets.UTF_8).length, rows, sumS / runs, bestS);
                 System.out.println("  digest " + hexDigest(MessageDigest.getInstance("SHA-256").digest(sb.toString().getBytes(StandardCharsets.UTF_8))));
             }
+        }
+
+        // Step 3d workload (v1.40.0): the five saved screen forms through JNI (CoreNative
+        // wrappers): fromJson -> formJson -> fromJson per form plus trainingConfigJson(0.5).
+        // -Dima.forms=1; the digest must equal tools/FormsBench.java and IMA_FORMS_BENCH=1.
+        if (System.getProperty("ima.forms", "").trim().isEmpty()) {
+            System.out.println("forms: set -Dima.forms=1 to time the five saved screen forms");
+        } else {
+            String last = "";
+            for (int i = 0; i < 40; i++) last = formsDigest(c);
+            double bestF = Double.MAX_VALUE, sumF = 0;
+            int runs = 200;
+            for (int i = 0; i < runs; i++) {
+                long t = System.nanoTime();
+                last = formsDigest(c);
+                double ms = (System.nanoTime() - t) / 1e6;
+                bestF = Math.min(bestF, ms);
+                sumF += ms;
+            }
+            System.out.printf("JNI forms: mean %.3f ms, best %.3f ms%n", sumF / runs, bestF);
+            System.out.println("  digest " + last);
         }
     }
 }

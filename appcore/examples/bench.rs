@@ -13,7 +13,10 @@
 //! given with `IMA_META_BENCH="search|<file>;meta|<id>|<meta.json>|<splits.json>;..."`
 //! (saved API responses, see tools/MetaBench.java); the field digests must equal the ones
 //! from tools/MetaBench.java (Java org.json baseline), and the text digest must equal the JNI
-//! one from tools/CoreBench.java (`-Dima.meta=` with the same entries).
+//! one from tools/CoreBench.java (`-Dima.meta=` with the same entries). The step 3d workload
+//! (v1.40.0) times the five saved screen forms (`IMA_FORMS_BENCH=1`): fromJson -> toJson ->
+//! fromJson of each form plus the Training engine config; the digest must equal the ones from
+//! tools/FormsBench.java (Java org.json baseline) and tools/CoreBench.java (`-Dima.forms=1`).
 
 use std::hint::black_box;
 use std::io::Write;
@@ -320,6 +323,64 @@ fn bench_saved() {
     }
 }
 
+/// Step 3d bench: the five saved screen forms on a fixed realistic stored set: fromJson ->
+/// to_json -> from_json of each form, plus `training_config_json(form, 0.5)`. Prints the same
+/// digest as tools/FormsBench.java and tools/CoreBench.java (`-Dima.forms=1`).
+fn bench_forms() {
+    use sha2::{Digest, Sha256};
+    if std::env::var("IMA_FORMS_BENCH").unwrap_or_default().trim().is_empty() {
+        println!("forms: set IMA_FORMS_BENCH=1 to time the five saved screen forms");
+        return;
+    }
+    const DATASETS: &str = r#"{"query":"fineweb-edu","datasetId":"HuggingFaceFW/fineweb-edu","selected":["data/train-00000-of-00001.parquet","data/train-00001-of-00002.parquet"]}"#;
+    const TRAINING: &str = r#"{"optimizer":"pbf","chunkTokens":32,"maxChunks":6,"fixedCycles":3,"checkpointEvery":4,"recurrent":true,"adaptive":true,"engram":true,"ngram":false,"assoc":false,"mtp":true,"acl":true,"binaryKv":true}"#;
+    const EXTRAS: &str = r#"{"tokenKey":"/data/user/0/com.iqmax.ima/files/tokenized/fineweb_edu_train.tokens","prompt":"The quick brown fox jumps over the lazy dog.","scope":3,"domain":0,"maxTokens":24}"#;
+    const VOCAB: &str = r#"{"sourceKey":"content://com.android.externalstorage.documents/tree/primary%3AIMA/document/primary%3AIMA%2Fraw%2Ffineweb_sample.txt","sampleIndex":2}"#;
+    const EXPERIMENT: &str = r#"{"expId":10,"chunks":8,"chunkTokens":32,"fileA":"/data/user/0/com.iqmax.ima/files/tokenized/test.tokens","fileB":"/data/user/0/com.iqmax.ima/files/tokenized/code.tokens"}"#;
+    use ima_core::forms::*;
+    let run = || -> String {
+        let d = datasets_form_from_json(&datasets_form_to_json(&datasets_form_from_json(DATASETS)));
+        let t = training_form_from_json(&training_form_to_json(&training_form_from_json(TRAINING)));
+        let cfg = training_config_json(&t, 0.5);
+        let c: serde_json::Value = serde_json::from_str(&cfg).unwrap();
+        let x = training_extras_from_json(&training_extras_to_json(&training_extras_from_json(EXTRAS)));
+        let v = vocabulary_form_from_json(&vocabulary_form_to_json(&vocabulary_form_from_json(VOCAB)));
+        let e = experiment_form_from_json(&experiment_form_to_json(&experiment_form_from_json(EXPERIMENT)));
+        let mut text = format!("datasets|{}|{}", d.query, d.dataset_id);
+        for p in &d.selected {
+            text.push('|');
+            text.push_str(p);
+        }
+        text.push_str(&format!("\ntraining|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", t.optimizer, t.chunk_tokens, t.max_chunks, t.fixed_cycles, t.ckpt_every, t.recurrent, t.adaptive, t.engram, t.ngram, t.assoc, t.mtp, t.acl, t.bin_kv));
+        text.push_str(&format!("\nconfig|{}|{:.2}", c["optimizer"].as_str().unwrap_or(""), c["flipScale"].as_f64().unwrap_or(0.0)));
+        for k in ["recurrentEnabled", "adaptiveDepth", "fixedCycles", "maxCycles", "engramEnabled", "engramNgramEnabled", "engramAssocEnabled", "mtpEnabled", "aclEnabled", "binaryKvCache"] {
+            text.push('|');
+            text.push_str(&c[k].to_string());
+        }
+        text.push_str(&format!("\nextras|{}|{}|{}|{}|{}", x.token_key, x.prompt, x.scope, x.domain, x.max_tokens));
+        text.push_str(&format!("\nvocab|{}|{}", v.source_key, v.sample_index));
+        text.push_str(&format!("\nexperiment|{}|{}|{}|{}|{}", e.exp_id, e.chunks, e.chunk_tokens, e.file_a, e.file_b));
+        let sha: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect();
+        sha
+    };
+    let runs = 200;
+    for _ in 0..40 {
+        black_box(run());
+    }
+    let mut best = f64::MAX;
+    let mut sum = 0.0;
+    let mut last = String::new();
+    for _ in 0..runs {
+        let t = Instant::now();
+        last = run();
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        best = best.min(ms);
+        sum += ms;
+    }
+    println!("Rust forms: mean {:.3} ms, best {:.3} ms", sum / runs as f64, best);
+    println!("  digest {}", last);
+}
+
 fn main() {
     println!("{}", ima_core::version());
     let n = 1_000_000u32;
@@ -355,4 +416,5 @@ fn main() {
     bench_tree();
     bench_meta();
     bench_saved();
+    bench_forms();
 }

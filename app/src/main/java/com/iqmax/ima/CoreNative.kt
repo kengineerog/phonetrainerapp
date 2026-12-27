@@ -14,6 +14,10 @@ package com.iqmax.ima
  * API pages: `parseTree` (flat `String[]`, 4 fields per row: path, size, sha256, lfs) and
  * `firstFile`. Since v1.38.0 (step 3b) it parses the catalogue search response (`searchRows`,
  * flat `String[]`, 3 fields per row) and builds the dataset metadata object (`metaJson`).
+ * Since v1.39.0 (step 3c) it reads and writes the saved Datasets-tab JSON (`results*`,
+ * `summary*`, `metaSaved*`). Since v1.40.0 (step 3d) it reads and writes the five saved screen
+ * forms (`datasetsForm*`, `trainingForm*`, `trainingConfigJson`, `trainingExtras*`,
+ * `vocabularyForm*`, `experimentForm*`; `appcore/src/forms.rs`).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -55,7 +59,7 @@ object CoreNative {
     external fun nativeSearchRows(body: String): Array<String>
     external fun nativeMetaJson(id: String, body: String, splitsBody: String): String
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.5.1 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.6.0 (Rust)`. */
     fun version(): String = nativeVersion()
 
     /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */
@@ -180,4 +184,62 @@ object CoreNative {
     private external fun nativeSummaryJson(id: String, files: Int, bytes: Long, gated: String, savedAt: Long): String?
     private external fun nativeMetaSavedFromJson(json: String): Array<String>?
     private external fun nativeMetaSavedJson(id: String, gated: String, sha: String): String?
+
+    // ---- Step 3d (v1.40.0): saved screen-form JSON (appcore/src/forms.rs) ----
+
+    /** Datasets form fields: query, datasetId, then the selected paths; failure → empty list. */
+    fun datasetsFormFromJson(json: String): List<String> =
+        runCatching { nativeDatasetsFormFromJson(json)?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
+    /** Stored JSON text of clamped Datasets form fields (query, datasetId, paths…); "" on failure. */
+    fun datasetsFormJson(fields: Array<String>): String =
+        runCatching { nativeDatasetsFormJson(fields) ?: "" }.getOrElse { "" }
+
+    /** Training form fields: optimizer, chunkTokens, maxChunks, fixedCycles, checkpointEvery, 8 flags; failure → empty. */
+    fun trainingFormFromJson(json: String): List<String> =
+        runCatching { nativeTrainingFormFromJson(json)?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
+    /** Stored JSON text of clamped Training form fields (13 fields); "" on failure. */
+    fun trainingFormJson(fields: Array<String>): String =
+        runCatching { nativeTrainingFormJson(fields) ?: "" }.getOrElse { "" }
+
+    /** Engine config JSON of clamped Training form fields plus [flipScale]; "" on failure. */
+    fun trainingConfigJson(fields: Array<String>, flipScale: Double): String =
+        runCatching { nativeTrainingConfigJson(fields, flipScale) ?: "" }.getOrElse { "" }
+
+    /** Training extras fields: tokenKey, prompt, scope, domain, maxTokens; failure → empty list. */
+    fun trainingExtrasFromJson(json: String): List<String> =
+        runCatching { nativeTrainingExtrasFromJson(json)?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
+    /** Stored JSON text of clamped Training extras fields (5 fields); "" on failure. */
+    fun trainingExtrasJson(fields: Array<String>): String =
+        runCatching { nativeTrainingExtrasJson(fields) ?: "" }.getOrElse { "" }
+
+    /** Vocabulary form fields: sourceKey, sampleIndex; failure → empty list. */
+    fun vocabularyFormFromJson(json: String): List<String> =
+        runCatching { nativeVocabularyFormFromJson(json)?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
+    /** Stored JSON text of clamped Vocabulary form fields; "" on failure. */
+    fun vocabularyFormJson(fields: Array<String>): String =
+        runCatching { nativeVocabularyFormJson(fields) ?: "" }.getOrElse { "" }
+
+    /** Experiment form fields: expId, chunks, chunkTokens, fileA, fileB; failure → empty list. */
+    fun experimentFormFromJson(json: String): List<String> =
+        runCatching { nativeExperimentFormFromJson(json)?.toList() ?: emptyList() }.getOrElse { emptyList() }
+
+    /** Stored JSON text of clamped Experiment form fields; "" on failure. */
+    fun experimentFormJson(fields: Array<String>): String =
+        runCatching { nativeExperimentFormJson(fields) ?: "" }.getOrElse { "" }
+
+    private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
+    private external fun nativeDatasetsFormJson(fields: Array<String>): String?
+    private external fun nativeTrainingFormFromJson(json: String): Array<String>?
+    private external fun nativeTrainingFormJson(fields: Array<String>): String?
+    private external fun nativeTrainingConfigJson(fields: Array<String>, flipScale: Double): String?
+    private external fun nativeTrainingExtrasFromJson(json: String): Array<String>?
+    private external fun nativeTrainingExtrasJson(fields: Array<String>): String?
+    private external fun nativeVocabularyFormFromJson(json: String): Array<String>?
+    private external fun nativeVocabularyFormJson(fields: Array<String>): String?
+    private external fun nativeExperimentFormFromJson(json: String): Array<String>?
+    private external fun nativeExperimentFormJson(fields: Array<String>): String?
 }

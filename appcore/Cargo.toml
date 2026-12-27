@@ -1,6 +1,6 @@
 [package]
 name = "ima_core"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 description = "IMA core logic in Rust (libima_core.so): pure application logic behind a thin JNI bridge (System checks; file SHA-256 and checkpoint manifest verification; Hugging Face tree JSON parsing)"
 
@@ -17,7 +17,7 @@ jni = { version = "0.21", default-features = false }
 sha2 = "0.10"
 # Hugging Face JSON parsing (v1.37.0): the tree API bodies are parsed by serde_json (no Android
 # JSON dependency in Rust; same crate set as the Rust ecosystem standard).
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["arbitrary_precision"] }
 
 # AArch64 hardware SHA-256: the sha2 crate's SHA-2 extension backend (runtime detected, falls
 # back to its software code when the CPU has no SHA-2 extension). Only aarch64 targets enable

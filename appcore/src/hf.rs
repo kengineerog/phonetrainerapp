@@ -32,10 +32,28 @@ pub struct TreeFile {
     pub lfs: bool,
 }
 
+/// Parses a JSON document with the number rule serde_json had before v1.40.0 (no
+/// `arbitrary_precision`): a number that is not a finite `f64` (`1e400`) makes the whole body
+/// invalid. Since v1.40.0 the crate keeps the exact number text (`arbitrary_precision`, for the
+/// saved forms in `forms.rs`); `hf.rs`, `hfmeta.rs` and `prefs.rs` call this to keep their
+/// documented "invalid body" rule for such numbers.
+pub(crate) fn parse_finite(body: &str) -> Option<Value> {
+    fn finite(v: &Value) -> bool {
+        match v {
+            Value::Number(n) => n.as_f64().map(|f| f.is_finite()).unwrap_or(false),
+            Value::Array(a) => a.iter().all(finite),
+            Value::Object(m) => m.values().all(finite),
+            _ => true,
+        }
+    }
+    let v: Value = serde_json::from_str(body).ok()?;
+    if finite(&v) { Some(v) } else { None }
+}
+
 /// Top-level JSON array of a tree page body; anything else gives `None`.
 fn tree_array(body: &str) -> Option<Vec<Value>> {
-    match serde_json::from_str::<Value>(body) {
-        Ok(Value::Array(a)) => Some(a),
+    match parse_finite(body) {
+        Some(Value::Array(a)) => Some(a),
         _ => None,
     }
 }
@@ -46,7 +64,8 @@ fn tree_array(body: &str) -> Option<Vec<Value>> {
 /// saturated; `null`, missing, booleans, objects, arrays and malformed strings → `None`.
 /// Known differences from org.json 20240303 (`optLong`): padded or signed strings (`" 12 "`,
 /// `"+5"`) give 0 there, numeric strings beyond 64-bit range wrap to the low bits there, and a
-/// number serde_json cannot represent (`1e400`) is read as 0 there (an invalid body here).
+/// number outside the finite `f64` range (`1e400`) is read as 0 there (an invalid body here,
+/// see `parse_finite`).
 /// Hugging Face sends plain integers.
 pub(crate) fn json_long(v: Option<&Value>) -> Option<i64> {
     match v? {
