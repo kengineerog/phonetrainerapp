@@ -594,7 +594,9 @@ ExperimentForm); step 4b (v1.42.0) added `src/download.rs` (Datasets download st
   `fmt_bytes(have)` + `" / "` + `fmt_bytes(total)`), `failed(path, error)` (`"Failed path:
   error"`) and `finished(ok, files, target)` (`"Download finished: ok/N files verified →
   target."`); counts, Unicode and newlines pass through unchanged; 2 host unit tests. Kotlin
-  caller: `DownloadText` (thin wrapper; `DatasetsScreen`).
+  caller: `DownloadText` (thin wrapper; `DatasetsScreen`). `Ui.fmtBytes` formats with `Locale.US`
+  since v1.42.1, the same `.` decimal separator as `fmt_bytes`, so UI sizes and core sizes match
+  on every locale.
 * `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (46 functions since
   v1.42.0: `nativeDownloadBegin`, `nativeDownloadProgress`, `nativeDownloadFailed`,
   `nativeDownloadFinished` (texts) and `nativeDownloadFixed` (`String[2]` = idle, busy); 41 since
@@ -658,9 +660,9 @@ ExperimentForm); step 4b (v1.42.0) added `src/download.rs` (Datasets download st
   with its clamp bodies inlined, every Kotlin choice list and default pinned through the
   core, numeric-string rules, duplicate-key difference, `null` input) calls the form
   functions; `StreamIdentityTest.hashFile*` runs
-  the Rust file hash; since v1.42.0 `DownloadTextTest` (3 tests: the batch status lines against
-  the v1.33.0 texts, byte units against `fmtBytes`, flat fixed list) calls the download
-  functions. 155 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
+  the Rust file hash; since v1.42.0 `DownloadTextTest` (4 tests since v1.42.1: the batch status lines against
+  the v1.33.0 texts, byte units against `fmtBytes`, flat fixed list, unit sizes under
+  `Locale.GERMANY`) calls the download functions. 156 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
   typed `Datasets.Meta` with the org.json oracle and pins the flat JNI layout; since v1.40.0 `CoreFormsTest` compares the
   five saved forms with the v1.39.1 org.json code; v1.40.1 inlines the old clamp bodies in
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with

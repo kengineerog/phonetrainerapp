@@ -5,6 +5,73 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.42.1: Audit fixes for Rust core step 4b — locale-independent `fmtBytes`, doc artifacts
+
+### 1. What problem or opportunity was identified
+
+The v1.42.0 audit found one behavior gap and several documentation artifacts. `Ui.fmtBytes`
+called `String.format` without a locale, so on a decimal-comma device locale it printed
+`1,2 MB`; the Rust `fmt_bytes` (used by the manifest text and, since v1.42.0, the download
+status lines) always prints `1.2 MB`. The v1.42.0 notes "the same sizes as ... the UI
+`fmtBytes`" and "No behavior change" were therefore not exact on such locales. The audit also
+found a stale README repository layout (missing `src/forms.rs`, `src/download.rs`,
+`tools/FormsBench.java`), stale "Next" lines in the roadmap section of
+`docs/RUST_MIGRATION.md`, duplicated words in the v1.42.0 record ("updater updater",
+"restored Datasets card" twice), the old `ima_core 0.6.0 (Rust)` example in the
+`CoreNative.kt` KDoc, a KDoc sentence dropped from `DownloadText.kt`, and the
+"Updater: Updater:" duplicates in the v1.41.1 records of `docs/TESTING.md` and
+`docs/DEVELOPMENT_LOG.md`.
+
+### 2. Investigation
+
+`Ui.fmtBytes` (`Ui.kt`) formatted `%.2f GB`, `%.1f MB` and `%.1f KB` with the default locale;
+`PrototypeTextTest.numberFormatsIgnoreTheDefaultLocale` already pins `Locale.US` for the
+prototype formatters. The core `fmt_bytes` and `fmt_fixed` in `appcore/src/lib.rs` always use
+`.`. Making `fmtBytes` locale-independent is the right direction (it matches the core and the
+rest of the UI) and is small; the other UI `String.format` calls outside this path were left
+unchanged. All doc artifacts were confirmed in the working tree before editing.
+
+### 3. Changes
+
+- `Ui.kt`: import `java.util.Locale`; `fmtBytes` uses `String.format(Locale.US, ...)` with a
+  short KDoc.
+- `DownloadTextTest.kt`: new `byteSizesIgnoreTheDefaultLocale` test (sets `Locale.GERMANY`,
+  checks `fmtBytes` `1.1 MB` / `200.0 KB` / `1.50 GB`, checks `DownloadText.progress` through
+  the core `0 B / 1.1 MB` and `1.50 GB / 200.0 KB`, restores the default locale in `finally`).
+- `DownloadText.kt`: KDoc keeps the sentence "The `Downloading i/N → target: path` line is reused
+  for every progress tick of that file."
+- `CoreNative.kt`: KDoc example `ima_core 0.8.0 (Rust)`.
+- Docs: README layout (`appcore/` description, `src/forms.rs`, `src/download.rs`),
+  `tools/FormsBench.java`; v1.42.0 record duplicates; `docs/RUST_MIGRATION.md` "Next" lines;
+  "Updater: Updater:" in `docs/TESTING.md` and `docs/DEVELOPMENT_LOG.md`.
+- `app/build.gradle.kts`: 1.42.1 / versionCode 74. No Rust change: `ima_core` stays 0.8.0,
+  the 46 exports and the Android libraries 651,384 / 729,880 B are unchanged (not rebuilt).
+
+### 4. Checks and results
+
+- Build 520: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 3m 35s, 0 warnings, 156 JVM tests in 23 classes, 0 failed (`DownloadTextTest`
+  4 tests); Rust unchanged (37 tests on Windows, 38 on Unix hosts).
+- APK: 12,480,481 B, SHA-256 `ab7b4875a135c5edd8d820bcb0a2431678d7e4cdc3189a09a15875e50514842d`,
+  versionName 1.42.1, versionCode 74, cert
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`, ABIs arm64-v8a + x86_64,
+  packaged `libima_core.so` 651,384 / 729,880 B.
+- Emulator: v1.42.1 over v1.42.0 data; crash buffer cleared: install Success; `dumpsys package` versionCode 74 / versionName 1.42.1; Hardware subtitle `Computed by the Rust core: ima_core 0.8.0 (Rust).`; restored Datasets inspection `Salesforce/wikitext` card intact (Revision `b08601e0…`, license `["cc-by-sa-3.0","gfdl"]`, gated false, last modified `2024-01-04T16:49:18.000Z`, Configs (4), Splits (3)); selected `wikitext-2-v1/validation-00000-of-00001.parquet  603.3 KB  [LFS sha256] · wikitext-2-v1/validation` (`Selected: 1 files · 603.3 KB`), tapped `Download selected`: the transfer status line read `Download finished: 1/1 files verified → microSD (SDCARD).` (built by `DownloadText.finished` in the core; captured in the dump after the poll loop), manifest `5 verified files · 2.9 MB · 0 duplicates` (progress line not captured); 0 `iqmax` lines in `logcat -b crash`.
+- Updater: before the release, the stored check at 20:31:17 read `Installed: v1.42.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.42.1 (latest release: v1.42.0). / Last check: 2026-12-26 20:31:17`; four `Check now` taps before publishing (20:36:33, 20:37:04, 20:37:33, 20:38:01) all read `latest release: v1.42.0`. After publishing: attempt 0 (20:40:21) still `latest release: v1.42.0` (publish lag); attempt 1 (20:40:49) `Up to date: v1.42.1 (latest release: v1.42.1). / Last check: 2026-12-26 20:40:49`; 0 crash lines.
+- Release: v1.42.1, id `499180363`, tag `v1.42.1`, asset `IMA-Trainer-1.42.1.apk` 12,480,481 B
+  digest `sha256:ab7b4875…50514842d`, versionCode 74; body with the updater line; the v1.42.0 release body also PATCHed with the correction note.
+  Code commit `8c86a34`.
+
+### 5. What remains open
+
+- Not exercised: a device with a decimal-comma locale (host-tested under `Locale.GERMANY`), the
+  `Failed path: error` line on a device, the `BUSY` toast; arm64 device, physical phone,
+  gated-access path; no new benchmark.
+- Next roadmap item: the remaining small pure modules (`ConfigSplit`, `RestoreIndex`), one at a
+  time. No second audit (one audit per round).
+
+---
+
 ## 2026-12-27 — v1.42.0: Rust core step 4b — Datasets download status lines in the core (`DownloadText`)
 
 ### 1. What problem or opportunity was identified
@@ -180,7 +247,7 @@ should stay small.
   ["cc-by-sa-3.0","gfdl"] | Gated: false | Last modified: 2024-01-04T16:49:18.000Z | Configs
   (4): wikitext-103-raw-v1, wikitext-103-v1, wikitext-2-raw-v1, wikitext-2-v1 | Splits (3):
   test, train, validation`; crash buffer: 0 `iqmax` / `FATAL` lines.
-- Updater: Updater: before the release, the stored check at 19:44:05 read `Installed: v1.41.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.41.1 (latest release: v1.41.0). / Last check: 2026-12-26 19:44:05`. After publishing: attempt 0 (19:51:38) `Up to date: v1.41.1 (latest release: v1.41.1). / Last check: 2026-12-26 19:51:38`, 0 crash lines..
+- Updater: before the release, the stored check at 19:44:05 read `Installed: v1.41.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.41.1 (latest release: v1.41.0). / Last check: 2026-12-26 19:44:05`. After publishing: attempt 0 (19:51:38) `Up to date: v1.41.1 (latest release: v1.41.1). / Last check: 2026-12-26 19:51:38`, 0 crash lines..
 - Release: v1.41.1, id `499147384`, tag `v1.41.1`, asset `IMA-Trainer-1.41.1.apk` 12,473,897 B
   digest `sha256:14405f8f…d3a2fa02`; body PATCHed with the updater line (starts with
   `rel_1411.md`). Commit `cd70ff2` (code) and the docs commit; remote main verified.

@@ -4,7 +4,35 @@ Chronological record of meaningful application changes. Dates are UTC dates from
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0, v1.39.1 and v1.40.0 work;
-2026-12-27 for the v1.40.1, v1.41.0, v1.41.1 and v1.42.0 work).
+2026-12-27 for the v1.40.1, v1.41.0, v1.41.1, v1.42.0 and v1.42.1 work).
+
+## v1.42.1 — 2026-12-27
+
+**Audit fixes for v1.42.0: locale-independent `fmtBytes`, doc artifacts.** `ima_core` stays
+0.8.0, versionCode 74. The Android libraries are unchanged. No change to the model
+specification, weights, checkpoints, dataset downloads, stored JSON shapes, prefs keys or JNI
+names.
+
+- **Locale alignment (`Ui.kt`).** `Ui.fmtBytes` called `String.format` without a locale, so on a
+  decimal-comma locale (for example German) it printed `1,2 MB`, while the core `fmt_bytes`
+  (manifest text, download status lines since v1.42.0) always prints `1.2 MB`. `fmtBytes` now
+  uses `Locale.US`; UI sizes and core sizes match on every locale. This is the one place where
+  the v1.42.0 note "No behavior change" was not exact; aligned here.
+  `DownloadTextTest.byteSizesIgnoreTheDefaultLocale` sets `Locale.GERMANY`, checks `fmtBytes`
+  (`1.1 MB`, `200.0 KB`, `1.50 GB`) and `DownloadText.progress` through the core
+  (`0 B / 1.1 MB`, `1.50 GB / 200.0 KB`), then restores the default locale. 4 tests in
+  `DownloadTextTest`, 156 JVM tests in 23 classes.
+- **Docs.** README repository layout lists `src/forms.rs`, `src/download.rs` and
+  `tools/FormsBench.java`; the duplicated words of the v1.42.0 record ("updater updater",
+  "restored Datasets card" twice) and of the v1.41.1 record ("Updater: Updater:") are fixed;
+  `docs/RUST_MIGRATION.md` "Next" lines updated (step 4b recorded, `ConfigSplit` and
+  `RestoreIndex` next); `CoreNative.kt` version example `ima_core 0.8.0 (Rust)`; the
+  `DownloadText.kt` KDoc keeps the throttled-progress sentence.
+- **Checks.** Build 520 `:app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL in
+  3m 35s, 0 warnings, 156 tests; Rust unchanged (37 tests on Windows, 38 on Unix hosts); APK
+  12,480,481 B `ab7b4875…50514842d`, versionCode 74, cert unchanged, ABIs arm64-v8a + x86_64,
+  libraries unchanged 651,384 / 729,880 B; emulator (API 37, x86_64, over v1.42.0 data): install Success, versionCode 74 / 1.42.1, subtitle `ima_core 0.8.0 (Rust)`, restored Datasets inspection card intact, a download of `wikitext-2-v1/validation-00000-of-00001.parquet` (603.3 KB) showed `Download finished: 1/1 files verified → microSD (SDCARD).` from the core, manifest `5 verified files · 2.9 MB · 0 duplicates`, 0 crash lines;
+  updater before `latest release: v1.42.0`, after publish attempt 0 (20:40:21) still `latest release: v1.42.0` (publish lag), attempt 1 (20:40:49) `latest release: v1.42.1`.
 
 ## v1.42.0 — 2026-12-27
 

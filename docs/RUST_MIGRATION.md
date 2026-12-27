@@ -11,8 +11,8 @@ tested steps, one step per release, with parity tests and measurements before an
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,703 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,382 lines, 155 tests | Desktop JVM (Gradle) | Gradle |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,710 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,398 lines, 156 tests | Desktop JVM (Gradle) | Gradle |
 | Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 4,190 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
@@ -588,7 +588,7 @@ depends on them. Moving them puts all Datasets-tab text in the core and keeps th
   running"`; `begin(files, target)` = `"Downloading N file(s) → target…"`;
   `progress(index, files, target, path, have, total)` = `"Downloading i/N → target: path\n"` +
   `fmt_bytes(have)` + `" / "` + `fmt_bytes(total)` (the shared `fmt_bytes` of `lib.rs`, the same
-  sizes as the manifest text and UI `fmtBytes`); `failed(path, error)` = `"Failed path: error"`;
+  sizes as the manifest text and UI `fmtBytes`; aligned to `Locale.US` in v1.42.1); `failed(path, error)` = `"Failed path: error"`;
   `finished(ok, files, target)` = `"Download finished: ok/N files verified → target."`. Counts
   are `i32` and sizes `i64`, matching the Kotlin signatures; counts, Unicode (arrow, ellipsis,
   emoji) and newlines pass through unchanged; the core does not clamp caller numbers. 2 host
@@ -601,11 +601,14 @@ depends on them. Moving them puts all Datasets-tab text in the core and keeps th
   `downloadFailed`, `downloadFinished` → `""` on a failed call; `downloadFixed` → empty list);
   `DownloadText.kt` becomes a thin wrapper: `IDLE`/`BUSY` read lazily from the core (`""` on a
   failed call), the four functions delegate. `DatasetsScreen` is unchanged.
-- Tests: `DownloadTextTest` (3 tests) — the two v1.33.0 tests are unchanged and now run through
+- Tests: `DownloadTextTest` (3 tests; 4 since v1.42.1: adds `byteSizesIgnoreTheDefaultLocale` under `Locale.GERMANY`) — the two v1.33.0 tests are unchanged and now run through
   JNI; new `byteUnitsAndFixedLinesComeFromTheCore` checks the flat fixed list, unit boundaries
   0 B / 1 B / 1023 B / 1024 B / 2.0 KB / 1 MB / 1.50 GB against the UI `fmtBytes`, a literal
   `1.00 GB / 1.0 KB`, Unicode/emoji/newline pass-through and a zero count. Rust tests in
   `download.rs` (2) pin the same lines; 37 Rust tests on Windows (38 on Unix).
+- Audit fixes **v1.42.1**: `Ui.fmtBytes` uses `Locale.US` (same `.` as the core `fmt_bytes` on
+  decimal-comma locales); build 520 (3m 35s, 0 warnings, 156 JVM tests), APK 12,480,481 B
+  `ab7b4875…50514842d`, versionCode 74; `ima_core` stays 0.8.0, libraries unchanged.
 - No benchmark: the four status lines are plain text formatting (microseconds at most) and run
   at most once per progress tick (120 ms throttle) per file; the step is for one core in Rust,
   not for speed.
@@ -845,7 +848,7 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    `CoreMetaTest` 4 tests, 153 JVM tests, 35 Rust tests on Windows, `ima_core` 0.7.0, libraries
    645,056 / 722,928 B, APK 12,473,901 B; emulator verified; field digests equal to v1.38.0.
    Audit fixes **v1.41.1**: `CoreMetaTest` 5 tests (`metaFromFields` fail-safe lists), exact KDoc, exact `meta_fields` preallocation (same output), README release record, bench counts/wording, JNI timeline; `ima_core` 0.7.1, 154 JVM tests, libraries 645,056 / 722,944 B, APK 12,473,897 B.
-   **Next**: the remaining small pure modules (`DownloadText`, `ConfigSplit`, `RestoreIndex`).
+   Step 4b **v1.42.0**: `DownloadText` download status lines in `download.rs` (5 JNI exports, 46 in total, `DownloadTextTest` 3 tests, 155 JVM tests, 37 Rust tests on Windows, `ima_core` 0.8.0, libraries 651,384 / 729,880 B, APK 12,480,461 B; emulator verified with a real download). Audit fixes **v1.42.1**: `fmtBytes` locale-independent (`Locale.US`), locale test, doc artifacts. **Next**: `ConfigSplit`, `RestoreIndex`.
 3. **v1.37.0 (done, step 3a)** — Hugging Face tree JSON parsing in `ima_core`
    (`appcore/src/hf.rs`): page rows for `Datasets.fetchTree` and `firstFile` for
    `HfAuth.firstFile`, one JNI call per page; baseline recorded first (v1.37.0 host: 29.5–29.0 ms
@@ -857,15 +860,17 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    tests since v1.38.1, `CoreMetaTest`, 141 JVM tests; emulator verified). Step 3c **v1.39.0**:
    saved Datasets JSON in `prefs.rs` (30 JNI functions, 26 Rust tests on Windows, `CoreSavedTest`,
    144 JVM tests; emulator verified); audit fixes **v1.39.1** (composed `hfmeta::search_rows`
-   saved rows, 4 `prefs.rs` tests — 27 on Windows —, `ima_core` 0.5.1). **Next**: form modules and
-   the remaining prefs JSON (`datasets_form_json`, the metadata `JSONObject` read).
+   saved rows, 4 `prefs.rs` tests — 27 on Windows —, `ima_core` 0.5.1). Form modules moved in step 3d
+   (v1.40.0) and the metadata read in step 4a (v1.41.0); the remaining prefs glue is listed under
+   item 4.
 4. **v1.41.0 (step 4a), v1.42.0 (step 4b) and the remaining small pure modules** — the dataset
    metadata read moved in **v1.41.0** (typed `Datasets.Meta` from the core's flat fields; the
    `JSONObject(text)` read is gone); the Datasets download status lines (`DownloadText`) moved
    in **v1.42.0** (`appcore/src/download.rs`, 5 JNI exports, 46 in total, `DownloadText` thin
    wrapper, `DownloadTextTest` 3 tests, 37 Rust tests on Windows, 155 JVM tests, `ima_core`
    0.8.0, libraries 651,384 / 729,880 B, APK 12,480,461 B; emulator verified with a real
-   download). Next: `ConfigSplit`, `RestoreIndex` one at a time (`DatasetsResults` and
+   download; audit fixes **v1.42.1**: `fmtBytes` `Locale.US`, locale test, doc artifacts, 156 JVM
+   tests, APK 12,480,481 B). Next: `ConfigSplit`, `RestoreIndex` one at a time (`DatasetsResults` and
    `DatasetSummary` JSON moved in step 3c; all five screen forms moved in step 3d;
    `PrototypePrefs` stays Kotlin because it stores primitives, not JSON), keeping their JUnit
    tests as the parity oracle through the host library; these small modules move for one core in

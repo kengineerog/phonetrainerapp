@@ -78,7 +78,7 @@ with org.json on 11 metadata cases and invalid bodies, `configSplitIndex` on the
 metadata, the flat JNI field layout through `metaFields`, and `metaFromFields` fail-safe
 lists) calls `searchRows` and
 `metaFields` (the flat `Meta` fields since v1.41.0; `metaJson` text until v1.40.1); since v1.42.0 `DownloadTextTest`
-(3 tests: the batch status lines and byte units through `CoreNative.download*`, flat fixed list)
+(4 tests since v1.42.1: the batch status lines and byte units through `CoreNative.download*`, flat fixed list, unit sizes under `Locale.GERMANY`)
 calls the download functions; since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
 against the v1.38.1 composed path `oldFromSearch(q, Datasets.searchRowsOf(body), …)` since
 v1.39.1 (numeric ids, numeric-string counts, non-object stop) on 10 search bodies × 3 queries,
@@ -875,6 +875,26 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.42.1 Audit fixes for Rust core step 4b (emulator API 37, x86_64, build 520)
+
+- Host JVM: 156 tests in 23 classes, 0 failed (`DownloadTextTest` 4 tests: the two v1.33.0 tests
+  and `byteUnitsAndFixedLinesComeFromTheCore` unchanged, plus `byteSizesIgnoreTheDefaultLocale`
+  which sets `Locale.GERMANY`, checks `fmtBytes` (`1.1 MB`, `200.0 KB`, `1.50 GB`) and
+  `DownloadText.progress` through the core (`0 B / 1.1 MB`, `1.50 GB / 200.0 KB`), and restores
+  the default locale).
+- Build 520: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 3m 35s, 0 warnings, 156 tests.
+- Rust: unchanged (37 tests on Windows, 38 on Unix hosts); `ima_core` 0.8.0; Android libraries
+  unchanged (arm64-v8a 651,384 B, x86_64 729,880 B, 46 exports each), not rebuilt.
+- APK: 12,480,481 B, SHA-256 `ab7b4875a135c5edd8d820bcb0a2431678d7e4cdc3189a09a15875e50514842d`,
+  versionName 1.42.1, versionCode 74, cert `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`,
+  ABIs arm64-v8a + x86_64, packaged `libima_core.so` sizes 651,384 / 729,880 B.
+- Emulator (v1.42.1 over v1.42.0 data; crash buffer cleared): install Success, `dumpsys package` versionCode 74 / versionName 1.42.1; Hardware subtitle `Computed by the Rust core: ima_core 0.8.0 (Rust).`; restored Datasets inspection `Salesforce/wikitext` shows the typed metadata card (revision `b08601e0…`, license `["cc-by-sa-3.0","gfdl"]`, gated false, last modified 2024-01-04T16:49:18.000Z, Configs (4), Splits (3)); selected `wikitext-2-v1/validation-00000-of-00001.parquet  603.3 KB  [LFS sha256] · wikitext-2-v1/validation` (`Selected: 1 files · 603.3 KB`), tapped `Download selected`: the transfer status line read `Download finished: 1/1 files verified → microSD (SDCARD).` (the `DownloadText.finished` text built by the Rust core; captured after the poll loop), manifest `5 verified files · 2.9 MB · 0 duplicates`; the progress line was not captured; 0 crash-buffer lines.
+- Updater: before the release, the stored check (2026-12-26 20:31:17) read `Installed: v1.42.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.42.1 (latest release: v1.42.0).`; four `Check now` taps before publishing (20:36:33, 20:37:04, 20:37:33, 20:38:01) all read `latest release: v1.42.0`. After publishing: attempt 0 (20:40:21) still `latest release: v1.42.0` (publish lag); attempt 1 (20:40:49) `Up to date: v1.42.1 (latest release: v1.42.1). / Last check: 2026-12-26 20:40:49`; 0 crash lines.
+- Not exercised: the `Failed path: error` line on a device, the `BUSY` toast; a device with a
+  decimal-comma locale (the locale rule is host-tested in `DownloadTextTest`); arm64 device,
+  physical phone, gated-access path.
+
 ### v1.42.0 Rust core step 4b: download status lines (`DownloadText`, emulator API 37, x86_64, build 519)
 
 - Rust: `cargo test --release --offline --locked` in `appcore/` → 37 passed on Windows (38 on Unix
@@ -945,7 +965,7 @@ verified build): 11,625,772 bytes, SHA-256
   wikitext-103-raw-v1, wikitext-103-v1, wikitext-2-raw-v1, wikitext-2-v1 | Splits (3): test, train,
   validation`; Hardware subtitle `Computed by the Rust core: ima_core 0.7.1 (Rust).` (the first
   scripted Hardware tap missed; a direct second tap read it); 0 crash-buffer lines.
-- Updater: Updater: before `Check now` the stored check (2026-12-26 19:44:05) read `Installed: v1.41.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.41.1 (latest release: v1.41.0). / Last check: 2026-12-26 19:44:05`; after attempt 0 (19:51:38) `Up to date: v1.41.1 (latest release: v1.41.1). / Last check: 2026-12-26 19:51:38`; 0 crash lines..
+- Updater: before `Check now` the stored check (2026-12-26 19:44:05) read `Installed: v1.41.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.41.1 (latest release: v1.41.0). / Last check: 2026-12-26 19:44:05`; after attempt 0 (19:51:38) `Up to date: v1.41.1 (latest release: v1.41.1). / Last check: 2026-12-26 19:51:38`; 0 crash lines..
 - Not exercised: arm64 device, physical phone, phone-side benchmark, gated-access path; the
   Automatic prototype download path was not re-run on the emulator.
 
