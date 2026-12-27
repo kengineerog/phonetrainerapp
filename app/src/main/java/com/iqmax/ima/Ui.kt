@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import java.util.Locale
 
 object Palette {
     val bg = Color.parseColor("#0B0F14")
@@ -224,10 +225,15 @@ fun fmtNum(v: Double, digits: Int = 3): String = when {
     else -> String.format("%.${digits}f", v)
 }
 
+/**
+ * Byte sizes as the UI shows them: `B`, `KB` (1 decimal), `MB` (1 decimal), `GB` (2 decimals),
+ * binary units (1024). `Locale.US` since v1.42.1: the `.` decimal separator matches the Rust
+ * core `fmt_bytes` (manifest, dataset download status lines) on decimal-comma locales too.
+ */
 fun fmtBytes(b: Long): String = when {
-    b >= 1L shl 30 -> String.format("%.2f GB", b / 1073741824.0)
-    b >= 1L shl 20 -> String.format("%.1f MB", b / 1048576.0)
-    b >= 1024 -> String.format("%.1f KB", b / 1024.0)
+    b >= 1L shl 30 -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
+    b >= 1L shl 20 -> String.format(Locale.US, "%.1f MB", b / 1048576.0)
+    b >= 1024 -> String.format(Locale.US, "%.1f KB", b / 1024.0)
     else -> "$b B"
 }
 

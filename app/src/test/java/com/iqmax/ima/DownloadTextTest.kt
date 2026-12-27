@@ -48,4 +48,20 @@ class DownloadTextTest {
         assertEquals("Failed dir/😀.parquet: bad\nline", DownloadText.failed("dir/😀.parquet", "bad\nline"))
         assertEquals("Downloading 0 file(s) → internal storage…", DownloadText.begin(0, "internal storage"))
     }
+
+    @Test fun byteSizesIgnoreTheDefaultLocale() {
+        val old = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY)
+            // The core texts and the UI fmtBytes both use `.` on a decimal-comma locale
+            // (fmtBytes called String.format without a locale before v1.42.1).
+            assertEquals("1.1 MB", fmtBytes(1_200_000))
+            assertEquals("200.0 KB", fmtBytes(204_800))
+            assertEquals("1.50 GB", fmtBytes(1_610_612_736))
+            assertEquals("Downloading 1/1 → t: p\n0 B / 1.1 MB", DownloadText.progress(1, 1, "t", "p", 0, 1_200_000))
+            assertEquals("Downloading 2/2 → t: p\n1.50 GB / 200.0 KB", DownloadText.progress(2, 2, "t", "p", 1_610_612_736, 204_800))
+        } finally {
+            java.util.Locale.setDefault(old)
+        }
+    }
 }

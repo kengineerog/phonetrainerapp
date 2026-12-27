@@ -4,8 +4,9 @@ package com.iqmax.ima
  * Status lines of the Datasets-tab download batch (v1.33.0). Since v1.42.0 (Rust migration
  * step 4b) the texts are built by the Rust core (`appcore/src/download.rs`) and read through
  * [CoreNative]; `DownloadTextTest` is the parity oracle through the host library. [fmtBytes]
- * gives the same sizes as the manifest text. A failed native call gives `""` (the fixed lines
- * become an empty text), never a made-up line.
+ * gives the same sizes as the manifest text. The `Downloading i/N → target: path` line is reused
+ * for every progress tick of that file. A failed native call gives `""` (the fixed lines become
+ * an empty text), never a made-up line.
  */
 object DownloadText {
     private val fixed: List<String> by lazy { CoreNative.downloadFixed() }
