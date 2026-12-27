@@ -5,6 +5,88 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.45.0: Rust core step 4e — token-stream sidecar in the core (`StreamIdentity`)
+
+### 1. What problem or opportunity was identified
+
+The Rust migration roadmap (item 4) lists the remaining small pure modules after step 4d.
+`PrototypePrefs` holds SharedPreferences primitives (clamps and 0/1 flags) where a JNI round
+trip adds nothing; `StreamIdentity` still used `org.json` for the checkpoint sidecar
+`stream.json` (`parse` and `toJson`), a real codec with rules worth pinning in the core and
+six existing JUnit tests as the parity oracle. Moving it first removes the last `org.json` use
+from the checkpoint stream-identity path; the prefs glue stays a later candidate.
+
+### 2. Investigation
+
+`StreamIdentity.parse` (v1.19.0) reads a JSON object: `version` = `optInt("version", 0)` must
+be 1; `name` = `optString("name", "")` non-empty, `name.length` (UTF-16 units) at most 200;
+`bytes` = `optLong("bytes", -1)` at least 0; `tokens` = `optLong("tokens", -1)` equal to
+`bytes / 4`; `sha256` = `optString("sha256", "")` matching `[0-9a-f]{64}`. `toJson` writes
+version 1, name, bytes, tokens, sha256 as given. An org.json probe (JSON-java 20240303) showed
+the exact number rules: `optInt` / `optLong` read numbers and numeric strings through
+`BigDecimal` with wrapping low bits (`1e30` → 5076944270305263616, `1e400` → 0,
+`9223372036854775808` → `i64::MIN`), plain integer strings must be JSON integers (`"04"`,
+`" 16 "` give the default), and `optString` of a non-string value gives its text (`5` → `"5"`,
+`true` → `"true"`, `[1,2]` → `"[1,2]"`). The 32-bit version of these rules already existed in
+`forms.rs` (`opt_int`); it was generalized to 32/64 bits and a shared `opt_long` added.
+
+### 3. Changes
+
+- `appcore/src/streamidentity.rs` (new, 226 lines): `Identity { name, bytes, sha256 }`,
+  `tokens()`, `parse`, `to_json`, `fields`; 3 tests (round trip and JSON shape, the v1.19.0
+  invalid-sidecar edits, org.json field rules).
+- `appcore/src/forms.rs` (1,230 lines): `decimal_int_ex` → `decimal_low_ex(text, string_value,
+  bits)`; `opt_int` public in the crate; new `opt_long`. Form behavior unchanged.
+- `appcore/src/bridge.rs`: 2 exports `nativeStreamIdentityParse` (`String[3]` or null) and
+  `nativeStreamIdentityJson` (54 in total); module doc.
+- `appcore/src/lib.rs`: `pub mod streamidentity;`, module doc bullet, version test
+  `ima_core 0.11.0 (Rust)`; `appcore/Cargo.toml` / `Cargo.lock`: 0.11.0, description updated.
+- `CoreNative.kt`: fail-safe wrappers `streamIdentityParse` / `streamIdentityJson`, private
+  externals (54 in total), header doc, KDoc example `ima_core 0.11.0 (Rust)`.
+- `StreamIdentity.kt` (84 lines): `parse` and `toJson` call the core; `org.json` import and the
+  private `NAME_MAX` / `SHA_RE` removed; data class, `short()`, `read`, `write`, `hash*`
+  unchanged; doc note.
+- `StreamIdentityTest.kt`: 1 new test `oddFieldTypesFollowTheCoreRules` (7 total); the 6
+  v1.19.0 tests unchanged.
+- `app/build.gradle.kts`: 1.45.0 / versionCode 78. Android libraries rebuilt for both ABIs.
+- No new benchmark: the sidecar is read once per checkpoint shown; the step is for one core in
+  Rust, not for speed.
+
+### 4. Checks and results
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 47 passed on Windows (48 on
+  Unix hosts), 0 warnings (`streamidentity.rs` 3 tests; `forms.rs` unchanged tests pass;
+  `lib.rs` version test 0.11.0).
+- Host-JNI parity probe (temporary Java file, not in the repo): 60,048 parse checks + 2,000
+  `toJson` checks, 0 differences; 1,818 parse checks accepted an identity.
+- Host JVM: 163 tests in 23 classes, 0 failed (`StreamIdentityTest` 7, `CoreFormsTest` 8,
+  `RestoreIndexTest` 7).
+- Build 524: BUILD SUCCESSFUL in 3m 28s, 0 warnings, 163 tests.
+- Android libraries: arm64-v8a 686,544 B (`7674e62d…`), x86_64 770,400 B (`23391670…`), 54 JNI
+  exports each (the two new `nativeStreamIdentity*` functions present); NDK 28.2.13676358,
+  Android 29, stripped.
+- APK: 12,523,361 B, SHA-256 `9f1c49e5d4923a00b17406ec03f0f36210a8e2e5185201318243ab7a36f01fc8`, versionName 1.45.0, versionCode 78, cert
+  `ee3194a2…dc40853` (unchanged), ABIs arm64-v8a + x86_64, packaged `libima_core.so`
+  686,544 / 770,400 B.
+- Emulator: install Success; versionCode 78 / 1.45.0; Hardware subtitle `ima_core 0.11.0 (Rust)`; Checkpoints tab listed four checkpoints read through the core: two `stream: not recorded` (no sidecar) and two `stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347 tokens` parsed from `stream.json`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Updater: before publish, stored last check 2026-12-26 22:39:52 `Installed: v1.45.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.45.0 (latest release: v1.44.0). / Last check: 2026-12-26 22:39:52`; four `Check now` taps before publishing (22:42:09, 22:42:37, 22:43:06, 22:43:35) all read `latest release: v1.44.0`; after publish attempt 0 (22:45:41) still `latest release: v1.44.0` (publish lag), attempt 1 (22:46:14) `Up to date: v1.45.0 (latest release: v1.45.0). / Last check: 2026-12-26 22:46:14`; 0 crash lines.
+- Release: v1.45.0, id `499260306`, tag `v1.45.0`, asset `IMA-Trainer-1.45.0.apk` 12,523,361 B
+  digest `sha256:9f1c49e5d4923a00b17406ec03f0f36210a8e2e5185201318243ab7a36f01fc8`; body with the updater line. Code commit `65a3682`.
+
+### 5. What remains open
+
+- Not exercised: an arm64 device, physical phone, phone-side benchmark, gated-access path; no
+  new benchmark. Deliberate differences from org.json 20240303 (documented in the module):
+  strict serde JSON (no single quotes, unquoted keys, trailing commas or trailing text), a
+  duplicate key keeps the last value here where org.json throws, and a JSON number used as
+  `name` takes the core's number text (`1e2` → `1e+2`) where org.json prints `1E+2`; no sidecar
+  written by the app hits these cases.
+- Next roadmap item: the remaining prefs glue (`PrefsJson` load/save, `PrototypePrefs`
+  primitives), one at a time; then the later items of `docs/RUST_MIGRATION.md`.
+- Not changed: `PrefsJson` and `PrototypePrefs` (still Kotlin); the C++ engine unchanged.
+
+---
+
 ## 2026-12-27 — v1.44.0: Rust core step 4d — spinner index restore in the core (`RestoreIndex`)
 
 ### 1. What problem or opportunity was identified

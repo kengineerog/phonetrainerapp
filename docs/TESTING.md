@@ -83,7 +83,9 @@ calls the download functions; since v1.43.0 `ConfigSplitIndexTest` (12 tests: th
 resolver tests unchanged, normalized lists and fail-safe field parsing, tie/glob edge rules,
 data-name edges) calls the config/split functions; since v1.44.0 `RestoreIndexTest` (7 tests:
 the 4 v1.29.1 tests unchanged, duplicate/empty keys, extreme positions, exact Unicode/case/digit
-keys) calls `restoreIndex`; since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
+keys) calls `restoreIndex`; since v1.45.0 `StreamIdentityTest` (7 tests: the 6 v1.19.0 tests
+unchanged, odd field types and UTF-16 name bounds) calls `streamIdentityParse` /
+`streamIdentityJson`; since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
 against the v1.38.1 composed path `oldFromSearch(q, Datasets.searchRowsOf(body), …)` since
 v1.39.1 (numeric ids, numeric-string counts, non-object stop) on 10 search bodies × 3 queries,
 `resultsJson` and `resultsFromJson` against the replaced Kotlin code with org.json on stored
@@ -878,6 +880,34 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.45.0 Rust core step 4e: token-stream sidecar (`StreamIdentity`, emulator API 37, x86_64, build 524)
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 47 passed on Windows (48 on Unix
+  hosts), 0 warnings; `streamidentity.rs` 3 tests (round trip and JSON shape, the v1.19.0
+  invalid-sidecar edits, org.json field rules); `forms.rs` tests unchanged after the 64-bit
+  generalization; `lib.rs` version test `ima_core 0.11.0 (Rust)`.
+- Host JVM: 163 tests in 23 classes, 0 failed (`StreamIdentityTest` 7 tests: the 6 v1.19.0 tests
+  unchanged through JNI plus `oddFieldTypesFollowTheCoreRules`; `CoreFormsTest` 8,
+  `RestoreIndexTest` 7 unchanged).
+- Host-JNI parity probe (temporary Java file, not in the repo): the old Kotlin code with
+  org.json 20240303 against the new core through the host library: 60,048 parse checks (48 hand
+  cases + 60,000 random bodies: valid fields and mistyped fields, numbers, numeric strings,
+  exponents, wrapping 64-bit values, Unicode names, 200/201-unit names) and 2,000 `toJson`
+  checks (JSON objects compared), 0 differences; 1,818 parse checks accepted an identity.
+- Build 524: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 3m 28s, 0 warnings, 163 tests.
+- Android libraries rebuilt (NDK 28.2.13676358, Android 29, 54 JNI exports each,
+  `nativeStreamIdentityParse` and `nativeStreamIdentityJson` present): `libima_core.so` arm64-v8a
+  686,544 B, x86_64 770,400 B; stripped with `llvm-strip --strip-unneeded`.
+- APK: 12,523,361 B, SHA-256 `9f1c49e5d4923a00b17406ec03f0f36210a8e2e5185201318243ab7a36f01fc8`, versionName 1.45.0, versionCode 78, cert
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`, ABIs arm64-v8a + x86_64,
+  packaged `libima_core.so` 686,544 / 770,400 B.
+- Emulator (v1.45.0 over v1.44.0 data; crash buffer cleared): install Success; versionCode 78 / 1.45.0; Hardware subtitle `ima_core 0.11.0 (Rust)`; Checkpoints tab listed four checkpoints read through the core: two `stream: not recorded` (no sidecar) and two `stream: test.csv_9331.tokens · fb0efecebfaf… · 52,347 tokens` parsed from `stream.json`; 0 crash lines.
+- Updater: Android emulator API 37, `x86_64`: before publish, stored last check 2026-12-26 22:39:52 `Installed: v1.45.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.45.0 (latest release: v1.44.0). / Last check: 2026-12-26 22:39:52`; four `Check now` taps before publishing (22:42:09, 22:42:37, 22:43:06, 22:43:35) all read `latest release: v1.44.0`; after publish attempt 0 (22:45:41) still `latest release: v1.44.0` (publish lag), attempt 1 (22:46:14) `Up to date: v1.45.0 (latest release: v1.45.0). / Last check: 2026-12-26 22:46:14`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Not exercised: arm64 device, physical phone, phone-side benchmark, gated-access path.
+- No new benchmark: the sidecar is read once per checkpoint shown; the step is for one core in
+  Rust.
 
 ### v1.44.0 Rust core step 4d: spinner index restore (`RestoreIndex`, emulator API 37, x86_64, build 523)
 

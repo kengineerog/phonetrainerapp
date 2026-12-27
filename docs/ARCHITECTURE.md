@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
@@ -55,7 +55,7 @@ app/src/main/java/com/iqmax/ima/
   TrainingExtras.kt         saved Training-tab inputs outside the Configuration form: Form (tokenKey, prompt, scope, domain, maxTokens), clamped, toJson/fromJson, load/save in prefs key train_extras_json (v1.30.0)
   VocabularyForm.kt         saved Vocabulary-tab inputs: Form (sourceKey, sampleIndex), SAMPLE_MB (8/32/64/128 MB), clamped, toJson/fromJson, load/save in prefs key vocab_form_json (v1.30.0)
   PrefsJson.kt              shared prefs JSON helper for the saved forms: load(ctx, key), save(ctx, key, json), str(obj, key, maxLen) (v1.30.1)
-  StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json; since v1.36.0 `hash(File)` uses the Rust core file hash
+  StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json; since v1.36.0 `hash(File)` uses the Rust core file hash; since v1.45.0 `parse` / `toJson` of the sidecar use the Rust core
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver, thin wrapper over the Rust core (v1.43.0)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
@@ -191,11 +191,14 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   host JVM tests (`PrototypeStoreTest`, 10 tests in a temporary directory).
 * `StreamIdentity` (`StreamIdentity.kt`): identity of a token stream: `name`, `bytes`, `tokens`
   (`bytes / 4`) and `sha256` of the whole stream file. `hash(file)` / `hash(ctx, uri, name)` /
-  `hash(InputStream, name)` compute it; `toJson` / `parse` / `read(dir)` / `write(dir, id)` handle
-  the checkpoint sidecar `stream.json` (version 1, at most 4,096 bytes; `tokens` must equal
-  `bytes / 4`, `sha256` 64 lowercase hex digits; an absent, too large or invalid file is an
-  unknown stream). `short()` is the one-line Checkpoints label. Plain file and stream code, host
-  tests in `StreamIdentityTest` (6 tests).
+  `hash(InputStream, name)` compute it; `toJson` / `parse` / `read(dir)` /
+  `write(dir, id)` handle the checkpoint sidecar `stream.json` (version 1, at most 4,096 bytes;
+  `tokens` must equal `bytes / 4`, `sha256` 64 lowercase hex digits; an absent, too large or
+  invalid file is an unknown stream). Since v1.45.0 (migration step 4e) `parse` and `toJson` run
+  in the Rust core (`appcore/src/streamidentity.rs`) with the org.json 20240303 field rules;
+  `StreamIdentity.kt` keeps the data class, `short()`, `read`, `write` and the hash helpers.
+  `short()` is the one-line Checkpoints label. Plain file and stream code, host tests in
+  `StreamIdentityTest` (7 tests).
 * `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
   `VOCAB_SIZE` (256,000), `VOCAB_LABEL` ("256,000"), `MASK_MIN` (2), `normalizeMask` (2..256,000 =
   mask, else 0; the engine rule), `SCALE_MIN` (0.0625), `SCALE_MAX` (16), `normalizeScale` (non-finite
@@ -483,7 +486,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.10.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.11.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -496,7 +499,8 @@ ExperimentForm); step 4b (v1.42.0) added `src/download.rs` (Datasets download st
 `DownloadText`); step 4c (v1.43.0, audit fixes v1.43.1) added `src/configsplit.rs` (dataset config/split
 resolution of `ConfigSplitIndex`, dynamic-programming glob matcher, no `Index` type, literal
 non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/restoreindex.rs`
-(spinner index restore of `RestoreIndex`):
+(spinner index restore of `RestoreIndex`); step 4e (v1.45.0) added `src/streamidentity.rs`
+(token-stream sidecar `stream.json` of `StreamIdentity`):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -622,7 +626,22 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
   prevKey, prevPos)` (`RestoreIndex.kt`) maps the items to their keys through `key` and
   delegates to `CoreNative.restoreIndex` (fail-safe: 0 on failure or an out-of-range result;
   `TrainingScreen`, `VocabularyScreen`, `ExperimentsScreen`).
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (52 functions since
+* `appcore/src/streamidentity.rs` (v1.45.0, step 4e): `parse(text) -> Option<Identity>` and
+  `to_json(name, bytes, sha256) -> String` of the prototype checkpoint's `stream.json` sidecar
+  (`Identity { name, bytes, sha256 }`, `tokens()` = `bytes / 4`, `fields` = `String[3]`). Rules:
+  a JSON object with `version` 1 (`opt_int`), `name` (`opt_string`) non-empty and at most 200
+  UTF-16 units, `bytes` (`opt_long`) at least 0, `tokens` (`opt_long`) equal to `bytes / 4`,
+  `sha256` (`opt_string`) 64 lowercase hex digits; anything else is `None` (unknown stream).
+  `to_json` writes the fields as given. The org.json 20240303 number rules are shared with
+  `forms.rs` (`decimal_low_ex(text, string_value, bits)`, `opt_int`, `opt_long`). Deliberate
+  differences: strict serde JSON; a duplicate key keeps the last value; a JSON number used as
+  `name` takes the core's number text. 3 host unit tests. Kotlin caller: `StreamIdentity`
+  (`StreamIdentity.kt`: data class, `short()`, `read`, `write` and `hash*` stay Kotlin; `parse`
+  and `toJson` call `CoreNative.streamIdentityParse` / `streamIdentityJson`).
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (54 functions since
+  v1.45.0: `nativeStreamIdentityParse(text)` returns `String[3]` = name, bytes decimal text,
+  sha256 (null when the text is not a valid version-1 identity) and
+  `nativeStreamIdentityJson(name, bytes, sha256)` returns the sidecar JSON text; 52 since
   v1.44.0: `nativeRestoreIndex(keys, prevKey, prevPos)` returns the index to select, a null
   `prevKey` skips the key search; 51 since v1.43.0: `nativeConfigSplitFixed` (normalized lists as flat fields), `nativeConfigSplitResolve`
   (`String[2]` = config, split), `nativeConfigSplitLabel`, `nativeConfigSplitTag` and
@@ -690,20 +709,22 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
   with its clamp bodies inlined, every Kotlin choice list and default pinned through the
   core, numeric-string rules, duplicate-key difference, `null` input) calls the form
   functions; `StreamIdentityTest.hashFile*` runs
-  the Rust file hash; since v1.42.0 `DownloadTextTest` (4 tests since v1.42.1: the batch status lines against
+  the Rust file hash, and since v1.45.0 `StreamIdentityTest` (7 tests: the 6 v1.19.0 tests
+  unchanged, odd field types and UTF-16 name bounds) calls `streamIdentityParse` /
+  `streamIdentityJson`; since v1.42.0 `DownloadTextTest` (4 tests since v1.42.1: the batch status lines against
   the v1.33.0 texts, byte units against `fmtBytes`, flat fixed list, unit sizes under
   `Locale.GERMANY`) calls the download functions; since v1.43.0 `ConfigSplitIndexTest` (12 tests:
   the 9 v1.11.0 resolver tests unchanged, normalized lists and fail-safe field parsing, tie/glob
   edge rules, data-name edges) calls the config/split functions; since v1.44.0 `RestoreIndexTest`
   (7 tests: the 4 v1.29.1 tests unchanged, duplicate/empty keys, extreme positions, exact
-  Unicode/case/digit keys) calls `restoreIndex`. 162 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
+  Unicode/case/digit keys) calls `restoreIndex`. 163 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
   typed `Datasets.Meta` with the org.json oracle and pins the flat JNI layout; since v1.40.0 `CoreFormsTest` compares the
   five saved forms with the v1.39.1 org.json code; v1.40.1 inlines the old clamp bodies in
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (679,736 B) and `x86_64`
-  (761,568 B), NDK 28.2.13676358, Android 29, 52 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (686,544 B) and `x86_64`
+  (770,400 B), NDK 28.2.13676358, Android 29, 54 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
