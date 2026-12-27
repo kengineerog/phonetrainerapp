@@ -119,7 +119,11 @@ object AutoPrototype {
         val contInfo: CheckpointStore.Info? = if (continueFromCheckpoint) continueCheckpoint(ctx, fromCheckpoint) else null
         var hasVocab = Tokenizer.load(ctx)
         val need = PrototypeFormat.minStreamTokens(maxChunks, CHUNK_TOKENS)
-        var token: Src? = if (hasVocab) findTokenStream(ctx, need, contInfo?.stream) else null
+        // Since v1.49.4 a fresh choice skips streams that cannot be opened for reading; their names
+        // go into the result so the run card can say which stream was skipped.
+        val unreadable = ArrayList<String>()
+        var token: Src? = if (hasVocab) findTokenStream(ctx, need, contInfo?.stream, unreadable) else null
+        if (unreadable.isNotEmpty()) res.put("unreadableStreams", JSONArray(unreadable))
         var raw: Src? = null
         if (token != null) {
             res.put("tokenReused", true).put("dataSource", token.name)
@@ -328,7 +332,11 @@ object AutoPrototype {
             out.put(JSONObject().put("name", name).put("ok", ok).put("detail", detail))
         }
         val streamTokens = r.optLong("streamTokens")
-        add("data", streamTokens > 0, "token stream ${r.optString("tokenStream")} · ${String.format(Locale.US, "%,d", streamTokens)} tokens")
+        // Streams skipped because they could not be opened for reading (v1.49.4), named on the data line.
+        val unreadable = r.optJSONArray("unreadableStreams")
+        val skippedNote = if (unreadable != null && unreadable.length() > 0)
+            " · skipped unreadable: " + (0 until unreadable.length()).joinToString(", ") { unreadable.optString(it) } else ""
+        add("data", streamTokens > 0, "token stream ${r.optString("tokenStream")} · ${String.format(Locale.US, "%,d", streamTokens)} tokens$skippedNote")
         val vSize = r.optInt("vocabSize")
         add("vocabulary", vSize > SAMPLE_VOCAB_MIN, String.format(Locale.US, "%,d", vSize) + " tokens loaded · hash " + r.optString("vocabHash").take(12))
         val chunks = r.optInt("chunksDone")
@@ -371,24 +379,46 @@ object AutoPrototype {
      * streams count. A continued run (v1.48.0) first takes the stream its checkpoint recorded
      * ([saved]: the same SHA-256, else the same name; [PrototypeFormat.isCheckpointStream]) when it
      * is present, whether or not it fits, so the checkpoint's token position stays valid and a too
-     * short stream is refused by name. Otherwise the newest stream that can fill the budget is
-     * chosen ([PrototypeFormat.pickStream], v1.47.1); null when no stream fits, so the caller can
-     * fall back to a raw file (v1.48.0).
+     * short stream is refused by name. Since v1.49.4 a stream with the recorded name that cannot
+     * be read is still taken for a continued run, so it stops with the unreadable-stream error that
+     * names it instead of switching streams. Otherwise the newest stream that can fill the budget
+     * is chosen ([PrototypeFormat.pickStream], v1.47.1); a fresh choice (v1.49.4) also skips
+     * streams that cannot be opened for reading (cheap open/close probe, no full read;
+     * [PrototypeFormat.pickReadableStream]) and adds their names to [skipped]. Null when no
+     * readable stream fits, so the caller can fall back to a raw file (v1.48.0).
      */
-    private fun findTokenStream(ctx: Context, needTokens: Long, saved: StreamIdentity? = null): Src? {
+    private fun findTokenStream(ctx: Context, needTokens: Long, saved: StreamIdentity? = null, skipped: MutableList<String>? = null): Src? {
         val cands = tokenStreams(ctx)
         if (saved != null && (saved.sha256.isNotEmpty() || saved.name.isNotEmpty())) {
             for (c in cands) {
                 val sha = if (saved.sha256.isNotEmpty()) streamSha(ctx, c.src) else ""
                 if (PrototypeFormat.isCheckpointStream(sha, c.src.name, saved.sha256, saved.name)) return c.src
+                // The checkpoint's recorded name but no hash (unreadable): the checkpoint's own stream.
+                if (saved.sha256.isNotEmpty() && sha.isEmpty() && c.src.name == saved.name) return c.src
             }
         }
-        val i = PrototypeFormat.pickStream(cands.map { it.tokens }, needTokens)
+        val readable = cands.map { canRead(ctx, it.src) }
+        val i = PrototypeFormat.pickReadableStream(cands.map { it.tokens }, readable, needTokens)
+        if (skipped != null) {
+            for (k in 0 until (if (i >= 0) i else cands.size))
+                if (!readable[k] && cands[k].tokens >= needTokens) skipped.add(cands[k].src.name)
+        }
         return if (i >= 0) cands[i].src else null
     }
 
-    /** Newest existing token stream, for the short-stream refusal when no stream fits and no raw file exists (v1.48.0). */
-    private fun newestTokenStream(ctx: Context): Src? = tokenStreams(ctx).firstOrNull()?.src
+    /** Cheap readability probe for a stream (v1.49.4): opens and closes it; reads no tokens. */
+    private fun canRead(ctx: Context, s: Src): Boolean = runCatching {
+        if (s.file != null) {
+            FileInputStream(s.file).use { }
+            true
+        } else {
+            val pfd = ctx.contentResolver.openFileDescriptor(s.uri!!, "r")
+            if (pfd != null) { pfd.close(); true } else false
+        }
+    }.getOrDefault(false)
+
+    /** Newest existing readable token stream, for the short-stream refusal when no stream fits and no raw file exists (v1.48.0; unreadable ones skipped since v1.49.4). */
+    private fun newestTokenStream(ctx: Context): Src? = tokenStreams(ctx).firstOrNull { canRead(ctx, it.src) }?.src
 
     /** SHA-256 of a stream file or SAF document; "" when it cannot be read. */
     private fun streamSha(ctx: Context, s: Src): String {

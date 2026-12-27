@@ -867,6 +867,19 @@ class PrototypeTextTest {
         assertEquals(-1, PrototypeFormat.pickStream(emptyList(), 498L))
     }
 
+    @Test fun pickReadableStreamSkipsUnreadableStreams() {
+        // v1.49.4: a fresh run skips a stream that cannot be opened for reading (a cheap probe)
+        // and takes the next readable stream that fits the budget; -1 when none does.
+        assertEquals(0, PrototypeFormat.pickReadableStream(listOf(480812L, 86L), listOf(true, true), 2162L))
+        assertEquals(1, PrototypeFormat.pickReadableStream(listOf(480812L, 2033L), listOf(false, true), 2000L)) // newest unreadable -> next
+        assertEquals(2, PrototypeFormat.pickReadableStream(listOf(3000L, 100L, 4000L), listOf(false, true, true), 2162L)) // unreadable, then too short
+        assertEquals(-1, PrototypeFormat.pickReadableStream(listOf(480812L, 2033L), listOf(false, false), 2000L)) // all unreadable
+        assertEquals(-1, PrototypeFormat.pickReadableStream(listOf(100L, 498L), listOf(true, true), 2162L)) // readable but too short
+        assertEquals(0, PrototypeFormat.pickReadableStream(listOf(498L), listOf(true), 498L)) // exact fit
+        assertEquals(-1, PrototypeFormat.pickReadableStream(listOf(498L), emptyList(), 498L)) // length mismatch
+        assertEquals(-1, PrototypeFormat.pickReadableStream(emptyList(), emptyList(), 498L))
+    }
+
     @Test fun continuedRunPrefersTheCheckpointStream() {
         // v1.48.0: a continued run takes the stream its checkpoint recorded when it is present.
         val sha = "69afe6f26e40aaaa"

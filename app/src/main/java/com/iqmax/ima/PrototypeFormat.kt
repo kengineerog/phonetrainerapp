@@ -340,6 +340,21 @@ object PrototypeFormat {
     fun pickStream(tokens: List<Long>, need: Long): Int = tokens.indexOfFirst { it >= need }
 
     /**
+     * Chooses the token stream for a fresh automatic run when a stream may be unreadable
+     * (v1.49.4): [tokens] and [readable] are parallel lists in candidate order (newest first);
+     * returns the index of the first candidate that is readable and has at least [need] tokens
+     * ([minStreamTokens]), or -1 when none qualifies or the lists differ in length. It extends
+     * [pickStream]: a readable stream that is too short is skipped as before, and a stream that
+     * cannot be opened for reading is skipped too, so the run can take an older readable stream,
+     * a raw file, or the default dataset instead of stopping on the unreadable one.
+     */
+    fun pickReadableStream(tokens: List<Long>, readable: List<Boolean>, need: Long): Int {
+        if (tokens.size != readable.size) return -1
+        for (i in tokens.indices) if (readable[i] && tokens[i] >= need) return i
+        return -1
+    }
+
+    /**
      * True when a stream candidate is the stream recorded by a checkpoint (v1.48.0): the same
      * SHA-256 when the checkpoint records one (the same bytes, also under another name), else the
      * same name when the checkpoint has no SHA-256; false when the checkpoint has neither.
