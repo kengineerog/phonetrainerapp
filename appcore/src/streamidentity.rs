@@ -1,4 +1,4 @@
-//! Token-stream sidecar `stream.json` (Rust migration step 4e, v1.45.0).
+//! Token-stream sidecar `stream.json` (Rust migration step 4e, v1.45.0; cleanup v1.45.1).
 //!
 //! Replaces the `org.json` code of `StreamIdentity` (`parse` and `toJson`). A prototype
 //! checkpoint stores the identity of the token stream it trained on (name, byte length, SHA-256
@@ -10,33 +10,34 @@
 //! (`optInt`, default 0); `name` = `optString("name", "")`, non-empty and at most 200 UTF-16
 //! units (Kotlin `String.length`); `bytes` = `optLong("bytes", -1)` at least 0; `tokens` =
 //! `optLong("tokens", -1)` must equal `bytes / 4`; `sha256` = `optString("sha256", "")` must be
-//! 64 lowercase hex digits. `to_json` writes version 1, name, bytes, tokens (`bytes / 4`) and
-//! sha256 without clamping (the old `toJson` wrote the fields as given); keys are written in
-//! alphabetical order by the serde map, readers use names.
+//! 64 lowercase hex digits. `to_json` writes version 1, name, bytes, tokens (`Identity::tokens`,
+//! `bytes / 4`) and sha256 without clamping (the old `toJson` wrote the fields as given); keys
+//! are written in alphabetical order by the serde map, readers use names.
 //!
 //! Field readers follow org.json 20240303 as the old Kotlin code used it: `opt_int` / `opt_long`
-//! keep the `forms.rs` BigDecimal rules (numbers and numeric strings: `16.9` → 16, `"16"` → 16,
-//! `"04"` / `" 16 "` → fallback, wrapping low bits, `1e400` → 0); `optString` gives strings as
-//! is, `null`/missing → fallback, and other JSON values as their text (a number `5` → `"5"`,
-//! `true` → `"true"`, an array → its compact JSON text).
+//! keep the BigDecimal rules (numbers and numeric strings: `16.9` → 16, `"16"` → 16, `"04"` /
+//! `" 16 "` → fallback, wrapping low bits, `1e400` → 0); `optString` gives strings as is,
+//! `null`/missing → fallback, and other JSON values as their text (a number `5` → `"5"`,
+//! `true` → `"true"`, an array → its compact JSON text). Since v1.45.1 these shared readers
+//! live in `jsonfields.rs`.
 //!
 //! Deliberate differences, like steps 3a-3d: serde_json is strict on malformed JSON (no single
 //! quotes, unquoted keys, trailing commas or trailing text, which org.json 20240303 accepts); an
 //! object with a duplicate key keeps the last value here while org.json throws; a JSON number
 //! used as `name` takes the core's number text here (`1e2` is read as `1e+2`) where org.json
-//! prints it through BigDecimal (`1E+2`). No sidecar written by the app hits these cases
-//! (`to_json` writes strings).
+//! prints it through BigDecimal (`1E+2`); an object or array used as `name` takes its compact
+//! JSON text with sorted keys here where org.json keeps insertion order. No sidecar written by
+//! the app hits these cases (`to_json` writes strings).
 //!
 //! `*_fields` is the JNI form: [name, bytes decimal text, sha256]. There are no Android or JNI
 //! types here.
 
-use crate::forms::{opt_int, opt_long};
-use crate::hf::opt_string;
+use crate::jsonfields::{opt_int, opt_long, opt_string};
 use serde_json::{Map, Value};
 
-pub const VERSION: i32 = 1;
-pub const NAME_MAX: usize = 200;
-pub const SHA_LEN: usize = 64;
+const VERSION: i32 = 1;
+const NAME_MAX: usize = 200;
+const SHA_LEN: usize = 64;
 
 /// Identity of a token stream stored in `stream.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,14 +84,14 @@ pub fn parse(text: &str) -> Option<Identity> {
     Some(Identity { name, bytes, sha256 })
 }
 
-/// Sidecar JSON text: version, name, bytes, tokens and sha256 (no clamping).
-pub fn to_json(name: &str, bytes: i64, sha256: &str) -> String {
+/// Sidecar JSON text of an identity: version, name, bytes, tokens and sha256 (no clamping).
+pub fn to_json(id: &Identity) -> String {
     let mut m = Map::new();
     m.insert("version".to_string(), Value::Number(VERSION.into()));
-    m.insert("name".to_string(), Value::String(name.to_string()));
-    m.insert("bytes".to_string(), Value::Number(bytes.into()));
-    m.insert("tokens".to_string(), Value::Number((bytes / 4).into()));
-    m.insert("sha256".to_string(), Value::String(sha256.to_string()));
+    m.insert("name".to_string(), Value::String(id.name.clone()));
+    m.insert("bytes".to_string(), Value::Number(id.bytes.into()));
+    m.insert("tokens".to_string(), Value::Number(id.tokens().into()));
+    m.insert("sha256".to_string(), Value::String(id.sha256.clone()));
     Value::Object(m).to_string()
 }
 
@@ -105,52 +106,57 @@ mod tests {
 
     const SHA: &str = "9f9f5111f7b27a781f1f1ddde5ebc2dd2b796bfc7365c9c28b548e564176929f";
 
+    fn id(name: &str, bytes: i64, sha256: &str) -> Identity {
+        Identity { name: name.to_string(), bytes, sha256: sha256.to_string() }
+    }
+
+    /// Base sidecar with one more field (raw JSON text) appended.
     fn with(field: &str, value: &str) -> String {
         format!(r#"{{"version":1,"name":"s.tokens","bytes":16,"tokens":4,"sha256":"{}","{}":{}}}"#, SHA, field, value)
     }
 
     fn edited(field: &str, value: &str) -> Option<Identity> {
-        // Field values that are JSON strings need quotes; the tests pass raw JSON text.
-        let mut m: Map<String, Value> = match serde_json::from_str(&with("x", "0")).unwrap() {
+        // Field values are raw JSON text. Build a map without duplicate keys so the edit does
+        // not depend on the duplicate-key rule; tests that pin that rule build the text directly.
+        let mut m: Map<String, Value> = match serde_json::from_str(&with("x", "0")).ok()? {
             Value::Object(m) => m,
-            _ => unreachable!(),
+            _ => return None,
         };
         m.remove("x");
-        let replacement: Value = serde_json::from_str(value).unwrap();
-        m.insert(field.to_string(), replacement);
+        m.insert(field.to_string(), serde_json::from_str(value).ok()?);
         parse(&Value::Object(m).to_string())
     }
 
     #[test]
     fn round_trip_and_json_shape() {
-        let id = Identity { name: "auto_1225_144823.tokens".to_string(), bytes: 16, sha256: SHA.to_string() };
-        assert_eq!(id.tokens(), 4);
-        let text = to_json(&id.name, id.bytes, &id.sha256);
+        let good = id("auto_1225_144823.tokens", 16, SHA);
+        assert_eq!(good.tokens(), 4);
+        let text = to_json(&good);
         assert_eq!(
             text,
             format!(r#"{{"bytes":16,"name":"auto_1225_144823.tokens","sha256":"{}","tokens":4,"version":1}}"#, SHA)
         );
         let back = parse(&text).unwrap();
-        assert_eq!(back, id);
+        assert_eq!(back, good);
         assert_eq!(back.tokens(), 4);
         assert_eq!(fields(&back), vec!["auto_1225_144823.tokens".to_string(), "16".to_string(), SHA.to_string()]);
         // The old Kotlin toJson wrote the fields as given: no clamping, tokens = bytes / 4
         // (Kotlin and Rust both truncate toward zero).
         assert_eq!(
-            to_json(" a\"b\u{1}é😀 ", -3, ""),
+            to_json(&id(" a\"b\u{1}é😀 ", -3, "")),
             "{\"bytes\":-3,\"name\":\" a\\\"b\\u0001é😀 \",\"sha256\":\"\",\"tokens\":0,\"version\":1}"
         );
-        assert_eq!(parse(&to_json("n", -3, SHA)), None);
+        assert_eq!(parse(&to_json(&id("n", -3, SHA))), None);
         // 17 bytes with 4 tokens is a valid identity (integer division), 20 is not.
-        assert_eq!(parse(&to_json("n", 17, SHA)).unwrap().bytes, 17);
+        assert_eq!(parse(&to_json(&id("n", 17, SHA))).unwrap().bytes, 17);
     }
 
     #[test]
     fn parse_rejects_invalid_sidecars() {
-        let good = Identity { name: "s.tokens".to_string(), bytes: 16, sha256: SHA.to_string() };
-        assert_eq!(parse(&to_json(&good.name, good.bytes, &good.sha256)), Some(good.clone()));
+        let good = id("s.tokens", 16, SHA);
+        assert_eq!(parse(&to_json(&good)), Some(good.clone()));
         // Not JSON, or JSON that is not an object with version 1.
-        for bad in ["", "not json", "[]", "null", "42", "{\"version\":1,\"version\":1}"] {
+        for bad in ["", "not json", "[]", "null", "42", "{\"name\":\"s.tokens\"}"] {
             assert_eq!(parse(bad), None, "{}", bad);
         }
         assert_eq!(edited("version", "2"), None);
@@ -185,23 +191,37 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_keys_keep_the_last_value() {
+        // org.json 20240303 throws on a duplicate key; the core keeps the last one. No app
+        // sidecar has duplicate keys.
+        let twice = |a: &str, b: &str| {
+            format!(
+                r#"{{"version":{},"name":"s.tokens","bytes":16,"tokens":4,"sha256":"{}","version":{}}}"#,
+                a, SHA, b
+            )
+        };
+        assert_eq!(parse(&twice("2", "1")), Some(id("s.tokens", 16, SHA)));
+        assert_eq!(parse(&twice("1", "2")), None);
+    }
+
+    #[test]
     fn field_rules_follow_org_json() {
         let name = |o: Option<Identity>| o.map(|i| i.name);
         // optInt / optLong: numbers and numeric strings through the BigDecimal rules.
-        assert_eq!(edited("version", "\"1\"").is_some(), true);
-        assert_eq!(edited("version", "1.9").is_some(), true);
-        assert_eq!(edited("version", "\"1.0\"").is_some(), true);
-        assert_eq!(edited("version", "\"01\"").is_none(), true);
-        assert_eq!(edited("version", "\" 1\"").is_none(), true);
+        assert!(edited("version", "\"1\"").is_some());
+        assert!(edited("version", "1.9").is_some());
+        assert!(edited("version", "\"1.0\"").is_some());
+        assert!(edited("version", "\"01\"").is_none());
+        assert!(edited("version", "\" 1\"").is_none());
         assert_eq!(edited("bytes", "\"16\"").unwrap().bytes, 16);
         assert_eq!(edited("bytes", "16.9").unwrap().bytes, 16);
         assert_eq!(edited("bytes", "\"16.5\"").unwrap().bytes, 16);
-        assert_eq!(edited("bytes", "\"04\"").is_none(), true);
-        assert_eq!(edited("bytes", "\" 16 \"").is_none(), true);
+        assert!(edited("bytes", "\"04\"").is_none());
+        assert!(edited("bytes", "\" 16 \"").is_none());
         assert_eq!(edited("tokens", "\"4\"").unwrap().tokens(), 4);
-        assert_eq!(edited("tokens", "4.9").is_some(), true);
-        assert_eq!(edited("tokens", "\"4.0\"").is_some(), true);
-        assert_eq!(edited("tokens", "true").is_none(), true);
+        assert!(edited("tokens", "4.9").is_some());
+        assert!(edited("tokens", "\"4.0\"").is_some());
+        assert!(edited("tokens", "true").is_none());
         // Wrapping low 64 bits and huge exponents, like BigDecimal.longValue().
         let pair = |bytes: &str, tokens: &str| {
             parse(&with("x", "0").replace("\"bytes\":16,\"tokens\":4", &format!("\"bytes\":{},\"tokens\":{}", bytes, tokens)))
@@ -220,6 +240,8 @@ mod tests {
         assert_eq!(name(edited("name", "\"1e2\"")), Some("1e2".to_string()));
         // A JSON number as name: the core's number text here (org.json prints 1E+2).
         assert_eq!(name(edited("name", "1e2")), Some("1e+2".to_string()));
+        // An object as name: compact JSON text with sorted keys (org.json keeps insertion order).
+        assert_eq!(name(edited("name", r#"{"b":1,"a":2}"#)), Some(r#"{"a":2,"b":1}"#.to_string()));
         // A sha256 that is not a string cannot match the hex pattern.
         assert_eq!(edited("sha256", "true"), None);
     }

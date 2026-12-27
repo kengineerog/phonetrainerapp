@@ -21,6 +21,7 @@
 //! path cut in the middle of a surrogate pair ends in U+FFFD instead of a lone high surrogate.
 //! There are no Android or JNI types here.
 
+use crate::jsonfields::opt_string;
 use serde_json::Value;
 
 /// One file row of a tree API page.
@@ -96,16 +97,6 @@ pub(crate) fn json_long(v: Option<&Value>) -> Option<i64> {
 /// values as their text (a number `5` → `"5"`, like `JSONObject.optString` on the JVM).
 pub(crate) fn json_string(v: Option<&Value>) -> String {
     opt_string(v, "")
-}
-
-/// org.json `optString(key, fallback)`: strings as is, `null`/missing → fallback, other JSON
-/// values as their text (a number `5` → `"5"`, an array → its compact JSON text).
-pub(crate) fn opt_string(v: Option<&Value>, fallback: &str) -> String {
-    match v {
-        None | Some(Value::Null) => fallback.to_string(),
-        Some(Value::String(s)) => s.clone(),
-        Some(other) => other.to_string(),
-    }
 }
 
 /// JSON number or numeric string to an int (`i32`): a JSON integer's low 32 bits (`as i32`,

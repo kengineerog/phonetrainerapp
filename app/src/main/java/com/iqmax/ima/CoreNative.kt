@@ -25,6 +25,8 @@ package com.iqmax.ima
  * spinner index after a list rebuild or a Rescan (`restoreIndex`; `appcore/src/restoreindex.rs`).
  * Since v1.45.0 (step 4e) it parses and writes the prototype checkpoint's token-stream sidecar
  * `stream.json` (`streamIdentityParse`, `streamIdentityJson`; `appcore/src/streamidentity.rs`).
+ * Since v1.45.1 the shared org.json 20240303-compatible field readers are one crate module
+ * (`appcore/src/jsonfields.rs`); the JNI surface is unchanged (54 functions).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -66,7 +68,7 @@ object CoreNative {
     external fun nativeSearchRows(body: String): Array<String>
     external fun nativeMetaFields(id: String, body: String, splitsBody: String): Array<String>?
 
-    /** Version text of the loaded Rust core, e.g. `ima_core 0.11.0 (Rust)`. */
+    /** Version text of the loaded Rust core, e.g. `ima_core 0.12.0 (Rust)`. */
     fun version(): String = nativeVersion()
 
     /** SHA-256 of a file or an open file descriptor: hex text, bytes read, error (empty = ok). */

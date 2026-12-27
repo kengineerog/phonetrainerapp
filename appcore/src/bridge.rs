@@ -610,6 +610,7 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeRestoreIndex(
 }
 
 // ---- Step 4e (v1.45.0): token-stream sidecar `stream.json` (appcore/src/streamidentity.rs) ----
+// v1.45.1: `to_json` takes an `Identity`; the JNI names and parameters are unchanged.
 
 #[no_mangle]
 pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeStreamIdentityParse(
@@ -632,7 +633,6 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeStreamIdentityJson(
     bytes: jlong,
     sha256: JString,
 ) -> jstring {
-    let n = jstr(&mut env, &name);
-    let s = jstr(&mut env, &sha256);
-    new_jstr(&mut env, &streamidentity::to_json(&n, bytes, &s))
+    let id = streamidentity::Identity { name: jstr(&mut env, &name), bytes, sha256: jstr(&mut env, &sha256) };
+    new_jstr(&mut env, &streamidentity::to_json(&id))
 }

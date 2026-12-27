@@ -30,7 +30,8 @@
 //! `hf::parse_finite`).
 //! Hugging Face sends plain integers. There are no Android or JNI types here.
 
-use crate::hf::{json_int, json_long, json_string, opt_string, parse_finite};
+use crate::hf::{json_int, json_long, json_string, parse_finite};
+use crate::jsonfields::opt_string;
 use serde_json::{Map, Value};
 
 /// One row of the dataset search response.
