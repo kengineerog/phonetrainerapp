@@ -4,7 +4,18 @@ Chronological record of meaningful application changes. Dates are UTC dates from
 history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1, v1.4.0, v1.4.1,
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0, v1.39.1 and v1.40.0 work;
-2026-12-27 for the v1.40.1, v1.41.0, v1.41.1, v1.42.0, v1.42.1 and v1.43.0 work).
+2026-12-27 for the v1.40.1, v1.41.0, v1.41.1, v1.42.0, v1.42.1, v1.43.0 and v1.43.1 work).
+
+## v1.43.1 — 2026-12-27
+
+**Audit fixes for v1.43.0: non-BMP glob literals, non-backtracking matcher, single entry point, docs.** `ima_core` 0.9.1, versionCode 76. No change to the model specification, weights, checkpoints, dataset downloads, stored JSON shapes, prefs keys or JNI names (51 exports unchanged).
+
+- **Non-BMP glob literals (`appcore/src/configsplit.rs`).** A literal non-BMP character in a card glob (for example an emoji) matches that character as one character in the core; the replaced Kotlin `Regex.escape` quoted each UTF-16 half separately (`\Q…\E\Q…\E`), so such a glob never matched. This is the one deliberate difference from the old rules (literal characters still count in UTF-16 code units for the tie rule; `?`, `*` and `**` behave the same). New Rust test `non_bmp_literals_and_many_stars`; the parity probe adds 7 non-BMP cases: 4 differ as documented, 3 match in both, 0 unexpected.
+- **Matcher (`configsplit.rs`).** `glob_match` is a dynamic-programming matcher (`O(tokens × characters)`, `O(tokens)` memory; no recursion, no backtracking), so a card glob with many `*` / `**` tokens cannot take exponential time on a long file name. Results are unchanged: the 219,926-check probe still reports 0 differences, plus the 4 deliberate non-BMP matches (219,929 checks in all).
+- **One entry point (`configsplit.rs`).** The unused `Index` type (used only by the free function) is removed; `resolve(configs, splits, patterns, path)` compiles the globs and resolves one path per call (the JNI bridge path). The split prefix check (`-`, `.`, `_`) no longer allocates a format string per candidate; `compile_glob` walks the characters once.
+- **KDoc and docs.** `CoreNative.kt` KDoc example `ima_core 0.9.1 (Rust)`; `docs/ARCHITECTURE.md` layout and Datasets notes now say `ConfigSplitIndex` wraps the Rust core, and the fail-safe wrapper list includes the five config/split wrappers; `docs/RUST_MIGRATION.md` Step 4c describes the final matcher and API; README, CHANGELOG and TESTING qualify the parity claim with the one non-BMP difference; the double period in the Step 4c record is fixed; the v1.43.0 release note gets a correction line.
+- **Tests.** 159 JVM tests in 23 classes (`ConfigSplitIndexTest` 12 unchanged); Rust 41 tests on Windows (42 on Unix hosts). No new benchmark.
+- **Checks.** Build 522 (3m 9s, 0 warnings, 159 tests); Rust 41 tests on Windows (42 on Unix); libraries 678,952 / 760,640 B (51 exports); APK 12,519,197 B `70d92320…6553be6`, versionCode 76; emulator: install over v1.43.0 data, subtitle `ima_core 0.9.1 (Rust)`, restored card intact, file row tag `· wikitext-2-v1/validation`, download finished `1/1 files verified → microSD (SDCARD)`, manifest labels from the core, 0 crash lines; release id 499219337; the v1.43.0 release note gets a correction line.
 
 ## v1.43.0 — 2026-12-27
 

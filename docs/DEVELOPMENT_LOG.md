@@ -5,6 +5,74 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.43.1: Audit fixes for Rust core step 4c (`ConfigSplit`)
+
+### 1. What problem or opportunity was identified
+
+The v1.43.0 audit (one audit per round) found: (a) a literal non-BMP character in a card glob
+differed from the replaced Kotlin code — the old `Regex.escape` per UTF-16 half never matched it,
+the core matches it — while the notes claimed exact parity; (b) `docs/ARCHITECTURE.md` still
+called `ConfigSplitIndex` / `ConfigSplit.kt` "pure Kotlin" in two places, and the wrapper list
+stopped at v1.42.0; (c) `CoreNative.kt` KDoc still showed the `ima_core 0.8.0` example;
+(d) the recursive glob matcher had an exponential worst case for adversarial card globs (the old
+Java regex had the same, so not a regression); (e) the `Index` type was public but used only by
+the free `resolve` (recompiled on every call, no persistent handle), and the split prefix check
+allocated a `format!` string per candidate.
+
+### 2. Investigation
+
+A Java check of the old rule (`Pattern.quote(String.valueOf(ch))` per char) confirmed the pattern
+source `^\Q<high>\E\Q<low>\E[^/]*$` and that `😀*` does not match `😀x`, while `?` and `*` match
+an emoji in both the old and the new code. The random parity probe never hit the collision, so
+non-BMP cases were added to it. For the matcher, the token language (`Lit`, `One`, `*` without
+`/`, `**` without line terminators) is regular; a dynamic program over the token positions keeps
+the exact semantics (`O(tokens × characters)`, no recursion). `Index` had no caller other than
+`resolve`, so the API is collapsed to one free function.
+
+### 3. Changes
+
+- `appcore/src/configsplit.rs` (481 → 491 lines): `glob_match` DP matcher replaces the recursive
+  `glob_here`; `Index` / `Index::new` / `Index::resolve` removed, `resolve` does the work;
+  `starts_with_split` helper (no per-candidate allocation); `compile_glob` single pass; module
+  doc states the non-BMP difference; new test `non_bmp_literals_and_many_stars` (4 tests in the
+  module).
+- `appcore/Cargo.toml`, `Cargo.lock`: `ima_core` 0.9.1; `lib.rs` version test.
+- `CoreNative.kt`: KDoc example `ima_core 0.9.1 (Rust)`. No Kotlin logic change.
+- Android libraries rebuilt (arm64-v8a 678,952 B `b171c6fa…`, x86_64 760,640 B `f9a544af…`,
+  51 exports each); `app/build.gradle.kts` 1.43.1 / versionCode 76.
+- Parity probe (temporary, not in the repo): 7 non-BMP cases added; `checks=219929 diffs=0
+  deliberateNonBmp=4 of 7 unexpected=0`.
+- Docs: README bullet for v1.43.1 and count updates; ARCHITECTURE fixes; CHANGELOG; this entry;
+  PROJECT_STATUS; TESTING section; FEATURES row; RUST_MIGRATION Step 4c updated; v1.43.0 release
+  note correction line.
+
+### 4. Checks and results
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 41 passed on Windows (42 on
+  Unix hosts), 0 warnings.
+- Parity probe: 219,929 checks, 0 differences, 4 of 7 non-BMP cases differ as documented
+  (0 unexpected).
+- Host JVM: 159 tests in 23 classes, 0 failed (`ConfigSplitIndexTest` 12 unchanged).
+- Build 522: BUILD SUCCESSFUL in 3m 9s, 0 warnings, 159 tests.
+- Android libraries: 678,952 / 760,640 B (51 exports each), NDK 28.2.13676358, Android 29,
+  stripped with `llvm-strip --strip-unneeded`.
+- APK: 12,519,197 B, SHA-256 `70d92320e098674df2fff349c8a3094dc63b2a4a792b5268883d507746553be6`, cert `ee3194a2…dc40853` (unchanged), versionName
+  1.43.1, versionCode 76, ABIs arm64-v8a + x86_64, packaged `libima_core.so` 678,952 / 760,640 B.
+- Emulator: install Success; versionCode 76 / 1.43.1; subtitle `ima_core 0.9.1 (Rust)`; restored Datasets inspection card intact (Configs (4), Splits (3)); file row `wikitext-2-v1/validation-00000-of-00001.parquet … · wikitext-2-v1/validation`; download `Download finished: 1/1 files verified → microSD (SDCARD).`; manifest 5 verified files with labels `[default/test]`, `[default/train]`, `[config/split unknown]`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Updater: before publish, stored last check 2026-12-26 21:34:33 `Installed: v1.43.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.43.1 (latest release: v1.43.0). / Last check: 2026-12-26 21:34:33`; four `Check now` taps before publishing (21:38:10, 21:38:38, 21:39:07, 21:39:36) all read `latest release: v1.43.0`; after publish attempt 0 (21:41:34) still `latest release: v1.43.0` (publish lag), attempt 1 (21:42:05) `Up to date: v1.43.1 (latest release: v1.43.1). / Last check: 2026-12-26 21:42:05`; 0 crash lines.
+- Release: v1.43.1, id `499219337`, tag `v1.43.1`, asset `IMA-Trainer-1.43.1.apk` 12,519,197 B
+  digest `sha256:70d92320e098674df2fff349c8a3094dc63b2a4a792b5268883d507746553be6`; body with the updater line. Code commit `064fa67`.
+- v1.43.0 release note patched with the correction line about the parity claim.
+
+### 5. What remains open
+
+- Not exercised: a device with more than the 60 shown file rows; arm64 device, physical phone,
+  phone-side benchmark, gated-access path; no new benchmark.
+- Next roadmap item: `RestoreIndex`. No second audit for v1.43.0 (one audit per round); v1.43.1
+  is the fix patch for that audit.
+
+---
+
 ## 2026-12-27 — v1.43.0: Rust core step 4c — dataset config/split resolution in the core (`ConfigSplit`)
 
 ### 1. What problem or opportunity was identified

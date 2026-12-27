@@ -13,7 +13,7 @@ tested steps, one step per release, with parity tests and measurements before an
 |---|---|---|---|---|
 | UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,730 lines | ART (JVM) | Gradle |
 | Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,466 lines, 159 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 4,745 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 4,755 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 678,664 B | 759,896 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0) |
+| `libima_core.so` | 678,952 B | 760,640 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -56,7 +56,7 @@ is the thin JNI wrapper, or when moving it would add JNI calls for no measurable
 | Saved Datasets JSON (`DatasetsResults` from the search body and stored JSON, stored dataset summary and metadata facts) | **Rust since v1.39.0; audit fixes v1.39.1** | **Moved (step 3c)** | `appcore/src/prefs.rs` (`serde_json`): results from a raw search body through `hfmeta::search_rows` (id as JSON text when not a string, counts via the 64-bit reader, non-object stops the page; v1.39.1 — v1.39.0 parsed the body itself), counts clamped 0..1e9, dedupe, 20 rows; stored results JSON (query and ids trimmed and cut, `savedAt` integer), summary (`id`, `files`, `bytes`, `gated`, `savedAt`) and metadata (`id`, `gated`, `sha`), old clamps; baseline recorded first (`tools/SavedBench.java`, org.json 20240303): saved `fineweb` response 2.325 ms → 0.395 ms pure / 0.731 ms JNI (v1.39.0 session), v1.39.1 session 2.810 → 0.565 / 0.822 ms; digest equal in all three |
 | Saved screen-form JSON (`DatasetsForm`, `TrainingForm` incl. engine `configJson`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`) | **Rust since v1.40.0** | **Moved (step 3d)** | `appcore/src/forms.rs` (`serde_json` 1.0.157 with `arbitrary_precision`): clamps, defaults, `from_json` / `to_json` and the Training engine config with the old org.json 20240303 field rules (`optInt` = `BigDecimal.intValue()`: `1e30` → 1073741824, `1e32` → 0; numeric strings strict, no spaces or `+`; `optBoolean` strings `"true"`/`"false"`); baseline recorded first (`tools/FormsBench.java`, org.json 20240303): fixed five-form workload host one session 1.649 / 0.901 ms → 0.067 / 0.058 ms pure / 0.582 / 0.282 ms JNI; digest `159e8f75…` equal in all three |
 | Datasets download status lines (`DownloadText`) | **Rust since v1.42.0** | **Moved (step 4b)** | `appcore/src/download.rs`: `IDLE`/`BUSY`, `begin`, `progress` (with `fmt_bytes`), `failed`, `finished`; 5 JNI exports (`nativeDownloadFixed` = `String[2]`), 46 in total; `CoreNative.download*` fail-safe wrappers, `DownloadText` thin wrapper; `DownloadTextTest` 3 tests as the parity oracle; no benchmark (text formatting far below one progress tick) |
-| Dataset config/split resolution (`ConfigSplit`) | **Rust since v1.43.0** | **Moved (step 4c)** | `appcore/src/configsplit.rs`: index rules (card globs, longest split prefix or folder, config folder or single config), globs `*` / `**` / `?` as tokens (no regex crate; `**` keeps the Java `.` line-terminator rule, literal count in UTF-16 code units), `is_data_name`, `label`, `tag`, `fixed_fields`, `patterns_from_fields`; 5 JNI exports (51 in total); `CoreNative.configSplit*` fail-safe wrappers, `ConfigSplitIndex` thin wrapper; `ConfigSplitIndexTest` 12 tests as the parity oracle; host-JNI parity probe 219,926 checks, 0 differences; no benchmark (60 rows per screen) |
+| Dataset config/split resolution (`ConfigSplit`) | **Rust since v1.43.0** | **Moved (step 4c, audit fixes v1.43.1)** | `appcore/src/configsplit.rs`: resolver rules (card globs, longest split prefix or folder, config folder or single config), globs `*` / `**` / `?` as tokens (no regex crate; `**` keeps the Java `.` line-terminator rule, literal count in UTF-16 code units) matched by a dynamic-programming matcher (no backtracking; literal non-BMP glob characters match as one character, one documented difference), `is_data_name`, `label`, `tag`, `fixed_fields`, `patterns_from_fields`, `resolve` as the single entry point; 5 JNI exports (51 in total); `CoreNative.configSplit*` fail-safe wrappers, `ConfigSplitIndex` thin wrapper; `ConfigSplitIndexTest` 12 tests as the parity oracle; host-JNI parity probe 219,929 checks, 0 differences + 4 documented non-BMP cases; no benchmark (60 rows per screen) |
 | Remaining prefs glue and small pure modules (`PrefsJson` load/save, `PrototypePrefs` primitives; `RestoreIndex`) | Kotlin | Candidate, later step | Small shapes read once per action; `PrefsJson.str` is gone since v1.40.0; `DatasetsResults` / `DatasetSummary` JSON moved in step 3c; the metadata `JSONObject(text)` read moved in step 4a (v1.41.0); `DownloadText` moved in step 4b (v1.42.0); `ConfigSplit` moved in step 4c (v1.43.0) |
 | Manifest verification and file SHA-256 (`Datasets.sha256File`, SAF verify step of `Datasets.download`, `CheckpointStore.verifyManifest`, `StreamIdentity.hash(File)`) | **Rust since v1.36.0** | **Moved (step 2)** | Streaming `sha2` hashing of files and detached SAF descriptors plus the checkpoint manifest rules in `appcore/src/hash.rs`; Java baseline recorded first (124–134 ms vs 85–96 ms per 64 MiB, host); `MessageDigest` remains in `StreamIdentity.hash(InputStream)` and in `Update.kt` (see its row) |
 | Checkpoint archive manifest check (`CheckpointStore.verifyManifest`) | **Rust since v1.36.0** | **Moved (step 2)** | Rules and hashing of `manifest.sha256` (same messages as before) in `appcore/src/hash.rs`; the 64 KiB cap is enforced in Rust since v1.36.1 too; Kotlin keeps its own cap as the first check, the manifest read, zip extraction and `BadArchive` |
@@ -622,7 +622,7 @@ depends on them. Moving them puts all Datasets-tab text in the core and keeps th
   `latest release: v1.41.1`, after `v1.42.0`. No behavior change; stored data, prefs keys and
   the engine interface are unchanged.
 
-## Step 4c (v1.43.0): dataset config/split resolution (`ConfigSplit`)
+## Step 4c (v1.43.0, audit fixes v1.43.1): dataset config/split resolution (`ConfigSplit`)
 
 The Rust migration roadmap item 4 lists the remaining small pure modules one at a time;
 `ConfigSplit` is next after `DownloadText`. The Kotlin class `ConfigSplitIndex` (v1.11.0) maps a
@@ -632,18 +632,27 @@ texts; `DatasetsScreen` calls it for each shown file row (60 rows), for the mani
 for the dataset card. The rules moved to the core; `ConfigSplitIndexTest` (9 tests, v1.11.0)
 stays the parity oracle through the host library.
 
-- `appcore/src/configsplit.rs` (481 lines): `Pattern { path, config, split }`,
+- `appcore/src/configsplit.rs` (491 lines since v1.43.1): `Pattern { path, config, split }`,
   `patterns_from_fields` (three flat fields each; a short tail gives `""`), `normalize` (empty
   names dropped, duplicates keep their first position), `fixed_fields` (`[config count, configs…,
   split count, splits…]`), `is_data_name` (lower case, one compression suffix stripped, a known
   data extension before the last dot; `.csv` and `file.gz` are not data names), `label` (`?` for
-  an unknown part, `config/split unknown` for both), `tag` (`  · config/split`), `Index::new` /
-  `Index::resolve` and `resolve(...)`. The replaced Kotlin `glob` built a Java regex (`*` →
-  `[^/]*`, `**` → `.*`, `?` → `[^/]`, `Regex.escape` for the rest); the core matches the same
-  tokens directly (no regex crate, no new dependency): `**` keeps the Java rule that `.` does not
-  match a line terminator (`\n`, `\r`, U+0085, U+2028, U+2029), `*` and `?` do not cross `/`,
-  every other character is literal. Literal characters are counted in UTF-16 code units like
-  Kotlin `String.length`; a tie keeps the earlier pattern. 3 host unit tests.
+  an unknown part, `config/split unknown` for both), `tag` (`  · config/split`), `compile_glob`,
+  `glob_match` and `resolve(configs, splits, patterns, path)`. The replaced Kotlin `glob` built
+  a Java regex (`*` → `[^/]*`, `**` → `.*`, `?` → `[^/]`, `Regex.escape` for the rest); the core
+  matches the same tokens directly (no regex crate, no new dependency): `**` keeps the Java rule
+  that `.` does not match a line terminator (`\n`, `\r`, U+0085, U+2028, U+2029), `*` and `?`
+  do not cross `/`, every other character is literal. `glob_match` is a dynamic program over
+  the token positions (`O(tokens × characters)` time, `O(tokens)` memory, no recursion, no
+  backtracking), so a card glob with many `*` / `**` tokens cannot take exponential time on a
+  long file name (v1.43.1; the v1.43.0 code used recursive matching with backtracking). Literal
+  characters are counted in UTF-16 code units like Kotlin `String.length`; a tie keeps the
+  earlier pattern. One deliberate difference from the old Kotlin code: a literal non-BMP
+  character in a glob (for example an emoji) matches that character as one character; the old
+  `Regex.escape` quoted each UTF-16 half separately (`\Q…\E\Q…\E`), so such a glob never
+  matched. 4 host unit tests (v1.43.1 added `non_bmp_literals_and_many_stars`). The unused
+  `Index` type of v1.43.0 is gone: `resolve` is the single entry point and compiles the globs
+  for the call (the JNI bridge resolves one path per call).
 - `appcore/src/bridge.rs`: 5 new exports (51 in total): `nativeConfigSplitFixed(configs, splits)`
   returns the normalized lists as flat fields; `nativeConfigSplitResolve(configs, splits,
   patterns, path)` returns `String[2]` = config, split; `nativeConfigSplitLabel(config, split)`
@@ -662,20 +671,28 @@ stays the parity oracle through the host library.
   layout, fail-safe parsing of short/odd/negative/huge counts), `tieAndEdgeRulesComeFromTheCore`
   (equal-literal tie, ignored patterns, slash trim, `*` / `**` / `?`, line terminator, regex
   metacharacters, longest split prefix, last config folder) and `dataNameEdgeRulesComeFromTheCore`
-  (upper-case extensions, compression suffixes, dot edges). Rust tests in `configsplit.rs` (3)
-  pin the same rules; 40 Rust tests on Windows (41 on Unix).
+  (upper-case extensions, compression suffixes, dot edges). Rust tests in `configsplit.rs` (4
+  since v1.43.1) pin the same rules; 41 Rust tests on Windows (42 on Unix).
 - Parity probe on the host JVM (temporary Java file, not in the repo): a Java translation of the
   old Kotlin rules (Java regex globs built the way `ConfigSplit.kt` built them, Kotlin list rules)
   against the new core through the host library: 219,926 checks (40,000 random cases plus hand
   cases; random configs, splits, glob patterns with `*`, `**`, `?` and regex metacharacters, paths
   with slashes, Unicode and newlines; fixed fields, resolve, label, tag, isDataName), 0
-  differences.
+  differences; plus 7 non-BMP cases added in v1.43.1: 4 differ as documented (old no match, core
+  match), 3 match in both, 0 unexpected (`checks=219929 diffs=0 deliberateNonBmp=4 of 7
+  unexpected=0`).
 - No benchmark: the rules run once per shown file row (60 rows) and once per manifest entry; the
   step is for one core in Rust, not for speed.
 - Checks: build 521 (4m 24s, 0 warnings, 159 JVM tests in 23 classes), 40 Rust tests on Windows
   (41 on Unix), libraries 678,664 / 759,896 B (51 exports each), APK 12,518,265 B
   `4a2218ff…9dc541a`, `ima_core` 0.9.0, versionCode 75; emulator: install over v1.42.1 data,
-  subtitle `ima_core 0.9.0 (Rust)`, restored Datasets card intact; file row tag `· wikitext-2-v1/validation`; manifest labels `[default/test]` / `[default/train]` / `[config/split unknown]`; 0 crash lines..
+  subtitle `ima_core 0.9.0 (Rust)`, restored Datasets card intact; file row tag `· wikitext-2-v1/validation`;
+  manifest labels `[default/test]` / `[default/train]` / `[config/split unknown]`; 0 crash lines.
+  Audit fixes v1.43.1: build 522 (3m 9s, 0 warnings, 159 JVM tests), 41 Rust tests on Windows
+  (42 on Unix), libraries 678,952 / 760,640 B (51 exports each), APK 12,519,197 B `70d92320e098674df2fff349c8a3094dc63b2a4a792b5268883d507746553be6`,
+  `ima_core` 0.9.1, versionCode 76; emulator: install over v1.43.0 data, subtitle `ima_core 0.9.1
+  (Rust)`, restored Datasets card intact, restored Datasets card intact; file row tag `· wikitext-2-v1/validation`; manifest labels `[default/test]` / `[default/train]` / `[config/split unknown]`; 0 crash lines.; docs: ARCHITECTURE "pure Kotlin" notes fixed,
+  `CoreNative.kt` KDoc example 0.9.1, v1.43.0 release note correction line.
 
 ## Benchmarks
 
@@ -929,7 +946,14 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    tests, APK 12,480,481 B). Step 4c **v1.43.0**: `ConfigSplit` config/split resolution in
    `configsplit.rs` (5 JNI exports, 51 in total, `ConfigSplitIndexTest` 12 tests, 159 JVM tests,
    40 Rust tests on Windows, `ima_core` 0.9.0, libraries 678,664 / 759,896 B, APK 12,518,265 B;
-   emulator verified; host-JNI parity probe 219,926 checks, 0 differences). Next: `RestoreIndex`
+   emulator verified; host-JNI parity probe 219,926 checks, 0 differences). Audit fixes
+   **v1.43.1**: dynamic-programming glob matcher (`O(tokens × characters)`, no backtracking),
+   `Index` removed (`resolve` is the single entry point), split prefix check without
+   per-candidate allocation, literal non-BMP glob characters match as one character (documented
+   difference; Rust test), `ima_core` 0.9.1, libraries 678,952 / 760,640 B (51 exports each),
+   41 Rust tests on Windows (42 on Unix), APK 12,519,197 B `70d92320e098674df2fff349c8a3094dc63b2a4a792b5268883d507746553be6`; emulator verified; parity
+   probe 219,929 checks, 0 differences + 4 of 7 non-BMP cases as documented; ARCHITECTURE /
+   KDoc / release-note corrections. Next: `RestoreIndex`
    (`DatasetsResults` and
    `DatasetSummary` JSON moved in step 3c; all five screen forms moved in step 3d;
    `PrototypePrefs` stays Kotlin because it stores primitives, not JSON), keeping their JUnit
@@ -956,7 +980,7 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Core JNI change in v1.43.0: 5 new functions `nativeConfigSplitFixed`, `nativeConfigSplitResolve`,
   `nativeConfigSplitLabel`, `nativeConfigSplitTag`, `nativeConfigSplitIsDataName` (51 exports;
   only `CoreNative.kt` calls them).
-* The APK carries one new library (`libima_core.so`: 678,664 B arm64-v8a, 759,896 B x86_64 in v1.43.0 (651,384 / 729,880 B in v1.42.0, 645,056 / 722,944 B in v1.41.1, 645,056 / 722,928 B in v1.41.0, 649,848 / 726,320 B in v1.40.1, 649,176 / 725,616 B in v1.40.0), 46 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
+* The APK carries one new library (`libima_core.so`: 678,952 B arm64-v8a, 760,640 B x86_64 in v1.43.1 (678,664 / 759,896 B in v1.43.0, 651,384 / 729,880 B in v1.42.0, 645,056 / 722,944 B in v1.41.1, 645,056 / 722,928 B in v1.41.0, 649,848 / 726,320 B in v1.40.1, 649,176 / 725,616 B in v1.40.0), 46 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface
   depends on the Rust library. Each later step is similarly reversible because the Kotlin

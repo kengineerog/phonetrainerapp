@@ -877,6 +877,28 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.43.1 Audit fixes for Rust core step 4c: non-BMP literals, matcher, single entry point (emulator API 37, x86_64, build 522)
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 41 passed on Windows (42 on Unix
+  hosts), 0 warnings; `configsplit.rs` 4 tests (new `non_bmp_literals_and_many_stars`: literal
+  emoji in a glob, `?` / `*` on an emoji, UTF-16 literal-count tie, a pattern with ten `**`
+  tokens against 80 characters); `lib.rs` version test `ima_core 0.9.1 (Rust)`.
+- Host-JNI parity probe (temporary, not in the repo; re-run with the new host library):
+  `checks=219929 diffs=0 deliberateNonBmp=4 of 7 unexpected=0` — the 40,000 random cases and hand
+  cases still agree with the old Kotlin rules; of the 7 added non-BMP cases, 4 are the
+  documented difference (old no match, core match) and 3 match in both.
+- Host JVM: 159 tests in 23 classes, 0 failed (`ConfigSplitIndexTest` 12 unchanged).
+- Build 522: BUILD SUCCESSFUL in 3m 9s, 0 warnings, 159 tests.
+- Android libraries rebuilt (NDK 28.2.13676358, Android 29, 51 JNI exports each): arm64-v8a
+  678,952 B, x86_64 760,640 B; stripped with `llvm-strip --strip-unneeded`.
+- APK: 12,519,197 B, SHA-256 `70d92320e098674df2fff349c8a3094dc63b2a4a792b5268883d507746553be6`, versionName 1.43.1, versionCode 76, cert
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`, ABIs arm64-v8a + x86_64,
+  packaged `libima_core.so` 678,952 / 760,640 B.
+- Emulator (v1.43.1 over v1.43.0 data; crash buffer cleared): install Success; versionCode 76 / 1.43.1; Hardware subtitle `ima_core 0.9.1 (Rust)`; restored Datasets inspection card intact; file row tag `· wikitext-2-v1/validation`; download `Download finished: 1/1 files verified → microSD (SDCARD).`; manifest labels `[default/test]`, `[default/train]`, `[config/split unknown]`; 0 crash lines.
+- Updater: Android emulator API 37, `x86_64`: before publish, stored last check 2026-12-26 21:34:33 `Installed: v1.43.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.43.1 (latest release: v1.43.0). / Last check: 2026-12-26 21:34:33`; four `Check now` taps (21:38:10, 21:38:38, 21:39:07, 21:39:36) all `latest release: v1.43.0`; after publish attempt 0 (21:41:34) still `latest release: v1.43.0` (publish lag), attempt 1 (21:42:05) `Up to date: v1.43.1 (latest release: v1.43.1). / Last check: 2026-12-26 21:42:05`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Not exercised: the same limits as v1.43.0 (more than the 60 shown file rows, arm64 device,
+  physical phone, phone-side benchmark, gated-access path). No new benchmark.
+
 ### v1.43.0 Rust core step 4c: config/split resolution (`ConfigSplit`, emulator API 37, x86_64, build 521)
 
 - Rust: `cargo test --release --offline --locked` in `appcore/` → 40 passed on Windows (41 on Unix

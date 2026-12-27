@@ -56,7 +56,7 @@ app/src/main/java/com/iqmax/ima/
   VocabularyForm.kt         saved Vocabulary-tab inputs: Form (sourceKey, sampleIndex), SAMPLE_MB (8/32/64/128 MB), clamped, toJson/fromJson, load/save in prefs key vocab_form_json (v1.30.0)
   PrefsJson.kt              shared prefs JSON helper for the saved forms: load(ctx, key), save(ctx, key, json), str(obj, key, maxLen) (v1.30.1)
   StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json; since v1.36.0 `hash(File)` uses the Rust core file hash
-  ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver (pure Kotlin)
+  ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver, thin wrapper over the Rust core (v1.43.0)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
   DashboardScreen.kt        Dashboard screen
@@ -398,7 +398,7 @@ catalogue of 23 curated datasets. Each manifest entry records `id`, `revision`, 
 `expectedSha256`, `sha256`, `category`, `license`, `config`, `split`, `storage`, `file`/`uri`,
 `status`, `downloadedAt`, `dedup` and `tokens` (both storage paths share the `manifestEntry` and
 `recordEntry` helpers). `Datasets.configSplitIndex(meta)` builds a `ConfigSplitIndex`
-(ConfigSplit.kt, a pure Kotlin class with JVM unit tests in `app/src/test/.../ConfigSplitIndexTest.kt`);
+(ConfigSplit.kt, a thin wrapper over the Rust core since v1.43.0, with JVM unit tests in `app/src/test/.../ConfigSplitIndexTest.kt` that run through the host library);
 the prototype text layer has its own host tests in `app/src/test/.../PrototypeTextTest.kt` and the
 prototype store in `app/src/test/.../PrototypeStoreTest.kt`;
 the stream identity sidecar in `app/src/test/.../StreamIdentityTest.kt`;
@@ -483,7 +483,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.9.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.9.1, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -493,8 +493,9 @@ the flat `meta_fields` JNI form); step 3c (v1.39.0, audit fixes v1.39.1) added `
 results, summary and metadata JSON); step 3d (v1.40.0) added `src/forms.rs` (saved screen-form
 JSON: DatasetsForm, TrainingForm with its engine config JSON, TrainingExtras, VocabularyForm,
 ExperimentForm); step 4b (v1.42.0) added `src/download.rs` (Datasets download status lines of
-`DownloadText`); step 4c (v1.43.0) added `src/configsplit.rs` (dataset config/split resolution
-of `ConfigSplitIndex`):
+`DownloadText`); step 4c (v1.43.0, audit fixes v1.43.1) added `src/configsplit.rs` (dataset config/split
+resolution of `ConfigSplitIndex`, dynamic-programming glob matcher, no `Index` type, literal
+non-BMP glob characters match as one character):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -598,17 +599,21 @@ of `ConfigSplitIndex`):
   caller: `DownloadText` (thin wrapper; `DatasetsScreen`). `Ui.fmtBytes` formats with `Locale.US`
   since v1.42.1, the same `.` decimal separator as `fmt_bytes`, so UI sizes and core sizes match
   on every locale.
-* `appcore/src/configsplit.rs` (v1.43.0, step 4c): `Pattern { path, config, split }`,
+* `appcore/src/configsplit.rs` (v1.43.0, audit fixes v1.43.1): `Pattern { path, config, split }`,
   `patterns_from_fields` (flat triples), `normalize` (non-empty, first position kept),
   `fixed_fields` (`[config count, configs…, split count, splits…]`), `is_data_name`, `label`,
-  `tag`, `Index::new` / `resolve(configs, splits, patterns, path) -> (config, split)` and
-  `resolve`: the card glob with the most literal characters wins (UTF-16 code units; a tie keeps
-  the earlier pattern); globs `*` = `[^/]*`, `**` = `.*` without DOTALL (no line terminator),
-  `?` = `[^/]`, other characters literal (tokens, no regex crate); then the split from a
-  data-file name prefix or a split folder, and the config from a folder or the only config.
-  3 host unit tests. Kotlin caller: `ConfigSplitIndex` (thin wrapper: `configSplitFixed` →
-  `parseConfigSplitFixed`, flat pattern triples; `resolve`, `isDataName`, `label`, `tag`
-  delegate; `Datasets.configSplitIndex`, `DatasetsScreen`).
+  `tag`, `compile_glob` (tokens `Lit`, `One`, `Seg` = `[^/]*`, `Any` = `.*` without DOTALL, no
+  regex crate), `glob_match` (dynamic programming over the token positions, `O(tokens ×
+  characters)`, no recursion or backtracking) and `resolve(configs, splits, patterns, path) ->
+  (config, split)` (the single entry point; the globs are compiled for the call): the card glob
+  with the most literal characters wins (UTF-16 code units; a tie keeps the earlier pattern);
+  globs `*`, `**` (no line terminator) and `?` (no `/`), other characters literal; then the
+  split from a data-file name prefix or a split folder, and the config from a folder or the only
+  config. A literal non-BMP glob character matches as one character (a deliberate difference:
+  the old Kotlin `Regex.escape` per UTF-16 half never matched it). 4 host unit tests. Kotlin
+  caller: `ConfigSplitIndex` (thin wrapper: `configSplitFixed` → `parseConfigSplitFixed`, flat
+  pattern triples; `resolve`, `isDataName`, `label`, `tag` delegate; `Datasets.configSplitIndex`,
+  `DatasetsScreen`).
 * `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (51 functions since
   v1.43.0: `nativeConfigSplitFixed` (normalized lists as flat fields), `nativeConfigSplitResolve`
   (`String[2]` = config, split), `nativeConfigSplitLabel`, `nativeConfigSplitTag` and
@@ -652,7 +657,9 @@ of `ConfigSplitIndex`):
   `trainingExtrasFromJson` / `trainingExtrasJson`, `vocabularyFormFromJson` /
   `vocabularyFormJson`, `experimentFormFromJson` / `experimentFormJson`; since v1.42.0 the
   fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`,
-  `downloadFinished` and `downloadFixed` (`DownloadText` wraps them).
+  `downloadFinished` and `downloadFixed` (`DownloadText` wraps them). Since v1.43.0 the fail-safe
+  config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`,
+  `configSplitTag` and `configSplitIsDataName` (`ConfigSplitIndex` wraps them).
 * Host tests: Gradle task `buildCoreHost` (`cargo build --release --locked --lib` in
   `appcore/`; `--locked` since v1.35.1, no `--offline`, so a fresh clone can fetch the crates
   once and `Cargo.lock` stays exact) runs before `testDebugUnitTest` and sets `ima.core.dir` to
@@ -684,8 +691,8 @@ of `ConfigSplitIndex`):
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (678,664 B) and `x86_64`
-  (759,896 B), NDK 28.2.13676358, Android 29, 51 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (678,952 B) and `x86_64`
+  (760,640 B), NDK 28.2.13676358, Android 29, 51 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
