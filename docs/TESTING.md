@@ -17,9 +17,10 @@ real command output or emulator UI dumps; nothing here is estimated.
 
 The Android app module has twenty-four JVM unit-test classes since v1.46.0 (twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
-`ExperimentReportTest` (9 tests, added in v1.46.0: header lines, empty and capped bodies, newest-first
-order, run blocks with question/error/setup/arms/note and defaults, arm summary with metrics, mask
-notes and error arms),
+`ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
+bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
+with metrics, mask notes and error arms; since v1.46.1: saved arm config line, non-object arm
+entries skipped, non-object run entries not counted),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
@@ -885,6 +886,28 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.46.1 Experiment report audit fixes, build 527
+
+- Host JVM: 175 tests in 24 classes, 0 failed; `ExperimentReportTest` 12 tests (3 new:
+  `runBlockPrintsTheSavedConfigOnlyForArmsThatHaveOne` — config line for a finished arm with a
+  config, none for a failed arm, a no-data arm or an empty config string;
+  `runBlockSkipsNonObjectArmEntries` — one arm line for valid arms, non-object arm entries
+  ignored; `bodyCountsOnlyJsonObjectRuns` — `[run, "junk", run, 7]` reads `2 runs` with two
+  blocks, an array without objects reads the no-experiments message, 13 runs plus 2 non-object
+  entries read `newest 12 of 13 runs`).
+- Build 527: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 5m 5s, 0 warnings, 175 tests.
+- Rust: unchanged; 50 passed on Windows (51 on Unix hosts); `ima_core` 0.12.0, 54 JNI exports,
+  libraries 688,008 / 770,216 B unchanged.
+- APK: 12,529,805 B, SHA-256 `ea7c654de6e6509c07a5782653a854f39629d52a94c13f2d0c39844a641c3253`, versionName 1.46.1, versionCode 81, cert
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`, ABIs arm64-v8a + x86_64,
+  packaged `libima_core.so` 688,008 / 770,216 B.
+- Emulator (v1.46.1 over v1.46.0 data; crash buffer cleared): install Success; versionCode 81 / 1.46.1; Experiments: `Report (view, copy, share)` opened the `Experiment report` dialog with an 8,661-character body (62 lines): `app: 1.46.1 (versionCode 81) · package com.iqmax.ima`, `device: Google sdk_gphone64_x86_64 · Android 17 (API 37) · x86_64+arm64-v8a`, `RECORDED EXPERIMENTS (newest first, 4 runs)`, 12 arm lines and 12 `   config: {...}` lines (one under every arm, e.g. `{"optimizer":"diode","engramEnabled":true,"engramNgramEnabled":true,…}` and `…"flipScale":0.25,"vocabMaskHi":11259}`); buttons `SHARE`, `CLOSE`, `COPY`; tapping `COPY` dismissed the dialog; the Recorded results card still listed the newest saved run. Dashboard: `Report (view, copy, share)` still opened `Automatic prototype report` (6,409-character body, 103 lines) headed `app: 1.46.1 (versionCode 81) · package com.iqmax.ima`, device and generated lines; 0 `iqmax` / `FATAL` lines in `logcat -b crash`. The card list and the dialog are bounded to 12 runs; the saved results were 4 runs.
+- Updater: Android emulator API 37, `x86_64`: before publish, stored last check 2026-12-27 00:05:42 `Installed: v1.46.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.46.1 (latest release: v1.46.0). / Last check: 2026-12-27 00:05:42`; one `Check now` tap before publishing (00:10:04) read `latest release: v1.46.0`; after publish attempt 0 (00:12:13) still `latest release: v1.46.0` (publish lag), attempt 1 (00:12:43) `Up to date: v1.46.1 (latest release: v1.46.1). / Last check: 2026-12-27 00:12:43`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Not exercised: the system share sheet target choice, the clipboard content itself, an arm64
+  device, a physical phone.
+- No new benchmark: one extra line per arm when the report dialog opens.
 
 ### v1.46.0 Experiment report (view, copy, share), build 526
 

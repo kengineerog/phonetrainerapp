@@ -5,6 +5,88 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.46.1: audit fixes for the experiment report (arm configs, run counts, shared report header)
+
+### 1. What problem or opportunity was identified
+
+The v1.46.0 audit found one functional gap and several smaller accuracy and design issues in the
+new experiment report: the report never printed the per-arm engine `config` JSON that
+`Experiments.run` stores, so a copied report did not record what each arm actually ran; the run
+count in the section title used the raw array length while non-object entries were skipped when
+printing, so a malformed `results.json` could show a count with fewer blocks; the header values
+were computed twice (in `PrototypeReport.report` and `ExperimentReport.report`); the 12-run cap
+had two owners (`REPORT_MAX` and a literal `12` in `ExperimentsScreen`); `ExperimentReport.report`
+wrapped `Experiments.loadResults` in a second `runCatching` though `loadResults` is already
+fail-safe; and the v1.46.0 docs named `logs/results.json` (the real path is
+`experiments/results.json`), had a garbled Share sentence, a stale test comment and an incomplete
+README source list.
+
+### 2. Investigation
+
+`Experiments.run` puts `config` (the arm's `configJson`, with `vocabMaskHi` added when the arm
+masks to the stream) into every finished arm result, next to the metrics; failed arms carry only
+`state` and `error`. `ExperimentReport.body` took `results.length()` as `n` and skipped
+`optJSONObject(i) == null` inside the loop; `runBlock` skipped non-object arm entries the same
+way. `PrototypeReport.report(ctx)` lines 102–111 and `ExperimentReport.report(ctx)` built the same
+`app:` / `device:` text from `PackageManager` and `Build` fields. `ExperimentsScreen.showResults`
+stopped at the literal 12. `Experiments.loadResults` already catches read and parse failures and
+returns an empty `JSONArray`.
+
+### 3. Changes
+
+- `app/src/main/java/com/iqmax/ima/ExperimentReport.kt`: `runBlock` prints `   config: <config>`
+  after the two arm lines when `config` is a non-empty string; `body` collects the JSON object
+  entries first (`runs`), so the header count, the newest-12 cap and the printed blocks agree and
+  a file without objects reads as no experiments; `report(ctx)` uses `ReportEnv.app(ctx)` /
+  `ReportEnv.device()` and calls `Experiments.loadResults(ctx)` directly; `REPORT_MAX` doc now
+  names the card list too.
+- `app/src/main/java/com/iqmax/ima/ReportEnv.kt` (new, 29 lines): `app(ctx)` (`<versionName>
+  (versionCode <n>) · package <pkg>`) and `device()` (`<manufacturer> <model> · Android <release>
+  (API <sdk>) · <ABIs>`), the header values shared by both reports.
+- `app/src/main/java/com/iqmax/ima/PrototypeReport.kt`: `report(ctx)` prints `app:` and `device:`
+  from `ReportEnv` (same text; the local `pi` and `device` computations are gone).
+- `app/src/main/java/com/iqmax/ima/ExperimentsScreen.kt`: the card list stops at
+  `ExperimentReport.REPORT_MAX` instead of the literal 12.
+- `app/src/test/java/com/iqmax/ima/ExperimentReportTest.kt`: the arm helper saves a `config`;
+  the run-block expectations include the config line; 3 new tests
+  (`runBlockPrintsTheSavedConfigOnlyForArmsThatHaveOne`, `runBlockSkipsNonObjectArmEntries`,
+  `bodyCountsOnlyJsonObjectRuns`); 12 tests in total. The stale comment is replaced.
+- `app/build.gradle.kts`: versionName 1.46.1, versionCode 81.
+- Docs: `CHANGELOG.md` and `FEATURES.md` path fix, Share sentence fix, README source list,
+  changelog/dev-log/status/features/architecture/testing/rust-migration entries for v1.46.1.
+- No Rust, JNI, engine, model, storage or prefs change.
+
+### 4. Why this implementation
+
+The config line is the smallest change that makes the report self-contained for reproducibility:
+the saved string is printed verbatim (no re-serialisation, so key order is whatever the run
+stored) and only when present. Counting objects before formatting removes the possibility of a
+count/block mismatch without changing any valid record. `ReportEnv` removes the second copy of
+the header text before the two reports drift apart, while the header format itself stays pure
+and host-tested in `ExperimentReport.header`. Using `REPORT_MAX` on the card keeps one owner for
+the 12-run rule. Removing the outer `runCatching` leaves one fail-safe layer (`loadResults`).
+
+### 5. Checks
+
+- Host JVM: 175 tests in 24 classes, 0 failed; `ExperimentReportTest` 12 tests.
+- Build 527: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 5m 5s, 0 warnings, 175 tests.
+- Rust: unchanged; 50 Rust tests on Windows (51 on Unix hosts); no parity probe or benchmark.
+- APK: 12,529,805 B, SHA-256 `ea7c654de6e6509c07a5782653a854f39629d52a94c13f2d0c39844a641c3253`, versionName 1.46.1, versionCode 81, minSdk 29, ABIs
+  arm64-v8a + x86_64, packaged `libima_core.so` 688,008 / 770,216 B, signing cert unchanged.
+- Emulator (v1.46.1 over v1.46.0 data; crash buffer cleared): install Success; versionCode 81 / 1.46.1; Experiments: `Report (view, copy, share)` opened the `Experiment report` dialog with an 8,661-character body (62 lines): `app: 1.46.1 (versionCode 81) · package com.iqmax.ima`, `device: Google sdk_gphone64_x86_64 · Android 17 (API 37) · x86_64+arm64-v8a`, `RECORDED EXPERIMENTS (newest first, 4 runs)`, 12 arm lines and 12 `   config: {...}` lines (one under every arm, e.g. `{"optimizer":"diode","engramEnabled":true,"engramNgramEnabled":true,…}` and `…"flipScale":0.25,"vocabMaskHi":11259}`); buttons `SHARE`, `CLOSE`, `COPY`; tapping `COPY` dismissed the dialog; the Recorded results card still listed the newest saved run. Dashboard: `Report (view, copy, share)` still opened `Automatic prototype report` (6,409-character body, 103 lines) headed `app: 1.46.1 (versionCode 81) · package com.iqmax.ima`, device and generated lines; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Updater: Android emulator API 37, `x86_64`: before publish, stored last check 2026-12-27 00:05:42 `Installed: v1.46.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.46.1 (latest release: v1.46.0). / Last check: 2026-12-27 00:05:42`; one `Check now` tap before publishing (00:10:04) read `latest release: v1.46.0`; after publish attempt 0 (00:12:13) still `latest release: v1.46.0` (publish lag), attempt 1 (00:12:43) `Up to date: v1.46.1 (latest release: v1.46.1). / Last check: 2026-12-27 00:12:43`; 0 crash lines.
+- Release: v1.46.1, id `499319877`, tag `v1.46.1`, asset `IMA-Trainer-1.46.1.apk` 12,529,805 B
+  digest `sha256:ea7c654de6e6509c07a5782653a854f39629d52a94c13f2d0c39844a641c3253`; body with the updater line. Code commit `edbde54`.
+
+### 6. What remains open
+
+- `armSummary` still lives in `ExperimentReport.kt` (shared with the card); moving it to
+  `PrototypeFormat` was considered and left as is (minor ownership preference).
+- `results.json` is still never trimmed; the card and the report show the newest 12.
+- Not exercised: the system share sheet target choice, the clipboard content itself, an arm64
+  device, a physical phone.
+
 ## 2026-12-27 — v1.46.0: experiment report (view, copy, share the recorded experiment results)
 
 ### 1. What problem or opportunity was identified

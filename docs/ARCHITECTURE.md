@@ -44,7 +44,8 @@ app/src/main/java/com/iqmax/ima/
   Experiments.kt            TokenSrc, Experiments: runner and file I/O of the controlled experiments (run, streamMask, streamVocabMask, results.json)
   ExperimentDefs.kt         catalog (no Android classes): Arm, ExperimentDef, ExperimentDefs (13 definitions, cfg, CHUNK_TOKENS, describe, needsTwoFiles, label, chunkTokensIndex) (v1.29.0)
   ExperimentForm.kt         saved Experiments-tab setup: Form (expId, chunks, chunkTokens, fileA, fileB), clamped, toJson/fromJson, load/save in prefs key exp_form_json (v1.29.0)
-  ExperimentReport.kt       plain-text report of the recorded experiments: header, body, runBlock, armSummary (shared with the Experiments card), report(ctx); host-tested (v1.46.0)
+  ExperimentReport.kt       plain-text report of the recorded experiments: header, body, runBlock (arm metric lines plus saved config), armSummary (shared with the Experiments card), report(ctx); host-tested (v1.46.0, v1.46.1)
+  ReportEnv.kt              app(ctx) and device(): app version/package and device/Android/ABI header values shared by PrototypeReport and ExperimentReport (v1.46.1)
   RestoreIndex.kt           restoreIndex: spinner index after a rebuild or Rescan (key match, else previous position clamped), thin wrapper over the Rust core since v1.44.0, host-tested (v1.29.1)
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
@@ -370,7 +371,7 @@ the given array or loads the history and calls the pure `formatHistory(entries, 
 lines per entry); the card shows the newest 6, the report every saved run (up to 12).
 
 `PrototypeReport.report(ctx)` builds the plain-text report from saved files and native spec data
-only: app and device header (`PackageManager`, `Build`, `SUPPORTED_ABIS`, time),
+only: app and device header (`ReportEnv.app(ctx)` / `ReportEnv.device()` since v1.46.1: `PackageManager`, `Build`, `SUPPORTED_ABIS`; plus time),
 `Native.specJson()` with `specSummary`, the saved result (for `running` the live `step` /
 `progress`; for non-ready results `otherDetail`; a fixed sentence when no result is saved), the
 automatic checks, samples, the saved manual check and `RUN HISTORY` from
@@ -840,6 +841,13 @@ metrics and `PrototypeFormat.armMaskNote` for both the card row and the report. 
 results card's `Report (view, copy, share)` button opens `MainActivity.textReportDialog`
 (`Ui.kt`: selectable mono text, `Copy` / `Share` / `Close`), which the Dashboard's automatic
 prototype report uses too.
+
+Since v1.46.1 each finished arm's saved engine config (`config`, stored by `Experiments.run`) follows
+its two metric lines as `   config: <json>` (no line for failed, no-data or empty-config arms);
+`body()` counts only JSON object entries as runs, so the header count, the newest-12 cap and the
+printed blocks always agree; `REPORT_MAX` is also the card list limit in
+`ExperimentsScreen.showResults`; the `app:` and `device:` header values come from `ReportEnv`
+(shared with `PrototypeReport.report`) and the header format stays in `ExperimentReport.header`.
 
 ### CheckpointStore (CheckpointStore.kt)
 
