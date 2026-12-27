@@ -1,19 +1,19 @@
 # Rust-first migration: evaluation, plan and step record (steps 1–4i, audit fixes)
 
-Updated: 2026-12-27 (v1.49.11: step 4i audit follow-up — JNI `double` reference value (`nativeEvalReferenceValue` + `nativeEvalReferenceLabel`), single-rule `protoeval.rs` docs, spec constants locked by test, full `ln` text sweep; `ima_core` 0.17.0, 67 JNI functions).
+Updated: 2026-12-27 (v1.49.12: step 4j — rate, budget and label rules of the automatic prototype in `appcore/src/protoformat.rs` and `arm_mask_note` in `protoeval.rs`; `ima_core` 0.18.0, 84 JNI functions).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.49.11)
+## Where the code is (v1.49.12)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 47 files, 9451 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 28 files, 4603 lines, 215 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 6,420 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 47 files, 9522 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 29 files, 4716 lines, 218 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `src/protoformat.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 7,054 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 718,560 B | 804,192 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8 and v1.49.9, 0.16.0 in v1.49.10, 0.17.0 in v1.49.11) |
+| `libima_core.so` | 731,712 B | 818,792 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8 and v1.49.9, 0.16.0 in v1.49.10, 0.17.0 in v1.49.11, 0.18.0 in v1.49.12) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -1001,6 +1001,32 @@ The v1.49.10 audit named small gaps only; behaviour stays the same.
   warnings, 215 JVM tests in 28 classes); libraries 718,560 / 804,192 B (67 exports each);
   APK 12,570,701 B `ed36c695…`, versionCode 97. Emulator: the v1.49.11 release APK (versionCode 97) was installed with `adb install -r` over the v1.49.10 app (versionCode 96) on its data (3 history entries, checkpoint proto_1227_113436); the v1.49.11 launch check at 12:10:15 and Check now at 12:11:07 showed `Installed: v1.49.11 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.11 (latest release: v1.49.11).`; Hardware card: `Computed by the Rust core: ima_core 0.17.0 (Rust).`; the saved v1.49.10 result card shown by the v1.49.11 app carried the core rules `loss masked to 11,262 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 161 s → checkpoint `proto_1227_121250` (512 tokens, 3.48 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (4 runs)` and report `RUN HISTORY (newest first, 4 runs)` with the new `#1  12-27 12:15 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.48 tok/s · proto_1227_121250 · loss masked to 11,262 ids` first and the earlier `#2`–`#4` entries after it; no am_anr or am_crash entry for com.iqmax.ima, but the crash buffer held two `uiautomator` FATAL entries (PID 3542 at 12:02:40 and PID 5659 at 12:06:30) from diagnostic dumps made by hand that collided with the automation, which also lost the Settings screen of the v1.49.10 app after its first open, so the v1.49.10 app's own update flow to v1.49.11 was not captured in a UI dump this round; a retry pass was blocked because Android refuses a version downgrade (`INSTALL_FAILED_VERSION_DOWNGRADE` on `adb install -r -d` and on reinstall after `pm uninstall -k`), and the v1.49.11 reinstall over the kept data showed the 4 history entries intact; the updater's download and cached-APK branches were therefore not exercised on the device in v1.49.11 — their code is unchanged since v1.49.10, where the device run covered them.
 
+### Step 4j (v1.49.12): rate, budget and label rules and texts of the automatic prototype
+
+New module `appcore/src/protoformat.rs` (487 lines, 5 Rust tests) plus `arm_mask_note` in
+`protoeval.rs` (364 lines, 5 tests). Behaviour is unchanged.
+
+- `protoformat.rs`: constants `SCALE_MIN` (0.0625), `SCALE_MAX` (16), `CUSTOM_CHUNKS_MIN` (1),
+  `CUSTOM_CHUNKS_MAX` (4,096), `RATE_CHOICES` (1.0, 0.5, 0.25, 0.125, 2.0, 4.0), `AUTO_BUDGETS`
+  (Quick 32 / Standard 128 / Long 512 chunks; rate 1.0, 0.5, 0.5), `BUDGET_PREF_KEYS` (`quick`,
+  `standard`, `long`, `custom`); functions `group_int` (moved from `protoeval.rs`)
+  `normalize_scale`, `rate_label`, `rate_note`, `rate_choice_label`, `rate_arm_label`,
+  `rate_choice_index`, `budget_name`, `budget_learn_scale`, `budget_label`, `clamp_custom_chunks`,
+  `custom_label`, `train_more_label`, `budget_pref_key`, `budget_pref_index`,
+  `custom_chunks_from_typed`, `fmt_eta`.
+- `protoeval.rs`: `arm_mask_note(result_json)`; `object_of` reusable; `group_long` removed (no
+  caller).
+- `bridge.rs` (880 lines): 16 `nativeProto*` functions + `nativeEvalArmMaskNote(armJson)`; 67 →
+  84 exports. `lib.rs` version test and `Cargo.toml` / `Cargo.lock` 0.18.0.
+- `CoreNative.kt` (551 lines): fail-safe `proto*` wrappers + `evalArmMaskNote`;
+  `PrototypeFormat.kt` (442 lines) delegates (`SCALE_MIN` / `SCALE_MAX` removed from Kotlin;
+  `AUTO_BUDGET_PREF_KEYS` built with `budgetPrefKey`; `f3`, `pct`, `floats` stay Kotlin).
+- `CoreProtoTest` (3 tests): spec tables locked to the core rules, rate texts against a
+  `BigDecimal` oracle, `customChunksFromTyped` against the replaced Kotlin parsing.
+- Checks: Rust 73 passed on Windows (74 on Unix hosts); build 544 (BUILD SUCCESSFUL in 2m 4s, 0
+  warnings, 218 JVM tests in 29 classes); libraries 731,712 / 818,792 B (84 exports each);
+  APK 12,585,277 B `3036940e…`, versionCode 98. Emulator the v1.49.12 release APK (versionCode 98) was installed with `adb install -r` over the v1.49.11 app (versionCode 97) on its data (4 history entries, checkpoint proto_1227_121250); the v1.49.11 launch check at 12:51:17 downloaded v1.49.12 (`Update v1.49.12 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 12:52:05 and 12:52:15 served the cached APK (`Update v1.49.12 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.12 launch check at 12:52:46 and Check now at 12:54:04 showed `Installed: v1.49.12 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.12 (latest release: v1.49.12).`; Hardware card: `Computed by the Rust core: ima_core 0.18.0 (Rust).`; the saved v1.49.11 result card shown by the v1.49.12 app carried `loss masked to 11,262 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 167 s → checkpoint `proto_1227_125546` (512 tokens, 3.44 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (5 runs)` and report `RUN HISTORY (newest first, 5 runs)` with the new `#1  12-27 12:58 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.44 tok/s · proto_1227_125546 · loss masked to 11,262 ids` first and the earlier `#2`–`#5` entries after it; no crash buffer entry and no am_anr or am_crash entry for com.iqmax.ima; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
+
 ## Benchmarks
 
 
@@ -1309,9 +1335,12 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    libraries 718,560 / 804,192 B, APK 12,570,701 B `ed36c695…`, versionCode 97; emulator: v1.49.11 installed over v1.49.10 data,
    reported `Up to date: v1.49.11` at 12:10:15 and 12:11:07, showed the saved result detail through
    the core (`ima_core 0.17.0 (Rust)`) and added a fourth history entry; the v1.49.10 app's update
-   download and cached-APK checks were not captured this round (see TESTING). Next candidates: the
-   remaining `PrototypeFormat` text layer (`f3`, `pct`, `fmtEta`, `floats`, offset / stream error
-   texts, budget and stream helpers; 64 host tests as the parity oracle); `PrefsJson`
+   download and cached-APK checks were not captured this round (see TESTING). Step 4j **v1.49.12**: rate, budget and label rules and texts of
+   `PrototypeFormat` in `protoformat.rs` (16 JNI exports) plus `arm_mask_note` in `protoeval.rs`
+   (1 export), 84 in total, `ima_core` 0.18.0; 5 + 1 new Rust tests, 73 Rust tests on Windows (74 on
+   Unix hosts); 3 new JVM tests in `CoreProtoTest`, 218 JVM tests in 29 classes; Rust 7,054
+   lines; libraries 731,712 / 818,792 B; APK 12,585,277 B `3036940e…`, versionCode 98; emulator: the v1.49.12 release APK (versionCode 98) was installed with `adb install -r` over the v1.49.11 app (versionCode 97) on its data (4 history entries, checkpoint proto_1227_121250); the v1.49.11 launch check at 12:51:17 downloaded v1.49.12 (`Update v1.49.12 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 12:52:05 and 12:52:15 served the cached APK (`Update v1.49.12 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.12 launch check at 12:52:46 and Check now at 12:54:04 showed `Installed: v1.49.12 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.12 (latest release: v1.49.12).`; Hardware card: `Computed by the Rust core: ima_core 0.18.0 (Rust).`; the saved v1.49.11 result card shown by the v1.49.12 app carried `loss masked to 11,262 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 167 s → checkpoint `proto_1227_125546` (512 tokens, 3.44 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (5 runs)` and report `RUN HISTORY (newest first, 5 runs)` with the new `#1  12-27 12:58 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.44 tok/s · proto_1227_125546 · loss masked to 11,262 ids` first and the earlier `#2`–`#5` entries after it; no crash buffer entry and no am_anr or am_crash entry for com.iqmax.ima; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested. Next candidates: the
+   stream-choice rules and refusal texts (`minStreamTokens`..`continueHint`, step 4k); `PrefsJson`
    and `PrototypePrefs` stay Kotlin (SharedPreferences calls without JSON or rule logic). These
    small modules move for one core in Rust, not for speed.
 5. **C++ engine evaluation by module** — start with `spec.cpp` (golden JSON vectors) and
@@ -1352,6 +1381,14 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   JNI change in v1.49.11: `nativeEvalReference` (`String[2]` bit text) is replaced by
   `nativeEvalReferenceValue` (`jdouble`) and `nativeEvalReferenceLabel` (`jstring`) (67 exports;
   only `CoreNative.kt` calls them).
+  JNI change in v1.49.12: 17 new functions, 16 `nativeProto*` for `protoformat.rs`
+  (`nativeProtoRateScale`, `nativeProtoRateLabel`, `nativeProtoRateNote`,
+  `nativeProtoRateChoiceLabel`, `nativeProtoRateArmLabel`, `nativeProtoRateChoiceIndex`,
+  `nativeProtoBudgetName`, `nativeProtoBudgetScale`, `nativeProtoBudgetLabel`,
+  `nativeProtoCustomLabel`, `nativeProtoClampCustomChunks`, `nativeProtoTrainMoreLabel`,
+  `nativeProtoBudgetPrefKey`, `nativeProtoBudgetPrefIndex`, `nativeProtoCustomChunksFromTyped`,
+  `nativeProtoFmtEta`), plus `nativeEvalArmMaskNote(armJson)` (84 exports; only `CoreNative.kt`
+  calls them).
 * v1.46.0 is an application feature release, not a migration step: the Rust core, its JNI
   surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin grew to 44 files /
   8871 lines with 172 tests in 24 classes (`ExperimentReport.kt`, `ExperimentReportTest`).
@@ -1375,6 +1412,11 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Windows (57 on Unix hosts), Kotlin 47 files / 9332 lines with 196 tests in 26 classes
   (`UpdateCacheTest` 6 tests, `UpdateVersionTest` 5 tests); libraries 692,328 / 774,336 B; APK
   12,548,397 B; stored data and formats unchanged.
+* v1.49.12 (step 4j: rate, budget and label rules of the automatic prototype in `protoformat.rs`,
+  `arm_mask_note` in `protoeval.rs`) is a migration step: `ima_core` 0.18.0, 84 JNI exports, Rust
+  core 7,054 lines with 73 Rust tests on Windows (74 on Unix hosts), Kotlin 47 files / 9522 lines
+  with 218 tests in 29 classes (`CoreProtoTest` 3), libraries 731,712 / 818,792 B, APK 12,585,277 B
+  `3036940e…`, versionCode 98; behaviour, stored data and formats unchanged.
 * v1.49.11 (step 4i audit follow-up: JNI `double` reference value via `nativeEvalReferenceValue` +
   `nativeEvalReferenceLabel`, one-rule `protoeval.rs` docs, spec constants locked by test, full
   `Math.log` text sweep) is a migration follow-up: `ima_core` 0.17.0, 67 JNI exports, Rust core
@@ -1478,6 +1520,9 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Step 4i follow-up (v1.49.11) rollback: revert the commit; the JNI surface returns to 66 exports
   (`ima_core` 0.16.0, `nativeEvalReference` with the bit text); stored formats, stored JSON and
   the engine interface are unchanged.
+  Step 4j (v1.49.12) rollback: revert the commit; the JNI surface returns to 67 exports
+  (`ima_core` 0.17.0) and the Kotlin rules of `PrototypeFormat` are back; stored formats, stored
+  JSON and the engine interface are unchanged.
 
 ## Build and test commands (steps 1–4i)
 

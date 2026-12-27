@@ -5,6 +5,105 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.12: Rust core migration step 4j — rate, budget and label rules of the automatic prototype in the core
+
+### 1. What problem or opportunity was identified
+After step 4i (`protoeval.rs`, masks and evaluation texts) the automatic prototype still kept its
+rate, budget, label and ETA rules in Kotlin (`PrototypeFormat`): `normalizeScale`, `rateLabel`,
+`rateNote`, `rateChoiceLabel`, `rateArmLabel`, `rateChoiceIndex`, `autoBudgetLabel`,
+`autoLearnScale`, `clampCustomChunks`, `autoCustomLabel`, `trainMoreLabel`, `budgetPrefKey`,
+`budgetPrefIndex`, `customChunksFromTyped`, `fmtEta` and the arm mask note `armMaskNote`. The
+migration plan moves these pure rules into the Rust core in one step 4j, with behaviour
+unchanged.
+
+### 2. What was investigated
+`PrototypeFormat.kt`, the replaced Kotlin rules, their callers (pipeline, Dashboard, report,
+Experiment 13), `protoeval.rs` (mask and label helpers, `group_int`), `bridge.rs` export
+patterns, `CoreNative.kt`, `PrototypeTextTest` (64 tests, the parity oracle) and the v1.49.11
+docs. `group_long` in `protoeval.rs` had no caller and was removed (it would warn). `f3`, `pct`
+and `floats` were left in Kotlin: `f3` / `pct` depend on platform `Formatter` tie rounding and
+`floats` is a `JSONArray` accessor.
+
+### 3. What changes were implemented
+- `appcore/src/protoformat.rs` (new, 487 lines, 5 Rust tests): constants `SCALE_MIN` (0.0625),
+  `SCALE_MAX` (16), `CUSTOM_CHUNKS_MIN` (1), `CUSTOM_CHUNKS_MAX` (4,096), `RATE_CHOICES`,
+  `AUTO_BUDGETS` and `BUDGET_PREF_KEYS`; functions `group_int` (moved from `protoeval.rs`),
+  `normalize_scale`, `rate_label`, `rate_note`, `rate_choice_label`, `rate_arm_label`,
+  `rate_choice_index`, `budget_name`, `budget_learn_scale`, `budget_label`, `clamp_custom_chunks`,
+  `custom_label`, `train_more_label`, `budget_pref_key`, `budget_pref_index`,
+  `custom_chunks_from_typed` and `fmt_eta`.
+- `appcore/src/protoeval.rs` (364 lines, 5 tests): new `arm_mask_note(result_json)` ("" without
+  `vocabMaskHi`, " · loss masked to N ids" through `vocab_label`, " · NOT masked (all 256,000 ids:
+  <maskError>)"); `object_of` is reusable inside the module; imports `protoformat::group_int`.
+- `appcore/src/bridge.rs` (880 lines): 16 new `nativeProto*` exports (`nativeProtoRateScale`,
+  `nativeProtoRateLabel`, `nativeProtoRateNote`, `nativeProtoRateChoiceLabel`,
+  `nativeProtoRateArmLabel`, `nativeProtoRateChoiceIndex`, `nativeProtoBudgetName`,
+  `nativeProtoBudgetScale`, `nativeProtoBudgetLabel`, `nativeProtoCustomLabel`,
+  `nativeProtoClampCustomChunks`, `nativeProtoTrainMoreLabel`, `nativeProtoBudgetPrefKey`,
+  `nativeProtoBudgetPrefIndex`, `nativeProtoCustomChunksFromTyped`, `nativeProtoFmtEta`) plus
+  `nativeEvalArmMaskNote(armJson)`; 67 → 84 exports.
+- `appcore/src/lib.rs` (767 lines), `Cargo.toml`, `Cargo.lock`: `ima_core` 0.18.0, new module
+  in the crate docs, version test 0.18.0; `jsonfields.rs` untouched.
+- `CoreNative.kt` (551 lines): 16 fail-safe `proto*` wrappers and `evalArmMaskNote` (fallbacks:
+  1.0 for the two scales, 0 for `protoRateChoiceIndex`, the Kotlin Custom limits for
+  `protoClampCustomChunks`, "quick" for `protoBudgetPrefKey`, -1 for `protoBudgetPrefIndex`,
+  clamped `lastValid` for `protoCustomChunksFromTyped`, "" for the text functions; 84 functions).
+- `PrototypeFormat.kt` (442 lines): delegates `normalizeScale`, `rateLabel`, `rateNote`,
+  `rateChoiceLabel`, `rateArmLabel`, `rateChoiceIndex`, `armMaskNote`, `autoBudgetLabel`,
+  `autoBudgetName`, `autoLearnScale`, `clampCustomChunks`, `autoCustomLabel`, `trainMoreLabel`,
+  `budgetPrefKey`, `budgetPrefIndex`, `customChunksFromTyped`, `fmtEta`; `SCALE_MIN` / `SCALE_MAX`
+  removed from Kotlin; `AUTO_BUDGET_PREF_KEYS` is built with `budgetPrefKey`; `autoBudget` stays a
+  list lookup; `f3`, `pct`, `floats` stay Kotlin.
+- Tests: new `CoreProtoTest.kt` (113 lines, 3 tests): `specTablesMatchTheCoreRules`,
+  `rateLabelMatchesBigDecimalForTheEngineRange`, `customChunksFromTypedMatchesKotlinParsing`.
+- `app/build.gradle.kts`: versionCode 98, versionName 1.49.12; rebuilt `libima_core.so`;
+  `dist/IMA-Trainer-1.49.12.apk`.
+
+### 4. Which files and components were affected
+Rust: `appcore/src/protoformat.rs` (new), `protoeval.rs`, `bridge.rs`, `lib.rs`, `Cargo.toml`,
+`Cargo.lock`. Kotlin: `CoreNative.kt`, `PrototypeFormat.kt`; test: `CoreProtoTest.kt` (new).
+Libraries: `jniLibs/{arm64-v8a,x86_64}/libima_core.so`. `app/build.gradle.kts`;
+`dist/IMA-Trainer-1.49.12.apk`; docs (README, CHANGELOG, DEVELOPMENT_LOG, PROJECT_STATUS,
+FEATURES, ARCHITECTURE, TESTING, RUST_MIGRATION).
+
+### 5. Why the chosen implementation was appropriate
+The moved functions are pure rules with no Android dependency, so they belong in the core under
+the migration plan; one new module keeps them together with the tables they use. The Kotlin API
+of `PrototypeFormat` stays the same, so callers do not change and the 64 existing
+`PrototypeTextTest` cases test the core through the same surface. Keeping `f3`, `pct` and
+`floats` in Kotlin avoids copying a platform formatter and a JSON accessor. The new
+`CoreProtoTest` locks the Kotlin tables (which stay compile-time constants) to the core rules.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --locked --offline` in `appcore/` → 73 passed on Windows (74 on
+  Unix hosts), 0 failed, no warnings.
+- Libraries: rebuilt with NDK 28.2.13676358: arm64-v8a 731,712 B (+13,152), x86_64 818,792 B
+  (+14,600), 84 Java exports each (`llvm-nm`); engine and tokenizer unchanged.
+- Build 544: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 4s, EXIT=0, 218 tests in 29 classes, 0 failed (`CoreProtoTest` 3 tests),
+  `grep -c '^w: '` = 0. APK 12,585,277 B `3036940e5e3422cab0b44fc71acbc3f6047ee8d85a4ac2bb45d4d4b56c200473`, versionCode 98 / 1.49.12, cert
+  unchanged, packaged `libima_core.so` 731,712 / 818,792 B.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.11 with its data): the v1.49.12 release APK (versionCode 98) was installed with `adb install -r` over the v1.49.11 app (versionCode 97) on its data (4 history entries, checkpoint proto_1227_121250); the v1.49.11 launch check at 12:51:17 downloaded v1.49.12 (`Update v1.49.12 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 12:52:05 and 12:52:15 served the cached APK (`Update v1.49.12 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.12 launch check at 12:52:46 and Check now at 12:54:04 showed `Installed: v1.49.12 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.12 (latest release: v1.49.12).`; Hardware card: `Computed by the Rust core: ima_core 0.18.0 (Rust).`; the saved v1.49.11 result card shown by the v1.49.12 app carried `loss masked to 11,262 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 167 s → checkpoint `proto_1227_125546` (512 tokens, 3.44 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (5 runs)` and report `RUN HISTORY (newest first, 5 runs)` with the new `#1  12-27 12:58 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.44 tok/s · proto_1227_125546 · loss masked to 11,262 ids` first and the earlier `#2`–`#5` entries after it; no crash buffer entry and no am_anr or am_crash entry for com.iqmax.ima; tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
+
+### 7. Results
+v1.49.12 released: commit `fe94510`, tag `v1.49.12`, release id `499990827`. The rate,
+budget, label and ETA rules and texts of the automatic prototype and the arm mask note now run
+in the Rust core (`ima_core` 0.18.0, 84 JNI exports). Behaviour, stored data and formats are
+unchanged. The next candidate is step 4k: the stream-choice rules and refusal texts.
+
+### 8. What remains unresolved
+- The `CoreNative.proto*` failure fallbacks were not provoked on the device (JNI calls succeed
+  on the device path); the Kotlin tables and rules are host-tested (`CoreProtoTest`,
+  `PrototypeTextTest`).
+- `f3`, `pct`, `floats`, the stream-choice rules (`minStreamTokens`, `pickStream`,
+  `pickReadableStream`, `savedStreamIndex`, `skippedUnreadable`, `skippedUnreadableNote`,
+  `isCheckpointStream`) and the refusal texts (`offsetError`, `shortStreamError`,
+  `streamMismatchError`, `unreadableStreamError`, `continueHint`) stay Kotlin until step 4k.
+- Tapping `Install update` through the Android system installer was not exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.11: step 4i audit follow-up — JNI double reference value, single-rule core docs, full ln sweep
 
 ### 1. What problem or opportunity was identified

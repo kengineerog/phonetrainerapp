@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.49.10: fail-safe `eval*` wrappers; v1.49.11: reference value as a JNI `double`, 67 JNI functions) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.49.10: fail-safe `eval*` wrappers; v1.49.11: reference value as a JNI `double`; v1.49.12: fail-safe `proto*` wrappers and `evalArmMaskNote`, 84 JNI functions) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
@@ -50,7 +50,7 @@ app/src/main/java/com/iqmax/ima/
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests; since v1.49.8 history seed and append JSON through the Rust core (the test-only `historyEntry` wrapper removed in v1.49.9)
-  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream, isCheckpointStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream; v1.48.0: isCheckpointStream, pickStream −1 when no stream fits, tokenStreams/StreamFile, newestTokenStream, continueCheckpoint; v1.49.0: budgetPrefKey/budgetPrefIndex, customChunksFromTyped, trainMoreLabel; since v1.49.10 normalizeMask, lossMask, vocabMask, evalMask, vocabLabel and idsFromLabel run in the Rust core, unseenSummary gets its reference pair from the core; number text stays Kotlin `String.format`; since v1.49.11 the reference value crosses as a JNI `double`)
+  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream, isCheckpointStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream; v1.48.0: isCheckpointStream, pickStream −1 when no stream fits, tokenStreams/StreamFile, newestTokenStream, continueCheckpoint; v1.49.0: budgetPrefKey/budgetPrefIndex, customChunksFromTyped, trainMoreLabel; since v1.49.10 normalizeMask, lossMask, vocabMask, evalMask, vocabLabel and idsFromLabel run in the Rust core, unseenSummary gets its reference pair from the core; number text stays Kotlin `String.format`; since v1.49.11 the reference value crosses as a JNI `double`; since v1.49.12 the rate, budget, label and ETA rules and texts, `armMaskNote` and `groupInt` run in the core (`protoformat.rs`, `protoeval.rs`), while `f3`, `pct` and `floats` stay Kotlin)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
   PrototypePrefs.kt         saved Dashboard choices (budget index 0..3 with 3 = Custom, custom budget chunks, start mode, Continue checkpoint, manual-check length and boundary switch)
   TrainingForm.kt           saved Training-tab Configuration form: Form (domain values), option lists, clamped, index helpers, toJson/fromJson, configJson (engine keys + flipScale), load/save in prefs key train_form_json (v1.28.0; domain values and configJson since v1.28.1)
@@ -209,8 +209,8 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   `StreamIdentityTest` (7 tests).
 * `PrototypeFormat` (`PrototypeFormat.kt`): pure helpers with no files and no Android calls:
   `VOCAB_SIZE` (256,000), `VOCAB_LABEL` ("256,000"), `MASK_MIN` (2), `normalizeMask` (2..256,000 =
-  mask, else 0; the engine rule), `SCALE_MIN` (0.0625), `SCALE_MAX` (16), `normalizeScale` (non-finite
-  or <= 0 → 1.0, else clamped: the engine flipScale rule; since v1.24.0), `RATE_CHOICES` (1.0,
+  mask, else 0; the engine rule), `normalizeScale` (non-finite or <= 0 → 1.0, else clamped to
+  0.0625..16: the engine flipScale rule; since v1.24.0; limits owned by the core since v1.49.12), `RATE_CHOICES` (1.0,
   0.5, 0.25, 0.125, 2.0, 4.0), `RATE_EXPERIMENT` (the subset 1.0, 0.5, 0.25), `RATE_CHOICE_LABELS`,
   `rateChoiceLabel`, `rateArmLabel`, `rateChoiceIndex` (the nearest choice after `normalizeScale`;
   one owner for the offered rates, used by the Training-tab spinner and experiment 13; since
@@ -235,6 +235,16 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   reference value and ln label from `CoreNative.evalReference` (since v1.49.11 a JNI `double` and
   the label text) and keeps the number text in Kotlin `String.format(Locale.US, …)` (tie rounding of `%.3f` /
   `%.2f` belongs to the platform formatter).
+  Since v1.49.12 `normalizeScale`, the rate texts (`rateLabel`, `rateNote`, `rateChoiceLabel`,
+  `rateArmLabel`), `rateChoiceIndex`, the budget rules and labels (`autoBudgetLabel` → core
+  `budget_label`, `autoBudgetName`, `autoLearnScale` → core `budget_learn_scale`, `clampCustomChunks`,
+  `autoCustomLabel` → core `custom_label`, `trainMoreLabel`), `budgetPrefKey` / `budgetPrefIndex`,
+  `customChunksFromTyped`, `fmtEta` and `armMaskNote` call `CoreNative.proto*` / `evalArmMaskNote`
+  (core `protoformat.rs`, `protoeval.rs::arm_mask_note`); `SCALE_MIN` / `SCALE_MAX` live only in
+  the core, `AUTO_BUDGET_PREF_KEYS` is built with `budgetPrefKey`, and `autoBudget` stays a list
+  lookup. `f3`, `pct` (platform `Formatter` tie rounding) and `floats` (`JSONArray` accessor)
+  stay Kotlin; the stream-choice rules and the offset / stream error texts stay Kotlin until
+  step 4k.
 * `PrototypeReport` (`PrototypeReport.kt`): the Dashboard card state (`cardState` with its cache,
   `CardState`, `SampleRow`, `CheckRow`), the plain-text report (`report`), `specSummary`, the
   detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `previousLine`,
@@ -735,13 +745,44 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   accessors `eval_reference_value(result_json)` (`f64`) and `eval_reference_label(result_json)`
   (`String`) (a valid label → ln ids + label text; else a stored `evalUniformNll` within 5e-4 of
   ln 256,000 → full head; else a positive stored NLL alone → value without ln suffix; else full
-  head). 4 host unit tests. Used by
+  head), and `arm_mask_note(result_json)` (v1.49.12: "" without `vocabMaskHi`, " · loss masked to
+  N ids" through `vocab_label`, or " · NOT masked (all 256,000 ids: <maskError>)"; reads the arm
+  object once). 5 host unit tests (4 before v1.49.12). Used by
   `CoreNative.evalNormalizeMask` / `evalVocabMask` / `evalVocabLabel` / `evalIdsFromLabel` /
-  `evalLossMask` / `evalMask` / `evalReference` (`PrototypeFormat.normalizeMask` / `lossMask` /
-  `vocabMask` / `evalMask` / `vocabLabel` / `idsFromLabel` and `unseenSummary`). Reuses the
-  org.json readers of `jsonfields.rs`, `hf::trim_kotlin` and `netupdate::nd_digit` (now
-  `pub(crate)`).
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (67 functions since
+  `evalLossMask` / `evalMask` / `evalReference` / `evalArmMaskNote` (`PrototypeFormat.normalizeMask` /
+  `lossMask` / `vocabMask` / `evalMask` / `vocabLabel` / `idsFromLabel`, `unseenSummary` and
+  `armMaskNote`). Reuses the org.json readers of `jsonfields.rs`, `hf::trim_kotlin`, `netupdate::nd_digit`
+  and `protoformat::group_int` (moved from this module in v1.49.12; both `pub(crate)`).
+* `appcore/src/protoformat.rs` (v1.49.12, step 4j, 487 lines): the rate, budget and label rules of
+  the automatic prototype. Constants `SCALE_MIN` (0.0625), `SCALE_MAX` (16), `CUSTOM_CHUNKS_MIN` (1),
+  `CUSTOM_CHUNKS_MAX` (4,096), `RATE_CHOICES` (1.0, 0.5, 0.25, 0.125, 2.0, 4.0), `AUTO_BUDGETS`
+  (Quick 32 / Standard 128 / Long 512 chunks; rate 1.0, 0.5, 0.5) and `BUDGET_PREF_KEYS` (`quick`,
+  `standard`, `long`, `custom`). `group_int(n)` (Java `%,d` grouping; shared with `protoeval.rs`),
+  `normalize_scale(scale)` (non-finite or <= 0 → 1.0, else clamped: the engine rule),
+  `rate_label(scale)` (BigDecimal-style plain text of the normalized scale: 0.5 → "0.5", 2.0 → "2"),
+  `rate_note(scale)` (" · learning rate ×<rate>" for a scale other than 1.0, else ""),
+  `rate_choice_label(scale)` ("1.0× (default)" or "<rate>×"), `rate_arm_label(scale)` ("×1.0
+  (default)" or "×<rate>"), `rate_choice_index(scale)` (nearest offer after `normalize_scale`, a tie
+  keeps the earlier offer, out-of-range values clamp), `budget_name(chunks)` ("Quick", "Standard",
+  "Long", else ""), `budget_learn_scale(budget_chunks)` (rate of the largest budget with at most
+  that many chunks, else the first budget rate: 1.0 below 128 chunks, 0.5 from 128 up),
+  `budget_label(name, chunks, chunk_tokens)` ("<name>: <chunks> chunks × <chunkTokens> tokens
+  (<total> tokens)"), `clamp_custom_chunks(chunks)` (1..4,096), `custom_label(chunks, chunk_tokens)`
+  ("Custom: N chunks × K tokens (X tokens)" plus the rate note of `budget_learn_scale`),
+  `train_more_label(chunks)` ("Train more (continue, N chunks)" with clamped grouped count),
+  `budget_pref_key(index)` (clamped to the four keys), `budget_pref_index(key)` (-1 for an unknown
+  key), `custom_chunks_from_typed(typed, last_valid)` (Kotlin `trim()`, `toLongOrNull()` sign and
+  Unicode-digit rules, `Long` range, then the clamp) and `fmt_eta(sec)` ("m:ss" below one hour, else
+  "h:mm:ss", for non-negative seconds). 5 host unit tests. Used by `CoreNative.nativeProto*`
+  (`PrototypeFormat` wrappers). `f3`, `pct` and `floats` stay Kotlin by decision.
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (84 functions since
+  v1.49.12: 16 `nativeProto*` functions for `protoformat.rs` (`nativeProtoRateScale`,
+  `nativeProtoRateLabel`, `nativeProtoRateNote`, `nativeProtoRateChoiceLabel`,
+  `nativeProtoRateArmLabel`, `nativeProtoRateChoiceIndex`, `nativeProtoBudgetName`,
+  `nativeProtoBudgetScale`, `nativeProtoBudgetLabel`, `nativeProtoCustomLabel`,
+  `nativeProtoClampCustomChunks`, `nativeProtoTrainMoreLabel`, `nativeProtoBudgetPrefKey`,
+  `nativeProtoBudgetPrefIndex`, `nativeProtoCustomChunksFromTyped`, `nativeProtoFmtEta`) and
+  `nativeEvalArmMaskNote(armJson)`; 67 since
   v1.49.11: `nativeEvalReferenceValue(resultJson)` returns the uniform reference as a JNI
   `double` and `nativeEvalReferenceLabel(resultJson)` its ln label (null on a failed allocation);
   66 since v1.49.10: `nativeEvalNormalizeMask(mask)`, `nativeEvalVocabMask(vocabSize, minVocab)`,
