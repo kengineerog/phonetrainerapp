@@ -78,18 +78,10 @@ object PrototypeReport {
     /**
      * Component totals and shape summary of a `Native.specJson()` object, one line per component.
      * Shared by the Dashboard spec card and `report` so both format the spec the same way.
+     * Since v1.49.14 the formatting runs in the Rust core (`CoreNative.protoReportSpecSummary`);
+     * a non-object component element is skipped there (the engine never emits one).
      */
-    fun specSummary(spec: JSONObject): String {
-        val sb = StringBuilder()
-        val comps = spec.optJSONArray("components")
-        if (comps != null) for (i in 0 until comps.length()) {
-            val o = comps.getJSONObject(i)
-            sb.append(String.format(Locale.US, "%-16s %,12d / %,12d  %s\n", o.optString("name"), o.optLong("actual"),
-                o.optLong("target"), if (o.optLong("actual") == o.optLong("target")) "ok" else "MISMATCH"))
-        }
-        sb.append("vocab ${spec.optInt("vocab")} · hidden ${spec.optInt("hidden")} · heads ${spec.optInt("heads")}×${spec.optInt("headDim")}")
-        return sb.toString()
-    }
+    fun specSummary(spec: JSONObject): String = CoreNative.protoReportSpecSummary(spec.toString())
 
     /**
      * Plain-text report of the saved automatic prototype result (result lines, automatic checks,
@@ -249,31 +241,14 @@ object PrototypeReport {
         return listOf(SampleRow(r.optString("prompt"), text, meta, true))
     }
 
-    internal fun sampleSummary(r: JSONObject): String {
-        val arr = r.optJSONArray("sampleCandidates") ?: return ""
-        var inMask = 0; var readable = 0; var n = 0
-        for (i in 0 until arr.length()) {
-            val c = arr.optJSONObject(i) ?: continue
-            if (!c.has("inMask")) return ""
-            n++
-            if (c.optBoolean("inMask", false)) inMask++
-            if (c.optInt("readable", 0) > 0) readable++
-        }
-        if (n == 0) return ""
-        val lo = r.optInt("sampleVocabMin", AutoPrototype.SAMPLE_VOCAB_MIN)
-        val hi = r.optInt("sampleVocabMax", 0)
-        return "$n prompts · all ids inside mask [$lo, $hi): $inMask/$n · with readable text: $readable/$n"
-    }
+    /** Sample summary line of a saved result; built in the core since v1.49.14 (`protoReportSampleSummary`). */
+    internal fun sampleSummary(r: JSONObject): String = CoreNative.protoReportSampleSummary(r.toString())
 
-    /** One line: after how many tokens the ACL boundary first fired (its step), or that it never fired. */
-    internal fun boundaryHit(step: Int): String = if (step >= 0) "ACL boundary hit after $step tokens" else "ACL boundary hit: none"
+    /** One line: after how many tokens the ACL boundary first fired (its step), or that it never fired; from the core since v1.49.14. */
+    internal fun boundaryHit(step: Int): String = CoreNative.protoReportBoundaryHit(step)
 
-    /** Meta line of the longer automatic sample (ACL boundary stop off). */
-    internal fun longSampleMeta(c: JSONObject): String =
-        "${c.optInt("tokens")} tokens · mask [${c.optInt("maskMin", AutoPrototype.SAMPLE_VOCAB_MIN)}, ${c.optInt("maskMax", 0)}): " +
-            (if (c.optBoolean("inMask", false)) "all ids inside" else "ids outside") +
-            " · readable chars: ${c.optInt("readable", 0)} · stopped by boundary: ${c.optBoolean("stoppedByBoundary", false)}" +
-            " · " + boundaryHit(c.optInt("firstBoundaryStep", -1))
+    /** Meta line of the longer automatic sample (ACL boundary stop off); built in the core since v1.49.14. */
+    internal fun longSampleMeta(c: JSONObject): String = CoreNative.protoReportLongSampleMeta(c.toString())
 
     /** The longer automatic sample as a Dashboard row, or null when the result has none (results before v1.20.0). */
     internal fun longSampleRow(r: JSONObject): SampleRow? {
@@ -282,39 +257,23 @@ object PrototypeReport {
         return SampleRow(c.optString("prompt"), c.optString("text"), longSampleMeta(c), false)
     }
 
-    /** Report block of the longer automatic sample, or "" when the result has none. */
-    internal fun longSampleBlock(r: JSONObject): String {
-        val c = r.optJSONObject("longSample") ?: return ""
-        if (c.length() == 0 || (c.optInt("tokens", 0) <= 0 && c.optString("text").isEmpty())) return ""
-        val max = r.optInt("longSampleMax", AutoPrototype.LONG_SAMPLE_TOKENS)
-        val sb = StringBuilder()
-        sb.append("\nLONG SAMPLE (ACL boundary stop off, up to ").append(max).append(" tokens)\n")
-        sb.append("prompt: \"").append(c.optString("prompt").replace("\n", "\\n")).append("\"\n")
-        sb.append("text: \"").append(c.optString("text").replace("\n", "\\n")).append("\"\n")
-        sb.append(longSampleMeta(c)).append("\n")
-        return sb.toString()
-    }
+    /** Report block of the longer automatic sample, or "" when the result has none; built in the core since v1.49.14. */
+    internal fun longSampleBlock(r: JSONObject): String = CoreNative.protoReportLongSampleBlock(r.toString())
 
-    /** Text of the last manual check in the report. Old saved checks (before v1.20.0) print without the boundary-stop fields. */
-    internal fun manualLine(manual: JSONObject): String {
-        val sb = StringBuilder()
-        sb.append("prompt: \"").append(manual.optString("prompt").replace("\n", "\\n")).append("\" · session: ")
-            .append(manual.optString("session")).append("\n")
-        sb.append("text: \"").append(manual.optString("text").replace("\n", "\\n")).append("\" · ")
-            .append(manual.optInt("tokens")).append(" tokens · readable ").append(manual.optInt("readable"))
-            .append(" · all ids inside ").append(manual.optBoolean("inMask")).append(" · stopped by boundary ")
-            .append(manual.optBoolean("stoppedByBoundary"))
-        if (manual.has("stopAtBoundary")) sb.append(" · boundary stop ").append(if (manual.optBoolean("stopAtBoundary", true)) "on" else "off")
-        if (manual.has("firstBoundaryStep")) sb.append(" · ").append(boundaryHit(manual.optInt("firstBoundaryStep", -1)))
-        return sb.toString()
-    }
+    /**
+     * Text of the last manual check in the report; built in the core since v1.49.14. Old saved
+     * checks (before v1.20.0) print without the boundary-stop fields.
+     */
+    internal fun manualLine(manual: JSONObject): String = CoreNative.protoReportManualLine(manual.toString())
 
+    /** Check rows of a saved result; read in the core since v1.49.14 as flat name, "1"/"0", detail triples. */
     internal fun checkRows(r: JSONObject): List<CheckRow> {
-        val arr = r.optJSONArray("checks") ?: return emptyList()
-        val out = ArrayList<CheckRow>()
-        for (i in 0 until arr.length()) {
-            val c = arr.optJSONObject(i) ?: continue
-            out.add(CheckRow(c.optString("name"), c.optBoolean("ok", false), c.optString("detail")))
+        val f = CoreNative.protoReportCheckRows(r.toString())
+        val out = ArrayList<CheckRow>(f.size / 3)
+        var i = 0
+        while (i + 2 < f.size) {
+            out.add(CheckRow(f[i], f[i + 1] == "1", f[i + 2]))
+            i += 3
         }
         return out
     }
@@ -355,13 +314,8 @@ object PrototypeReport {
         return "vs previous " + (if (n.isEmpty()) "run" else "$n run") + " ($chunks chunks): " + parts.joinToString(" · ")
     }
 
-    /** How the run started: fresh deterministic weights or a continued checkpoint. Empty for older saved results. */
-    internal fun startLine(r: JSONObject): String = when (r.optString("startWeights")) {
-        "fresh" -> "fresh weights (same deterministic start every run)"
-        "checkpoint" -> "continued from ${r.optString("resumedFrom")} (" +
-            String.format(Locale.US, "%,d", r.optLong("resumedTokens")) + " tokens trained before this run)"
-        else -> ""
-    }
+    /** How the run started: fresh deterministic weights or a continued checkpoint. Empty for older saved results; built in the core since v1.49.14. */
+    internal fun startLine(r: JSONObject): String = CoreNative.protoReportStartLine(r.toString())
 
     internal fun readyDetail(r: JSONObject): String {
         val ds = r.optString("dataset")

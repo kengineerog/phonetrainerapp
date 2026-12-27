@@ -1066,3 +1066,57 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoContinueHint(
     let count = if has_count != 0 { Some(processed_tokens) } else { None };
     new_jstr(&mut env, &protostream::continue_hint(&n, count, chosen != 0, stream_recorded != 0))
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoReportBoundaryHit(mut env: JNIEnv, _this: JObject, step: jint) -> jstring {
+    new_jstr(&mut env, &protoreport::boundary_hit(step))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoReportStartLine(mut env: JNIEnv, _this: JObject, result: JString) -> jstring {
+    let r = jstr(&mut env, &result);
+    new_jstr(&mut env, &protoreport::start_line(&r))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoReportSampleSummary(mut env: JNIEnv, _this: JObject, result: JString) -> jstring {
+    let r = jstr(&mut env, &result);
+    new_jstr(&mut env, &protoreport::sample_summary(&r))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoReportLongSampleMeta(mut env: JNIEnv, _this: JObject, sample: JString) -> jstring {
+    let c = jstr(&mut env, &sample);
+    new_jstr(&mut env, &protoreport::long_sample_meta(&c))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoReportLongSampleBlock(mut env: JNIEnv, _this: JObject, result: JString) -> jstring {
+    let r = jstr(&mut env, &result);
+    new_jstr(&mut env, &protoreport::long_sample_block(&r))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoReportManualLine(mut env: JNIEnv, _this: JObject, manual: JString) -> jstring {
+    let m = jstr(&mut env, &manual);
+    new_jstr(&mut env, &protoreport::manual_line(&m))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoReportSpecSummary(mut env: JNIEnv, _this: JObject, spec: JString) -> jstring {
+    let s = jstr(&mut env, &spec);
+    new_jstr(&mut env, &protoreport::spec_summary(&s))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeProtoReportCheckRows(mut env: JNIEnv, _this: JObject, result: JString) -> jobjectArray {
+    let r = jstr(&mut env, &result);
+    let rows = protoreport::check_rows(&r);
+    let mut flat: Vec<String> = Vec::with_capacity(rows.len() * 3);
+    for row in rows {
+        flat.push(row.name);
+        flat.push(if row.ok { "1".to_string() } else { "0".to_string() });
+        flat.push(row.detail);
+    }
+    str_array(&mut env, &flat)
+}

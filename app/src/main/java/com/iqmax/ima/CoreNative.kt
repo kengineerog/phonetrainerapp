@@ -38,7 +38,8 @@ package com.iqmax.ima
  * `evalReference` gets the value as a JNI `double` and the label as a string.
  * Since v1.49.12 (step 4j) the rate, budget and label texts of the automatic prototype are
  * built in the core too (`proto*`, `evalArmMaskNote`; `protoformat.rs`); since v1.49.13
- * (step 4k) the stream choice and refusal texts too (`protostream.rs`; 96 functions).
+ * (step 4k) the stream choice and refusal texts too (`protostream.rs`); since v1.49.14
+ * (step 4l) the report text helpers of `PrototypeReport` too (`protoreport.rs`; 104 functions).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -571,6 +572,42 @@ object CoreNative {
             nativeProtoContinueHint(loadName, processedTokens != null, processedTokens ?: 0L, chosen, streamRecorded) ?: ""
         }.getOrElse { "" }
 
+    // ---- Step 4l (v1.49.14): report text helpers of the automatic prototype (appcore/src/protoreport.rs) ----
+
+    /** "ACL boundary hit after N tokens", or "ACL boundary hit: none" for a negative step; the Kotlin rule on failure. */
+    fun protoReportBoundaryHit(step: Int): String =
+        runCatching { nativeProtoReportBoundaryHit(step) ?: "" }.getOrElse {
+            if (step >= 0) "ACL boundary hit after $step tokens" else "ACL boundary hit: none"
+        }
+
+    /** "How the run started" line of a saved result JSON; "" for older results or on failure. */
+    fun protoReportStartLine(resultJson: String): String =
+        runCatching { nativeProtoReportStartLine(resultJson) ?: "" }.getOrElse { "" }
+
+    /** Sample summary line of a saved result JSON; "" when there is none or on failure. */
+    fun protoReportSampleSummary(resultJson: String): String =
+        runCatching { nativeProtoReportSampleSummary(resultJson) ?: "" }.getOrElse { "" }
+
+    /** Meta line of the longer automatic sample (longSample JSON); "" on failure. */
+    fun protoReportLongSampleMeta(sampleJson: String): String =
+        runCatching { nativeProtoReportLongSampleMeta(sampleJson) ?: "" }.getOrElse { "" }
+
+    /** Report block of the longer automatic sample (result JSON); "" when there is none or on failure. */
+    fun protoReportLongSampleBlock(resultJson: String): String =
+        runCatching { nativeProtoReportLongSampleBlock(resultJson) ?: "" }.getOrElse { "" }
+
+    /** Report text of the last manual check (manual check JSON); "" on failure. */
+    fun protoReportManualLine(manualJson: String): String =
+        runCatching { nativeProtoReportManualLine(manualJson) ?: "" }.getOrElse { "" }
+
+    /** Component rows and shape line of the engine spec JSON; "" on failure. */
+    fun protoReportSpecSummary(specJson: String): String =
+        runCatching { nativeProtoReportSpecSummary(specJson) ?: "" }.getOrElse { "" }
+
+    /** Flat check rows of a saved result JSON (name, "1"/"0", detail); empty on failure. */
+    fun protoReportCheckRows(resultJson: String): Array<String> =
+        runCatching { nativeProtoReportCheckRows(resultJson) ?: emptyArray() }.getOrElse { emptyArray() }
+
     private external fun nativeDatasetsFormFromJson(json: String): Array<String>?
     private external fun nativeDatasetsFormJson(fields: Array<String>): String?
     private external fun nativeTrainingFormFromJson(json: String): Array<String>?
@@ -637,4 +674,12 @@ object CoreNative {
     private external fun nativeProtoStreamMismatchError(checkpoint: String, savedStream: String, savedSha: String, streamName: String, streamSha: String): String?
     private external fun nativeProtoUnreadableStreamError(streamName: String): String?
     private external fun nativeProtoContinueHint(loadName: String, hasCount: Boolean, processedTokens: Long, chosen: Boolean, streamRecorded: Boolean): String?
+    private external fun nativeProtoReportBoundaryHit(step: Int): String?
+    private external fun nativeProtoReportStartLine(resultJson: String): String?
+    private external fun nativeProtoReportSampleSummary(resultJson: String): String?
+    private external fun nativeProtoReportLongSampleMeta(sampleJson: String): String?
+    private external fun nativeProtoReportLongSampleBlock(resultJson: String): String?
+    private external fun nativeProtoReportManualLine(manualJson: String): String?
+    private external fun nativeProtoReportSpecSummary(specJson: String): String?
+    private external fun nativeProtoReportCheckRows(resultJson: String): Array<String>?
 }
