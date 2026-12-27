@@ -87,24 +87,25 @@ class UpdateCacheTest {
     }
 
     @Test fun decisionFollowsTheHashOutcome() {
-        assertEquals(CACHE_MISS, cachedApkDecision(100L, 100L, sha) { null }) // unreadable cache
-        assertEquals(CACHE_MISS, cachedApkDecision(100L, 100L, sha) { "" })
-        assertEquals(CACHE_MISS, cachedApkDecision(100L, 100L, sha) { "00" + sha.substring(2) }) // other digest
-        assertEquals(CACHE_SHA256_VERIFIED, cachedApkDecision(100L, 100L, sha) { sha.uppercase() }) // hex case is ignored
-        var calls = 0
-        assertEquals(CACHE_MISS, cachedApkDecision(100L, 0L, "f".repeat(64)) { calls++; null }) // unknown asset size, digest listed
-        assertEquals(1, calls)
-        // Every size/digest combination gives the same code as cachedApkHit with the hash read on demand.
-        for (size in listOf(0L, 99L, 100L)) {
-            for (asset in listOf(0L, 100L)) {
-                for (digest in listOf("", sha)) {
-                    var n = 0
-                    val hit = cachedApkDecision(size, asset, digest) { n++; sha }
-                    assertEquals(cachedApkHit(size, asset, if (cachedApkNeedsHash(size, asset, digest)) sha else null, digest), hit)
-                    assertEquals(if (cachedApkNeedsHash(size, asset, digest)) 1 else 0, n)
-                }
-            }
+        // Explicit expected codes: cached size, asset size, release digest, hash the core would return,
+        // number of hash readings, expected hit code.
+        fun check(size: Long, asset: Long, digest: String, hash: String?, calls: Int, want: Int) {
+            var n = 0
+            assertEquals(want, cachedApkDecision(size, asset, digest) { n++; hash })
+            assertEquals("hash readings for size $size, asset $asset, digest '$digest'", calls, n)
         }
+        check(100L, 100L, "", null, 0, CACHE_SIZE_VERIFIED) // no release digest: the size is enough
+        check(100L, 0L, "", null, 0, CACHE_SIZE_VERIFIED) // unknown asset size, no digest
+        check(100L, 100L, sha, sha, 1, CACHE_SHA256_VERIFIED)
+        check(100L, 0L, sha, sha, 1, CACHE_SHA256_VERIFIED) // unknown asset size: the digest decides
+        check(100L, 100L, sha, sha.uppercase(), 1, CACHE_SHA256_VERIFIED) // hex case is ignored
+        check(100L, 100L, sha, null, 1, CACHE_MISS) // unreadable cache (null hash)
+        check(100L, 100L, sha, "", 1, CACHE_MISS) // empty hash
+        check(100L, 100L, sha, "00" + sha.substring(2), 1, CACHE_MISS) // other digest
+        check(100L, 0L, "f".repeat(64), null, 1, CACHE_MISS) // unknown asset size, unreadable cache
+        check(99L, 100L, sha, sha, 0, CACHE_MISS) // wrong size: miss without reading the hash
+        check(0L, 100L, sha, sha, 0, CACHE_MISS) // no cached file
+        check(-1L, 0L, sha, sha, 0, CACHE_MISS)
     }
 
     @Test fun coreHashOfACachedFileFeedsTheDecision() {
