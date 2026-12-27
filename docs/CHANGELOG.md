@@ -5,6 +5,42 @@ history (2026-12-24 for 1.0.0–1.1.0; 2026-12-25 for the v1.2.0, v1.3.0, v1.3.1
 v1.5.0, v1.6.0, v1.7.0, v1.8.0, v1.9.0, v1.10.0, v1.11.0, v1.12.0, v1.13.0, v1.14.0, v1.15.0, v1.15.1, v1.16.0, v1.16.1, v1.17.0 and v1.17.1 work;
 2026-12-26 for the v1.18.0, v1.18.1, v1.19.0, v1.19.1, v1.20.0, v1.21.0, v1.22.0, v1.22.1, v1.23.0, v1.24.0, v1.25.0, v1.26.0, v1.27.0, v1.27.1, v1.28.0, v1.28.1, v1.29.0, v1.29.1, v1.30.0, v1.30.1, v1.30.2, v1.31.0, v1.31.1, v1.31.2, v1.32.0, v1.32.1, v1.33.0, v1.33.1, v1.34.0, v1.34.1, v1.35.0, v1.35.1, v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.38.1, v1.39.0, v1.39.1 and v1.40.0 work).
 
+## v1.41.0 — 2026-12-27
+
+**Rust migration step 4a: dataset metadata read in the Rust core as a typed `Datasets.Meta`.**
+`ima_core` 0.7.0, versionCode 71. No change to the model specification, weights, checkpoints,
+dataset downloads, stored JSON shapes, prefs keys or the engine/tokenizer JNI names.
+
+- **Core (`appcore/src/hfmeta.rs`).** New `ConfigFile` and `Meta` structs; `meta(id, body,
+  splits_body) -> Option<Meta>` replaces `meta_json -> String`; `meta_fields(&Meta) -> Vec<String>`
+  is the flat JNI form (id, sha, license, gated, lastModified, downloads, config count, configs…,
+  split count, splits…, config file count, then config, split, path per file). Rules unchanged:
+  served names first, card names fill gaps, license fallback `"(not declared in cardData)"`, `sha`
+  fallback `lastModified`, `gated` default `"false"`, 32-bit `downloads` reader, strict
+  serde_json, invalid splits body ignored, invalid metadata body → `None`.
+- **JNI (`appcore/src/bridge.rs`).** `nativeMetaFields` replaces `nativeMetaJson` (same 41
+  exports); empty array = parse error.
+- **Kotlin.** `CoreNative.metaFields` (fail-safe); `Datasets.Meta` data class with nested
+  `ConfigFile`; `Datasets.fetchMeta` and `metaFromBodies` return `Meta`; `metaFromFields` reads
+  the flat list (fewer than 6 fields → `ok=false`, `error="parse error"`; short or odd lists never
+  throw; counts capped to list size); `configSplitIndex(meta: Meta)`, `DatasetSummary.metaOf(id,
+  meta: Meta)`, `DatasetsScreen` and `Auto.downloadDefault` use the typed fields. The metadata
+  JSON text and the `JSONObject(text)` read are gone. Compatibility: no stored data changes;
+  `configSplitIndex`, the manifest and saved-meta JSON are unchanged.
+- **Tests and bench.** `CoreMetaTest` 4 tests (new `metaFieldsPinTheFlatJniLayout`; typed
+  `metaView(Meta)` against the org.json oracle); `DatasetSummaryTest` uses `Datasets.Meta`;
+  Rust `hfmeta.rs` tests rewritten against `Meta`/`meta_fields`; 153 JVM tests in 23 classes,
+  35 Rust tests on Windows (36 on Unix); `examples/bench.rs` and `tools/CoreBench.java`
+  (`CoreNative.metaFields`) print the same field digests as `tools/MetaBench.java` on five saved
+  responses.
+- **Checks.** Build 517 (`:app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL in
+  4m 34s, 0 warnings); libraries 645,056 / 722,928 B; APK 12,473,901 B, SHA-256 `1d324407…`;
+  emulator (API 37, x86_64, over v1.40.1 data): install Success, subtitle `ima_core 0.7.0 (Rust)`,
+  `Salesforce/wikitext` inspect shows the metadata card (revision, license, gated, last modified,
+  Configs (4), Splits (3)), file rows with config/split tags, saved inspection restored, 0 crash
+  lines; updater before `latest release: v1.40.1`, after attempt 0 `Up to date: v1.41.0 (latest
+  release: v1.41.0).`.
+
 ## v1.40.1 — 2026-12-27
 
 **Audit fixes for Rust core step 3d: exact org.json numeric-string rule, independent form

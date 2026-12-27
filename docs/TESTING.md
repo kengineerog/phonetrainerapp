@@ -72,10 +72,11 @@ JNI, `-Dima.tree=`, `-Dima.meta=`, `-Dima.saved=`, `-Dima.forms=1`; commands in 
 folder verified with fault messages) calls `sha256File` and `verifyManifest` through
 `CoreNative`; since v1.37.0 `CoreHfTest` (3 tests: parity with the replaced `fetchTree` loop,
 flat row layout, `firstFile` against the replaced Kotlin oracle incl. non-breaking spaces and
-the 512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (3 tests:
-`searchRowsOf` and `metaFromBodies` against the replaced Kotlin oracles with org.json on 11
-metadata cases and invalid bodies, `configSplitIndex` on the Rust-built metadata) calls
-`searchRows` and `metaJson`; since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
+the 512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (4 tests
+since v1.41.0: `searchRowsOf` and typed `metaFromBodies` against the replaced Kotlin oracles
+with org.json on 11 metadata cases and invalid bodies, `configSplitIndex` on the typed
+metadata, and the flat JNI field layout through `metaFields`) calls `searchRows` and
+`metaFields` (the flat `Meta` fields since v1.41.0; `metaJson` text until v1.40.1); since v1.39.0 `CoreSavedTest` (3 tests: `resultsFromSearch`
 against the v1.38.1 composed path `oldFromSearch(q, Datasets.searchRowsOf(body), …)` since
 v1.39.1 (numeric ids, numeric-string counts, non-object stop) on 10 search bodies × 3 queries,
 `resultsJson` and `resultsFromJson` against the replaced Kotlin code with org.json on stored
@@ -871,6 +872,60 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.41.0 Rust core step 4a (emulator API 37, x86_64, build 517)
+
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 35 passed on Windows (36 on Unix
+  hosts), 0 warnings. `hfmeta.rs` has 4 tests, rewritten against `Meta` / `meta_fields` (flat
+  30-field layout, empty-fields defaults, invalid bodies); `lib.rs` version test
+  `ima_core 0.7.0 (Rust)`.
+- Host JVM: 153 tests in 23 classes, 0 failed (`CoreMetaTest` 4 tests: the three parity tests now
+  compare the typed `Datasets.Meta` with the org.json oracle through `metaView(Meta)`, plus the
+  new `metaFieldsPinTheFlatJniLayout` through `CoreNative.metaFields`; `DatasetSummaryTest` uses
+  `Datasets.Meta`; `ConfigSplitIndexTest` 9 tests unchanged).
+- Build 517: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 4m 34s, 0 warnings, 153 tests.
+- Android libraries rebuilt (NDK 28.2.13676358, Android 29, 41 JNI exports each,
+  `nativeMetaFields` present): `libima_core.so` arm64-v8a 645,056 B, x86_64 722,928 B; stripped
+  with `llvm-strip --strip-unneeded`.
+- APK: 12,473,901 B, SHA-256 `1d3244071c51391c5fd52d8232ad261907c010267380e7c6d61cddbd1a27d0a2`,
+  versionName 1.41.0, versionCode 71, cert `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`,
+  ABIs arm64-v8a + x86_64, packaged `libima_core.so` sizes 645,056 / 722,928 B.
+- Benchmarks (host Windows x86_64, one session 2026-12-27; pure Rust 3 warm-up + 7 runs, Java
+  org.json 4 + 7, JNI 3 + 15; saved responses of step 3b; world readable, `CoreNative.metaFields`
+  through JNI against the host library). Field digest SHA-256 equal in Java org.json
+  (`tools/MetaBench.java`), pure Rust (`examples/bench.rs`, `IMA_META_BENCH`) and JNI
+  (`tools/CoreBench.java`, `-Dima.meta=`): wikitext `0033eee8…`, github-code `f2c02b8e…`,
+  lmsys-chat-1m `38e7b55f…`, tiny-shakespeare `760776f8…`, dolma `51df07c1…` (all equal to the
+  v1.38.0 field digests); search digest `7d761687…` equal in all three.
+
+  | Workload (bytes, configs / splits / configFiles) | Java org.json mean / best | Rust pure `meta` + `meta_fields` mean / best | JNI `metaFields` mean / best | Fields |
+  |---|---|---|---|---|
+  | `Salesforce/wikitext` (5,052 + 989; 4 / 3 / 12) | 1.024 / 0.931 ms | 0.13 / 0.11 ms | 0.21 / 0.19 ms | 52 |
+  | `codeparrot/github-code` (57,629 + 1,110; 0 / 0 / 0) | 4.833 / 3.973 ms | 1.25 / 0.99 ms | 1.17 / 0.68 ms | 9 |
+  | `lmsys/lmsys-chat-1m` (3,687 + 85; 1 / 1 / 1) | 0.384 / 0.363 ms | 0.04 / 0.04 ms | 0.13 / 0.11 ms | 14 |
+  | `Trelis/tiny-shakespeare` (1,335 + 85; 0 / 0 / 0) | 0.177 / 0.151 ms | 0.01 / 0.01 ms | 0.04 / 0.03 ms | 9 |
+  | `allenai/dolma` (2,061 + 85; 0 / 0 / 0) | 0.224 / 0.154 ms | 0.02 / 0.02 ms | 0.05 / 0.05 ms | 9 |
+
+  The Java numbers are from this session, not the v1.38.0 one (1.627 / 8.654 / 0.736 / 0.296 /
+  0.346 ms mean there); compare within the table. The JNI path now returns the flat fields the
+  Kotlin `Meta` is built from; the old JSON text output is gone. Host only; no phone benchmark.
+- Emulator (v1.41.0 over v1.40.1 data; crash buffer cleared): install Success, `dumpsys package`
+  versionCode 71 / versionName 1.41.0; Hardware subtitle "... Computed by the Rust core: ima_core
+  0.7.0 (Rust)."; Datasets typed `Salesforce/wikitext` in the query field and tapped Add by ID:
+  metadata card `Revision: b08601e04326c79dfdd32d625aee71d232d685c3 | License:
+  ["cc-by-sa-3.0","gfdl"] | Gated: false | Last modified: 2024-01-04T16:49:18.000Z | Configs (4):
+  wikitext-103-raw-v1, wikitext-103-v1, wikitext-2-raw-v1, wikitext-2-v1 | Splits (3): test, train,
+  validation`; file rows `wikitext-2-v1/train-00000-of-00001.parquet 5.8 MB [LFS sha256] ·
+  wikitext-2-v1/train` and `wikitext-103-v1/train-… · wikitext-103-v1/train` (typed `Meta`
+  through `configSplitIndex`); reopening the Datasets tab restored the saved inspection with the
+  same card (typed `Meta` on the restore path); 0 crash-buffer lines.
+- Updater: before `Check now` the stored check (2026-12-26 19:15:46) read `Installed: v1.41.0 ·
+  source: github.com/kengineerog/phonetrainerapp / Up to date: v1.41.0 (latest release: v1.40.1).`;
+  after attempt 0 (19:22:35) `Up to date: v1.41.0 (latest release: v1.41.0). / Last check: 2026-12-26
+  19:22:35`; 0 crash lines.
+- Not exercised: arm64 device, physical phone, phone-side benchmark, gated-access path; the
+  Automatic prototype download path was not re-run on the emulator.
+
 ### v1.40.1 Audit fixes for Rust core step 3d (emulator API 37, x86_64, build 516)
 
 - What the audit found: the docs commit was not yet on the remote (pushed before this patch:
@@ -1143,8 +1198,9 @@ verified build): 11,625,772 bytes, SHA-256
   The field digest is SHA-256 over canonical fields; the JNI metadata text digest over the
   returned JSON text bytes (the text passes through unchanged). The JNI search time covers the
   call, the flat array and the Kotlin field decode; the JNI metadata time excludes the
-  `JSONObject(text)` read in `Datasets.metaFromBodies`. Small inputs are noisy; pure Rust is
-  about 7–17× faster and JNI 5–12× in this session.
+  `JSONObject(text)` read in `Datasets.metaFromBodies` (v1.38.0; step 4a in v1.41.0 replaced
+  the JSON text with flat fields and the Kotlin object with `Datasets.Meta`). Small inputs are
+  noisy; pure Rust is about 7–17× faster and JNI 5–12× in this session.
 - Android libraries rebuilt: arm64-v8a 534,408 B, x86_64 594,512 B; 23 JNI exports each.
 - Build 511: BUILD SUCCESSFUL in 58s, 0 warnings, 141 tests; APK 12,366,397 B, SHA-256
   `04d48c070f15d460a5bf348e78cccf5b1e26dc203894fbdfb4b0ce18fb1180ec`, versionCode 65,

@@ -5,6 +5,123 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.41.0: Rust core step 4a — dataset metadata read in the core (typed `Datasets.Meta`)
+
+### 1. What problem or opportunity was identified
+
+The Rust migration roadmap (item 4) lists the `Datasets.metaFromBodies` `JSONObject(text)` read as
+the first of the remaining small pure modules after step 3d. `hfmeta::meta_json` still returned
+metadata as JSON text that Kotlin parsed again with org.json; it was the last dataset-metadata
+read outside the typed path and a double encode/decode on every metadata fetch, inspection and
+Automatic prototype start.
+
+### 2. What was investigated
+
+- `appcore/src/hfmeta.rs` (`meta_json`, `search_rows`), `appcore/src/bridge.rs` (`nativeMetaJson`,
+  flat `str_array` / `jstr` helpers), `appcore/examples/bench.rs` (`bench_meta`), `tools/CoreBench.java`
+  (JNI meta bench) and `tools/MetaBench.java` (org.json baseline, canonical `metaDigest`).
+- Kotlin: `CoreNative.kt` (`metaJson`, `SearchRow`, flat list helpers), `Datasets.kt`
+  (`fetchMeta`, `metaFromBodies`, `metaFromText`, `configSplitIndex`), `DatasetSummary.kt`
+  (`metaOf`), `DatasetsScreen.kt` (`currentMeta`, `inspect`, `renderMeta`, `loadTree`,
+  `beginDownload`) and `Auto.kt` (`downloadDefault`).
+- Tests: `CoreMetaTest.kt` (org.json oracle `oldMeta`, `metaView(JSONObject)`, 3 tests),
+  `DatasetSummaryTest.kt` (`inspectedMetaRoundTrip`), `ConfigSplitIndexTest.kt` (9 tests, pure
+  Kotlin on `ConfigSplitIndex`, unchanged).
+- Saved bench inputs from step 3b exist in the temp folder (`search_fineweb.json`,
+  `meta_{wikitext,code,lmsys,trelis,dolma}.json`, `splits_{wikitext,code,dolma}.json`), so the
+  same responses could be compared across Java org.json, pure Rust and JNI.
+
+### 3. What changes were implemented
+
+- `appcore/src/hfmeta.rs`: public `ConfigFile { config, split, path }` and `Meta { id, sha,
+  license, gated, last_modified, downloads, configs, splits, config_files }`; `meta(id, body,
+  splits_body) -> Option<Meta>` replaces `meta_json -> String` (`None` = metadata body is not a
+  JSON object); `meta_fields(&Meta) -> Vec<String>` is the flat JNI form (id, sha, license, gated,
+  lastModified, downloads, config count + configs, split count + splits, config file count +
+  config/split/path per file). Every parsing rule is unchanged.
+- `appcore/src/bridge.rs`: `Java_com_iqmax_ima_CoreNative_nativeMetaFields` returns `str_array`
+  of `meta_fields` (empty array on `None`), replacing `nativeMetaJson`; 41 exports.
+- `appcore/examples/bench.rs` and `tools/CoreBench.java`: the meta path times `meta` +
+  `meta_fields` (pure) and `CoreNative.metaFields` (JNI, 15 runs) and prints the canonical field
+  digest; `tools/MetaBench.java` unchanged.
+- Kotlin: `CoreNative.metaFields` (fail-safe, empty on failure) replaces `metaJson`;
+  `Datasets.Meta` data class with nested `ConfigFile`; `fetchMeta` returns `Meta` (pre-check uses
+  `CoreNative.metaFields(id, body, "")`, an empty list = parse error; failed splits request reads
+  the pre-fetched fields with `metaFromFields(pre)`); `metaFromBodies` returns `Meta`;
+  `metaFromFields` (fewer than 6 fields → `Meta(ok=false, error="parse error")`; missing items stay
+  defaults; counts coerced to `0..f.size` so a bad count cannot loop long; odd lists never throw);
+  `configSplitIndex(meta: Meta)`; `DatasetSummary.metaOf(id, meta: Datasets.Meta)`;
+  `DatasetsScreen` (`currentMeta: Datasets.Meta?`, `meta.ok` / `meta.error` / `meta.license` /
+  `meta.gated` / `meta.sha` / `meta.lastModified`), `Auto.downloadDefault`.
+- Tests: `CoreMetaTest` 4 tests (typed `metaView(Meta)`, spot values for id/sha/gated/lastModified/
+  error/configs/splits/configFiles, new `metaFieldsPinTheFlatJniLayout` checking the flat layout
+  of `CoreNative.metaFields`, empty list for invalid bodies, header defaults and zero counts);
+  `DatasetSummaryTest` builds `Datasets.Meta`; Rust `hfmeta.rs` tests rewritten against `Meta` /
+  `meta_fields` (30-field layout, empty fields, invalid bodies).
+- Version: `ima_core` 0.7.0 (`Cargo.toml`, `Cargo.lock`, lib.rs version test), app 1.41.0 /
+  versionCode 71, Android libraries rebuilt (41 exports).
+
+### 4. Which files and components were affected
+
+`appcore/src/hfmeta.rs`, `appcore/src/bridge.rs`, `appcore/examples/bench.rs`,
+`appcore/Cargo.toml`, `appcore/Cargo.lock`, `appcore/src/lib.rs`, `tools/CoreBench.java`,
+`app/src/main/java/com/iqmax/ima/CoreNative.kt`, `Datasets.kt`, `DatasetSummary.kt`,
+`DatasetsScreen.kt`, `Auto.kt`, `app/build.gradle.kts`,
+`app/src/test/java/com/iqmax/ima/CoreMetaTest.kt`, `DatasetSummaryTest.kt`,
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`, `dist/IMA-Trainer-1.41.0.apk` (replaces
+the 1.40.1 APK), docs.
+
+### 5. Why the chosen implementation was appropriate
+
+- One typed struct in the core is the source of truth for the metadata fields; the flat
+  `String[]` keeps the existing JNI pattern of steps 3a-3d (no JSON text round trip, one JNI
+  call), and the Kotlin data class gives callers typed fields instead of string-key lookups.
+- Keeping the parsing rules identical means stored data, manifests, saved meta and downloads do
+  not change; the bench digests prove parity with the old org.json path.
+- `metaFromFields` is total (no exception path) and bound to the list size, so a broken core
+  result cannot hang the screen; fewer than 6 fields maps to the old "parse error" result.
+
+### 6. What tests or checks were performed
+
+- `cargo test --release --offline --locked` in `appcore/`: 35 passed on Windows (36 on Unix
+  hosts), 0 warnings.
+- Host JVM: 153 tests in 23 classes, 0 failed (`CoreMetaTest` 4, `ConfigSplitIndexTest` 9).
+- Build 517: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 4m 34s, 0 warnings.
+- Android libraries rebuilt with NDK 28.2.13676358 / Android 29, stripped; 41 exports each;
+  `nativeMetaFields` present. APK checked: versionCode 71 / 1.41.0, cert unchanged, ABIs
+  arm64-v8a + x86_64, packaged libs equal.
+- Bench (host, one session): Java org.json vs pure Rust vs JNI, five saved responses; all field
+  digests equal to the v1.38.0 values; search digest equal.
+- Emulator (API 37, x86_64, installed over v1.40.1 data): version, Hardware subtitle
+  `ima_core 0.7.0 (Rust)`, Datasets `Salesforce/wikitext` inspection (metadata card, config/split
+  tags in file rows), saved inspection restored, 0 crash lines.
+- Updater: stored check before `latest release: v1.40.1` (19:15:46), after `Check now` (19:22:35)
+  `Up to date: v1.41.0 (latest release: v1.41.0).`.
+
+### 7. What results were obtained
+
+- Wikitext metadata (5,052 + 989 B; 4 configs, 3 splits, 12 configFiles → 52 fields): Java
+  org.json 1.024 / 0.931 ms (mean / best), Rust pure 0.13 / 0.11 ms, JNI 0.21 / 0.19 ms; digest
+  `0033eee8…` equal. github-code 4.833 / 3.973, 1.25 / 0.99, 1.17 / 0.68 ms; lmsys 0.384 / 0.363,
+  0.04 / 0.04, 0.13 / 0.11 ms; trelis 0.177 / 0.151, 0.01 / 0.01, 0.04 / 0.03 ms; dolma 0.224 /
+  0.154, 0.02 / 0.02, 0.05 / 0.05 ms. Full table in `docs/RUST_MIGRATION.md`.
+- Emulator metadata card: `Revision: b08601e04326c79dfdd32d625aee71d232d685c3`, `License:
+  ["cc-by-sa-3.0","gfdl"]`, `Gated: false`, `Last modified: 2024-01-04T16:49:18.000Z`,
+  `Configs (4): wikitext-103-raw-v1, wikitext-103-v1, wikitext-2-raw-v1, wikitext-2-v1`,
+  `Splits (3): test, train, validation`; file rows tagged `· wikitext-2-v1/train` and
+  `· wikitext-103-v1/train`.
+
+### 8. What remains unresolved
+
+- `DownloadText`, `ConfigSplit` and `RestoreIndex` are the next small pure modules (roadmap item
+  4); the C++ engine evaluation is item 5.
+- arm64 library not run (no phone); no phone-side benchmark; the Automatic prototype download
+  path was not re-run on the emulator; gated metadata path not exercised (same code path, unit
+  tests cover `gated: "auto"`).
+
+---
+
 ## 2026-12-27 — v1.40.1: audit fixes for Rust core step 3d (numeric-string rule, oracle, list pin)
 
 ### 1. What problem or opportunity was identified

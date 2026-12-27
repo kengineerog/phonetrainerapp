@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson`; v1.39.0: saved Datasets JSON wrappers; 30 JNI functions)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaFields` (`Meta` fields; `metaJson` until v1.40.1); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
@@ -388,7 +388,9 @@ tokenized streams and logs.
 
 `Datasets` talks to the public Hugging Face API: `search`, `fetchMeta` (revision, license, gated
 flag, last modified, plus `configs`, `splits` and `configFiles` from the card's
-`configs[].data_files` globs and the datasets-server `splits?dataset=<id>` list),
+`configs[].data_files` globs and the datasets-server `splits?dataset=<id>` list; a typed
+`Datasets.Meta` object with nested `ConfigFile` since v1.41.0, built from the core's flat
+`metaFields` fields),
 `fetchTree` (real file sizes, LFS sha256, pagination via Link header),
 resumable `download` (HTTP Range, `.part` file, size check, SHA-256 verification when an LFS oid is
 present), manifest in `filesDir/datasets/manifest.json` with cross-dataset dedup by SHA-256, and the
@@ -481,12 +483,13 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.6.1, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.7.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
 tree JSON parsing); step 3b (v1.38.0) added `src/hfmeta.rs` (Hugging Face search rows and
-dataset metadata JSON); step 3c (v1.39.0, audit fixes v1.39.1) added `src/prefs.rs` (saved Datasets
+dataset metadata; step 4a in v1.41.0 changed the metadata read to the typed `Meta` struct and
+the flat `meta_fields` JNI form); step 3c (v1.39.0, audit fixes v1.39.1) added `src/prefs.rs` (saved Datasets
 results, summary and metadata JSON); step 3d (v1.40.0) added `src/forms.rs` (saved screen-form
 JSON: DatasetsForm, TrainingForm with its engine config JSON, TrainingExtras, VocabularyForm,
 ExperimentForm):
@@ -516,19 +519,23 @@ ExperimentForm):
   surrogate pair ends in U+FFFD), `tree_row_fields` (4 strings: path, size decimal text,
   sha256, `1`/`0`); 5 host unit tests. Kotlin callers: `Datasets.fetchTree` (per page) and
   `HfAuth.firstFile`.
-* `appcore/src/hfmeta.rs` (v1.38.0, audit fixes v1.38.1; `serde_json` 1.0.157): `search_rows(body)` (`SearchRow`
+* `appcore/src/hfmeta.rs` (v1.38.0, audit fixes v1.38.1; metadata read typed in step 4a, v1.41.0; `serde_json` 1.0.157): `search_rows(body)` (`SearchRow`
   `id`, `downloads`, `likes` of each object row of a catalogue search response; a non-object
   stops the page; an invalid body → no rows), `search_row_fields` (3 strings per row: id,
-  downloads decimal text, likes decimal text), `meta_json(id, body, splits_body)` (the metadata
-  object of `Datasets.fetchMeta`: `cardData.configs[].data_files[]` patterns as `configFiles`,
+  downloads decimal text, likes decimal text), `meta(id, body, splits_body) -> Option<Meta>` (the
+  metadata of `Datasets.fetchMeta` as a `Meta` struct with `ConfigFile` items; `None` = the body
+  is not a JSON object: `cardData.configs[].data_files[]` patterns as `configFiles`,
   `cardData.dataset_info` object or array, served config/split names first then card names,
   `license` as JSON text or `(not declared in cardData)`, `sha` with `lastModified` fallback,
-  `gated` text default `"false"`, `lastModified`, `downloads`; an invalid metadata body → "",
-  an invalid splits body adds no served names); 4 host unit tests. Kotlin callers:
-  `Datasets.search` (via `searchRowsOf`) and `Datasets.fetchMeta` (via `metaFromBodies`; the
-  GET order stays in Kotlin: since v1.38.1 the core parses the metadata body before the splits
-  request, so every invalid body gives `parse error` with no splits request, and the pre-built
-  text is used when the splits request fails).
+  `gated` text default `"false"`, `lastModified`, `downloads`; an invalid splits body adds no
+  served names), `meta_fields(&Meta) -> Vec<String>` (flat JNI form: id, sha, license, gated,
+  lastModified, downloads, config count + configs, split count + splits, config file count +
+  config, split, path triples; the old `meta_json` text function was removed in v1.41.0); 4 host
+  unit tests. Kotlin callers: `Datasets.search` (via `searchRowsOf`) and `Datasets.fetchMeta`
+  (via `CoreNative.metaFields` → `Datasets.metaFromFields` → `Datasets.Meta`; the GET order stays
+  in Kotlin: since v1.38.1 the core parses the metadata body before the splits request, so every
+  invalid body gives `parse error` with no splits request, and the pre-fetched fields are used
+  when the splits request fails).
   Deliberate difference: serde_json is strict on malformed JSON.
 * `appcore/src/prefs.rs` (v1.39.0, audit fixes v1.39.1; `serde_json` 1.0.157):
   `results_from_search(query, body, saved_at)` maps the rows of `hfmeta::search_rows` (id as
@@ -590,7 +597,7 @@ ExperimentForm):
   `nativeSummaryFromJson`, `nativeSummaryJson`, `nativeMetaSavedFromJson`, `nativeMetaSavedJson`
   with flat `String[]` rows; 23 since
   v1.38.0: `nativeSearchRows` (a flat `String[]`, 3 strings per row from `search_row_fields`)
-  and `nativeMetaJson` (metadata JSON text); 21 since
+  and `nativeMetaFields` (metadata flat fields; `nativeMetaJson` until v1.40.1); 21 since
   v1.37.0 (flat since v1.37.1): `nativeParseTree` (a flat `String[]`, 4 strings per row from
   `tree_row_fields`) and `nativeFirstFile`;
   since v1.36.0 `nativeSha256File`, `nativeSha256Fd`, `nativeVerifyManifest`; hash results cross
@@ -612,7 +619,7 @@ ExperimentForm):
   0 / INFO). Only the two GPU labels (`VULKAN_TITLE`, `OPENCL_TITLE`) stay in Kotlin for the
   pre-probe rows. Since v1.36.0 `CoreNative.kt` also carries `FileHash`, fail-safe `fileHash`,
   `sha256File`, `sha256Fd` and `verifyManifest`; since v1.37.0 `TreeFile`, fail-safe `parseTree`
-  and `firstFile`; since v1.38.0 `SearchRow`, fail-safe `searchRows` and `metaJson`; since v1.39.0 fail-safe
+  and `firstFile`; since v1.38.0 `SearchRow`, fail-safe `searchRows` and the metadata reader (`metaFields` returning `List<String>` since v1.41.0, when the typed `Datasets.Meta` was added; `metaJson` until v1.40.1); since v1.39.0 fail-safe
   `resultsFromJson`, `resultsFromSearch`, `resultsJson`, `summaryFromJson`, `summaryJson`,
   `metaSavedFromJson` and `metaSavedJson`; since v1.40.0 the fail-safe `datasetsFormFromJson` /
   `datasetsFormJson`, `trainingFormFromJson` / `trainingFormJson` / `trainingConfigJson`,
@@ -628,9 +635,10 @@ ExperimentForm):
   manifest verified and fault messages; v1.36.1 adds cap and UTF-16 assertions) calls `sha256File` and `verifyManifest` through
   `CoreNative`; since v1.37.0 `CoreHfTest` (3 tests: parity with the replaced tree loop and the
   old-Kotlin `firstFile` oracle, flat 4-field row layout, non-breaking-space trim and the
-  512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (3 tests:
-  search rows and metadata against the replaced Kotlin oracles, parse errors, the Rust-built
-  metadata read by `configSplitIndex`) calls `searchRows` and `metaJson`; since v1.39.0
+  512-unit cut) calls `parseTree` and `firstFile`; since v1.38.0 `CoreMetaTest` (4 tests
+  since v1.41.0: search rows and typed metadata against the replaced Kotlin oracles, parse
+  errors, the typed metadata read by `configSplitIndex`, the flat JNI field layout) calls
+  `searchRows` and `metaFields`; since v1.39.0
   `CoreSavedTest` (3 tests: saved results from search bodies and stored JSON, summary and
   metadata JSON against the replaced Kotlin oracles, invalid bodies and stored values) calls
   the saved-JSON functions; since v1.40.0 `CoreFormsTest` (8 tests since v1.40.1: the five
@@ -638,13 +646,14 @@ ExperimentForm):
   with its clamp bodies inlined, every Kotlin choice list and default pinned through the
   core, numeric-string rules, duplicate-key difference, `null` input) calls the form
   functions; `StreamIdentityTest.hashFile*` runs
-  the Rust file hash. 152 JVM tests in 23 classes (since v1.40.0 `CoreFormsTest` compares the
+  the Rust file hash. 153 JVM tests in 23 classes (since v1.41.0 `CoreMetaTest` compares the
+  typed `Datasets.Meta` with the org.json oracle and pins the flat JNI layout; since v1.40.0 `CoreFormsTest` compares the
   five saved forms with the v1.39.1 org.json code; v1.40.1 inlines the old clamp bodies in
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (649,848 B) and `x86_64`
-  (726,320 B), NDK 28.2.13676358, Android 29, 41 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (645,056 B) and `x86_64`
+  (722,928 B), NDK 28.2.13676358, Android 29, 41 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software

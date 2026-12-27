@@ -1,19 +1,19 @@
-# Rust-first migration: evaluation, plan and step record (steps 1–3d, audit fixes)
+# Rust-first migration: evaluation, plan and step record (steps 1–4a, audit fixes)
 
-Updated: 2026-12-26 (v1.40.0: step 3d — saved screen-form JSON of five forms in `appcore/src/forms.rs`).
+Updated: 2026-12-27 (v1.41.0: step 4a — dataset metadata read typed in `appcore/src/hfmeta.rs`; `Datasets.Meta` from flat fields).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.40.0)
+## Where the code is (v1.41.0)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,615 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,197 lines, 151 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 3,916 lines + 420-line bench, 396/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 43 files, 8,666 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 23 files, 3,333 lines, 153 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 4,028 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 649,848 B | 726,320 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1) |
+| `libima_core.so` | 645,056 B | 722,928 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -42,7 +42,7 @@ It stays Kotlin when it needs Android APIs (Activity, Views, SAF `DocumentFile`,
 `SharedPreferences`, `NotificationManager`, `Service`, `Process.getElapsedCpuTime()`), when it
 is the thin JNI wrapper, or when moving it would add JNI calls for no measurable benefit.
 
-## Component evaluation (v1.35.0, updated in v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.39.0, v1.39.1 and v1.40.0)
+## Component evaluation (v1.35.0, updated in v1.36.0, v1.36.1, v1.37.0, v1.37.1, v1.38.0, v1.39.0, v1.39.1, v1.40.0, v1.40.1 and v1.41.0)
 
 | Component | Where | Decision | Reason / step |
 |---|---|---|---|
@@ -52,10 +52,10 @@ is the thin JNI wrapper, or when moving it would add JNI calls for no measurable
 | System checks texts and numbers (`SystemChecks`) | **Rust since v1.35.0** | **Moved (step 1)** | Pure deterministic logic, 6 existing JUnit tests as parity oracle, visible on the Hardware tab; small and safe first step |
 | Form and result parsing (`DatasetsForm`, `DatasetsResults`, `TrainingForm`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`, `DownloadText`, `ConfigSplit`, `RestoreIndex`, `PrototypeStore`, `StreamIdentity`, `NetError`) | Kotlin | Candidate, step 2 | Pure logic with existing host tests; port module by module and keep the tests as the parity oracle through the host library. Measure the JSON parsing and text building before keeping it |
 | HF tree JSON parsing (`Datasets.fetchTree` page rows, `HfAuth.firstFile`) | **Rust since v1.37.0** | **Moved (step 3a; audit fixes v1.37.1)** | `appcore/src/hf.rs` with `serde_json`: rules of the replaced Kotlin loops (trim set incl. non-breaking spaces since v1.37.1), flat 4-string row array per file; one JNI call per page; host, same session: fineweb page 2 21.97 ms (org.json) vs 4.05 ms pure, 7.70 ms through JNI (excl. JSONObject build); equal row checksums |
-| HF metadata and search JSON parsing (`Datasets.fetchMeta` pure part, `Datasets.search` rows) | **Rust since v1.38.0** | **Moved (step 3b)** | `appcore/src/hfmeta.rs` (`serde_json`): cardData configs/data_files, dataset_info object or array, served splits first, license/sha/gated/lastModified/downloads rules; search rows id/downloads/likes; baseline recorded first (org.json 20240303): search 8.38 ms → 0.49 ms pure / 1.14 ms JNI, wikitext metadata 1.63 → 0.15 / 0.14 ms, github-code 8.65 → 1.17 / 1.69 ms (host, same session); equal digests |
+| HF metadata and search JSON parsing (`Datasets.fetchMeta` pure part, `Datasets.search` rows) | **Rust since v1.38.0** | **Moved (step 3b)** | `appcore/src/hfmeta.rs` (`serde_json`): cardData configs/data_files, dataset_info object or array, served splits first, license/sha/gated/lastModified/downloads rules; search rows id/downloads/likes; baseline recorded first (org.json 20240303): search 8.38 ms → 0.49 ms pure / 1.14 ms JNI, wikitext metadata 1.63 → 0.15 / 0.14 ms, github-code 8.65 → 1.17 / 1.69 ms (host, same session); equal digests; step 4a (v1.41.0): typed `Meta`/`ConfigFile`, `meta` → `Option<Meta>`, `meta_fields` flat JNI form, `nativeMetaFields` replaces `nativeMetaJson`, Kotlin `Datasets.Meta` from flat fields (host 2026-12-27: wikitext 1.024 → 0.13 → 0.21 ms mean, equal field digests) |
 | Saved Datasets JSON (`DatasetsResults` from the search body and stored JSON, stored dataset summary and metadata facts) | **Rust since v1.39.0; audit fixes v1.39.1** | **Moved (step 3c)** | `appcore/src/prefs.rs` (`serde_json`): results from a raw search body through `hfmeta::search_rows` (id as JSON text when not a string, counts via the 64-bit reader, non-object stops the page; v1.39.1 — v1.39.0 parsed the body itself), counts clamped 0..1e9, dedupe, 20 rows; stored results JSON (query and ids trimmed and cut, `savedAt` integer), summary (`id`, `files`, `bytes`, `gated`, `savedAt`) and metadata (`id`, `gated`, `sha`), old clamps; baseline recorded first (`tools/SavedBench.java`, org.json 20240303): saved `fineweb` response 2.325 ms → 0.395 ms pure / 0.731 ms JNI (v1.39.0 session), v1.39.1 session 2.810 → 0.565 / 0.822 ms; digest equal in all three |
 | Saved screen-form JSON (`DatasetsForm`, `TrainingForm` incl. engine `configJson`, `TrainingExtras`, `VocabularyForm`, `ExperimentForm`) | **Rust since v1.40.0** | **Moved (step 3d)** | `appcore/src/forms.rs` (`serde_json` 1.0.157 with `arbitrary_precision`): clamps, defaults, `from_json` / `to_json` and the Training engine config with the old org.json 20240303 field rules (`optInt` = `BigDecimal.intValue()`: `1e30` → 1073741824, `1e32` → 0; numeric strings strict, no spaces or `+`; `optBoolean` strings `"true"`/`"false"`); baseline recorded first (`tools/FormsBench.java`, org.json 20240303): fixed five-form workload host one session 1.649 / 0.901 ms → 0.067 / 0.058 ms pure / 0.582 / 0.282 ms JNI; digest `159e8f75…` equal in all three |
-| Remaining prefs and JSON glue (`PrefsJson` load/save, `PrototypePrefs` primitives, the `JSONObject(text)` read of the metadata text) | Kotlin + `org.json` | Candidate, later step | Small shapes read once per action; `PrefsJson.str` is gone since v1.40.0; `DatasetsResults` / `DatasetSummary` JSON moved in step 3c |
+| Remaining prefs glue and small pure modules (`PrefsJson` load/save, `PrototypePrefs` primitives; `DownloadText`, `ConfigSplit`, `RestoreIndex`) | Kotlin | Candidate, later step | Small shapes read once per action; `PrefsJson.str` is gone since v1.40.0; `DatasetsResults` / `DatasetSummary` JSON moved in step 3c; the metadata `JSONObject(text)` read moved in step 4a (v1.41.0) |
 | Manifest verification and file SHA-256 (`Datasets.sha256File`, SAF verify step of `Datasets.download`, `CheckpointStore.verifyManifest`, `StreamIdentity.hash(File)`) | **Rust since v1.36.0** | **Moved (step 2)** | Streaming `sha2` hashing of files and detached SAF descriptors plus the checkpoint manifest rules in `appcore/src/hash.rs`; Java baseline recorded first (124–134 ms vs 85–96 ms per 64 MiB, host); `MessageDigest` remains in `StreamIdentity.hash(InputStream)` and in `Update.kt` (see its row) |
 | Checkpoint archive manifest check (`CheckpointStore.verifyManifest`) | **Rust since v1.36.0** | **Moved (step 2)** | Rules and hashing of `manifest.sha256` (same messages as before) in `appcore/src/hash.rs`; the 64 KiB cap is enforced in Rust since v1.36.1 too; Kotlin keeps its own cap as the first check, the manifest read, zip extraction and `BadArchive` |
 | APK update hash (`Update.kt`: `MessageDigest` while downloading and `sha256Hex(File)`) | Kotlin | Candidate, step 3 | One update download per release; the size and SHA-256 check of the downloaded APK is security-relevant and cannot be triggered on the emulator without a newer version. Listed in the inventory since the v1.36.1 audit; move only with a testable update path |
@@ -529,6 +529,51 @@ The last org.json form code of step 3. New file `appcore/src/forms.rs` (1,142 li
   failed first run, 0 warnings). No behavior change for JSON numbers or for any JSON the app
   writes.
 
+## Step 4a (v1.41.0): dataset metadata read in the core (typed `Meta`, flat fields)
+
+The first item of roadmap 4: the `Datasets.metaFromBodies` `JSONObject(text)` read. `appcore/src/hfmeta.rs`:
+
+* New structs `ConfigFile { config, split, path }` and `Meta { id, sha, license, gated,
+  last_modified, downloads, configs, splits, config_files }`. `meta(id, body, splits_body) ->
+  Option<Meta>` replaces `meta_json -> String`; `None` = the metadata body is not a JSON object
+  (Kotlin gives `ok=false`, `error="parse error"`). Every rule is unchanged: `cardData.configs[]`
+  config names and `data_files[]` patterns, `cardData.dataset_info` object or array, served
+  config/split names first and card names that are not already present, license text or
+  `"(not declared in cardData)"`, `sha` with `lastModified` fallback, `gated` default `"false"`,
+  32-bit `downloads` reader, strict serde_json, invalid splits body adds no served names.
+* `meta_fields(&Meta) -> Vec<String>`: id, sha, license, gated, lastModified, downloads (decimal
+  text), config count, configs…, split count, splits…, config file count, then config, split,
+  path per config file. Thin bridge `nativeMetaFields` returns it as a flat `String[]` (empty
+  array on `None`) and replaces `nativeMetaJson`; 41 JNI exports (unchanged count).
+* Kotlin: `CoreNative.metaFields(id, body, splitsBody): List<String>` (fail-safe); new
+  `Datasets.Meta` data class (`ok = false`, `error = ""`, `id`, `sha`, `license`, `gated =
+  "false"`, `lastModified`, `downloads = 0`, `configs`, `splits`, `configFiles: List<ConfigFile>`,
+  nested `ConfigFile(config, split, path)`); `fetchMeta` and `metaFromBodies` return `Meta`
+  (the first request parses with `metaFields(id, body, "")`; an empty list is "parse error"
+  before the splits request; a failed splits request reads the pre-fetched fields);
+  `Datasets.metaFromFields` reads the flat list: fewer than 6 fields → parse error, missing items
+  stay defaults, counts are capped to the list size, loops/odd lists never throw;
+  `configSplitIndex(meta: Meta)` builds the same `ConfigSplitIndex`; `DatasetSummary.metaOf(id,
+  meta: Datasets.Meta)`; `DatasetsScreen` (`currentMeta: Datasets.Meta?`, `renderMeta`,
+  `loadTree`, `beginDownload`) and `Auto.downloadDefault` use the typed fields.
+* Removed: `hfmeta::meta_json`, `nativeMetaJson`, `CoreNative.metaJson`, `Datasets.metaFromText`
+  and the metadata `JSONObject(text)` read. No stored data changes: manifest, saved-meta JSON,
+  form JSON and prefs keys are unchanged.
+* Tests: `CoreMetaTest` 4 tests — the org.json oracle `oldMeta` stays and is compared with the
+  typed result through `metaView(Meta)`; spot checks on id, sha, license, gated, lastModified,
+  downloads, configs, splits and `configFiles[0]`; new `metaFieldsPinTheFlatJniLayout` checks
+  the flat field list through `CoreNative.metaFields` (20 fields for a small body, empty list
+  for invalid bodies, header defaults and zero counts). `DatasetSummaryTest` builds
+  `Datasets.Meta`. Rust tests in `hfmeta.rs` (4) are rewritten against `Meta` / `meta_fields`.
+* Bench tools: `examples/bench.rs` times `meta` + `meta_fields`; `tools/CoreBench.java` calls
+  `CoreNative.metaFields` and prints the same canonical field digest as `tools/MetaBench.java`
+  (org.json baseline, unchanged). Results in the Benchmarks section (Step 4a).
+* Checks: build 517 (4m 34s, 0 warnings, 153 JVM tests in 23 classes), 35 Rust tests on Windows
+  (36 on Unix), libraries 645,056 / 722,928 B, APK 12,473,901 B `1d324407…27d0a2`, `ima_core`
+  0.7.0, versionCode 71; emulator: `Salesforce/wikitext` metadata card (4 configs, 3 splits,
+  license, gated false, last modified), file rows with config/split tags, saved inspection
+  restored, 0 crash lines; updater before `latest release: v1.40.1`, after `v1.41.0`.
+
 ## Benchmarks
 
 ### Step 1 (System checks)
@@ -698,6 +743,30 @@ session (single small workload, noisy; not a speed claim — the step is for one
 The JNI time covers 16 calls; each form is read and written once per action. No phone
 benchmark exists.
 
+### Step 4a (dataset metadata read, v1.41.0)
+
+Same saved API responses as step 3b, one host session 2026-12-27 (Windows x86_64; pure Rust and
+Java org.json 3-4 warm-up + 7 runs, JNI 3 warm-up + 15 runs). Field digest = SHA-256 over the
+canonical fields (id, sha, license, gated, lastModified, downloads, configs, splits,
+configFiles); it is equal in all three paths and equal to the v1.38.0 field digests. Search
+digest `7d761687…` equal in all three.
+
+| Workload (bytes, configs / splits / configFiles) | Java org.json (replaced Kotlin), mean / best | Rust pure `meta` + `meta_fields`, mean / best | JNI `CoreNative.metaFields`, mean / best | Fields | Digest |
+|---|---|---|---|---|---|
+| `Salesforce/wikitext` (5,052 + 989; 4 / 3 / 12) | 1.024 / 0.931 ms | 0.13 / 0.11 ms | 0.21 / 0.19 ms | 52 | `0033eee8…` equal |
+| `codeparrot/github-code` (57,629 + 1,110; 0 / 0 / 0) | 4.833 / 3.973 ms | 1.25 / 0.99 ms | 1.17 / 0.68 ms | 9 | `f2c02b8e…` equal |
+| `lmsys/lmsys-chat-1m` (3,687 + 85; 1 / 1 / 1) | 0.384 / 0.363 ms | 0.04 / 0.04 ms | 0.13 / 0.11 ms | 14 | `38e7b55f…` equal |
+| `Trelis/tiny-shakespeare` (1,335 + 85; 0 / 0 / 0) | 0.177 / 0.151 ms | 0.01 / 0.01 ms | 0.04 / 0.03 ms | 9 | `760776f8…` equal |
+| `allenai/dolma` (2,061 + 85; 0 / 0 / 0) | 0.224 / 0.154 ms | 0.02 / 0.02 ms | 0.05 / 0.05 ms | 9 | `51df07c1…` equal |
+
+The Java numbers are from this session (the v1.38.0 table had 1.627 / 8.654 / 0.736 / 0.296 /
+0.346 ms mean); compare within the table. The 85-byte splits bodies are the saved
+`{"error": ...}` responses for the viewer-disabled datasets. The JNI path returns the flat field
+array the Kotlin `Meta` is built from (the old JSON text output and its byte count are gone);
+the JNI time covers the call, the `String[]` and the Kotlin `List` copy, not the `Meta` decode.
+Small inputs are noisy; host only, no phone benchmark exists. Reading: about 5-8× faster pure
+and 2-5× through JNI in this session for the larger inputs; the step is for one core in Rust.
+
 ## Roadmap (each step is one release: code, build, emulator check, docs, push)
 
 1. **v1.35.0 (done)** — Rust core crate, JNI bridge, `SystemChecks` in Rust, host test path,
@@ -725,7 +794,11 @@ benchmark exists.
    scale → `Double`), `CoreFormsTest` oracle clamps inlined, Kotlin choice lists pinned
    through the core, docs wording; 8 `CoreFormsTest` tests, 152 JVM tests, `ima_core` 0.6.1,
    libraries 649,848 / 726,320 B, APK 12,469,809 B.
-   **Next**: the remaining prefs/JSON glue and small pure modules.
+   Step 4a **v1.41.0**: dataset metadata read in `hfmeta.rs` as a typed `Meta` with flat JNI
+   fields; `nativeMetaFields` replaces `nativeMetaJson` (41 exports), Kotlin `Datasets.Meta`;
+   `CoreMetaTest` 4 tests, 153 JVM tests, 35 Rust tests on Windows, `ima_core` 0.7.0, libraries
+   645,056 / 722,928 B, APK 12,473,901 B; emulator verified; field digests equal to v1.38.0.
+   **Next**: the remaining small pure modules (`DownloadText`, `ConfigSplit`, `RestoreIndex`).
 3. **v1.37.0 (done, step 3a)** — Hugging Face tree JSON parsing in `ima_core`
    (`appcore/src/hf.rs`): page rows for `Datasets.fetchTree` and `firstFile` for
    `HfAuth.firstFile`, one JNI call per page; baseline recorded first (v1.37.0 host: 29.5–29.0 ms
@@ -739,10 +812,11 @@ benchmark exists.
    144 JVM tests; emulator verified); audit fixes **v1.39.1** (composed `hfmeta::search_rows`
    saved rows, 4 `prefs.rs` tests — 27 on Windows —, `ima_core` 0.5.1). **Next**: form modules and
    the remaining prefs JSON (`datasets_form_json`, the metadata `JSONObject` read).
-4. **Pure parsing and small prefs modules** — `DownloadText`, `ConfigSplit`, `RestoreIndex`
-   and the `Datasets.metaFromBodies` `JSONObject(text)` read one at a time
-   (`DatasetsResults` and `DatasetSummary` JSON moved in step 3c; all five screen forms moved
-   in step 3d; `PrototypePrefs` stays Kotlin because it stores primitives, not JSON), keeping
+4. **v1.41.0 (done, step 4a) and the remaining small pure modules** — the dataset metadata
+   read moved in **v1.41.0** (typed `Datasets.Meta` from the core's flat fields; the
+   `JSONObject(text)` read is gone). Next: `DownloadText`, `ConfigSplit`, `RestoreIndex` one at a
+   time (`DatasetsResults` and `DatasetSummary` JSON moved in step 3c; all five screen forms
+   moved in step 3d; `PrototypePrefs` stays Kotlin because it stores primitives, not JSON), keeping
    their JUnit tests as the parity oracle through the host library; these small modules move
    for one core in Rust, not for speed.
 5. **C++ engine evaluation by module** — start with `spec.cpp` (golden JSON vectors) and
@@ -757,8 +831,10 @@ benchmark exists.
   `hf_token`, `datasets_form_json`, `datasets_summary_json`, `datasets_meta_json`,
   `train_form_json`, `train_extras_json`, `vocab_form_json`, `exp_form_json`), checkpoints.
 * JNI interfaces unchanged: `Native.*` (engine, 21 functions) and `TokNative.*` (tokenizer).
-  New interface: `CoreNative.*` in `libima_core.so`.
-* The APK carries one new library (`libima_core.so`: 649,848 B arm64-v8a, 726,320 B x86_64 in v1.40.1 (649,176 / 725,616 B in v1.40.0), 41 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
+  New interface: `CoreNative.*` in `libima_core.so`. Core JNI change in v1.41.0:
+  `nativeMetaJson(id, body, splits) -> String` is replaced by `nativeMetaFields(id, body, splits)
+  -> String[]` (flat fields); only `CoreNative.kt` calls it (41 exports, unchanged count).
+* The APK carries one new library (`libima_core.so`: 645,056 B arm64-v8a, 722,928 B x86_64 in v1.41.0 (649,848 / 726,320 B in v1.40.1, 649,176 / 725,616 B in v1.40.0), 41 JNI exports; dependencies `jni` 0.21, `sha2` 0.10.9 and `serde_json` 1.0.157 with the `arbitrary_precision` feature).
 * Rollback of step 1: restore the previous `SystemChecks.kt` (pure Kotlin) and drop
   `CoreNative.kt`, `appcore/` and the two `libima_core.so` files; no data or engine interface
   depends on the Rust library. Each later step is similarly reversible because the Kotlin
@@ -779,8 +855,12 @@ benchmark exists.
   (reproduced in `CoreFormsTest` and `tools/FormsBench.java`); stored JSON shapes and prefs
   keys are unchanged, so the Rust library can stay. `hf::parse_finite` and the
   `arbitrary_precision` feature can stay for the other modules (their behavior is unchanged).
+  Step 4a rollback: restore `hfmeta::meta_json` / `nativeMetaJson` and the Kotlin
+  `CoreNative.metaJson` + `metaFromText` `JSONObject` read of `fetchMeta` (the v1.40.1 code; the
+  org.json oracle is still in `CoreMetaTest.oldMeta`); metadata keys, stored data and the
+  manifest are unchanged, so the Rust library can stay.
 
-## Build and test commands (steps 1–3d)
+## Build and test commands (steps 1–4a)
 
 ```bash
 # host unit tests + benchmarks of the Rust core (in appcore/)

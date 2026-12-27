@@ -128,14 +128,14 @@ Android. IMA ships a pure-Rust port of the same ideas in `tokenizer/`:
 IMA moves its core logic to Rust in small steps; the plan, component evaluation and benchmark
 rules are in [`docs/RUST_MIGRATION.md`](docs/RUST_MIGRATION.md). Kotlin stays for the UI,
 navigation, lifecycle, permissions and Android platform APIs. The Rust core crate `appcore/`
-(package `ima_core` 0.6.1, `libima_core.so` for `arm64-v8a` and `x86_64`, 649,848 / 726,320
+(package `ima_core` 0.7.0, `libima_core.so` for `arm64-v8a` and `x86_64`, 645,056 / 722,928
 bytes) has six modules behind a thin JNI bridge (`appcore/src/bridge.rs`, 41 functions; one
 Kotlin object `CoreNative.kt`):
 
 * **System checks (v1.35.0, audit fixes v1.35.1)** — the Hardware-tab "System checks" texts
   and numbers are computed in Rust (`appcore/src/lib.rs`, pure functions, no Android types).
   `SystemChecks.kt` is a 101-line wrapper with the same API. The card subtitle names the active
-  core (`Computed by the Rust core: ima_core 0.6.1 (Rust).`); the wrapper parses the row fields
+  core (`Computed by the Rust core: ima_core 0.7.0 (Rust).`); the wrapper parses the row fields
   fail-safe and passes the base level into `withResult`, so a valid result keeps the row level.
 * **File hashing and checkpoint manifest check (v1.36.0, migration step 2; audit fixes v1.36.1)** — streaming
   SHA-256 of files, byte readers and open file descriptors (`appcore/src/hash.rs`, crate
@@ -201,6 +201,22 @@ Kotlin object `CoreNative.kt`):
   baseline; on the saved `fineweb` response (50,198 B, 20 rows) the host mean / best was
   Java 2.325 / 1.793 ms, pure Rust 0.395 / 0.352 ms and JNI 0.731 / 0.665 ms, with an equal
   digest `66eacf65…` in all three.
+* **Dataset metadata read in the core (v1.41.0, migration step 4a)** — `hfmeta::meta` now returns a
+  typed `Meta` struct (id, sha, license, gated, lastModified, downloads, configs, splits,
+  configFiles) instead of JSON text; `hfmeta::meta_fields` gives the flat JNI form and
+  `nativeMetaFields` replaces `nativeMetaJson` (41 exports, unchanged count). Kotlin
+  `CoreNative.metaFields` is fail-safe; `Datasets.Meta` (with nested `ConfigFile`) replaces the
+  `JSONObject` of `Datasets.fetchMeta`; `Datasets.metaFromFields` reads the flat list (fewer than
+  6 fields → `ok=false`, `error="parse error"`; short or odd lists never throw). `configSplitIndex`,
+  `DatasetSummary.metaOf`, `DatasetsScreen` and `Auto.downloadDefault` use the typed fields; the
+  metadata JSON text and its `JSONObject(text)` read are gone. Rules unchanged; `tools/MetaBench.java`
+  (org.json baseline) and `tools/CoreBench.java` (`-Dima.meta=`, now `CoreNative.metaFields`) give
+  the same field digests as the pure Rust bench (`IMA_META_BENCH`): wikitext `0033eee8…` (4 configs,
+  3 splits, 12 configFiles, 52 fields), github-code `f2c02b8e…`, lmsys-chat-1m `38e7b55f…`,
+  tiny-shakespeare `760776f8…`, dolma `51df07c1…`. Host session 2026-12-27 (mean / best): wikitext
+  Java org.json 1.024 / 0.931 ms, Rust pure 0.13 / 0.11 ms, JNI 0.21 / 0.19 ms; github-code 4.833 /
+  3.973, 1.25 / 0.99, 1.17 / 0.68 ms; lmsys-chat-1m 0.384 / 0.363, 0.04 / 0.04, 0.13 / 0.11 ms. The
+  full table is in `docs/RUST_MIGRATION.md`.
 * **Audit fixes for saved screen-form JSON (v1.40.1)** — `forms.rs` now follows org.json 20240303 `JSONObject.stringToValue` for `optInt` on strings: a plain integer string must be `-?(0|[1-9][0-9]*)` (`"04"`, `"00"`, `"-04"`, `"-00"` stay strings), a string with `.` or an exponent is a decimal (leading zeros and a trailing dot allowed: `"5."` → 5, `"4.e1"` → 40, `"04.5"` → 4, `"01e1"` → 10), and a decimal scale beyond an `i32` retries `Double` (`"1e-3000000000"` → 0, `"1e3000000000"` → fallback, `"0e3000000000"` → 0, `"1e2147483648"` → 0). `CoreFormsTest` inlines the v1.39.1 clamp bodies in its oracle (`old*Clamped`) and a new test pins every Kotlin choice list and default through the core (8 tests; 152 JVM tests in 23 classes); `ima_core` 0.6.1, libraries 649,848 / 726,320 B, APK 12,469,809 B.
 * **Saved screen-form JSON (v1.40.0, migration step 3d)** — `appcore/src/forms.rs` replaces the
   org.json code of `DatasetsForm`, `TrainingForm` (stored form and engine config JSON),
@@ -228,13 +244,13 @@ Kotlin object `CoreNative.kt`):
   Stored JSON shapes and prefs keys are unchanged; the test `ExperimentFormTest.storedIdsMatchTheCatalog`
   pins the experiment id list (1..13) in the core to `ExperimentDefs.DEFS`.
 * 35 Rust host tests on Windows (`cargo test --release` in `appcore/`; 36 on Unix hosts, where
-  the descriptor test also checks that the core closed the fd). Of the 152 host JVM tests in 23 classes, the
+  the descriptor test also checks that the core closed the fd). Of the 153 host JVM tests in 23 classes, the
   native paths run through JNI against the host build of the same library (Gradle task
   `buildCoreHost` with `cargo build --release --locked --lib`, property `ima.core.dir`):
   `SystemChecksTest`, `CoreHashTest` (SHA-256 values, error results, cap and UTF-16 rules,
   generated checkpoint manifest), `CoreHfTest` (tree rows and first file against the replaced Kotlin
-  loops, flat row layout, non-breaking-space trim, 512-unit cut), `CoreMetaTest` (search rows and
-  metadata against the replaced Kotlin oracles, invalid bodies), `CoreSavedTest` (saved results
+  loops, flat row layout, non-breaking-space trim, 512-unit cut), `CoreMetaTest` (4 tests: search rows and
+  typed metadata against the replaced Kotlin oracles, invalid bodies, flat JNI field layout), `CoreSavedTest` (saved results
   from a raw search body and stored JSON, dataset summary and metadata JSON against the replaced
   Kotlin oracles with org.json, invalid bodies and stored values), `CoreFormsTest` (8 tests: the five saved screen forms, their engine config JSON and clamps against the v1.39.1 org.json code with its clamp bodies inlined, every Kotlin choice list and default pinned through the core, numeric-string rules, non-finite scale, duplicate-key difference) and the file hash tests of `StreamIdentityTest`; the other tests are
   pure Kotlin.
@@ -260,8 +276,8 @@ Kotlin object `CoreNative.kt`):
   0.15 pure / 0.14 ms JNI, `codeparrot/github-code` 8.65 → 1.17 / 1.69 ms, `lmsys/lmsys-chat-1m`
   0.74 → 0.07 / 0.11 ms, `Trelis/tiny-shakespeare` 0.30 → 0.02 / 0.06 ms, `allenai/dolma` 0.35 →
   0.02 / 0.03 ms (mean; field digests equal for Java and pure Rust, the JNI search digest equals
-  both and the JNI metadata text equals the pure Rust text; the JNI time excludes the
-  `JSONObject(text)` read in `Datasets.metaFromBodies`; small inputs are noisy). Harness
+  both; step 3b printed the JNI metadata as JSON text, replaced in v1.41.0 by the flat
+  `metaFields` form (see the step 4a bullet above); small inputs are noisy). Harness
   `tools/MetaBench.java` (Java baseline). For step 3c, in one host session on the saved real
   `fineweb` search response (50,198 B, 20 rows) the replaced org.json code took 2.325 ms mean
   (1.793 ms best), the Rust core 0.395 ms (0.352 ms best) pure and 0.731 ms (0.665 ms best)
@@ -274,7 +290,14 @@ Kotlin object `CoreNative.kt`):
   config, 200 runs) took 1.649 ms mean (0.901 ms best) with the replaced org.json code,
   0.067 ms (0.058 ms best) pure in the Rust core and 0.582 ms (0.282 ms best) through the
   `CoreNative` wrappers (16 calls per run); the digest `159e8f75…` is equal in all three.
-  Harness `tools/FormsBench.java` (Java baseline).
+  Harness `tools/FormsBench.java` (Java baseline). For step 4a (v1.41.0), one host session on
+  the same saved responses as step 3b timed `hfmeta::meta` + `hfmeta::meta_fields` pure and
+  `CoreNative.metaFields` through JNI against `tools/MetaBench.java` (org.json baseline):
+  `Salesforce/wikitext` 1.024 / 0.931 ms Java, 0.13 / 0.11 ms pure Rust, 0.21 / 0.19 ms JNI
+  (52 fields); `codeparrot/github-code` 4.833 / 3.973, 1.25 / 0.99, 1.17 / 0.68 ms;
+  `lmsys/lmsys-chat-1m` 0.384 / 0.363, 0.04 / 0.04, 0.13 / 0.11 ms; the canonical field digests
+  equal the v1.38.0 values in all three paths (`0033eee8…`, `f2c02b8e…`, `38e7b55f…`,
+  `760776f8…`, `51df07c1…`); full table in `docs/RUST_MIGRATION.md`.
 
 ## Android app
 
@@ -733,6 +756,7 @@ or `cmake -S engine -B build/host -DIMA_BUILD_HOST=ON && cmake --build build/hos
 | Emulator, v1.17.0 release APK (build 468 `6f6b3e8c…`, versionCode 27) | installed over the build 467 data. Host tests: `ConfigSplitIndexTest` 9 + `PrototypeStoreTest` 10 + `PrototypeTextTest` 26 = 45 tests, 0 failed; build log: 0 compiler warnings. Dashboard restored the build 467 fresh run (`start: fresh weights (same deterministic start every run)`, checkpoint `proto_1225_151401`), checks 7/7, `RUN HISTORY — newest first (6 runs)`; report dialog `app: 1.17.0 (versionCode 27)`, `status: READY`, `RUN HISTORY (newest first, 12 runs)`. Continued Quick run (spinner switched to `Start: continue from a checkpoint`, chosen `proto_1225_110754 · 512 tokens`, 255 s): `READY`, `start: continued from proto_1225_110754 (512 tokens trained before this run)`, `training: 32 chunks · 498 tokens of max 512 (chunks stop at EOS) · 2.26 tok/s · 6971 ms/chunk · starts at token 512`, `loss: EMA 18.849 · next-token 11.760 · MTP 8.473`, `accuracy: top-1 4.0% · MTP top-1 0.0%`, checkpoint `proto_1225_153558`, `unseen: NLL 11.764 (16.97 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks): next-token loss −0.252 · loss EMA +0.321 · top-1 accuracy +2.5% · unseen NLL −0.189 · speed +0.13 tok/s`, checks 7/7, history `#1  12-25 15:39 · Quick 32 chunks · from proto_1225_110754 (512 tokens before) / 498 tokens · EMA 18.849 · next 11.760 · top-1 4.0% · eval 11.764 / 2.26 tok/s · proto_1225_153558`; no app FATAL EXCEPTION. Settings: `Installed: v1.17.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.17.0 (latest release: v1.16.1). / Last check: 2026-12-25 15:34:02`. Not exercised: the pre-training offset error on the emulator (host test only), a fresh-weights run on build 468 (the fresh path keeps offset 0; it was run on build 467), a manual check on build 468, the report of an `error` or `interrupted` result, the report dialog button labels, no physical phone. Published as release `v1.17.0` (id 497838151, tag and `main` at `cebaa3f`); GitHub API `/releases/latest` showed tag `v1.17.0`, asset 11,699,944 bytes, digest `sha256:6f6b3e8c…`; the in-app updater then reported `Up to date: v1.17.0 (latest release: v1.17.0).` (`Last check: 2026-12-25 15:43:39`) |
 | Emulator, v1.17.1 release APK (build 469 `10e63ebf…`, versionCode 28) | installed over the build 468 data. Host tests: `ConfigSplitIndexTest` 9 + `PrototypeStoreTest` 10 + `PrototypeTextTest` 27 = 46 tests, 0 failed; build log: 0 compiler warnings. Dashboard restored the build 468 continued run (`training: 32 chunks · 498 tokens of max 512 (chunks stop at EOS) · 2.26 tok/s · 6971 ms/chunk · starts at token 512`), checks 7/7, `RUN HISTORY — newest first (6 runs)`; report `app: 1.17.1 (versionCode 28)`, `status: READY`, unseen NLL 11.764, `RUN HISTORY (newest first, 12 runs)`. Continued Quick run from the pre-v1.17.0 continued checkpoint `proto_1225_144823` (second spinner list: `Latest valid: proto_1225_153558`, `proto_1225_153558 · 1,010 tokens`, `proto_1225_151401 · 512 tokens`, `proto_1225_144823 · 1,024 tokens`, …; 257 s): `READY`, `start: continued from proto_1225_144823 (1,024 tokens trained before this run)`, `training: 32 chunks · 499 tokens of max 512 (chunks stop at EOS) · 2.20 tok/s · 7166 ms/chunk · starts at token 1,024`, `loss: EMA 18.678 · next-token 11.911 · MTP 8.443`, `accuracy: top-1 1.6%`, checkpoint `proto_1225_155923`, `unseen: NLL 12.348 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)`, `vs previous Quick run (32 chunks): next-token loss +0.151 · loss EMA −0.171 · top-1 accuracy −2.4% · unseen NLL +0.584 · speed −0.06 tok/s`, checks 7/7, history `#1  12-25 16:03 · Quick 32 chunks · from proto_1225_144823 (1,024 tokens before) / 499 tokens · EMA 18.678 · next 11.911 · top-1 1.6% · eval 12.348 / 2.20 tok/s · proto_1225_155923`; no app FATAL EXCEPTION. Settings: `Installed: v1.17.1 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.17.1 (latest release: v1.17.0). / Last check: 2026-12-25 15:57:20`. Not exercised: the short-stream and offset refusals on the emulator (host tests only), a continued run on a microSD/SAF token stream, a fresh-weights run on build 469, a manual check on build 469, the report of an `error` or `interrupted` result, the report dialog button labels, no physical phone. Published as release `v1.17.1` (id 497853289, tag and `main` at `916f15c`); GitHub API `/releases/latest` showed tag `v1.17.1`, asset 11,700,452 bytes, digest `sha256:10e63ebf…`; the in-app updater then reported `Up to date: v1.17.1 (latest release: v1.17.1).` (`Last check: 2026-12-25 16:06:23`) |
 | Emulator, v1.22.1 release APK (build 480 `5b28d83b…`, versionCode 36; installed over v1.22.0 data) | Host tests: 69 (`ConfigSplitIndexTest` 9 + `PrototypeStoreTest` 10 + `PrototypeTextTest` 44 + `StreamIdentityTest` 6), 0 failed, 0 warnings. The saved v1.22.0 masked result renders unchanged (EMA 15.349, next-token 9.097, unseen 9.109 with `uniform reference 9.329 (ln 11,262)`). Training tab: the Live metrics card shows `Loss covers all 256,000 output ids (uniform guess ln 256,000 = 12.453)…`; `Start training` (4 chunks × 16, 64 tokens, no mask key) ran on the new library: done in ~30 s, Loss EMA 17.5645, next-token 13.0427 (full 256,000-id scale), MTP 6.7413, top-1 1.56%, MTP top-1 0.00%, 2.7383 tok/s. Dashboard fresh Quick run: READY in 164 s, checkpoint `proto_1225_221907`, same masked numbers as v1.22.0 (EMA 15.495, next-token 9.081, MTP 7.515, top-1 3.7%, MTP top-1 0.0%, unseen NLL 9.051 vs 9.329 (ln 11,262)), checks 7/7; vs previous (masked → masked): next-token −0.017, loss EMA +0.146, top-1 −0.5%, unseen NLL −0.058, speed −0.06 tok/s; 0 FATAL. Updater: Up to date: v1.22.1 (latest release: v1.22.1). |
+| Emulator, v1.41.0 release APK (build 517 `1d324407…`, versionCode 71; installed over v1.40.1 data) | Host tests: 153 in 23 classes, 0 failed, 0 warnings (`CoreMetaTest` 4); Rust host tests 35 on Windows (36 on Unix hosts); `ima_core` 0.7.0; libraries 645,056 / 722,928 B (41 exports each); APK 12,473,901 B `1d3244071c51391c5fd52d8232ad261907c010267380e7c6d61cddbd1a27d0a2`; subtitle "Computed by the Rust core: ima_core 0.7.0 (Rust)."; Datasets inspect of `Salesforce/wikitext` shows the typed metadata card (revision `b08601e0…`, license, gated false, last modified, Configs (4), Splits (3)), file rows with config/split tags, saved inspection restored; 0 crash lines. |
 | Emulator, v1.40.1 release APK (build 516 `04fa17d1…`, versionCode 70; installed over v1.40.0 data) | Host tests: 152 in 23 classes, 0 failed, 0 warnings (`CoreFormsTest` 8); Rust host tests 35 on Windows (36 on Unix hosts); `ima_core` 0.6.1; libraries 649,848 / 726,320 B (41 exports each); APK 12,469,809 B `04fa17d1882338d5eccc825786613114f7c1e25927f9e1e3fdd836081255dab7`; Hardware subtitle `ima_core 0.6.1 (Rust)`; stored forms load (Training `IMA-Diode` / 16 / 4 / 2 / 2, Vocabulary 32 MB + `[internal] input.txt`, Experiments 12 with chunks 1, Datasets query `fineweb`); Training max chunks 4 → 6 → tab switch 6 → force-stop relaunch 6 (restored 4) → tab switch 4; updater before `latest release: v1.40.0` (18:49:10), after attempt 0 lagged (18:51:17), attempt 1 `latest release: v1.40.1` (18:51:44); 0 crash lines; release id 499110033, body PATCHed with this line. |
 | Emulator, v1.40.0 release APK (build 515 `5b3eca7c…`, versionCode 69; installed over v1.39.1 data) | Host tests: 151 in 23 classes, 0 failed, 0 warnings; Rust host tests 35 on Windows (36 on Unix hosts); `ima_core` 0.6.0; subtitle "Computed by the Rust core: ima_core 0.6.0 (Rust)."; the v1.39.1 stored forms load through the Rust core (Datasets query `fineweb` with its saved results caption; Training `IMA-Diode` / 16 / 4 / 2 / 2; Vocabulary `[internal] input.txt (1.1 MB)` and `32 MB`; Experiments experiment 12, chunks 1, tokens 8, both token files); saved form JSON written by the Rust core survives a tab switch and a force-stop relaunch: Training max chunks 4 → 7 → 7 after tab switch → 7 after relaunch (restored 4), `Engram hashed n-grams (48M)` switch on → off → off after tab switch → off after relaunch (restored on), Vocabulary spinner 32 MB → 64 MB → 64 MB after tab switch (restored 32 MB), Experiments chunks 1 → 3 → 3 after tab switch (restored 1), Datasets query fineweb → wikitext → wikitext after tab switch (restored fineweb); Settings before this release `Installed: v1.40.0 · Up to date: v1.40.0 (latest release: v1.39.1). / Last check: 2026-12-26 18:06:16`; updater after publish: attempt 0 (18:08:40) still `latest release: v1.39.1` (publish lag), attempt 1 `Up to date: v1.40.0 (latest release: v1.40.0). / Last check: 2026-12-26 18:09:08`; 0 `iqmax`/FATAL lines in `logcat -b crash`. |
 | Emulator, v1.39.1 release APK (build 514 `7d76562b…`, versionCode 68; installed over v1.39.0 data) | Host tests: 144 in 22 classes, 0 failed, 0 warnings; Rust host tests 27 on Windows (28 on Unix hosts); `ima_core` 0.5.1; subtitle "Computed by the Rust core: ima_core 0.5.1 (Rust)."; saved summary `Dataset: Salesforce/wikitext` "1 of 16 files on disk · 603.3 KB of 613.9 MB verified (0%) · not gated"; Settings before this release `Installed: v1.39.1 · Up to date: v1.39.1 (latest release: v1.39.0). / Last check: 2026-12-26 17:04:37`; Datasets search `fineweb` → rows from the shared search-row parser (`anisoleai/fineweb-tokenized` ↓990558 ♥26, `HuggingFaceFW/fineweb-edu` ↓815743 ♥1540, `HuggingFaceFW/fineweb` ↓523436 ♥4039, `epfml/FineWeb-HQ` ↓515092 ♥18; 14 rows in the visible window), tab switch and back → caption `Saved results for "fineweb" · 2026-12-26 17:08 — tap Search to refresh` and 14 rows again (count and first three rows compared); Add by ID `Salesforce/wikitext` → metadata 4 configs / 3 splits and row loaded; Hardware after unchanged; updater after publish: attempt 0 `Up to date: v1.39.1 (latest release: v1.39.1). / Last check: 2026-12-26 17:11:10`; 0 `iqmax` lines in `logcat -b crash`. |
