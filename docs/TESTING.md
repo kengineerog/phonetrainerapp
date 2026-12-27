@@ -887,14 +887,30 @@ verified build): 11,625,772 bytes, SHA-256
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
 
+### v1.49.3 remove the dead null branches after the unreadable-stream check, build 535
+
+- Host JVM: 182 tests in 24 classes, 0 failed (`PrototypeTextTest` 61); no test change.
+- Build 535: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 24s, EXIT=0; `grep -c '^w: '` on the log = 0 and no `warning` lines (build 534
+  had one: `Auto.kt:192:13 Condition is always 'true'`, a dead always-true null check left after the
+  v1.49.2 throw; the earlier check only matched `warning:` lines).
+- Rust unchanged (`cargo test --release --offline --locked`: 50 passed on Windows, 51 on Unix
+  hosts); `ima_core` 0.12.0.
+- APK: 12,539,357 B, SHA-256 `a5ad06238567210e3cd9b4d5eb36f878e39fdd07d0423a93c8bea8ef084c1348`,
+  versionCode 89 / 1.49.3, cert unchanged, packaged `libima_core.so` 688,008 / 770,216 B.
+- Release APK (main AVD `ima_test`, installed over v1.49.2 data): installed over v1.49.2 data (versionCode 89 / 1.49.3); Custom 1 chunk, Continue from `proto_1227_054155` (272 tokens trained) → READY in 23 s → `proto_1227_060325` (288 tokens, `starts at token 272`, 3.12 tok/s, 6,494 ms/chunk, EMA 14.311, next-token 8.460; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); spinners reset to Quick / fresh weights; crash buffer: 0 lines (cold boot on the slow AVD showed System UI and Pixel Launcher ANR dialogs, dismissed with "Close app").
+- Not exercised: arm64, a physical phone.
+
 ### v1.49.2 unreadable stream error and stream-sidecar edge cases, build 534
 
 - Host JVM: 182 tests in 24 classes, 0 failed; `PrototypeTextTest` 61 tests (new
   `unreadableStreamErrorNamesTheStream`: message names the stream, blank name → `The selected token
   stream`, spaces trimmed).
 - Build 534: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
-  SUCCESSFUL in 2m 11s, 0 warnings, 182 tests. Debug build (`assembleDebug`): BUILD SUCCESSFUL
-  in 46 s, 0 warnings (rebuilt in 2m after the change); `application-debuggable`.
+  SUCCESSFUL in 2m 11s, 182 tests. Debug build (`assembleDebug`): BUILD SUCCESSFUL in 46 s
+  (rebuilt in 2m after the change); `application-debuggable`. Both logs had one Kotlin compiler
+  warning, `Auto.kt:192:13 Condition is always 'true'`, missed by the warning check at the time
+  (it only matched `warning:` lines, not Kotlin's `w: ` lines); fixed in v1.49.3.
 - Rust unchanged: `cargo test --release --offline --locked` in `appcore/` → 50 passed on
   Windows (51 on Unix hosts).
 - APK: 12,539,301 B, SHA-256 `f85bf5b7dff04e98c6233140e678269f06da2d35c775d4769c479097e3d2a698`,
@@ -919,7 +935,7 @@ verified build): 11,625,772 bytes, SHA-256
   The run cannot train on it: restore read access, tokenize the file again, or pick another
   stream.`, no new checkpoint directory; `chmod 644` → Continue READY in 19 s (`starts at token
   64`) → `proto_1227_052003`, its card shows the stream. 0 crash lines.
-- Release APK (main AVD `ima_test`, over v1.49.1 data): installed over v1.49.1 data (versionCode 88 / 1.49.2); Custom 1 chunk, Continue from `proto_1227_040716` (256 tokens trained) → READY in 26 s → `proto_1227_054155` (272 tokens, `starts at token 256`, 2.86 tok/s, 7,512 ms/chunk, EMA 14.936, next-token 8.721; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); spinners reset to Quick / fresh weights; crash buffer: 1 `uiautomator` FATAL (`UiAutomationService already registered`, overlapping dumps while a System UI ANR dialog was up on the slow AVD), no app crash lines.
+- Release APK (main AVD `ima_test`, installed over v1.49.1 data; versionCode 88 / 1.49.2): Custom 1 chunk, Continue from `proto_1227_040716` (256 tokens trained) → READY in 26 s → `proto_1227_054155` (272 tokens, `starts at token 256`, 2.86 tok/s, 7,512 ms/chunk, EMA 14.936, next-token 8.721; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); spinners reset to Quick / fresh weights; crash buffer: 1 `uiautomator` FATAL (`UiAutomationService already registered`, overlapping dumps while a System UI ANR dialog was up on the slow AVD), no app crash lines.
 - Not exercised: the unreadable-stream error on the release APK (needs a permission change in
   private app storage), a SAF/microSD stream that becomes unreadable, a Custom run with
   `Train more`, arm64, a physical phone.

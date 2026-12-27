@@ -5,6 +5,62 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.3: remove the dead null branches after the unreadable-stream check, correct the v1.49.2 warning record
+
+### 1. What problem or opportunity was identified
+The audit of v1.49.2 found that build 534 had one Kotlin compiler warning (`Auto.kt:192:13
+Condition is always 'true'`) that the warning check missed, so the "0 warnings" statements in the
+v1.49.2 records and release notes were wrong; the same change left four dead null-handling sites
+behind the new throw. It also found the README install block still naming v1.49.0 and a repeated
+phrase in the v1.49.2 TESTING line.
+
+### 2. What was investigated
+The v1.49.2 diff, lines 186–192 and 215 of `Auto.kt`, `AutoPrototype.train`'s `stream` parameter,
+the Engine API (`stream: StreamIdentity? = null`, kept for the Training tab, which records no
+identity), and the build logs: `grep -n '^w: ' /tmp/imatest/g1492.log` → line 76
+`Auto.kt:192:13 Condition is always 'true'`; `/tmp/imatest/gd1492b.log` → line 37, same.
+
+### 3. What changes were implemented
+- `Auto.kt`: the hash result is thrown on inline (`?: throw RuntimeException(PrototypeFormat.unreadableStreamError(tk.name))`);
+  `streamBytes = streamId.bytes`; `res.put("streamSha256", streamId.sha256)` without the always-true
+  `if`; `streamId.sha256` in the mismatch call; `train(..., stream: StreamIdentity, ...)`.
+- `app/build.gradle.kts`: 89 / "1.49.3".
+- README install block 1.49.0 / 86 → 1.49.3 / 89; the v1.49.2 "0 warnings" statements corrected in
+  CHANGELOG, DEV_LOG, TESTING, PROJECT_STATUS and the README table; TESTING duplicate removed;
+  the v1.49.2 release notes patched with a correction line.
+
+### 4. Files and components affected
+`app/src/main/java/com/iqmax/ima/Auto.kt`, `app/build.gradle.kts`, `dist/IMA-Trainer-1.49.3.apk`,
+README, `docs/` (CHANGELOG, DEVELOPMENT_LOG, PROJECT_STATUS, TESTING, ARCHITECTURE, RUST_MIGRATION).
+
+### 5. Why this implementation was appropriate
+The throw made the identity non-null; removing the branches that still tested it for null is the
+smallest change that removes the warning and the inconsistency. `AutoPrototype.train` is private
+and only called with that identity, so its parameter can be non-null; the Engine API stays
+nullable because TrainingService records no identity.
+
+### 6. Checks performed
+Build 535: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+in 2m 24s, 182 tests in 24 classes, 0 failed, `grep -c '^w: '` = 0 and no `warning` lines. APK
+12,539,357 B `a5ad0623…084c1348`, versionCode 89 / 1.49.3, cert unchanged
+(`ee3194a2…0853`), `libima_core.so` 688,008 / 770,216 B. Release APK over v1.49.2 data on the main
+AVD `ima_test`: installed over v1.49.2 data (versionCode 89 / 1.49.3); Custom 1 chunk, Continue from `proto_1227_054155` (272 tokens trained) → READY in 23 s → `proto_1227_060325` (288 tokens, `starts at token 272`, 3.12 tok/s, 6,494 ms/chunk, EMA 14.311, next-token 8.460; stream `input.txt_74793.tokens` 480,812 tokens microSD, vocabulary 11,262 reused, weights 32,000,000 B + manifest ok); spinners reset to Quick / fresh weights; crash buffer: 0 lines (cold boot on the slow AVD showed System UI and Pixel Launcher ANR dialogs, dismissed with "Close app").
+
+### 7. Results
+v1.49.3 released: commit `6e27b93`, tag `v1.49.3`, release id `499617668`. The warning record is
+corrected; the next pass returns to priority 3 (declared tensors) or priority 2 (lower loss at
+small budgets).
+
+### 8. What remains unresolved
+- `findTokenStream` does not skip an unreadable stream: a fresh run whose chosen stream cannot be
+  read stops with the new message instead of falling back to an older stream or raw file (hashing
+  every candidate on every run would be costly).
+- The error text still ends "or pick another stream", but the automatic flow has no stream
+  picker (it selects by size and recency).
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.2: unreadable stream error, and the last stream-sidecar edge cases on a debuggable test build
 
 ### 1. What problem or opportunity was identified
@@ -42,8 +98,9 @@ behaviour observable without adding a test dependency.
 
 ### 6. Checks performed
 Build 534: host JVM 182 tests in 24 classes, 0 failed (`PrototypeTextTest` 61); BUILD SUCCESSFUL
-in 2m 11s, 0 warnings. Debug build: `assembleDebug` BUILD SUCCESSFUL in 46 s, 0 warnings then
-rebuilt in 2m after the change. Emulator `ima_test2` (API 37), debug build: fresh Custom 1-chunk
+in 2m 11s. Debug build: `assembleDebug` BUILD SUCCESSFUL in 46 s, then rebuilt in 2m after the
+change. Both logs had one Kotlin compiler warning `Auto.kt:192:13 Condition is always 'true'`,
+missed by the warning check at the time (see the v1.49.3 entry). Emulator `ima_test2` (API 37), debug build: fresh Custom 1-chunk
 run from `tiny.txt` → READY in 20 s (vocab 357, stream `auto_1227_050340.tokens` 163 tokens,
 checkpoint `proto_1227_050341`); corrupted `stream.json` → card `stream: not recorded`, hint
 without the clause, Continue READY in 25 s → `proto_1227_050704`; oversized `stream.json` (4,348

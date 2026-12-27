@@ -250,7 +250,7 @@ values are described in the README; this is the call structure):
    `filesDir/vocab/ima_256k.imavocab`, else train it from the raw source (32 MB sample budget);
    stream raw → `auto_<date>_<time>.tokens` on the active target. The stream identity is computed
    once (`StreamIdentity.hash`, `streamSha256` in the result; its byte length is used for
-   `streamTokens` when known). Since v1.49.2 a null identity (the stream cannot be read) stops the run here with `PrototypeFormat.unreadableStreamError(name)`, before the start-weights step, so no checkpoint is loaded and no run directory is created. Result key `tokenStreamStorage`: `saf` (removable SAF storage,
+   `streamTokens` when known). Since v1.49.2 a null identity (the stream cannot be read) stops the run here with `PrototypeFormat.unreadableStreamError(name)`, before the start-weights step, so no checkpoint is loaded and no run directory is created; the identity is non-null from the hash on (v1.49.3: the dead null branches are gone). Result key `tokenStreamStorage`: `saf` (removable SAF storage,
    the microSD card), `saf_folder` (a SAF folder on non-removable storage, since v1.19.1) or
    `app` (internal storage).
 2. **Starting weights** (`start(ctx, maxChunks, continueFromCheckpoint, fromCheckpoint = null)`):
