@@ -20,7 +20,7 @@ to the function docs.
 `UpdateCache.kt` and the cached branch of `Update.kt`; `UpdateCacheTest.kt`;
 `PrototypeStore.kt` history functions and the `PrototypeTextTest` callers of `historyEntry`;
 the `jsonfields.rs` module and function docs; the v1.49.8 library binary against a rebuilt one
-(same sizes, 9 bytes different: build id only, so the comment-only edit does not change code).
+(same sizes, 9 bytes different: the recorded source line numbers of panic sites in `jsonfields.rs` inside `.data.rel.ro`, shifted by the removed comment lines (columns and code identical), so the comment-only edit does not change code).
 
 ### 3. What changes were implemented
 - `app/src/main/java/com/iqmax/ima/UpdateCache.kt` (66 lines): private
@@ -33,13 +33,15 @@ the `jsonfields.rs` module and function docs; the v1.49.8 library binary against
 - `app/src/main/java/com/iqmax/ima/PrototypeStore.kt` (131 lines): `historyEntry` wrapper
   removed (no production caller; `appendHistory` and `loadHistory` call the core directly).
 - `app/src/test/java/com/iqmax/ima/UpdateCacheTest.kt`: new `decisionHashesOnlyWhenTheHashCanDecide`
-  (counting lambda: calls 0 or 1) and `decisionFollowsTheHashOutcome` (null, empty, other
-  digest, uppercase digest, unknown asset size, and every size/digest combination against
-  `cachedApkHit`), 9 tests.
+  (counting lambda: calls 0 or 1) and `decisionFollowsTheHashOutcome` (explicit
+  expected-hit table: null, empty, other and uppercase hashes, unknown asset size, wrong size;
+  the number of hash readings is asserted for each case), 9 tests. After the v1.49.9 audit the
+  body of `decisionFollowsTheHashOutcome` was rewritten as that explicit table (test-only, no
+  main-source change; the release APK is unchanged).
 - `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`: private test helper `historyEntry`
   calling `CoreNative.historyEntry` (same `JSONException` text on a non-finite number); KDoc
   updated. `CoreHistoryTest.kt` KDoc notes the removed wrapper.
-- `appcore/src/jsonfields.rs` (465 lines): module header three lines for `opt_double` pointing
+- `appcore/src/jsonfields.rs` (465 lines): module header four lines for `opt_double` pointing
   to the function docs; the hex-float difference sentence moved to `opt_double`.
 - `app/build.gradle.kts`: versionCode 95, versionName 1.49.9; `dist/IMA-Trainer-1.49.9.apk`.
 
@@ -62,12 +64,13 @@ description of `opt_double`.
 - Rust: `cargo test --release --locked --offline` in `appcore/` → 63 passed on Windows (64 on
   Unix hosts), 0 failed (comment-only edit).
 - Libraries: rebuilt with the NDK 28.2.13676358 script: arm64-v8a 709,208 B, x86_64 794,216 B,
-  59 exports each; `cmp` against the v1.49.8 libraries: 9 bytes differ in each (build id).
+  59 exports each; `cmp` against the v1.49.8 libraries: 9 bytes differ in each (the recorded source line numbers of panic sites in `jsonfields.rs` inside `.data.rel.ro`, shifted by the removed comment lines (columns and code identical)).
 - Build 541: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
   SUCCESSFUL in 2m 32s, EXIT=0, 208 tests in 27 classes, 0 failed (`UpdateCacheTest` 9,
   `PrototypeTextTest` 64, `CoreHistoryTest` 8, `UpdateVersionTest` 6), `grep -c '^w: '` = 0, no
   `warning` lines. APK 12,562,977 B `35cc734c…bc689897`, versionCode 95 / 1.49.9, cert
   unchanged, packaged `libima_core.so` 709,208 / 794,216 B; engine and tokenizer unchanged.
+- v1.49.9 audit follow-up (test only): `UpdateCacheTest.decisionFollowsTheHashOutcome` rewritten as an explicit expected-hit table with the number of hash readings; `./gradlew --no-daemon :app:testDebugUnitTest` → BUILD SUCCESSFUL in 43s, EXIT=0, 208 tests in 27 classes, 0 failed, `grep -c '^w: '` = 0, no `warning` lines; release APK unchanged; tests 27 files / 4437 lines.
 - Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.8 with its data): v1.49.8 (versionCode 94) installed with its data; with v1.49.9 published, the v1.49.8 app's launch check at 10:34:57 found v1.49.9 and auto-downloaded the APK (`Installed: v1.49.8 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.9 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`); Check now at 10:36:10 and 10:36:16 showed `Update v1.49.9 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.` in 2.9 s and 2.3 s with no download: the cached-APK branch of the v1.49.8 app (`cachedApkNeedsHash` + `cachedApkHit` + core `sha256File`); `adb install -r` of the v1.49.9 release APK over v1.49.8 (versionCode 95); launch check at 10:36:29 and Check now at 10:37:46: `Installed: v1.49.9 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.9 (latest release: v1.49.9).`; Hardware card: `Computed by the Rust core: ima_core 0.15.0 (Rust).`; fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 148 s → checkpoint `proto_1227_103855` (512 tokens, 3.87 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (2 runs)` and report `RUN HISTORY (newest first, 2 runs)` with the new `#1  12-27 10:41 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.87 tok/s · proto_1227_103855 · loss masked to 11,262 ids` first and the earlier `#2  12-27 09:50 · 16 chunks · fresh weights` / `256 tokens · EMA 14.693 · next 9.364 · top-1 1.6% · eval 8.602` / `3.79 tok/s · proto_1227_094922 · loss masked to 11,262 ids` second (the history file grew from one entry to two through the core `historyAppend`); crash buffer 0 lines.
 
 ### 7. Results
@@ -76,6 +79,8 @@ v1.49.8 audit code notes are closed: the cached-APK decision with a lazy hash is
 host-tested, one size rule serves the cache helpers, and the test-only history wrapper is
 gone. The next candidate is `PrototypeFormat` text formatting (64 host tests as the parity
 oracle, a large JNI surface); `PrefsJson` and `PrototypePrefs` stay Kotlin.
+
+Audit notes (v1.49.9): the 9-byte library difference is the recorded source line numbers of panic sites in `jsonfields.rs` inside `.data.rel.ro`, shifted by the removed comment lines (columns and code identical), not a build id; the module bullet is four lines; `UpdateCacheTest.decisionFollowsTheHashOutcome` now uses an explicit expected-hit table (test-only, release APK unchanged); the release body lists `cachedApkDecision` as host-tested only; `cachedApkHit` stays public for tests (candidate for `internal` next); the emulator paragraph repeats in six docs.
 
 ### 8. What remains unresolved
 - The v1.49.9 cached-APK decision (`cachedApkDecision` in `Updates.check`) did not run on the
@@ -87,6 +92,7 @@ oracle, a large JNI surface); `PrefsJson` and `PrototypePrefs` stay Kotlin.
   provoked; the rule is host-tested.
 - The history 12-entry cap and a hand-edited history file were not exercised on the device
   (the run added a second entry to a one-entry file); `CoreHistoryTest` covers the cap.
+- `cachedApkHit` is public only for tests (production calls it through `cachedApkDecision`); make it `internal` in the next source release. The emulator evidence paragraph is copied into six docs; one canonical copy in `TESTING.md` with links would stop drift.
 - arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
 
 ---
