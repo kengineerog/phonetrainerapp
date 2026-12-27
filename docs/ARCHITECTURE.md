@@ -50,9 +50,9 @@ app/src/main/java/com/iqmax/ima/
   CheckpointStore.kt        CheckpointStore: listing, verify, list/delete, export and import archives; since v1.36.0 `verifyManifest` delegates the manifest rules and file hashing to the Rust core
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests
-  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint)
+  PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT)
   PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text)
-  PrototypePrefs.kt         saved Dashboard choices (budget, start mode, Continue checkpoint, manual-check length and boundary switch)
+  PrototypePrefs.kt         saved Dashboard choices (budget index 0..3 with 3 = Custom, custom budget chunks, start mode, Continue checkpoint, manual-check length and boundary switch)
   TrainingForm.kt           saved Training-tab Configuration form: Form (domain values), option lists, clamped, index helpers, toJson/fromJson, configJson (engine keys + flipScale), load/save in prefs key train_form_json (v1.28.0; domain values and configJson since v1.28.1)
   TrainingExtras.kt         saved Training-tab inputs outside the Configuration form: Form (tokenKey, prompt, scope, domain, maxTokens), clamped, toJson/fromJson, load/save in prefs key train_extras_json (v1.30.0)
   VocabularyForm.kt         saved Vocabulary-tab inputs: Form (sourceKey, sampleIndex), SAMPLE_MB (8/32/64/128 MB), clamped, toJson/fromJson, load/save in prefs key vocab_form_json (v1.30.0)
@@ -288,6 +288,17 @@ values are described in the README; this is the call structure):
    v1.28.0 the labels are `b.label + PrototypeFormat.rateNote(b.rate.toDouble())` and `b.label`
    comes from `PrototypeFormat.autoBudgetLabel` (`Standard: 128 chunks × 16 tokens (2,048 tokens) ·
    learning rate ×0.5`).
+   Since v1.47.0 the Dashboard budget spinner has a fourth entry, Custom, whose chunk count comes
+   from a number field (1..4,096 chunks, `PrototypeFormat.CUSTOM_CHUNKS_MIN`..`CUSTOM_CHUNKS_MAX`;
+   default `CUSTOM_CHUNKS_DEFAULT` = 1,024); `PrototypeFormat.clampCustomChunks` clamps typed
+   values, `PrototypePrefs.customChunks`/`setCustomChunks` store the last valid count
+   (`proto_custom_chunks`), `PrototypePrefs.budget` stores index 0..3 (Custom = `AUTO_BUDGETS.size`),
+   and `PrototypeFormat.autoCustomLabel(chunks, 16)` prints `Custom: N chunks × 16 tokens (X tokens)`
+   plus `rateNote(autoLearnScale(N))` in the info line under the field. `DashboardScreen.budgetChunks()`
+   feeds `startAuto` and `startMore`; a Custom run uses the same `autoLearnScale(maxChunks)` rate
+   rule (1.0 below 128 chunks, 0.5 from 128 chunks up), has no entry in `AUTO_BUDGETS`, and is shown
+   as `N chunks` in history, detail, report and the vs-previous line (`formatHistory` builds one
+   `budgetText`, so an unnamed budget prints its count once).
    `AutoPrototype.train` stores the same start index in `Storage.prefs` as `train_resume_tokens`
    (with `train_max_chunks`, `train_chunk_tokens`, `train_ckpt_every`, `train_ckpt_name`,
    `train_token_file` / `train_token_uri`), which `TrainingService` reads back for its start call.

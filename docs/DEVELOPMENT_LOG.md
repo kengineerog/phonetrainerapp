@@ -5,6 +5,99 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.47.0: Custom budget for the Automatic prototype (1–4,096 chunks) and the history line fix
+
+### 1. What problem or opportunity was identified
+
+The Automatic prototype could train only three budgets: Quick (32 chunks, 512 tokens), Standard
+(128 chunks, 2,048 tokens) and Long (512 chunks, 8,192 tokens). The project notes name "more
+trained tokens per run (for example a larger token budget with the masked loss)" as the next
+learning lever that does not need an engine change; with only three presets a phone run cannot go
+past 8,192 tokens, and a run between the presets (for example 64 or 256 chunks) is not possible.
+The v1.46.1 audit notes also recorded that `PrototypeReport.formatHistory` printed
+`N chunks N chunks` for a run whose chunk count has no preset name (true for older 16- and
+64-chunk runs since v1.28.0), because the fallback name already contained the count and the line
+appended the count again.
+
+### 2. Investigation
+
+`DashboardScreen.build()` filled `autoSpinner` from `PrototypeFormat.AUTO_BUDGETS.map { autoBudgetLabel + rateNote }`
+and `startAuto()`/`startMore()` read `AUTO_BUDGETS[position].chunks`. `AutoPrototype.start(ctx, maxChunks, ...)`
+already takes any chunk count: the pipeline records `budgetChunks = maxChunks`, refuses a stream
+too short for the budget (`PrototypeFormat.shortStreamError`), reads `flipScale` from
+`PrototypeFormat.autoLearnScale(maxChunks)` (the rate of the largest preset with at most that many
+chunks, or Quick's rate below 32: 1.0 for 1..127 chunks, 0.5 from 128 chunks up), trains
+`maxChunks` chunks, and the `training` check compares `chunksDone == budgetChunks`. Reports,
+history, the vs-previous line and `budgetLabel` already handle a chunk count without a preset name
+(`autoBudgetName` returns ""). `PrototypePrefs.budget` stored the spinner index and the Dashboard
+clamped it to 0..2. `TrainingScreen` shows the existing pattern for a clamped number field: a
+`TextWatcher` saves only valid numbers, keeps the last valid value while the field is empty or
+partial, and Start writes the clamped value back.
+
+### 3. Changes
+
+- `app/src/main/java/com/iqmax/ima/PrototypeFormat.kt`: `CUSTOM_CHUNKS_MIN` (1),
+  `CUSTOM_CHUNKS_MAX` (4096), `CUSTOM_CHUNKS_DEFAULT` (1024), `clampCustomChunks(chunks)`, and
+  `autoCustomLabel(chunks, chunkTokens)` = `autoBudgetLabel(AutoBudget("Custom", clamped, rate), chunkTokens) + rateNote(rate)`
+  with `rate = autoLearnScale(clamped)`; `AUTO_BUDGETS` and all preset helpers are unchanged.
+- `app/src/main/java/com/iqmax/ima/PrototypePrefs.kt`: new key `proto_custom_chunks`,
+  `customChunks(ctx)` / `setCustomChunks(ctx, chunks)` (clamped 1..4,096, default 1,024);
+  `budget(ctx)` and `setBudget(ctx, index)` clamp the index to 0..`AUTO_BUDGETS.size` (3 = Custom).
+- `app/src/main/java/com/iqmax/ima/DashboardScreen.kt`: the budget spinner has a fourth item
+  `Custom budget (set chunks below)`; a `autoCustomRow` (label, number field, info line) is shown
+  only while Custom is selected. The field listener saves each valid number and updates the info
+  line; `budgetChunks()` returns the preset count or the clamped custom count and writes a
+  missing or out-of-range field text back on Start; `startAuto()` and `startMore()` use it. The
+  card description explains Custom, the range and the rate rule.
+- `app/src/main/java/com/iqmax/ima/PrototypeReport.kt`: `formatHistory` builds one `budgetText`
+  (`"Quick 32 chunks"` or `"64 chunks"`), so an unnamed budget prints its count once.
+- `app/src/test/java/com/iqmax/ima/PrototypeTextTest.kt`: new test
+  `customBudgetLimitsLabelAndRateRule`; the `formatHistoryPrintsThreeLinesPerRun` expectation for
+  the unnamed 64-chunk entry is corrected to `64 chunks`.
+- `app/build.gradle.kts`: versionName 1.47.0, versionCode 82.
+- Docs: changelog, development log, status, features, architecture, testing and migration notes
+  for v1.47.0.
+- No Rust, JNI, engine, model, storage or prefs format change (one new int pref key).
+
+### 4. Why this implementation
+
+The engine and the automatic pipeline already accept any chunk count; the missing part was only
+on the Dashboard, so the change stays in the form layer and in pure helpers that host tests can
+call. Keeping `AUTO_BUDGETS` as the three presets preserves the rate rule, every report name and
+the existing tests: a custom budget simply reads the same `autoLearnScale` rule, and a count
+without a preset name is already rendered as `N chunks` everywhere. A separate info line under
+the field avoids changing the spinner adapter while it is open (a spinner adapter update can
+reset the selection and fire an unwanted selection callback). Clamping to 4,096 chunks bounds a
+single phone run to about six hours at 3 tokens per second and keeps `chunks × 16` small.
+Fixing the history text in `formatHistory` removes the doubled count for both custom runs and
+older unnamed runs.
+
+### 5. Checks
+
+- Host JVM: 176 tests in 24 classes, 0 failed; `PrototypeTextTest` 55 tests.
+- Build 528: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 42s, 0 warnings, 176 tests. (The first v1.47.0 build attempt failed one
+  new test: the label does not group the chunk count, only the token total; the test and KDoc were
+  corrected to `1024 chunks` and the focused `PrototypeTextTest` run passed in 1m 24s before the
+  full build was repeated.)
+- Rust: unchanged; 50 Rust tests on Windows (51 on Unix hosts); no parity probe or benchmark.
+- APK: 12,532,897 B, SHA-256 `4fddccd9cc3938a9ba2bb80736611a129f7285d06fad68076ebab5c05a09bcb3`, versionName 1.47.0, versionCode 82, minSdk 29, ABIs
+  arm64-v8a + x86_64, packaged `libima_core.so` 688,008 / 770,216 B, signing cert unchanged.
+- Emulator (v1.47.0 over v1.46.1 data; crash buffer cleared): install Success; versionCode 82 / 1.47.0; Dashboard starts with Quick and no Custom row; dropdown lists Quick/Standard/Long/`Custom budget (set chunks below)`; Custom showed field `1024` and `Custom: 1024 chunks × 16 tokens (16,384 tokens) · learning rate ×0.5`; typed 128 → `… (2,048 tokens) · learning rate ×0.5`, 0 → field 0 and line `Custom: 1 chunks × 16 tokens (16 tokens)`, 5000 → field 5000 and line `Custom: 4096 chunks × 16 tokens (65,536 tokens) · learning rate ×0.5`, 24 → `Custom: 24 chunks × 16 tokens (384 tokens)` (no note); Settings → Dashboard kept Custom, field `24` and line; Quick hid the row, Custom showed it again; Custom 136: first Start refused on the 86-token probe stream (`The token stream ima_probe.txt_57363.tokens has only 86 tokens left from token 0; the 136-chunk budget needs at least 2,162 tokens. …`), then Training `Tokenize raw file…` → `[microSD] input.txt_32010.tokens` (1.8 MB, ~480,812 tokens) and Start → READY in 805 s: `budget: 136 chunks`, `start: fresh weights (same deterministic start every run)`, `training: 136 chunks · 2,117 tokens of max 2,176 (chunks stop at EOS) · 2.73 tok/s · 5714 ms/chunk · loss masked to 11,262 of 256,000 ids · learning rate ×0.5`, `loss: EMA 15.009 · next-token 8.901 · MTP 6.704`, top-1 6.0%, `unseen: NLL 8.826 (12.73 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`, checkpoint `proto_1227_004128`, 7/7 checks ✓ (`training: 136 / 136 chunks`), history `#1  12-27 00:54 · 136 chunks · fresh weights / 2,117 tokens · EMA 15.009 · next 8.901 · top-1 6.0% · eval 8.826 / 2.73 tok/s · proto_1227_004128 · loss masked to 11,262 ids`; report dialog `Automatic prototype report` 5,750-char body, 102 lines (`app: 1.47.0 (versionCode 82) · package com.iqmax.ima`, `budget: 136 chunks`, training line with ` · learning rate ×0.5`); spinner set back to Quick; 0 crash lines The vs-previous line did not appear because the saved previous result was the refused run (ERROR). Not exercised: a custom run below 128 chunks on the emulator, a custom `Train more` run, an arm64 device, a physical phone.
+- Updater: Android emulator API 37, `x86_64`: before publish, stored last check 2026-12-27 01:02:45 read `Installed: v1.47.0 · source: github.com/kengineerog/phonetrainerapp / Up to date: v1.47.0 (latest release: v1.46.1). / Last check: 2026-12-27 01:02:45`; one `Check now` tap before publishing (01:02:45) still `latest release: v1.46.1`; after publish attempt 0 (01:05:16) still `latest release: v1.46.1` (publish lag), attempt 1 (01:05:45) `Up to date: v1.47.0 (latest release: v1.47.0). / Last check: 2026-12-27 01:05:45`; 0 crash lines.
+- Release: v1.47.0, id `499359820`, tag `v1.47.0`, asset `IMA-Trainer-1.47.0.apk` 12,532,897 B
+  digest `sha256:4fddccd9cc3938a9ba2bb80736611a129f7285d06fad68076ebab5c05a09bcb3`; body with the updater line. Code commit `a202f9c`.
+
+### 6. What remains open
+
+- `results.json` is still never trimmed; the card and the report show the newest 12.
+- `armSummary` still lives in `ExperimentReport.kt` (shared with the card); minor ownership nit.
+- The custom chunk count is not grouped in the spinner info line (`1024 chunks`), matching the
+  existing `autoBudgetLabel` text for the presets.
+- Not exercised on the emulator: a custom run below 128 chunks (the rate ×1.0 case is covered by
+  the host test and by Quick's existing runs), a custom run started with `Train more (continue,
+  same budget)`, the system share sheet target choice, an arm64 device, a physical phone.
+
 ## 2026-12-27 — v1.46.1: audit fixes for the experiment report (arm configs, run counts, shared report header)
 
 ### 1. What problem or opportunity was identified

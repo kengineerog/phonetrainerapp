@@ -16,7 +16,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
 The Android app module has twenty-four JVM unit-test classes since v1.46.0 (twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
-(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
+(9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (55 tests since v1.47.0, added in v1.16.0),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
 with metrics, mask notes and error arms; since v1.46.1: saved arm config line, non-object arm
@@ -886,6 +886,34 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.47.0 Custom Automatic prototype budget, build 528
+
+- Host JVM: 176 tests in 24 classes, 0 failed; `PrototypeTextTest` 55 tests (new
+  `customBudgetLimitsLabelAndRateRule`: limits 1..4,096 and default 1,024; `clampCustomChunks` for
+  0, −500, `Int.MIN_VALUE`, 24, 4,097 and `Int.MAX_VALUE`; `autoLearnScale` 1.0 at 1, 24 and 127
+  chunks and 0.5 at 128 and 4,096; `autoCustomLabel` at 24, 127, 128, 1024, clamped 4096 and
+  clamped 1; `autoBudgetName` empty and `autoBudget` null for custom counts). The
+  `formatHistoryPrintsThreeLinesPerRun` expectation for the unnamed 64-chunk run changed from
+  `64 chunks 64 chunks` to `64 chunks`.
+- First v1.47.0 build failed `customBudgetLimitsLabelAndRateRule` (`expected:<Custom: 1[,]024 chunks…>`
+  but was `1[]024`): `autoBudgetLabel` does not group the chunk count, only the token total. The
+  test and the KDoc were corrected to `1024 chunks`; the focused
+  `./gradlew --no-daemon :app:testDebugUnitTest --tests "com.iqmax.ima.PrototypeTextTest"` run passed
+  (BUILD SUCCESSFUL in 1m 24s) and the full build was repeated.
+- Build 528: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL
+  in 2m 42s, 0 warnings, 176 tests.
+- Rust: unchanged; 50 passed on Windows (51 on Unix hosts); `ima_core` 0.12.0, 54 JNI exports,
+  libraries 688,008 / 770,216 B unchanged.
+- APK: 12,532,897 B, SHA-256 `4fddccd9cc3938a9ba2bb80736611a129f7285d06fad68076ebab5c05a09bcb3`, versionName 1.47.0, versionCode 82, cert
+  `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`, ABIs arm64-v8a + x86_64,
+  packaged `libima_core.so` 688,008 / 770,216 B.
+- Emulator (v1.47.0 over v1.46.1 data; crash buffer cleared): install Success; versionCode 82 / 1.47.0; Dashboard starts with Quick and no Custom row; dropdown lists Quick/Standard/Long/`Custom budget (set chunks below)`; Custom showed field `1024` and `Custom: 1024 chunks × 16 tokens (16,384 tokens) · learning rate ×0.5`; typed 128 → `… (2,048 tokens) · learning rate ×0.5`, 0 → field 0 and line `Custom: 1 chunks × 16 tokens (16 tokens)`, 5000 → field 5000 and line `Custom: 4096 chunks × 16 tokens (65,536 tokens) · learning rate ×0.5`, 24 → `Custom: 24 chunks × 16 tokens (384 tokens)` (no note); Settings → Dashboard kept Custom, field `24` and line; Quick hid the row, Custom showed it again; Custom 136: first Start refused on the 86-token probe stream (`The token stream ima_probe.txt_57363.tokens has only 86 tokens left from token 0; the 136-chunk budget needs at least 2,162 tokens. …`), then Training `Tokenize raw file…` → `[microSD] input.txt_32010.tokens` (1.8 MB, ~480,812 tokens) and Start → READY in 805 s: `budget: 136 chunks`, `start: fresh weights (same deterministic start every run)`, `training: 136 chunks · 2,117 tokens of max 2,176 (chunks stop at EOS) · 2.73 tok/s · 5714 ms/chunk · loss masked to 11,262 of 256,000 ids · learning rate ×0.5`, `loss: EMA 15.009 · next-token 8.901 · MTP 6.704`, top-1 6.0%, `unseen: NLL 8.826 (12.73 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`, checkpoint `proto_1227_004128`, 7/7 checks ✓ (`training: 136 / 136 chunks`), history `#1  12-27 00:54 · 136 chunks · fresh weights / 2,117 tokens · EMA 15.009 · next 8.901 · top-1 6.0% · eval 8.826 / 2.73 tok/s · proto_1227_004128 · loss masked to 11,262 ids`; report dialog `Automatic prototype report` 5,750-char body, 102 lines (`app: 1.47.0 (versionCode 82) · package com.iqmax.ima`, `budget: 136 chunks`, training line with ` · learning rate ×0.5`); spinner set back to Quick; 0 crash lines The vs-previous line was absent because the saved previous result was the refused run (ERROR).
+- Updater: Android emulator API 37, `x86_64`: before publish, stored last check 2026-12-27 01:02:45 read `Up to date: v1.47.0 (latest release: v1.46.1)`; one `Check now` tap before publishing (01:02:45) still `latest release: v1.46.1`; after publish attempt 0 (01:05:16) still `latest release: v1.46.1` (publish lag), attempt 1 (01:05:45) `Up to date: v1.47.0 (latest release: v1.47.0). / Last check: 2026-12-27 01:05:45`; 0 `iqmax` / `FATAL` lines in `logcat -b crash`.
+- Not exercised: a custom run below 128 chunks on the emulator (rate ×1.0: host test and Quick
+  runs), a custom `Train more (continue, same budget)` run on the emulator, the system share sheet
+  target choice, an arm64 device, a physical phone.
+- No new benchmark: one extra spinner item and one hidden field row on the Dashboard.
 
 ### v1.46.1 Experiment report audit fixes, build 527
 
