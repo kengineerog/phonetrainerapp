@@ -580,19 +580,25 @@ object AutoPrototype {
         val t = Storage.target(ctx)
         fun openInput() = (if (src.file != null) FileInputStream(src.file) else ctx.contentResolver.openInputStream(src.uri!!))
             ?: throw RuntimeException("cannot open ${src.name}")
+        // v1.49.15: every encoder path gets the cancellation flag, and the streaming paths open their
+        // own vocabulary handle from the vocabulary file (freed when the job ends).
+        val vocabPath = Tokenizer.vocabFile(ctx).absolutePath
+        val cancelled = { cancelRequested }
         if (t.saf) {
             if (!t.ok) throw RuntimeException("microSD folder permission is missing")
             val dir = Storage.safTokenDir(ctx, true) ?: throw RuntimeException("cannot create ima/tokenized on the storage folder")
             val doc = dir.createFile("application/octet-stream", name) ?: throw RuntimeException("cannot create $name on the storage folder")
             try {
                 val r = openInput().use { i ->
-                    Tokenizer.tokenizeStreamTo(i, { ctx.contentResolver.openOutputStream(doc.uri) }, Tokenizer.handle, false,
-                        { b, tk -> onProg("${fmtBytes(b)} → $tk tokens") })
+                    Tokenizer.tokenizeStreamTo(i, { ctx.contentResolver.openOutputStream(doc.uri) }, vocabPath, false,
+                        { b, tk -> onProg("${fmtBytes(b)} → $tk tokens") }, cancelled)
                 }
                 if (!r.optBoolean("ok")) throw RuntimeException(r.optString("error"))
                 return Src(name, null, doc.uri)
             } catch (e: Throwable) {
                 runCatching { doc.delete() }
+                // A Stop during tokenization ends the run as stopped, not as an error.
+                checkCancel()
                 throw e
             }
         }
@@ -600,11 +606,11 @@ object AutoPrototype {
         val srcFile = src.file
         val r = if (srcFile != null) {
             // Internal raw file: parallel native encoder (same stream layout, up to 4 threads).
-            Tokenizer.encodeFileParallel(ctx, srcFile, f, false) { b, tk -> onProg("${fmtBytes(b)} → $tk tokens (parallel)") }
+            Tokenizer.encodeFileParallel(ctx, srcFile, f, false, { b, tk -> onProg("${fmtBytes(b)} → $tk tokens (parallel)") }, cancelled)
         } else openInput().use { i ->
-            Tokenizer.tokenizeStream(i, f, Tokenizer.handle, false, { b, tk -> onProg("${fmtBytes(b)} → $tk tokens") })
+            Tokenizer.tokenizeStream(i, f, vocabPath, false, { b, tk -> onProg("${fmtBytes(b)} → $tk tokens") }, cancelled)
         }
-        if (!r.optBoolean("ok")) throw RuntimeException(r.optString("error"))
+        if (!r.optBoolean("ok")) { checkCancel(); throw RuntimeException(r.optString("error")) }
         return Src(name, f, null)
     }
 

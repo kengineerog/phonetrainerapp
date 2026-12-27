@@ -11,6 +11,9 @@ import java.io.OutputStream
 
 /** Tokenizer handle management and bounded-memory streaming tokenization. */
 object Tokenizer {
+    /** Error text of a cancelled tokenization job (the Rust encoder returns the same text). */
+    const val CANCELLED = "cancelled"
+
     @Volatile var handle: Long = 0L
 
     fun vocabFile(ctx: Context): File = File(ctx.filesDir, "vocab/ima_256k.imavocab").apply { parentFile?.mkdirs() }
@@ -41,10 +44,11 @@ object Tokenizer {
     /**
      * Stream layout must match `encode_file_streaming_fmt` in `tokenizer/src/lib.rs` (JNI
      * `nativeEncodeFile`): change both together. Host tests compare the Rust encoder with this
-     * rule (`tokenizer/src/lib.rs` `stream_tests`).
+     * rule (`tokenizer/src/lib.rs` `stream_tests`). Since v1.49.15 [cancelled] is asked before each
+     * 256 KiB read and before the final piece: true stops the job with error [CANCELLED].
      */
     private fun encodeTo(input: InputStream, out: OutputStream, vocab: Long, codeDomain: Boolean,
-                         onProgress: (Long, Long) -> Unit): Pair<Long, Long> {
+                         onProgress: (Long, Long) -> Unit, cancelled: () -> Boolean): Pair<Long, Long> {
         var bytesRead = 0L
         var emitted = 0L
         var sinceEos = 0
@@ -64,6 +68,7 @@ object Tokenizer {
         if (codeDomain) special(7, out) // <|code|>
         val chunk = ByteArray(1 shl 18)
         while (true) {
+            if (cancelled()) throw IllegalStateException(CANCELLED)
             val n = input.read(chunk)
             if (n <= 0) break
             bytesRead += n
@@ -80,6 +85,7 @@ object Tokenizer {
                 onProgress(bytesRead, emitted)
             }
         }
+        if (cancelled()) throw IllegalStateException(CANCELLED)
         if (pending.size() > 0) {
             val ids = TokNative.nativeEncode(vocab, pending.toByteArray()) ?: IntArray(0)
             emitIds(ids, out)
@@ -94,36 +100,51 @@ object Tokenizer {
      * Streaming tokenization: 256 KiB bounded read buffer, split at whitespace,
      * emits int32 LE token ids with <bos> and periodic <eos> boundaries so the
      * engine can derive ACL scope/boundary hints from document structure.
+     * Since v1.49.15 the job opens its own vocabulary handle from [vocabPath] (freed when it ends),
+     * so a reload of the shared [handle] on another tab cannot free it during the job; [cancelled]
+     * stops the job (error [CANCELLED], `.tmp` removed, output untouched).
      */
-    fun tokenizeStream(input: InputStream, outFile: File, vocab: Long, codeDomain: Boolean,
-                       onProgress: (Long, Long) -> Unit): JSONObject {
-        val tmp = File(outFile.absolutePath + ".tmp")
-        return try {
-            val (bytes, tokens) = FileOutputStream(tmp).use { fos ->
-                encodeTo(input, BufferedOutputStream(fos, 1 shl 17), vocab, codeDomain, onProgress)
+    fun tokenizeStream(input: InputStream, outFile: File, vocabPath: String, codeDomain: Boolean,
+                       onProgress: (Long, Long) -> Unit, cancelled: () -> Boolean = { false }): JSONObject {
+        val vocab = TokNative.nativeLoad(vocabPath)
+        if (vocab == 0L) return JSONObject().put("ok", false).put("error", "vocabulary not loaded")
+        try {
+            val tmp = File(outFile.absolutePath + ".tmp")
+            return try {
+                val (bytes, tokens) = FileOutputStream(tmp).use { fos ->
+                    encodeTo(input, BufferedOutputStream(fos, 1 shl 17), vocab, codeDomain, onProgress, cancelled)
+                }
+                if (outFile.exists()) outFile.delete()
+                if (!tmp.renameTo(outFile)) {
+                    tmp.delete()
+                    JSONObject().put("ok", false).put("error", "rename failed")
+                } else JSONObject().put("ok", true).put("bytes", bytes).put("tokens", tokens).put("file", outFile.absolutePath)
+            } catch (t: Throwable) {
+                runCatching { tmp.delete() }
+                JSONObject().put("ok", false).put("error", t.message ?: t.toString())
             }
-            if (outFile.exists()) outFile.delete()
-            if (!tmp.renameTo(outFile)) {
-                tmp.delete()
-                JSONObject().put("ok", false).put("error", "rename failed")
-            } else JSONObject().put("ok", true).put("bytes", bytes).put("tokens", tokens).put("file", outFile.absolutePath)
-        } catch (t: Throwable) {
-            runCatching { tmp.delete() }
-            JSONObject().put("ok", false).put("error", t.message ?: t.toString())
+        } finally {
+            TokNative.nativeFree(vocab)
         }
     }
 
     /** Same streaming tokenization, but the caller opens the output (for example a SAF document on microSD). */
-    fun tokenizeStreamTo(input: InputStream, openOut: () -> OutputStream?, vocab: Long, codeDomain: Boolean,
-                         onProgress: (Long, Long) -> Unit): JSONObject {
-        return try {
-            val os = openOut() ?: return JSONObject().put("ok", false).put("error", "cannot open tokenized output")
-            val (bytes, tokens) = BufferedOutputStream(os, 1 shl 17).use { out ->
-                encodeTo(input, out, vocab, codeDomain, onProgress)
+    fun tokenizeStreamTo(input: InputStream, openOut: () -> OutputStream?, vocabPath: String, codeDomain: Boolean,
+                         onProgress: (Long, Long) -> Unit, cancelled: () -> Boolean = { false }): JSONObject {
+        val vocab = TokNative.nativeLoad(vocabPath)
+        if (vocab == 0L) return JSONObject().put("ok", false).put("error", "vocabulary not loaded")
+        try {
+            return try {
+                val os = openOut() ?: return JSONObject().put("ok", false).put("error", "cannot open tokenized output")
+                val (bytes, tokens) = BufferedOutputStream(os, 1 shl 17).use { out ->
+                    encodeTo(input, out, vocab, codeDomain, onProgress, cancelled)
+                }
+                JSONObject().put("ok", true).put("bytes", bytes).put("tokens", tokens)
+            } catch (t: Throwable) {
+                JSONObject().put("ok", false).put("error", t.message ?: t.toString())
             }
-            JSONObject().put("ok", true).put("bytes", bytes).put("tokens", tokens)
-        } catch (t: Throwable) {
-            JSONObject().put("ok", false).put("error", t.message ?: t.toString())
+        } finally {
+            TokNative.nativeFree(vocab)
         }
     }
 
@@ -133,18 +154,23 @@ object Tokenizer {
      * <bos>, optional <|code|>, an <eos> after every 512 text tokens, <|/code|> if [codeDomain],
      * final <eos>. Uses min(4, cores) threads. Returns {ok, bytes, tokens, ms, threads, file} or
      * {ok:false, error}; tokens counts the text token ids only (the markers are extra ids).
+     * Since v1.49.15 it calls `nativeEncodeFileCancellable`: [cancelled] is asked at every progress
+     * report; true stops the encode with error [CANCELLED] and removes the `.tmp` file.
      */
     fun encodeFileParallel(ctx: Context, input: File, outFile: File, codeDomain: Boolean,
-                           onProgress: (Long, Long) -> Unit): JSONObject {
+                           onProgress: (Long, Long) -> Unit, cancelled: () -> Boolean = { false }): JSONObject {
         val vocab = vocabFile(ctx)
         if (!vocab.exists()) return JSONObject().put("ok", false).put("error", "vocabulary not built")
         val threads = minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
-        val cb = object : EncodeProgress {
-            override fun onProgress(read: Long, written: Long) { onProgress(read, written) }
+        val cb = object : EncodeProgressCancel {
+            override fun onProgress(read: Long, written: Long): Boolean {
+                onProgress(read, written)
+                return !cancelled()
+            }
         }
         fun cleanup() { runCatching { File(outFile.absolutePath + ".tmp").delete() } }
         val raw = try {
-            TokNative.nativeEncodeFile(input.absolutePath, outFile.absolutePath, vocab.absolutePath, threads, "", codeDomain, 512, cb)
+            TokNative.nativeEncodeFileCancellable(input.absolutePath, outFile.absolutePath, vocab.absolutePath, threads, "", codeDomain, 512, cb)
         } catch (t: Throwable) {
             cleanup()
             return JSONObject().put("ok", false).put("error", t.message ?: t.toString())
@@ -159,5 +185,40 @@ object Tokenizer {
         }
         return JSONObject().put("ok", true).put("bytes", r.optLong("bytesRead")).put("tokens", r.optLong("tokens"))
             .put("ms", r.optDouble("ms", 0.0)).put("threads", r.optInt("threads", threads)).put("file", outFile.absolutePath)
+    }
+}
+
+/**
+ * State of the single raw-file tokenization job started from the Training tab (v1.49.15). It lives
+ * outside the screen so a tab switch or an activity recreation still shows the progress line and
+ * the Cancel button. One job at a time; the worker in TrainingScreen updates [bytes] and [tokens].
+ */
+object TokenizeJob {
+    @Volatile var active = false; private set
+    @Volatile var label = ""; private set
+    @Volatile var bytes = 0L; private set
+    @Volatile var tokens = 0L; private set
+    @Volatile var cancelRequested = false; private set
+    /** Note of the last finished job, shown on the Training tab's state line (" · tokenized …"). */
+    @Volatile var lastNote = ""; private set
+
+    /** Claims the job for [label]; false when another tokenization job is active. */
+    @Synchronized
+    fun begin(label: String): Boolean {
+        if (active) return false
+        active = true; this.label = label; bytes = 0L; tokens = 0L; cancelRequested = false
+        return true
+    }
+
+    fun progress(bytes: Long, tokens: Long) { this.bytes = bytes; this.tokens = tokens }
+
+    fun requestCancel() { if (active) cancelRequested = true }
+
+    /** Releases the job; [note] (null keeps the previous note) is the state-line text it leaves. */
+    @Synchronized
+    fun end(note: String? = null) {
+        if (note != null) lastNote = note
+        cancelRequested = false
+        active = false
     }
 }

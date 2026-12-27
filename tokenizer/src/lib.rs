@@ -593,7 +593,9 @@ pub const CODE_CLOSE_ID: u32 = 8;
 /// `<|code|>`, an `<eos>` after every `eos_every` text tokens, `<|/code|>` (code domain only) and
 /// a final `<eos>`. Text token ids are counted in the returned token total; the inserted
 /// markers are not. `progress` is called once per encoded piece (after each batch of up to
-/// `threads` pieces), with cumulative bytes and text tokens.
+/// `threads` pieces), with cumulative bytes and text tokens. Since v1.49.15 the callback returns
+/// `bool`: `false` cancels the encode, which then stops, removes the `.tmp` file, leaves the
+/// output untouched and returns `Err("cancelled")`.
 pub struct StreamFormat {
     pub markers: bool,
     pub code_domain: bool,
@@ -606,7 +608,7 @@ pub fn encode_file_streaming_fmt(
     vocab: &Vocab,
     threads: usize,
     fmt: &StreamFormat,
-    progress: &mut dyn FnMut(u64, u64),
+    progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<(u64, u64), String> {
     // Streaming tokenization with bounded memory: read 1 MiB pieces, cut at
     // whitespace so no pretoken is split, and encode pieces in parallel.
@@ -699,7 +701,9 @@ pub fn encode_file_streaming_fmt(
                     }
                     w.write_all(&bytes).map_err(|e| format!("write: {}", e))?;
                     bytes_done += piece_lens.get(idx).copied().unwrap_or(0) as u64;
-                    progress(bytes_done, written);
+                    if !progress(bytes_done, written) {
+                        return Err("cancelled".to_string());
+                    }
                 }
                 batch.clear();
             }
@@ -733,7 +737,11 @@ pub fn encode_file_streaming(
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(u64, u64), String> {
     let fmt = StreamFormat { markers: false, code_domain: false, eos_every: 0 };
-    encode_file_streaming_fmt(input, output, vocab, threads, &fmt, progress)
+    let mut cb = |r: u64, w: u64| {
+        progress(r, w);
+        true
+    };
+    encode_file_streaming_fmt(input, output, vocab, threads, &fmt, &mut cb)
 }
 
 // ---------------------------------------------------------------------------
@@ -930,25 +938,26 @@ mod jni_api {
         }
     }
 
-    #[no_mangle]
-    pub extern "system" fn Java_com_iqmax_ima_TokNative_nativeEncodeFile(
-        mut env: JNIEnv,
-        _this: JObject,
-        input_path: JString,
-        output_path: JString,
-        vocab_path: JString,
+    /// Shared body of `nativeEncodeFile` (void `onProgress`, no cancel) and
+    /// `nativeEncodeFileCancellable` (boolean `onProgress`: false cancels the encode; v1.49.15).
+    #[allow(clippy::too_many_arguments)]
+    fn encode_file_jni(
+        env: &mut JNIEnv,
+        input_path: &JString,
+        output_path: &JString,
+        vocab_path: &JString,
         threads: jint,
-        _cpus: JString,
         code_domain: jboolean,
         eos_every: jint,
-        progress: JObject,
+        progress: &JObject,
+        cancellable: bool,
     ) -> jstring {
-        let inp = jstr(&mut env, &input_path);
-        let outp = jstr(&mut env, &output_path);
-        let vp = jstr(&mut env, &vocab_path);
+        let inp = jstr(env, input_path);
+        let outp = jstr(env, output_path);
+        let vp = jstr(env, vocab_path);
         let vocab = match Vocab::load(&vp) {
             Ok(v) => v,
-            Err(e) => return new_jstr(&mut env, &format!("{{\"ok\":false,\"error\":\"{}\"}}", e.replace('"', "'"))),
+            Err(e) => return new_jstr(env, &format!("{{\"ok\":false,\"error\":\"{}\"}}", e.replace('"', "'"))),
         };
         let t0 = Instant::now();
         let nthreads = threads.clamp(1, 8) as usize;
@@ -956,10 +965,21 @@ mod jni_api {
         let fmt = StreamFormat { markers: true, code_domain: code_domain != 0, eos_every: eos };
         let result = {
             // The callback runs on the calling Java thread between parallel batches.
-            let mut cb = |r: u64, w: u64| {
+            let mut cb = |r: u64, w: u64| -> bool {
                 let args = [JValue::Long(r as i64), JValue::Long(w as i64)];
-                if env.call_method(&progress, "onProgress", "(JJ)V", &args).is_err() {
-                    let _ = env.exception_clear();
+                if cancellable {
+                    match env.call_method(progress, "onProgress", "(JJ)Z", &args) {
+                        Ok(v) => v.z().unwrap_or(true),
+                        Err(_) => {
+                            let _ = env.exception_clear();
+                            true
+                        }
+                    }
+                } else {
+                    if env.call_method(progress, "onProgress", "(JJ)V", &args).is_err() {
+                        let _ = env.exception_clear();
+                    }
+                    true
                 }
             };
             encode_file_streaming_fmt(&inp, &outp, &vocab, nthreads, &fmt, &mut cb)
@@ -976,7 +996,41 @@ mod jni_api {
             ),
             Err(e) => format!("{{\"ok\":false,\"error\":\"{}\"}}", e.replace('"', "'")),
         };
-        new_jstr(&mut env, &out)
+        new_jstr(env, &out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_iqmax_ima_TokNative_nativeEncodeFile(
+        mut env: JNIEnv,
+        _this: JObject,
+        input_path: JString,
+        output_path: JString,
+        vocab_path: JString,
+        threads: jint,
+        _cpus: JString,
+        code_domain: jboolean,
+        eos_every: jint,
+        progress: JObject,
+    ) -> jstring {
+        encode_file_jni(&mut env, &input_path, &output_path, &vocab_path, threads, code_domain, eos_every, &progress, false)
+    }
+
+    /// Cancellable variant of `nativeEncodeFile`: [progress] implements
+    /// `EncodeProgressCancel` (`onProgress(JJ)Z`); returning false stops the encode (v1.49.15).
+    #[no_mangle]
+    pub extern "system" fn Java_com_iqmax_ima_TokNative_nativeEncodeFileCancellable(
+        mut env: JNIEnv,
+        _this: JObject,
+        input_path: JString,
+        output_path: JString,
+        vocab_path: JString,
+        threads: jint,
+        _cpus: JString,
+        code_domain: jboolean,
+        eos_every: jint,
+        progress: JObject,
+    ) -> jstring {
+        encode_file_jni(&mut env, &input_path, &output_path, &vocab_path, threads, code_domain, eos_every, &progress, true)
     }
 
     #[allow(dead_code)]
@@ -1069,6 +1123,7 @@ mod stream_tests {
                         increasing = false;
                     }
                     last = (r, w);
+                    true
                 };
                 let fmt = StreamFormat { markers: true, code_domain, eos_every: 512 };
                 let (rb, wt) = encode_file_streaming_fmt(&big_path, &outp, &vocab, threads, &fmt, &mut cb).unwrap();
@@ -1110,11 +1165,66 @@ mod stream_tests {
             hash_hex: String::new(),
             trained_merges: 0,
         };
-        let mut cb = |_r: u64, _w: u64| {};
+        let mut cb = |_r: u64, _w: u64| true;
         let fmt = StreamFormat { markers: true, code_domain: false, eos_every: 512 };
         let r = encode_file_streaming_fmt(&input, &outp, &vocab, 2, &fmt, &mut cb);
         assert!(r.is_err());
         assert!(!Path::new(&outp).exists());
         assert!(!Path::new(&stale).exists(), "stale .tmp left behind");
+    }
+
+    /// v1.49.15: returning false from the progress callback cancels the encode. The encoder stops
+    /// at that report, removes its `.tmp` file, writes no output and returns `Err("cancelled")`;
+    /// a later run on the same input that never cancels still writes the whole stream.
+    #[test]
+    fn cancelled_encode_stops_and_removes_partial_tmp() {
+        let train_path = tmp_path("cancel_train.txt");
+        let vocab_path = tmp_path("cancel_vocab.imavocab");
+        let unit = "the quick brown fox jumps over the lazy dog. ";
+        let sample = unit.repeat(3000);
+        fs::write(&train_path, sample.as_bytes()).unwrap();
+        let mut t = Trainer::new(&train_path, 420, sample.len() as u64);
+        for _ in 0..200 {
+            if t.step(1000).contains("\"done\":true") {
+                break;
+            }
+        }
+        assert!(t.finish(&vocab_path).contains("\"ok\":true"), "vocab training failed");
+        let vocab = Vocab::load(&vocab_path).unwrap();
+        // 3 MiB on 2 threads: the first batch holds two 1 MiB pieces, so a cancel at the first
+        // progress report must leave the second piece and the last MiB unencoded.
+        let big = unit.repeat((3 * 1024 * 1024 / unit.len()) + 50);
+        let big_path = tmp_path("cancel_big.txt");
+        fs::write(&big_path, big.as_bytes()).unwrap();
+        let outp = tmp_path("cancel_out.tokens");
+        let fmt = StreamFormat { markers: true, code_domain: false, eos_every: 512 };
+        let mut calls = 0u32;
+        let mut last_bytes = 0u64;
+        let mut cancel_cb = |r: u64, _w: u64| {
+            calls += 1;
+            last_bytes = r;
+            false
+        };
+        let r = encode_file_streaming_fmt(&big_path, &outp, &vocab, 2, &fmt, &mut cancel_cb);
+        assert_eq!(r.unwrap_err(), "cancelled");
+        assert_eq!(calls, 1, "encoder must stop at the first cancelled progress report");
+        assert!(last_bytes < big.len() as u64, "cancel must happen before the whole input is encoded");
+        assert!(!Path::new(&outp).exists(), "cancelled encode must not create the output");
+        assert!(!Path::new(&format!("{}.tmp", outp)).exists(), ".tmp left behind after cancel");
+        // Same input, a callback that never cancels: the whole stream is written.
+        let mut ok_calls = 0u32;
+        let mut ok_cb = |_r: u64, _w: u64| {
+            ok_calls += 1;
+            true
+        };
+        let (rb, wt) = encode_file_streaming_fmt(&big_path, &outp, &vocab, 2, &fmt, &mut ok_cb).unwrap();
+        assert_eq!(rb, big.len() as u64);
+        assert!(wt > 0);
+        assert!(ok_calls >= 2, "expected several progress reports, got {}", ok_calls);
+        assert!(Path::new(&outp).exists());
+        let _ = fs::remove_file(&outp);
+        for p in [train_path, big_path, vocab_path] {
+            let _ = fs::remove_file(&p);
+        }
     }
 }

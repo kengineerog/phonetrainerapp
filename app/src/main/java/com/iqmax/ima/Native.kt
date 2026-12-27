@@ -33,6 +33,15 @@ interface EncodeProgress {
     fun onProgress(read: Long, written: Long)
 }
 
+/**
+ * Progress callback for the cancellable parallel Rust file encoder (v1.49.15): return `false` from
+ * [onProgress] to stop the encode; the encoder then removes its `.tmp` file and returns
+ * `{"ok":false,"error":"cancelled"}`.
+ */
+interface EncodeProgressCancel {
+    fun onProgress(read: Long, written: Long): Boolean
+}
+
 /** JNI bridge to the Rust tokenizer (libima_tokenizer.so). */
 object TokNative {
     init { System.loadLibrary("ima_tokenizer") }
@@ -49,4 +58,6 @@ object TokNative {
     external fun nativeTrainerFree(h: Long)
     external fun nativeEncodeFile(inputPath: String, outputPath: String, vocabPath: String, threads: Int, cpus: String,
                                   codeDomain: Boolean, eosEvery: Int, progress: EncodeProgress): String
+    external fun nativeEncodeFileCancellable(inputPath: String, outputPath: String, vocabPath: String, threads: Int, cpus: String,
+                                             codeDomain: Boolean, eosEvery: Int, progress: EncodeProgressCancel): String
 }
