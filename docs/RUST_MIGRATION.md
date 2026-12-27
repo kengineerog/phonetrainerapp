@@ -1,19 +1,19 @@
 # Rust-first migration: evaluation, plan and step record (steps 1–4g, audit fixes)
 
-Updated: 2026-12-27 (v1.49.6: step 4g — update version compare and Datasets network-error text in `appcore/src/netupdate.rs`; cached update APK hash via the core `sha256File`).
+Updated: 2026-12-27 (v1.49.7: step 4g follow-up — Kotlin-exact trim and digit parsing in `appcore/src/netupdate.rs`; pure cached-APK rule `cachedApkHit` in `UpdateCache.kt`).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.49.6)
+## Where the code is (v1.49.7)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 46 files, 9298 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 25 files, 4013 lines, 189 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 5,505 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 47 files, 9332 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 26 files, 4111 lines, 196 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 5,476 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,254 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 548,896 B | 605,584 B | v1.10.0 (unchanged) |
-| `libima_core.so` | 692,168 B | 774,640 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6) |
+| `libima_core.so` | 692,328 B | 774,336 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -856,7 +856,7 @@ classification stays in Kotlin (it needs the Java exception types).
   c != '\u{00A0}'` (Unicode White_Space minus NBSP) while Kotlin `trim()` uses
   `Character.isWhitespace || Character.isSpaceChar`: NBSP and U+001C–U+001F are trimmed by Kotlin
   and kept by the core, U+0085 is trimmed by the core and kept by Kotlin. No real tag or version
-  name uses these characters. Fix planned for v1.49.7 (Kotlin-exact predicate and boundary tests).
+  name uses these characters. Fixed in v1.49.7 (see the audit follow-up below).
 - No new parity probe: the Rust tests cover the rules, and `UpdateVersionTest` / `NetErrorTest`
   call the core through JNI on the host. No benchmark: the rules run once per update check.
 - Checks: build 538 (2m 31s, 0 warnings, 189 JVM tests), 54 Rust tests on Windows (55 on Unix
@@ -867,7 +867,38 @@ classification stays in Kotlin (it needs the Java exception types).
   Kotlin code), so the core's newer-release (true) branch and `cachedSha256` were not exercised on
   the device.
 
+### Step 4g audit follow-up (v1.49.7): Kotlin-exact trim and digits, pure cached-APK rule
+
+The v1.49.6 audit named the trim difference and the untested cached-APK decision. This follow-up
+replaces the core trim predicate with the Kotlin `String.trim()` set and the ASCII-only part
+parse with the Kotlin `toIntOrNull()` rules, and moves the cached-APK decision into pure
+helpers with host tests.
+
+- `appcore/src/netupdate.rs` (202 lines): `kotlin_space(c)` = the 28 characters of Kotlin
+  `Char.isWhitespace` (`Character.isWhitespace || Character.isSpaceChar`): U+0009–U+000D,
+  U+001C–U+001F, U+0020, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F, U+3000;
+  U+0085, U+180E and U+FEFF are kept. `ND_ZEROS` (36 BMP Unicode `Nd` block starts) + `nd_digit`
+  + `parse_part`: optional single `+`/`-`, then decimal digits (BMP Nd digits included;
+  supplementary-plane digits count as non-numeric because Kotlin reads UTF-16 chars), Int range
+  check. 2 new Rust tests (56 on Windows, 57 on Unix hosts).
+- Kotlin: `UpdateCache.kt` (new): `cachedApkHit(cachedSize, assetSize, cachedSha, assetSha)` →
+  2 (size and SHA-256 match), 1 (size only, the release lists no digest), 0 (cache miss), and
+  `cachedApkVerified(hit)` → `SHA-256 verified` / `size verified` / empty; `Updates.check` uses
+  them and calls `cachedSha256` (core `sha256File`) only when the release lists a digest and
+  the size matches. `UpdateCacheTest` 6 tests; `UpdateVersionTest` gains
+  `trimMatchesKotlinStringTrimForEveryBmpChar` (core against the replaced Kotlin rule for all
+  65,536 BMP characters, before and after the numbers).
+- The parity test found a second difference the audit had not named: Kotlin `toIntOrNull()`
+  parses Unicode decimal digits (`Character.digit(c, 10)`), Rust `parse::<i32>()` accepted ASCII
+  only (720 cases over the BMP, U+0660 onwards). The digit rule was implemented in the core.
+- No JNI or format change: 56 exports, `ima_core` 0.14.0. No benchmark: rule-only change.
+- Checks: build 539 (first run failed the parity test; rerun after the digit rule: BUILD
+  SUCCESSFUL in 45 s, 0 warnings, 196 JVM tests in 26 classes), 56 Rust tests, libraries
+  692,328 / 774,336 B, APK 12,548,397 B `29fcb28d…`, versionCode 93. Emulator (main AVD with
+  v1.49.6 installed): v1.49.6 (versionCode 92) installed; with v1.49.7 published, the v1.49.6 app's launch check at 08:39:08 compared 1.49.7 with 1.49.6 in its core (true), auto-downloaded the APK and showed `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.7 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`; Check now at 08:41:19 showed the same ready text in 2.6 s with no download: the cached-APK branch, hash from `CoreNative.sha256File` in the core; Hardware card in v1.49.6: `ima_core 0.13.0 (Rust).`; `adb install -r` of the v1.49.7 release APK over v1.49.6 (versionCode 93), Check now at 08:43:38: `Installed: v1.49.7 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.7 (latest release: v1.49.7).`; Hardware card: `Computed by the Rust core: ima_core 0.14.0 (Rust).`; saved test token, airplane mode on, Hardware → Test token: `Token not checked: network unavailable (no connection or timeout)`; token cleared, airplane mode off; crash buffer 0 lines.
+
 ## Benchmarks
+
 
 
 ### Step 1 (System checks)
@@ -1144,10 +1175,14 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
    tests in 25 classes, `ima_core` 0.13.0, libraries 692,168 / 774,640 B, APK 12,545,861 B
    `76c41e1a…`, versionCode 92; emulator verified: the v1.49.6 app compared versions through the
    core and showed the core error text; the download/cached flow on the device ran in the v1.49.5
-   app). Next candidates: audit follow-up v1.49.7 (Kotlin-exact trim in `netupdate.rs`, pure
-   cached-APK decision helper with host tests), `PrototypeFormat` text formatting (64 host tests as
-   the parity oracle, but a large JNI surface), `PrototypeStore` history JSON; `PrefsJson` and
-   `PrototypePrefs` stay Kotlin (SharedPreferences calls without JSON or rule logic). These
+   app). Audit follow-up **v1.49.7**: Kotlin-exact trim and `toIntOrNull()` digits in `netupdate.rs`,
+   pure cached-APK rule `cachedApkHit` with `UpdateCacheTest` (56 Rust tests on Windows, 57 on Unix
+   hosts, 196 JVM tests in 26 classes, `ima_core` 0.14.0, libraries 692,328 / 774,336 B, APK
+   12,548,397 B `29fcb28d…`, versionCode 93; emulator: the installed v1.49.6 app found and
+   downloaded v1.49.7 through the core compare and re-verified the cached APK through the core
+   hash; v1.49.7 reported up to date). Next candidates: `PrototypeFormat` text formatting (64 host
+   tests as the parity oracle, but a large JNI surface), `PrototypeStore` history JSON; `PrefsJson`
+   and `PrototypePrefs` stay Kotlin (SharedPreferences calls without JSON or rule logic). These
    small modules move for one core in Rust, not for speed.
 5. **C++ engine evaluation by module** — start with `spec.cpp` (golden JSON vectors) and
    `checkpoint.cpp` (golden files) only if parity is cheap; numerical kernels stay C++ unless
@@ -1177,6 +1212,7 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   JNI change in v1.45.1: none (54 exports, same names and parameters).
   Core JNI change in v1.49.6: 2 new functions `nativeVersionNewer`, `nativeNetError` (56 exports;
   only `CoreNative.kt` calls them).
+  JNI change in v1.49.7: none (56 exports, same names and parameters; rule-only change).
 * v1.46.0 is an application feature release, not a migration step: the Rust core, its JNI
   surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin grew to 44 files /
   8871 lines with 172 tests in 24 classes (`ExperimentReport.kt`, `ExperimentReportTest`).
@@ -1195,8 +1231,13 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
 * v1.48.0 (checkpoint-aware stream choice and raw fallback) is also an application release: the
   Rust core, its JNI surface (54 exports) and `ima_core` 0.12.0 are unchanged; Kotlin is 45 files /
   9061 lines with 178 tests in 24 classes (`PrototypeTextTest` 57 tests).
+* v1.49.7 (step 4g audit follow-up: Kotlin-exact trim and digit parsing, pure cached-APK rule) is a
+  migration follow-up: `ima_core` 0.14.0, 56 JNI exports, Rust core 5,476 lines with 56 Rust tests on
+  Windows (57 on Unix hosts), Kotlin 47 files / 9332 lines with 196 tests in 26 classes
+  (`UpdateCacheTest` 6 tests, `UpdateVersionTest` 5 tests); libraries 692,328 / 774,336 B; APK
+  12,548,397 B; stored data and formats unchanged.
 * v1.49.6 (step 4g: update version compare, network-error text, cached APK hash via the core) is a
-  migration release: `ima_core` 0.13.0, 56 JNI exports, Rust core 5,505 lines with 54 Rust tests on
+  migration release: `ima_core` 0.13.0, 56 JNI exports, Rust core 5,389 lines with 54 Rust tests on
   Windows (55 on Unix hosts), Kotlin 46 files / 9298 lines with 189 tests in 25 classes
   (`UpdateVersionTest` 4 tests); libraries 692,168 / 774,640 B; APK 12,545,861 B; stored data and
   formats unchanged.
@@ -1265,6 +1306,7 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   rule) and `Updates.sha256Hex` (MessageDigest over the cached APK) in Kotlin and drop the
   `nativeVersionNewer` / `nativeNetError` exports; the JNI surface returns to 54 exports; stored
   data, formats and the engine interface are unchanged.
+  Step 4g follow-up (v1.49.7) rollback: revert the commit (rule-only change; no JNI or format change).
 
 ## Build and test commands (steps 1–4g)
 

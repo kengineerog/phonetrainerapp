@@ -5,6 +5,79 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.7: Kotlin-exact version parsing in the core, pure cached update APK rule, device update path through the core
+
+### 1. What problem or opportunity was identified
+The v1.49.6 audit found three things. The core trim rule (`char::is_whitespace` minus NBSP) did not
+match the replaced Kotlin `String.trim()`. The cached-APK reuse decision lived inline in
+`Updates.check` and had no host test, and `cachedSha256` was not exercised on the device. The
+device update flow of v1.49.6 was run by the v1.49.5 app, so the core's newer-release branch and
+the cached hash were not verified on the device.
+
+### 2. What was investigated
+Kotlin `String.trim()` and `toIntOrNull()` semantics (`Char.isWhitespace` =
+`Character.isWhitespace || isSpaceChar`; `Character.digit(c, 10)` for `Nd` digits), the JDK 21
+behaviour over the BMP (28 whitespace characters; 36 contiguous Nd blocks of ten digits); the
+cached branch of `Updates.check`, `cachedSha256`; and the update flow on the main AVD, where
+v1.49.6 was installed.
+
+### 3. What changes were implemented
+- `appcore/src/netupdate.rs` (202 lines): `kotlin_space(c)` (28 characters: U+0009–U+000D,
+  U+001C–U+001F, U+0020, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F, U+3000);
+  `ND_ZEROS` (36 BMP `Nd` block starts) and `nd_digit`; `parse_part` (optional `+`/`-`, then
+  digits, Int range check) replaces `str::parse::<i32>`. Rust tests `trim_matches_kotlin_string_trim`
+  and `parts_parse_like_kotlin_to_int_or_null`.
+- `appcore/src/lib.rs`, `Cargo.toml`, `Cargo.lock`: `ima_core` 0.14.0.
+- `app/src/main/java/com/iqmax/ima/UpdateCache.kt` (new): `cachedApkHit`, `cachedApkVerified`.
+  `Update.kt`: the cached branch uses them; the hash is computed only when the release lists a
+  digest and the size matches.
+- Tests: `UpdateCacheTest` (6 tests), `UpdateVersionTest.trimMatchesKotlinStringTrimForEveryBmpChar`
+  (parity over all BMP characters against the replaced Kotlin rule). Version 93 / "1.49.7".
+- `CoreNative.kt`: doc example `ima_core 0.14.0 (Rust)` and a note on the v1.49.7 trim rule.
+
+### 4. Files and components affected
+`appcore/src/netupdate.rs`, `appcore/src/lib.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`,
+`app/src/main/java/com/iqmax/ima/UpdateCache.kt` (new), `Update.kt`, `CoreNative.kt`,
+`app/src/test/java/com/iqmax/ima/UpdateCacheTest.kt` (new), `UpdateVersionTest.kt`,
+`app/build.gradle.kts`, `app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`,
+`dist/IMA-Trainer-1.49.7.apk`, README and `docs/`.
+
+### 5. Why this implementation was appropriate
+The parity test compares the core with the replaced Kotlin rule over every BMP character instead
+of a hand-picked list, so any remaining difference fails the build. The pure `cachedApkHit`
+helper makes the cache rule testable without a device or network, and `cachedSha256` stays a
+thin wrapper over the core hash. Implementing the Kotlin digit rule (Unicode Nd digits, BMP
+only) keeps `Updates.isNewer` identical to v1.49.5 for every input, not only ASCII versions.
+
+### 6. Checks performed
+Rust: `cargo test --release --locked` in `appcore/` → 56 passed, 0 failed (one run failed the new
+Kannada test because U+0CE7 is Kannada 1, not 7; the expectation was corrected to U+0CED, the
+code was right). Libraries: `libima_core.so` 692,328 B (arm64-v8a) and 774,336 B (x86_64),
+56 Java exports each. Build 539: the first run compiled with 0 Kotlin warnings and failed
+`trimMatchesKotlinStringTrimForEveryBmpChar`: 720 differences over the BMP (U+0660 onwards),
+because Kotlin `toIntOrNull()` parses Unicode Nd digits and Rust `parse::<i32>()` accepted ASCII
+only. The core digit rule was implemented (36 Nd blocks); rerun: BUILD SUCCESSFUL in 45 s,
+EXIT=0, 196 tests in 26 classes, 0 failed, `grep -c '^w: '` = 0, no `warning` lines. APK
+12,548,397 B `29fcb28d…ad50747`, versionCode 93 / 1.49.7, cert unchanged, packaged
+`libima_core.so` 692,328 / 774,336 B. Emulator (main AVD `ima_test`, API 37; the AVD had
+v1.49.6 from the previous round): v1.49.6 (versionCode 92) installed; with v1.49.7 published, the v1.49.6 app's launch check at 08:39:08 compared 1.49.7 with 1.49.6 in its core (true), auto-downloaded the APK and showed `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.7 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`; Check now at 08:41:19 showed the same ready text in 2.6 s with no download: the cached-APK branch, hash from `CoreNative.sha256File` in the core; Hardware card in v1.49.6: `ima_core 0.13.0 (Rust).`; `adb install -r` of the v1.49.7 release APK over v1.49.6 (versionCode 93), Check now at 08:43:38: `Installed: v1.49.7 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.7 (latest release: v1.49.7).`; Hardware card: `Computed by the Rust core: ima_core 0.14.0 (Rust).`; saved test token, airplane mode on, Hardware → Test token: `Token not checked: network unavailable (no connection or timeout)`; token cleared, airplane mode off; crash buffer 0 lines.
+
+### 7. Results
+v1.49.7 released: commit `10b13cb`, tag `v1.49.7`, release id `499764398`. The three
+audit gaps are closed and the update path was verified on the device through the core compare
+(true branch in the v1.49.6 app) and the core cached hash. The next candidates are
+`PrototypeFormat` text formatting and `PrototypeStore` history JSON.
+
+### 8. What remains unresolved
+- No training run on v1.49.7: the main AVD's app data was removed by the v1.49.6 uninstall, so no
+  token stream was present; the changed code is the update and network-error path.
+- Tapping `Install update` through the Android system installer was not exercised.
+- A cached update APK that becomes unreadable on the device (cache-miss branch) was not
+  provoked; the rule is covered by `UpdateCacheTest` on the host.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.6: Rust core migration step 4g — update version compare, network-error text, cached APK hash via the core
 
 ### 1. What problem or opportunity was identified

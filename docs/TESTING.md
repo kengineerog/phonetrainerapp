@@ -15,7 +15,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has twenty-five JVM unit-test classes since v1.49.6 (twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
+The Android app module has twenty-six JVM unit-test classes since v1.49.7 (twenty-five since v1.49.6, twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (64 tests since v1.49.5, added in v1.16.0),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
@@ -41,10 +41,16 @@ fallback, round trip, choices and clamp) and `DatasetsFormTest` (5 tests since v
 defaults and per-field fallback including non-string values, round trip, live clamps with
 trimming, de-duplication and bounds, stored bad values; `keepListedKeepsOnlyListedPathsInOrder`
 added in v1.31.1: a saved list keeps only listed paths in saved order, trimmed and
-de-duplicated), `UpdateVersionTest` (4 tests since v1.49.6, added in v1.49.6: `newerReleaseWinsPartByPart`,
+de-duplicated), `UpdateCacheTest` (6 tests since v1.49.7, added in v1.49.7: `sizeAndDigestMatchIsAReusableDownload`,
+`sizeMismatchOrOtherDigestIsAMiss`, `unreadableOrMissingHashIsAMissWhenTheReleaseListsADigest`,
+`noReleaseDigestNeedsOnlyASizeMatch`, `verifiedTextFollowsTheHit`, and
+`coreHashOfACachedFileFeedsTheDecision` with a temp file hashed by `CoreNative.sha256File`),
+`UpdateVersionTest` (5 tests since v1.49.7; `newerReleaseWinsPartByPart`,
 `missingOrNonNumericPartsCountAsZero`, `prefixesSuffixesAndSpacesAreHandled` through
 `CoreNative.versionNewer`, and `networkErrorKindsThroughTheCore` for kinds 1, 2, 3 and another kind
-through `CoreNative.netError`), `NetErrorTest` (2 tests, added in v1.31.2; since v1.49.6 the text
+through `CoreNative.netError`, added in v1.49.6; and `trimMatchesKotlinStringTrimForEveryBmpChar`,
+added in v1.49.7: the core rule against the replaced Kotlin rule for all 65,536 BMP characters,
+before and after the numbers; it found 720 differences from the ASCII-only digit parse), `NetErrorTest` (2 tests, added in v1.31.2; since v1.49.6 the text
 comes from the core `netError`: `UnknownHostException`,
 `ConnectException`, `NoRouteToHostException` and `SocketTimeoutException` give `NetError.TEXT` =
 `network unavailable (no connection or timeout)`; an `IOException` with another message, a
@@ -890,6 +896,35 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.7 Kotlin-exact version parsing, pure cached update APK rule, build 539
+
+- Rust: `cargo test --release --locked` in `appcore/` → 56 passed, 0 failed (new `trim_matches_kotlin_string_trim`:
+  NBSP, U+001C–U+001F, VT/FF, U+2000–U+200A, U+202F, U+3000, U+2028, U+205F trimmed; U+0085, U+180E
+  and U+FEFF kept; new `parts_parse_like_kotlin_to_int_or_null`: Arabic-Indic, fullwidth, Devanagari
+  and Kannada digits, an astral digit and a superscript two as non-numeric). One run failed the
+  Kannada test on a wrong expectation (U+0CE7 is Kannada 1; 7 is U+0CED); the test was corrected.
+- Host JVM: 196 tests in 26 classes, 0 failed; new `UpdateCacheTest` 6 tests
+  (`sizeAndDigestMatchIsAReusableDownload`, `sizeMismatchOrOtherDigestIsAMiss`,
+  `unreadableOrMissingHashIsAMissWhenTheReleaseListsADigest`, `noReleaseDigestNeedsOnlyASizeMatch`,
+  `verifiedTextFollowsTheHit`, `coreHashOfACachedFileFeedsTheDecision` with a temp file hashed by
+  `CoreNative.sha256File`); new `UpdateVersionTest.trimMatchesKotlinStringTrimForEveryBmpChar`
+  (the core against the replaced Kotlin rule for all 65,536 BMP characters, before and after the
+  numbers).
+- Build 539: the first run compiled with 0 Kotlin warnings and failed the new parity test: 720
+  differences over the BMP (U+0660 onwards) because Kotlin `toIntOrNull()` parses Unicode Nd digits
+  and Rust `parse::<i32>()` accepted ASCII only; the core digit rule was implemented; rerun:
+  `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD SUCCESSFUL in 45 s,
+  EXIT=0; `grep -c '^w: '` = 0, no `warning` lines.
+- Libraries: `libima_core.so` rebuilt from `ima_core` 0.14.0 (NDK 28.2.13676358): 692,328 B
+  arm64-v8a, 774,336 B x86_64, 56 Java exports each.
+- APK: 12,548,397 B, SHA-256 `29fcb28de39d38614db017a8a8d77615477c544f4197ec7d54e84eab2ad50747`,
+  versionCode 93 / 1.49.7, cert unchanged, packaged `libima_core.so` 692,328 / 774,336 B.
+- Emulator (main AVD `ima_test`, API 37; v1.49.6 installed, then v1.49.7): v1.49.6 (versionCode 92) installed; with v1.49.7 published, the v1.49.6 app's launch check at 08:39:08 compared 1.49.7 with 1.49.6 in its core (true), auto-downloaded the APK and showed `Installed: v1.49.6 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.7 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`; Check now at 08:41:19 showed the same ready text in 2.6 s with no download: the cached-APK branch, hash from `CoreNative.sha256File` in the core; Hardware card in v1.49.6: `ima_core 0.13.0 (Rust).`; `adb install -r` of the v1.49.7 release APK over v1.49.6 (versionCode 93), Check now at 08:43:38: `Installed: v1.49.7 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.7 (latest release: v1.49.7).`; Hardware card: `Computed by the Rust core: ima_core 0.14.0 (Rust).`; saved test token, airplane mode on, Hardware → Test token: `Token not checked: network unavailable (no connection or timeout)`; token cleared, airplane mode off; crash buffer 0 lines.
+- Not exercised: a training run on v1.49.7 (the AVD data was fresh from the v1.49.6 uninstall; the
+  changed code is the update and network-error path); tapping `Install update` through the Android
+  system installer; a cached APK that becomes unreadable on the device (cache-miss branch,
+  host-tested now); arm64; a physical phone.
 
 ### v1.49.6 update version compare, network-error text and cached APK hash in the core, build 538
 

@@ -70,7 +70,9 @@ app/src/main/java/com/iqmax/ima/
   CheckpointsScreen.kt      Checkpoints screen and CheckpointJobs (process-wide job state)
   SettingsScreen.kt         Settings screen
   TrainingService.kt        foreground service (dataSync) with notification controls
-  Update.kt                 GitHub Releases update check, download, SHA-256 verify, installer intent; since v1.49.6 `isNewer` compares versions through the core (`UpdateVersion.kt`) and the cached-APK hash uses `CoreNative.sha256File` (unreadable file = cache miss)
+  UpdateVersion.kt          top-level `versionNewer(remote, local)`: the update release compare through the Rust core (v1.49.6)
+  UpdateCache.kt            `cachedApkHit` / `cachedApkVerified`: pure reuse rule for a cached update APK (v1.49.7)
+  Update.kt                 GitHub Releases update check, download, SHA-256 verify, installer intent; since v1.49.6 `isNewer` compares versions through the core (`UpdateVersion.kt`) and the cached-APK hash uses `CoreNative.sha256File` (unreadable file = cache miss); since v1.49.7 the reuse decision is `cachedApkHit`
 app/src/main/AndroidManifest.xml
 tools/device_probe.sh       adb hardware/software probe (no root)
 docs/                       project documentation (this directory)
@@ -530,7 +532,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.13.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.14.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -546,7 +548,8 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
 (spinner index restore of `RestoreIndex`); step 4e (v1.45.0) added `src/streamidentity.rs`
 (token-stream sidecar `stream.json` of `StreamIdentity`); step 4f (v1.45.1) added `src/jsonfields.rs`
 (shared org.json 20240303-compatible field readers, moved from `forms.rs` and `hf.rs`); step 4g
-(v1.49.6) added `src/netupdate.rs` (update version compare and Datasets network-error text):
+(v1.49.6) added `src/netupdate.rs` (update version compare and Datasets network-error text; since
+v1.49.7 with the Kotlin-exact trim and digit rules):
 
 * `appcore/src/lib.rs`: pure functions, no Android or JNI types — `Check { title, chip,
   detail, percent, level }`, `Level` (Ok 0, Warn 1, Bad 2, Info 3; `from_ordinal`, other →
@@ -697,7 +700,10 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
   newer) and `net_error(kind, message)` (`NET_ERROR_TEXT` = `network unavailable (no connection or
   timeout)` for kinds 1 unknown host, 2 socket error and 3 socket timeout, else the message).
   4 host unit tests. Used by `CoreNative.versionNewer` (`UpdateVersion.versionNewer`,
-  `Updates.isNewer`) and `CoreNative.netError` (`NetError.text`).
+  `Updates.isNewer`) and `CoreNative.netError` (`NetError.text`). Since v1.49.7 `kotlin_space`
+  trims the 28 characters of Kotlin `Char.isWhitespace` (NBSP included; U+0085, U+180E and U+FEFF
+  kept) and `parse_part` parses dot parts like Kotlin `toIntOrNull()` (optional sign, decimal
+  digits of the 36 BMP Unicode `Nd` blocks, Int range); 6 host unit tests.
 * `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (56 functions since
   v1.49.6: `nativeVersionNewer(remote, local)` returns a boolean and `nativeNetError(kind, message)`
   returns the error text; 54 since
@@ -786,8 +792,8 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (692,168 B) and `x86_64`
-  (774,640 B), NDK 28.2.13676358, Android 29, 56 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (692,328 B) and `x86_64`
+  (774,336 B), NDK 28.2.13676358, Android 29, 56 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
@@ -949,7 +955,9 @@ APK in the background (size + GitHub SHA-256 digest), posts a notification, and 
 package installer from Settings. Since v1.49.6 the version comparison runs in the core
 (`CoreNative.versionNewer` via `UpdateVersion.versionNewer`) and the cached-APK hash comes from
 `CoreNative.sha256File` (`Updates.cachedSha256`); a cached APK that cannot be read is a cache miss
-(the check succeeds and offers the download again).
+(the check succeeds and offers the download again). Since v1.49.7 the reuse decision is the pure
+helper `cachedApkHit` / `cachedApkVerified` (`UpdateCache.kt`): 2 = size and SHA-256 match, 1 = size
+only (release lists no digest), 0 = miss; the hash is read only when the release lists a digest.
 
 ## Native engine
 
