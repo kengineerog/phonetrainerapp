@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaFields` (`Meta` fields; `metaJson` until v1.40.1); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` with typed `Meta` fields since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
@@ -597,7 +597,7 @@ ExperimentForm):
   `nativeSummaryFromJson`, `nativeSummaryJson`, `nativeMetaSavedFromJson`, `nativeMetaSavedJson`
   with flat `String[]` rows; 23 since
   v1.38.0: `nativeSearchRows` (a flat `String[]`, 3 strings per row from `search_row_fields`)
-  and `nativeMetaFields` (metadata flat fields; `nativeMetaJson` until v1.40.1); 21 since
+  and `nativeMetaJson` (metadata JSON text; replaced in v1.41.0 by `nativeMetaFields`, flat fields); 21 since
   v1.37.0 (flat since v1.37.1): `nativeParseTree` (a flat `String[]`, 4 strings per row from
   `tree_row_fields`) and `nativeFirstFile`;
   since v1.36.0 `nativeSha256File`, `nativeSha256Fd`, `nativeVerifyManifest`; hash results cross

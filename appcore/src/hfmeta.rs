@@ -206,7 +206,7 @@ pub fn meta(id: &str, body: &str, splits_body: &str) -> Option<Meta> {
 /// per config file. `CoreNative.metaFields` and `Datasets.metaFromFields` are the matching
 /// readers.
 pub fn meta_fields(m: &Meta) -> Vec<String> {
-    let mut out = Vec::with_capacity(16 + m.configs.len() + m.splits.len() + m.config_files.len() * 4);
+    let mut out = Vec::with_capacity(9 + m.configs.len() + m.splits.len() + m.config_files.len() * 4);
     out.push(m.id.clone());
     out.push(m.sha.clone());
     out.push(m.license.clone());

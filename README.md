@@ -26,7 +26,7 @@ engine/                     C++17 binary engine + JNI bridge
     jni.cpp                 session, streaming training loop, checkpoints, generation, JNI API
   host/host_main.cpp        desktop validation harness (spec, micro-training, checkpoint roundtrip)
 appcore/                    Rust core crate (ima_core, libima_core.so): migrated core logic behind JNI (System checks; SHA-256 + manifest verify; HF tree, metadata/search and saved Datasets JSON)
-  src/lib.rs                System checks functions + host unit tests; src/hash.rs SHA-256 + verify_manifest; src/hf.rs HF tree JSON parse; src/hfmeta.rs HF search and metadata JSON; src/prefs.rs saved Datasets JSON; src/bridge.rs JNI exports; examples/bench.rs host benchmark
+  src/lib.rs                System checks functions + host unit tests; src/hash.rs SHA-256 + verify_manifest; src/hf.rs HF tree JSON parse; src/hfmeta.rs HF search and typed metadata; src/prefs.rs saved Datasets JSON; src/bridge.rs JNI exports; examples/bench.rs host benchmark
 tools/HashBench.java       Java MessageDigest baseline of the hash code replaced in v1.36.0; tools/TreeBench.java org.json baseline of the tree parse replaced in v1.37.0; tools/MetaBench.java org.json baseline of the search rows and metadata replaced in v1.38.0; tools/SavedBench.java org.json baseline of the saved Datasets JSON replaced in v1.39.0; tools/CoreBench.java JNI benchmark
 tokenizer/                  pure-Rust byte-level BPE (Android-portable Gigatoken-compatible design)
   src/lib.rs                trainer, vocabulary format + version-lock hash, streaming encode, JNI
@@ -588,7 +588,7 @@ cd ..
 # 3. APK
 ./gradlew assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew assembleRelease   # signed with keystore/ima-release.jks (passwords in keystore.properties)
-./gradlew testDebugUnitTest # host JVM unit tests (152; CoreFormsTest, CoreSavedTest, CoreMetaTest, CoreHfTest, CoreHashTest, SystemChecksTest, ConfigSplitIndexTest, PrototypeTextTest, PrototypeStoreTest, StreamIdentityTest, TrainingFormTest, ExperimentDefsTest, ExperimentFormTest, RestoreIndexTest, TrainingExtrasTest, VocabularyFormTest, DatasetsFormTest, NetErrorTest, DatasetsResultsTest, DownloadTextTest, SystemChecksTest, HfAuthTest, DatasetSummaryTest, CpuSamplerTest; testDebugUnitTest first runs `cargo build --release --locked --lib` in `appcore/` so SystemChecksTest tests the Rust core through JNI on the host JVM)
+./gradlew testDebugUnitTest # host JVM unit tests (153; CoreFormsTest, CoreSavedTest, CoreMetaTest, CoreHfTest, CoreHashTest, SystemChecksTest, ConfigSplitIndexTest, PrototypeTextTest, PrototypeStoreTest, StreamIdentityTest, TrainingFormTest, ExperimentDefsTest, ExperimentFormTest, RestoreIndexTest, TrainingExtrasTest, VocabularyFormTest, DatasetsFormTest, NetErrorTest, DatasetsResultsTest, DownloadTextTest, SystemChecksTest, HfAuthTest, DatasetSummaryTest, CpuSamplerTest; testDebugUnitTest first runs `cargo build --release --locked --lib` in `appcore/` so SystemChecksTest tests the Rust core through JNI on the host JVM)
 ```
 
 Installable build for the phone: `dist/IMA-Trainer-1.40.1.apk`
@@ -610,6 +610,7 @@ release from `api.github.com/repos/kengineerog/phonetrainerapp/releases/latest`.
 
 | Release | APK | Size | SHA-256 |
 |---|---|---:|---|
+| [v1.41.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.41.0) | `IMA-Trainer-1.41.0.apk` | 12,473,901 bytes | `1d3244071c51391c5fd52d8232ad261907c010267380e7c6d61cddbd1a27d0a2` |
 | [v1.40.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.40.1) | `IMA-Trainer-1.40.1.apk` | 12,469,809 bytes | `04fa17d1882338d5eccc825786613114f7c1e25927f9e1e3fdd836081255dab7` |
 | [v1.40.0](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.40.0) | `IMA-Trainer-1.40.0.apk` | 12,468,985 bytes | `5b3eca7c9a321ba5d24ffc2612e8fbd1a71c258de1056c250ae998d5e2daa1a0` |
 | [v1.39.1](https://github.com/kengineerog/phonetrainerapp/releases/tag/v1.39.1) | `IMA-Trainer-1.39.1.apk` | 12,391,577 bytes | `7d76562bb3d34c65fb14aa684109892b20dc882bffa7382993285ab19fec373b` |

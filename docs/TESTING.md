@@ -890,7 +890,7 @@ verified build): 11,625,772 bytes, SHA-256
 - APK: 12,473,901 B, SHA-256 `1d3244071c51391c5fd52d8232ad261907c010267380e7c6d61cddbd1a27d0a2`,
   versionName 1.41.0, versionCode 71, cert `ee3194a2471a1c0b80b4a37dfebd512a9b3ac41e5737a500d1ef62260dc40853`,
   ABIs arm64-v8a + x86_64, packaged `libima_core.so` sizes 645,056 / 722,928 B.
-- Benchmarks (host Windows x86_64, one session 2026-12-27; pure Rust 3 warm-up + 7 runs, Java
+- Benchmarks (host Windows x86_64, one session 2026-12-27; pure Rust 3 warm-up + 15 runs, Java
   org.json 4 + 7, JNI 3 + 15; saved responses of step 3b; world readable, `CoreNative.metaFields`
   through JNI against the host library). Field digest SHA-256 equal in Java org.json
   (`tools/MetaBench.java`), pure Rust (`examples/bench.rs`, `IMA_META_BENCH`) and JNI

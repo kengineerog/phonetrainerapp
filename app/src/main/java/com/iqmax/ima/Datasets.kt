@@ -182,7 +182,10 @@ object Datasets {
     /**
      * Reads the flat field list of `CoreNative.metaFields` into a [Meta]. Fewer than 6 fields
      * (empty = the core could not parse the metadata body, or the call failed) is the "parse
-     * error" result; a short or odd list never throws (missing fields stay defaults).
+     * error" result. Any other list never throws: an absent, negative or non-numeric count reads
+     * as 0, counts are capped to the list size, missing items stay empty and a list truncated
+     * before a count slot reads that slot as an item (safe and bounded; only a broken core
+     * result can cause it).
      */
     internal fun metaFromFields(f: List<String>): Meta {
         if (f.size < 6) return Meta(ok = false, error = "parse error")

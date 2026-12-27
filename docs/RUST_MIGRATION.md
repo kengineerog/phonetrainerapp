@@ -746,7 +746,7 @@ benchmark exists.
 ### Step 4a (dataset metadata read, v1.41.0)
 
 Same saved API responses as step 3b, one host session 2026-12-27 (Windows x86_64; pure Rust and
-Java org.json 3-4 warm-up + 7 runs, JNI 3 warm-up + 15 runs). Field digest = SHA-256 over the
+JNI 3 warm-up + 15 runs, Java org.json 4 warm-up + 7 runs). Field digest = SHA-256 over the
 canonical fields (id, sha, license, gated, lastModified, downloads, configs, splits,
 configFiles); it is equal in all three paths and equal to the v1.38.0 field digests. Search
 digest `7d761687…` equal in all three.
@@ -760,12 +760,14 @@ digest `7d761687…` equal in all three.
 | `allenai/dolma` (2,061 + 85; 0 / 0 / 0) | 0.224 / 0.154 ms | 0.02 / 0.02 ms | 0.05 / 0.05 ms | 9 | `51df07c1…` equal |
 
 The Java numbers are from this session (the v1.38.0 table had 1.627 / 8.654 / 0.736 / 0.296 /
-0.346 ms mean); compare within the table. The 85-byte splits bodies are the saved
-`{"error": ...}` responses for the viewer-disabled datasets. The JNI path returns the flat field
-array the Kotlin `Meta` is built from (the old JSON text output and its byte count are gone);
-the JNI time covers the call, the `String[]` and the Kotlin `List` copy, not the `Meta` decode.
-Small inputs are noisy; host only, no phone benchmark exists. Reading: about 5-8× faster pure
-and 2-5× through JNI in this session for the larger inputs; the step is for one core in Rust.
+0.346 ms mean); compare within the table. The 85-byte splits body is the saved `{"error": ...}`
+response of `allenai/dolma` (viewer disabled), reused for lmsys-chat-1m and
+Trelis/tiny-shakespeare as a same-length error input (no served names, result unaffected). The
+JNI path returns the flat field array the Kotlin `Meta` is built from (the old JSON text output
+and its byte count are gone); the JNI time covers the call, the `String[]` and the Kotlin `List`
+copy, not the `Meta` decode. Small inputs are noisy; host only, no phone benchmark exists.
+Reading: in this session wikitext was 7.9× faster pure and 4.9× through JNI, github-code 3.9×
+and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core in Rust.
 
 ## Roadmap (each step is one release: code, build, emulator check, docs, push)
 

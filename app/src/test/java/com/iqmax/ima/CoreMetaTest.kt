@@ -246,4 +246,33 @@ class CoreMetaTest {
             "{\"id\":\"Trelis/tiny-shakespeare\",\"sha\":\"s\",\"gated\":false,\"downloads\":4689,\"cardData\":{\"tags\":[\"text-generation\"]}}", "")
         assertEquals(listOf("Trelis/tiny-shakespeare", "s", "(not declared in cardData)", "false", "", "4689", "0", "0", "0"), t)
     }
+
+    @Test fun metaFromFieldsIsFailSafeOnShortAndOddLists() {
+        val head = listOf("org/ds", "abc", "mit", "false", "2024", "7")
+        // Fewer than 6 fields (empty = unparseable body or failed call) is the parse error result.
+        for (n in 0..5) assertEquals(Datasets.Meta(ok = false, error = "parse error"), Datasets.metaFromFields(List(n) { "x" }))
+        // Header only: header fields kept, absent counts read as 0, lists empty.
+        assertEquals(Datasets.Meta(ok = true, id = "org/ds", sha = "abc", license = "mit", gated = "false",
+            lastModified = "2024", downloads = 7), Datasets.metaFromFields(head))
+        // Non-numeric downloads and counts read as 0; negative counts read as 0.
+        assertEquals(Datasets.Meta(ok = true, id = "org/ds", sha = "abc", license = "mit", gated = "false",
+            lastModified = "2024", downloads = 0), Datasets.metaFromFields(listOf("org/ds", "abc", "mit", "false", "2024", "x") + "x"))
+        val neg = Datasets.metaFromFields(head + listOf("-2", "1", "train", "-5"))
+        assertEquals(emptyList<String>(), neg.configs)
+        assertEquals(listOf("train"), neg.splits)
+        assertEquals(emptyList<Datasets.Meta.ConfigFile>(), neg.configFiles)
+        // Huge counts are capped to the list size and consume only real fields (no long loop, no throw);
+        // a count slot read as an item is harmless for a broken core result.
+        val big = Datasets.metaFromFields(head + listOf("999999999", "c1", "999999999", "s1"))
+        assertEquals(listOf("c1", "999999999", "s1"), big.configs)
+        assertEquals(emptyList<String>(), big.splits)
+        assertEquals(emptyList<Datasets.Meta.ConfigFile>(), big.configFiles)
+        // A list truncated inside the config file triples and a trailing extra field never throw.
+        val cut = Datasets.metaFromFields(head + listOf("0", "0", "2", "main", "train"))
+        assertEquals(listOf(Datasets.Meta.ConfigFile("main", "train", ""), Datasets.Meta.ConfigFile("", "", "")), cut.configFiles)
+        val odd = Datasets.metaFromFields(head + listOf("0", "0", "0", "extra"))
+        assertTrue(odd.ok)
+        assertEquals(emptyList<String>(), odd.configs)
+        assertEquals(emptyList<Datasets.Meta.ConfigFile>(), odd.configFiles)
+    }
 }
