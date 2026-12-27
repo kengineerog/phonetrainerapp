@@ -15,8 +15,16 @@
 //! characters except `/`), `**` (any characters except the Java regex line terminators `\n`,
 //! `\r`, U+0085, U+2028 and U+2029, because the replaced Kotlin code built `.*` without DOTALL)
 //! and `?` (one character except `/`); all other characters are literal (the replaced code
-//! escaped them with `Regex.escape`). The config and split lists are normalized: empty names are
-//! dropped, duplicates keep their first position.
+//! escaped them with `Regex.escape`). The tokens are matched by a dynamic-programming matcher
+//! (no recursion, no backtracking), so a card glob with many `*` or `**` tokens cannot take
+//! exponential time on a long file name.
+//!
+//! One deliberate difference from the replaced Kotlin code: a literal non-BMP character in a
+//! glob (for example an emoji) matches that character here as one character; the old
+//! `Regex.escape` call quoted each UTF-16 half separately (`\Q…\E\Q…\E`), so such a glob never
+//! matched. Literal characters still count in UTF-16 code units for the tie rule, and `?`, `*`
+//! and `**` behave the same. The config and split lists are normalized: empty names are dropped,
+//! duplicates keep their first position.
 //!
 //! All rules and texts are owned here; the Kotlin class is a thin wrapper over
 //! `CoreNative.configSplit*`, and `ConfigSplitIndexTest` is the parity oracle through the host
@@ -134,15 +142,14 @@ fn literal_count(g: &str) -> usize {
 
 /// Tokens of a glob string: `**` (a pair of stars), `*`, `?`, or one literal character.
 fn compile_glob(g: &str) -> Vec<Tok> {
-    let chars: Vec<char> = g.chars().collect();
-    let mut toks = Vec::with_capacity(chars.len());
-    let mut i = 0;
-    while i < chars.len() {
-        match chars[i] {
+    let mut toks = Vec::with_capacity(g.len());
+    let mut it = g.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
             '*' => {
-                if i + 1 < chars.len() && chars[i + 1] == '*' {
+                if it.peek() == Some(&'*') {
+                    it.next();
                     toks.push(Tok::Any);
-                    i += 1;
                 } else {
                     toks.push(Tok::Seg);
                 }
@@ -150,7 +157,6 @@ fn compile_glob(g: &str) -> Vec<Tok> {
             '?' => toks.push(Tok::One),
             c => toks.push(Tok::Lit(c)),
         }
-        i += 1;
     }
     toks
 }
@@ -160,39 +166,38 @@ fn line_terminator(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
-/// Full match of the glob tokens against `text` starting at token `ki` and character `ti`.
-fn glob_here(toks: &[Tok], text: &[char], ti: usize, ki: usize) -> bool {
-    if ki == toks.len() {
-        return ti == text.len();
+/// Full match of the glob tokens against `text`: dynamic programming over the token positions,
+/// `O(tokens * characters)` time and `O(tokens)` memory, no recursion and no backtracking.
+fn glob_match(toks: &[Tok], text: &[char]) -> bool {
+    let m = toks.len();
+    // dp[j]: toks[..j] match the text prefix read so far.
+    let mut dp = vec![false; m + 1];
+    let mut ndp = vec![false; m + 1];
+    dp[0] = true;
+    for j in 1..=m {
+        dp[j] = dp[j - 1] && matches!(toks[j - 1], Tok::Seg | Tok::Any);
     }
-    match &toks[ki] {
-        Tok::Lit(c) => ti < text.len() && text[ti] == *c && glob_here(toks, text, ti + 1, ki + 1),
-        Tok::One => ti < text.len() && text[ti] != '/' && glob_here(toks, text, ti + 1, ki + 1),
-        Tok::Seg => {
-            let mut j = ti;
-            loop {
-                if glob_here(toks, text, j, ki + 1) {
-                    return true;
-                }
-                if j >= text.len() || text[j] == '/' {
-                    return false;
-                }
-                j += 1;
-            }
+    for &c in text {
+        ndp[0] = false;
+        for j in 1..=m {
+            ndp[j] = match &toks[j - 1] {
+                Tok::Lit(l) => dp[j - 1] && *l == c,
+                Tok::One => dp[j - 1] && c != '/',
+                Tok::Seg => ndp[j - 1] || (dp[j] && c != '/'),
+                Tok::Any => ndp[j - 1] || (dp[j] && !line_terminator(c)),
+            };
         }
-        Tok::Any => {
-            let mut j = ti;
-            loop {
-                if glob_here(toks, text, j, ki + 1) {
-                    return true;
-                }
-                if j >= text.len() || line_terminator(text[j]) {
-                    return false;
-                }
-                j += 1;
-            }
-        }
+        std::mem::swap(&mut dp, &mut ndp);
     }
+    dp[m]
+}
+
+/// True when `base` starts with the split name `s` followed by `-`, `.` or `_`
+/// (`train-00000-of-00001.parquet`, `test.csv`, `val_0.parquet`).
+fn starts_with_split(base: &str, s: &str) -> bool {
+    base.len() > s.len()
+        && base.starts_with(s)
+        && matches!(base.as_bytes()[s.len()], b'-' | b'.' | b'_')
 }
 
 struct Pat {
@@ -202,91 +207,74 @@ struct Pat {
     split: String,
 }
 
-/// A compiled resolver over normalized config and split names and the card patterns.
-pub struct Index {
-    configs: Vec<String>,
-    splits: Vec<String>,
-    patterns: Vec<Pat>,
-}
-
-impl Index {
-    /// Build the index: empty config/split names are dropped, duplicates keep their first
-    /// position; patterns without a path or without a config are ignored.
-    pub fn new(configs: &[String], splits: &[String], patterns: &[Pattern]) -> Index {
-        let compiled = patterns
-            .iter()
-            .filter(|p| !p.path.is_empty() && !p.config.is_empty())
-            .map(|p| Pat {
-                toks: compile_glob(&p.path),
-                literal: literal_count(&p.path),
-                config: p.config.clone(),
-                split: p.split.clone(),
-            })
-            .collect();
-        Index { configs: normalize(configs), splits: normalize(splits), patterns: compiled }
-    }
-
-    /// Config and split of one repository file path (`""` for a part that is not identified).
-    pub fn resolve(&self, path: &str) -> (String, String) {
-        let clean = path.trim_matches('/');
-        let text: Vec<char> = clean.chars().collect();
-        let mut config = String::new();
-        let mut split = String::new();
-        let mut best: Option<&Pat> = None;
-        for p in &self.patterns {
-            if glob_here(&p.toks, &text, 0, 0) && best.map_or(true, |b| p.literal > b.literal) {
-                best = Some(p);
-            }
-        }
-        if let Some(p) = best {
-            config = p.config.clone();
-            split = p.split.clone();
-        }
-        let segs: Vec<&str> = clean.split('/').collect();
-        let base = *segs.last().unwrap_or(&"");
-        if !is_data_name(base) {
-            return (config, split);
-        }
-        if split.is_empty() {
-            // File names such as train-00000-of-00001.parquet, train.csv or test.jsonl, then folders.
-            let mut in_name: Option<&String> = None;
-            for s in &self.splits {
-                if base == s.as_str()
-                    || base.starts_with(&format!("{}-", s))
-                    || base.starts_with(&format!("{}.", s))
-                    || base.starts_with(&format!("{}_", s))
-                {
-                    if in_name.map_or(true, |b| s.encode_utf16().count() > b.encode_utf16().count()) {
-                        in_name = Some(s);
-                    }
-                }
-            }
-            if let Some(s) = in_name {
-                split = s.clone();
-            } else {
-                for i in (0..segs.len().saturating_sub(1)).rev() {
-                    if self.splits.iter().any(|s| s == segs[i]) {
-                        split = segs[i].to_string();
-                        break;
-                    }
-                }
-            }
-        }
-        if config.is_empty() {
-            let dirs = &segs[..segs.len() - 1];
-            if let Some(d) = dirs.iter().rev().find(|d| self.configs.iter().any(|c| c == *d)) {
-                config = (*d).to_string();
-            } else if self.configs.len() == 1 {
-                config = self.configs[0].clone();
-            }
-        }
-        (config, split)
-    }
-}
-
-/// Build an index and resolve `path` in one call (the JNI bridge path).
+/// Config and split of one repository file path (`""` for a part that is not identified).
+///
+/// The globs are compiled for the call; the JNI bridge resolves one path per call
+/// (`DatasetsScreen` asks for one row at a time), so no index state is kept between calls.
 pub fn resolve(configs: &[String], splits: &[String], patterns: &[Pattern], path: &str) -> (String, String) {
-    Index::new(configs, splits, patterns).resolve(path)
+    let configs = normalize(configs);
+    let splits = normalize(splits);
+    // Empty config/split names are dropped, duplicates keep their first position; patterns
+    // without a path or without a config are ignored.
+    let compiled: Vec<Pat> = patterns
+        .iter()
+        .filter(|p| !p.path.is_empty() && !p.config.is_empty())
+        .map(|p| Pat {
+            toks: compile_glob(&p.path),
+            literal: literal_count(&p.path),
+            config: p.config.clone(),
+            split: p.split.clone(),
+        })
+        .collect();
+    let clean = path.trim_matches('/');
+    let text: Vec<char> = clean.chars().collect();
+    let mut config = String::new();
+    let mut split = String::new();
+    let mut best: Option<&Pat> = None;
+    for p in &compiled {
+        if glob_match(&p.toks, &text) && best.map_or(true, |b| p.literal > b.literal) {
+            best = Some(p);
+        }
+    }
+    if let Some(p) = best {
+        config = p.config.clone();
+        split = p.split.clone();
+    }
+    let segs: Vec<&str> = clean.split('/').collect();
+    let base = *segs.last().unwrap_or(&"");
+    if !is_data_name(base) {
+        return (config, split);
+    }
+    if split.is_empty() {
+        // File names such as train-00000-of-00001.parquet, train.csv or test.jsonl, then folders.
+        let mut in_name: Option<&String> = None;
+        for s in &splits {
+            if base == s.as_str() || starts_with_split(base, s) {
+                if in_name.map_or(true, |b| s.encode_utf16().count() > b.encode_utf16().count()) {
+                    in_name = Some(s);
+                }
+            }
+        }
+        if let Some(s) = in_name {
+            split = s.clone();
+        } else {
+            for i in (0..segs.len().saturating_sub(1)).rev() {
+                if splits.iter().any(|s| s == segs[i]) {
+                    split = segs[i].to_string();
+                    break;
+                }
+            }
+        }
+    }
+    if config.is_empty() {
+        let dirs = &segs[..segs.len() - 1];
+        if let Some(d) = dirs.iter().rev().find(|d| configs.iter().any(|c| c == *d)) {
+            config = (*d).to_string();
+        } else if configs.len() == 1 {
+            config = configs[0].clone();
+        }
+    }
+    (config, split)
 }
 
 #[cfg(test)]
@@ -414,6 +402,28 @@ mod tests {
         // The last config folder wins; the single-config rule applies only to exactly one config.
         let cs = v(&["a", "b"]);
         assert_eq!(r(&cs, &[], &[], "a/b/train.csv"), "b/");
+    }
+
+    #[test]
+    fn non_bmp_literals_and_many_stars() {
+        // A literal non-BMP character in a glob matches as one character (deliberate difference:
+        // the old Kotlin Regex.escape quoted each UTF-16 half, so `\u{1F600}*` never matched it).
+        let emoji = [pat("\u{1F600}*", "emoji", "s1")];
+        assert_eq!(r(&[], &[], &emoji, "\u{1F600}x"), "emoji/s1");
+        assert_eq!(r(&[], &[], &emoji, "data/\u{1F600}/x.csv"), "/");
+        let nested = [pat("data/\u{1F600}.csv", "e", "s1")];
+        assert_eq!(r(&[], &[], &nested, "data/\u{1F600}.csv"), "e/s1");
+        // `?` is one character (a whole emoji), `*` crosses it; the literal count stays in UTF-16
+        // code units, so `*\u{1F600}` and `\u{1F600}*` tie (2 each) and the earlier pattern wins.
+        assert_eq!(resolve(&[], &[], &[pat("?", "e", "s1")], "\u{1F600}").1, "s1");
+        assert_eq!(resolve(&[], &[], &[pat("a*b", "e", "s1")], "a\u{1F600}b").1, "s1");
+        let tie = [pat("*\u{1F600}", "first", "s1"), pat("\u{1F600}*", "second", "s2")];
+        assert_eq!(r(&[], &[], &tie, "\u{1F600}"), "first/s1");
+        // Many `**` tokens: the matcher is dynamic programming, so this is fast and correct.
+        let many = [pat("**a**a**a**a**a**a**a**a**a**a**b", "m", "s1")];
+        assert_eq!(resolve(&[], &[], &many, &"a".repeat(80)).1, "");
+        assert_eq!(resolve(&[], &[], &many, &format!("{}b", "a".repeat(40))).1, "s1");
+        assert_eq!(resolve(&[], &[], &many, &format!("{}b", "a".repeat(80))).1, "s1");
     }
 
     #[test]
