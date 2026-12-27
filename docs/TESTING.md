@@ -49,17 +49,16 @@ classes under test (`TrainingForm`, `TrainingExtras`, `ExperimentForm`, `Vocabul
 `android.content.Context` for `load`/`save` only, and since v1.30.1 these call `PrefsJson`
 (`Storage.prefs`); the parse, clamp and JSON code they test runs on the host JVM.
 Since v1.35.0 the Rust core crate `appcore/` has host unit tests (`cargo test --release` in
-`appcore/`): 50 since v1.45.1 (35 since v1.40.0, 27 since v1.39.1, 26 since v1.39.0, 23 since v1.38.1, 22 since v1.38.0, 19 since v1.37.1, 14 since v1.36.0) — numbers
-and mask, storage targets, dataset share, token row and result, GPU stages, CPU and RAM, JNI
-field order, 8 hash and manifest, 5 HF tree, 4 HF metadata/search, 4 saved Datasets JSON tests,
-8 saved screen-form tests (`forms.rs`), 2 shared field-reader tests (`jsonfields.rs`), 4
-streamidentity tests and 3 restore-index tests (`hash.rs`, `hf.rs`, `hfmeta.rs`, `prefs.rs`,
-`streamidentity.rs`, `restoreindex.rs`); the
-`forms.rs` tests add the org.json numeric-string gate cases in v1.40.1 and run through the
-moved `jsonfields.rs` readers since v1.45.1
-(known SHA-256 vectors, trickling and interrupted readers, error results, descriptor ownership,
+`appcore/`): 50 since v1.45.1 (35 since v1.40.0, 27 since v1.39.1, 26 since v1.39.0, 23 since v1.38.1, 22 since v1.38.0, 19 since v1.37.1, 14 since v1.36.0) — 7 system-check tests
+(`lib.rs`; numbers and mask, storage targets, dataset share, token row and result, GPU stages,
+CPU and RAM, JNI field order), 7 hash and manifest (8 on Unix hosts, where the descriptor test
+also runs), 5 HF tree, 4 HF metadata/search, 4 saved Datasets JSON tests, 8 saved screen-form
+tests (`forms.rs`), 2 download status tests, 4 config/split tests, 3 restore-index tests,
+4 streamidentity tests and 2 shared field-reader tests (`jsonfields.rs`). The `hash.rs` tests
+cover known SHA-256 vectors, trickling and interrupted readers, error results, descriptor ownership,
 valid/CRLF manifest, bad lines, duplicates, missing file, hash mismatch, blob sizes, empty
-`state.json`, engram magic). The Gradle task `buildCoreHost` builds the host library before
+`state.json`, engram magic; the `forms.rs` tests add the org.json numeric-string gate cases in
+v1.40.1 and run through the moved `jsonfields.rs` readers since v1.45.1. The Gradle task `buildCoreHost` builds the host library before
 `testDebugUnitTest`; the host benchmarks are `cargo run --release --example bench` in `appcore/`
 (pure Rust, including the 64 MiB SHA-256 and `verify_manifest` workloads, the tree bench with
 `IMA_TREE_BENCH`, the metadata/search bench with `IMA_META_BENCH` and the saved-results bench
