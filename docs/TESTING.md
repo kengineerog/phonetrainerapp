@@ -18,7 +18,7 @@ real command output or emulator UI dumps; nothing here is estimated.
 The Android app module has twenty-three JVM unit-test classes since v1.40.0 (twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
 (9 tests, pure Kotlin, added in v1.11.0), `PrototypeTextTest` (54 tests since v1.27.1, added in v1.16.0),
 `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
-`File` overloads of `PrototypeStore`), `StreamIdentityTest` (6 tests, added in v1.19.0,
+`File` overloads of `PrototypeStore`), `StreamIdentityTest` (7 tests since v1.45.0, added in v1.19.0,
 temporary directories and stream files for the `stream.json` sidecar and the SHA-256
 calculation) and `TrainingFormTest` (5 tests since v1.28.1, added in v1.28.0: defaults, stored-form round trip,
 engine config JSON `configJson` with the gating rules, max chunks 0 = all, clamping and
@@ -28,7 +28,7 @@ text is not empty, `needsTwoFiles` equals "any arm uses file B", `chunkTokensInd
 the four chunk-token choices) and `ExperimentFormTest` (4 tests, added in v1.29.0: defaults,
 JSON round trip, clamping and per-field fallback including non-string file keys and the
 1024-character limit, stored experiment ids checked against the catalog) and `RestoreIndexTest`
-(4 tests, added in v1.29.1: a listed key wins over the previous position; a deleted or unknown
+(7 tests since v1.44.0, added in v1.29.1: a listed key wins over the previous position; a deleted or unknown
 key falls back to the previous position clamped, the first item after a rebuild; a shorter list
 clamps; an empty list gives 0), `TrainingExtrasTest` (5 tests since v1.30.1, added in v1.30.0: defaults and
 per-field fallback including non-string values and an intentionally empty prompt, round trip,

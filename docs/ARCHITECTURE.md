@@ -635,7 +635,8 @@ non-BMP glob characters match as one character); step 4d (v1.44.0) added `src/re
   `to_json` writes the fields as given. The org.json 20240303 number rules are shared with
   `forms.rs` (`decimal_low_ex(text, string_value, bits)`, `opt_int`, `opt_long`). Deliberate
   differences: strict serde JSON; a duplicate key keeps the last value; a JSON number used as
-  `name` takes the core's number text. 3 host unit tests. Kotlin caller: `StreamIdentity`
+  `name` takes the core's number text; an object or array used as `name` takes sorted keys where
+  org.json keeps insertion order. 3 host unit tests. Kotlin caller: `StreamIdentity`
   (`StreamIdentity.kt`: data class, `short()`, `read`, `write` and `hash*` stay Kotlin; `parse`
   and `toJson` call `CoreNative.streamIdentityParse` / `streamIdentityJson`).
 * `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (54 functions since

@@ -776,8 +776,9 @@ oracle. Moving it first removes `org.json` from the stream-identity path.
 - Deliberate differences from org.json 20240303: serde_json is strict on malformed JSON (no
   single quotes, unquoted keys, trailing commas or trailing text); an object with a duplicate
   key keeps the last value here where org.json throws; a JSON number used as `name` takes the
-  core's number text (`1e2` → `1e+2`) where org.json prints `1E+2`. No sidecar written by the
-  app hits these cases.
+  core's number text (`1e2` → `1e+2`) where org.json prints `1E+2`; an object or array used as
+  `name` takes its compact JSON text with sorted keys here where org.json keeps insertion order.
+  No sidecar written by the app hits these cases.
 - No benchmark: the sidecar is read once per checkpoint shown; the step is for one core in
   Rust, not for speed.
 - Checks: build 524 (3m 28s, 0 warnings, 163 JVM tests in 23 classes), 47 Rust tests on
