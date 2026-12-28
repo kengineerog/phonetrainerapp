@@ -794,10 +794,15 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   array into the CSV text of the Dashboard `Export history (CSV)` button: `CSV_HEADER` (17 columns),
   one row per object entry with the same org.json readers and defaults, empty cells for not-measured
   values, RFC 4180 quoting for text cells with `,`, `"`, CR or LF, non-object entries skipped, header
-  only for no object entry or invalid text. 8 host unit tests. Used by
+  only for no object entry or invalid text. Since v1.49.42 every cell is built from one `CSV_COLUMNS`
+  table (`CsvKind` with reader and default; `csv_measured` / `csv_rate`; a test pins the columns to
+  [CSV_HEADER] and the keys to the 17 fields of `entry_value`). 9 host unit tests. Used by
   `CoreNative.historyEntry` (host tests and the append rule; the `PrototypeStore` wrapper was
   removed in v1.49.9), `CoreNative.historyAppend` (`PrototypeStore.appendHistory`) and
-  `CoreNative.historySeed` (`PrototypeStore.loadHistory`).
+  `CoreNative.historySeed` (`PrototypeStore.loadHistory`). Since v1.49.41 `CoreNative.historyCsv`
+  (`PrototypeReport.historyCsv` → `PrototypeHistoryText.csvText`) feeds the Dashboard `Export history (CSV)`
+  dialog (`historyCsvDialog`); its `Save file…` button opens the system document picker (`createDoc`,
+  `text/csv`, `PickAction.EXPORT_HISTORY_CSV`) and `DashboardScreen.onPick` writes the CSV text (v1.49.42).
   `jsonfields.rs` gains `opt_double` = org.json `optDouble` (2 new tests; hex float strings are
   the documented difference).
 * `appcore/src/protoeval.rs` (v1.49.10, step 4i; audit follow-up v1.49.11): `normalize_mask(mask)` (2..256,000 else 0),
@@ -997,8 +1002,8 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (791,528 B) and `x86_64`
-  (891,816 B) since v1.49.41 (`ima_core` 0.24.0; 782,712 / 879,656 B in v1.49.25–v1.49.40; 780,224 / 878,408 B in v1.49.19–v1.49.24), NDK 28.2.13676358, Android 29, 105 JNI exports.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (788,920 B) and `x86_64`
+  (887,560 B) since v1.49.42 (`ima_core` 0.24.1; 791,528 / 891,816 B in v1.49.41; 782,712 / 879,656 B in v1.49.25–v1.49.40; 780,224 / 878,408 B in v1.49.19–v1.49.24), NDK 28.2.13676358, Android 29, 105 JNI exports.
   Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the

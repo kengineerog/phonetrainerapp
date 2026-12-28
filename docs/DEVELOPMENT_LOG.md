@@ -5,6 +5,83 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.42: audit follow-up — one CSV schema table, real .csv save (SAF), CSV dialog with its own buttons and toast
+
+### 1. What problem or opportunity was identified
+The v1.49.41 audit (SPEC 7 / DESIGN 7 / CORRECTNESS 8 / QUALITY 7) named concrete gaps in the new
+run-history CSV export: no `.csv` file ever left the app (the shared dialog shares `text/plain`); the
+17-field CSV schema was written twice in `protohistory.rs` plus the header string with nothing enforcing
+the order; `csv_number(v, bool)` had six `true` and one `false` call sites; the shared dialog toasted
+`Report copied to clipboard`; and `No run history saved yet` was misleading when the build failed.
+
+### 2. What was investigated
+`protohistory.rs` (entry_value fields, `csv`, existing tests), `Ui.kt` `textReportDialog`, the SAF
+export pattern of `CheckpointsScreen` (`createDoc`, `onPick`, `PickAction`, `REQ_CREATE`),
+`MainActivity.createDoc` and `onActivityResult`, and `DashboardScreen` showReport/showHistoryCsv and
+the history holder button.
+
+### 3. What changes were implemented
+- Rust: `CSV_COLUMNS` table + `CsvKind` + `csv_cell`, named `csv_measured` / `csv_rate`; new test
+  `csv_columns_match_the_header_and_the_entry_fields` (89 Rust tests); `ima_core` 0.24.1.
+- `Ui.kt`: `reportTextScroll` helper, `copiedToast` parameter on `textReportDialog`, new
+  `historyCsvDialog(csv, onSave)` (Copy / Save file… / Close, toast `CSV copied to clipboard`).
+- `DashboardScreen.kt`: `showHistoryCsv` → `historyCsvDialog`; `saveHistoryCsv` → `createDoc` with
+  `text/csv` and `ima_run_history_MMdd_HHmmss.csv`; `onPick` writes the CSV (UTF-8) and toasts; failure
+  toast `Could not build the run history CSV`; `MainActivity.kt`: `PickAction.EXPORT_HISTORY_CSV`.
+- `CoreNative.kt`: KDoc names `CSV_HEADER` only; `libima_core.so` rebuilt for both ABIs; version 128 / 1.49.42.
+- Harness (outside the repo): `emu1542.py` (v1.49.42 checks, CSV dialog Copy / Save file… through the
+  system picker / Close, fresh Quick run, CSV dialog again); `loc1542.py` = `loc1541.py` with the new version text.
+
+### 4. Which files and components were affected
+Rust: `appcore/src/protohistory.rs`, `lib.rs`, `Cargo.toml`, `Cargo.lock`. Kotlin: `Ui.kt`,
+`DashboardScreen.kt`, `MainActivity.kt`, `CoreNative.kt`; `app/build.gradle.kts`;
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`; `dist/IMA-Trainer-1.49.42.apk`; docs. No change to
+the history rules, the CSV text format, the engine, the tokenizer or any stored format.
+
+### 5. Why the chosen implementation was appropriate
+One table makes the header, the row cells and the entry fields one schema: the new test fails if a
+field is added to `entry_value` without a column, or if the header order drifts. The CSV dialog is a
+small dedicated dialog beside the shared report dialog, so the reports keep Copy / Share / Close while
+the CSV gets its own Copy toast and a Save action; the save path reuses the app's existing SAF
+`createDoc` / `onPick` flow (same as checkpoint export) with no new dependency or permission, and writes
+exactly the CSV text the dialog shows.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --offline` → 89 tests passed, 0 failed (the 3 CSV tests unchanged and
+  green; new schema test).
+- Host JVM: 293 tests in 35 classes, 0 failed (`CoreHistoryTest` 11).
+- Build 574: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` → BUILD SUCCESSFUL in
+  6m 55s on the first run, EXIT=0, `grep -c '^w: '` = 0; log `g1542_first.log`.
+- APK: 12,668,777 B (was 12,667,953), SHA-256 `5812e2c72ecd33e24740448c91c9a6d390a43d3147828dd20b8f30490409d0c8`, versionCode 128 / 1.49.42, cert unchanged;
+  891 entries; 7 changed: `AndroidManifest.xml`, `META-INF/version-control-info.textproto`,
+  `assets/dexopt/baseline.prof` (2,178 → 2,441 B), `assets/dexopt/baseline.profm`, `classes.dex`
+  (9,048,664 → 9,051,336 B), `lib/arm64-v8a/libima_core.so` (791,528 → 788,920 B), `lib/x86_64/libima_core.so`
+  (891,816 → 887,560 B); the other four `.so` byte-identical. Kotlin 53 files / 10,599 lines (was 10,549);
+  tests 35 / 6,411 (unchanged); Rust core 18 files / 8,431 lines (was 8,356).
+- Emulator (main AVD `ima_test`, API 37, x86_64): On the API 37 x86_64 AVD with the 28 stored runs of v1.49.41 (install over v1.49.41: versionCode 127 → 128, versionName 1.49.42; pass 2 installed the same APK again): (1) Settings `Check now` stayed on `Up to date: v1.49.42`. (2) Dashboard history holder `RUN HISTORY — newest 6 of 28 runs` with the `Export history (CSV)` button → dialog `Run history (CSV)` with `COPY` / `SAVE FILE…` / `CLOSE`: the dialog text has 3,827 characters, 17 columns, 28 rows, every row 17 cells, first row `1798493330554,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.71408,9.01485,11262,proto_1228_132612,10.0393,9.01485,128,512` (screenshot `shot1542b_csv_before.png`). (3) `SAVE FILE…` opened the system document picker with the name `ima_run_history_1228_141902.csv` and its `SAVE` button; the app returned to the Dashboard; the file is at `/storage/0000-0000/ima_sd/ima_run_history_1228_141902.csv`, 3,827 bytes (same length as the dialog text), read back on the host: header 17 columns, 28 rows, 10 `fresh` and 18 `checkpoint` rows, first `proto_1228_132612`, last `proto_1227_170825`. (4) `COPY` closed the dialog (standard AlertDialog button; the toast text is not visible to the harness). (5) A fresh Quick run (`Start: fresh weights`, 512 tokens) reached `READY` at t=160 s with checkpoint `proto_1228_142025`; card `#1  12-28 14:23 · Quick 32 chunks · fresh weights / 512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015 / 3.71 tok/s · proto_1228_142025 · loss masked to 11,262 ids · probe 10.039→9.015 · same numbers as #2`. (6) The history holder read `newest 6 of 29 runs`; the CSV dialog had 3,947 characters and 29 rows with the new run first: `1798496585508,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.71053,9.01485,11262,proto_1228_142025,10.0393,9.01485,128,512` (screenshot `shot1542b_csv_after.png`); `CLOSE` closed the dialog (screenshot `shot1542b_dash_after.png`). The crash buffer held 1,065 lines from the harness's own `uiautomator` launcher (`IllegalStateException: UiAutomationService` under load), 0 `com.iqmax.ima` entries..
+- Locale check (`loc1542.py`): `loc1542.py` exited 0 (`LOCALE_VERDICT ... ok=True`): under `de-DE` 404 texts over seven tabs (Dashboard 101, Training 98, Hardware 63, Experiments 29, Checkpoints 51, Vocabulary 31, Settings 31) with no decimal comma and no non-ASCII digit; locale cleared → rows `0 / ∞ · session 0.0 s`, `0.000 tok/s · 0 ms/token`, `0.00e+00` (dot rows); under `ar-EG` the manual save name was `MANUAL_1228_143037` (ASCII) and the Checkpoints list read `MANUAL_1228_143037`, `PROTO_1228_142025`, `PROTO_1228_132612`, `MANUAL_1228_132104`, `MANUAL_1228_123019`, `MANUAL_1228_122314`; locale cleared again.
+- Updater: v1.49.42 Settings card: `Installed: v1.49.42 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.49.42 (latest release: v1.49.42).`, `Last check: 2026-12-28 14:15:55` after launch (6.5 s, no Settings re-open), and `Last check: 2026-12-28 14:17:04` after a tap on `Check now` (10.6 s, no Settings re-open). The first pass (before the emulator restart) read the same card at 14:03:32 after one Settings re-open..
+- Screenshots: `shot1542b_csv_before.png` (396,875 B): the `Run history (CSV)` dialog over the Dashboard, monospace header and 28 rows, buttons `SAVE FILE…`, `CLOSE`, `COPY` in accent green; `shot1542b_csv_after.png` (398,652 B): the same dialog with 29 rows, first row `1798496585508,32,fresh,,0,512,15.3133,...,proto_1228_142025,...`; `shot1542b_dash_after.png` (385,723 B): the Dashboard after `CLOSE` with `Latest valid: proto_1228_142025`, `512 tokens trained`, `Start: fresh weights`, `READY`..
+
+### 7. Results
+v1.49.42 released: code commit `c899233`, tag `v1.49.42`, release id `501527038`; dist commit
+`9d0ffdc` carries `dist/IMA-Trainer-1.49.42.apk` (12,668,777 B). 89 Rust tests, 293 host JVM tests in
+35 classes, build 574 in 6m 55s with 0 warnings. On the emulator: On the API 37 x86_64 AVD with the 28 stored runs of v1.49.41 (install over v1.49.41: versionCode 127 → 128, versionName 1.49.42; pass 2 installed the same APK again): (1) Settings `Check now` stayed on `Up to date: v1.49.42`. (2) Dashboard history holder `RUN HISTORY — newest 6 of 28 runs` with the `Export history (CSV)` button → dialog `Run history (CSV)` with `COPY` / `SAVE FILE…` / `CLOSE`: the dialog text has 3,827 characters, 17 columns, 28 rows, every row 17 cells, first row `1798493330554,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.71408,9.01485,11262,proto_1228_132612,10.0393,9.01485,128,512` (screenshot `shot1542b_csv_before.png`). (3) `SAVE FILE…` opened the system document picker with the name `ima_run_history_1228_141902.csv` and its `SAVE` button; the app returned to the Dashboard; the file is at `/storage/0000-0000/ima_sd/ima_run_history_1228_141902.csv`, 3,827 bytes (same length as the dialog text), read back on the host: header 17 columns, 28 rows, 10 `fresh` and 18 `checkpoint` rows, first `proto_1228_132612`, last `proto_1227_170825`. (4) `COPY` closed the dialog (standard AlertDialog button; the toast text is not visible to the harness). (5) A fresh Quick run (`Start: fresh weights`, 512 tokens) reached `READY` at t=160 s with checkpoint `proto_1228_142025`; card `#1  12-28 14:23 · Quick 32 chunks · fresh weights / 512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015 / 3.71 tok/s · proto_1228_142025 · loss masked to 11,262 ids · probe 10.039→9.015 · same numbers as #2`. (6) The history holder read `newest 6 of 29 runs`; the CSV dialog had 3,947 characters and 29 rows with the new run first: `1798496585508,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.71053,9.01485,11262,proto_1228_142025,10.0393,9.01485,128,512` (screenshot `shot1542b_csv_after.png`); `CLOSE` closed the dialog (screenshot `shot1542b_dash_after.png`). The crash buffer held 1,065 lines from the harness's own `uiautomator` launcher (`IllegalStateException: UiAutomationService` under load), 0 `com.iqmax.ima` entries.. The v1.49.41 release body
+is patched with the audit paragraph (scores and the gaps fixed here).
+
+### 8. What remains unresolved
+- Priority 2 (a learning lever beyond the current 1-bit prototype) and 3 (the declared-tensor list) remain open.
+- The clipboard content behind Copy was not read from the device (the dialog stays open and the toast code
+  is the shared pattern); Share as text was replaced by Save file… for the CSV dialog.
+- RFC 4180 quoting (comma, quote, newline in a checkpoint name) and the 32-entry cap in the export are
+  covered by Rust and host JVM tests only; the device names hold no such characters.
+- KDocs still mention release history in several files, and the same emulator paragraph is repeated across
+  the docs (named by the v1.49.39 audit; not changed this round).
+- TalkBack speech itself was not heard; `Install update` and the system installer screen were not tapped;
+  a physical phone and arm64 were not tested.
+
+---
+
 ## 2026-12-28 — v1.49.41: run-history CSV export for the automatic prototype (Rust core `protohistory::csv`, Dashboard button)
 
 ### 1. What problem or opportunity was identified

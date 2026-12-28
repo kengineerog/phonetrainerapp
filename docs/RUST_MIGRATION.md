@@ -1,19 +1,19 @@
 # Rust-first migration: evaluation, plan and step record (steps 1–4l, audit fixes)
 
-Updated: 2026-12-28 (v1.49.41: `ima_core` 0.24.0, 105 JNI exports, `libima_core.so` 791,528 / 891,816 B (rebuilt, run-history CSV); tokenizer crate unchanged; Rust core 8,356 lines, 88 tests on Windows (run in v1.49.41); Kotlin 53 files / 10,549 lines, 293 tests in 35 classes).
+Updated: 2026-12-28 (v1.49.42: `ima_core` 0.24.1, 105 JNI exports, `libima_core.so` 788,920 / 887,560 B (rebuilt, CSV schema table); tokenizer crate unchanged; Rust core 8,431 lines, 89 tests on Windows (run in v1.49.42); Kotlin 53 files / 10,599 lines, 293 tests in 35 classes).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.49.41)
+## Where the code is (v1.49.42)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 53 files, 10,549 lines | ART (JVM) | Gradle |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 53 files, 10,599 lines | ART (JVM) | Gradle |
 | Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 35 files, 6,411 lines, 293 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `src/protoformat.rs`, `src/protostream.rs`, `src/protoreport.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 8,356 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `src/protoformat.rs`, `src/protostream.rs`, `src/protoreport.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 8,431 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,364 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 549,888 B | 607,696 B | v1.10.0; rebuilt in v1.49.15 (cancellable parallel encoder) |
-| `libima_core.so` | 791,528 B | 891,816 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8 and v1.49.9, 0.16.0 in v1.49.10, 0.17.0 in v1.49.11, 0.18.0 in v1.49.12, 0.19.0 in v1.49.13, 0.20.0 in v1.49.14, 0.21.0 in v1.49.18, 0.21.1 in v1.49.19, unchanged in v1.49.20–v1.49.24, 0.22.0 in v1.49.25, 0.23.0 in v1.49.26, 0.24.0 in v1.49.41) |
+| `libima_core.so` | 788,920 B | 887,560 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8 and v1.49.9, 0.16.0 in v1.49.10, 0.17.0 in v1.49.11, 0.18.0 in v1.49.12, 0.19.0 in v1.49.13, 0.20.0 in v1.49.14, 0.21.0 in v1.49.18, 0.21.1 in v1.49.19, unchanged in v1.49.20–v1.49.24, 0.22.0 in v1.49.25, 0.23.0 in v1.49.26, 0.24.0 in v1.49.41, 0.24.1 in v1.49.42) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -1498,6 +1498,14 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Windows (57 on Unix hosts), Kotlin 47 files / 9332 lines with 196 tests in 26 classes
   (`UpdateCacheTest` 6 tests, `UpdateVersionTest` 5 tests); libraries 692,328 / 774,336 B; APK
   12,548,397 B; stored data and formats unchanged.
+* v1.49.42 (audit follow-up: `CSV_COLUMNS` table + `CsvKind` + `csv_cell`, `csv_measured` / `csv_rate`,
+  schema test; `historyCsvDialog` with Copy / Save file… / Close; SAF `createDoc` + `onPick` writes
+  `ima_run_history_MMDD_HHMMSS.csv` as `text/csv`; `PickAction.EXPORT_HISTORY_CSV`) changes
+  `protohistory.rs` and raises `ima_core` 0.24.0 → 0.24.1 (105 JNI exports unchanged); `libima_core.so`
+  rebuilt for `arm64-v8a` 788,920 B (was 791,528) and `x86_64` 887,560 B (was 891,816); 89 Rust tests on
+  Windows, Rust core 18 files / 8,431 lines (was 8,356). Kotlin 53 files / 10,599 lines (was 10,549) with
+  293 tests in 35 classes, tests 35 files / 6,411 lines (unchanged). The CSV text format, history entry
+  format (17 fields), history cap (32), checkpoints, token streams and the engine interface unchanged.
 * v1.49.41 (run-history CSV export: `protohistory::csv`, `CSV_HEADER`, JNI `nativeHistoryCsv`,
   `CoreNative.historyCsv`, `PrototypeHistoryText.csvText`, `PrototypeReport.historyCsv`, Dashboard
   `Export history (CSV)` button; 3 Rust tests) raises `ima_core` 0.23.0 → 0.24.0 and the JNI exports
