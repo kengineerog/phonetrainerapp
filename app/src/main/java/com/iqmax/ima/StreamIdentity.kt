@@ -77,7 +77,7 @@ data class StreamIdentity(val name: String, val bytes: Long, val sha256: String)
                 md.update(buf, 0, r)
                 n += r
             }
-            val sha = md.digest().joinToString("") { "%02x".format(it) }
+            val sha = md.digest().joinToString("") { fmtUs("%02x", it) }
             StreamIdentity(name, n, sha)
         }.getOrNull()
     }

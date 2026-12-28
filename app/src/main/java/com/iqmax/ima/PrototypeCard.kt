@@ -3,7 +3,6 @@ package com.iqmax.ima
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
-import java.util.Locale
 
 /**
  * Dashboard card state, its cache and the detail/sample text of the automatic prototype (split
@@ -224,25 +223,25 @@ object PrototypeCard {
         val start = startLine(r)
         if (start.isNotEmpty()) sb.append("start: ").append(start).append("\n")
         sb.append("data: ").append(r.optString("dataSource").ifEmpty { "token stream" }).append(if (ds.isNotEmpty()) " ($ds)" else "").append("\n")
-        sb.append("vocabulary: ").append(String.format(Locale.US, "%,d", r.optInt("vocabSize"))).append(" tokens")
+        sb.append("vocabulary: ").append(fmtUs("%,d", r.optInt("vocabSize"))).append(" tokens")
         if (r.optBoolean("vocabReused")) sb.append(" (reused existing)")
         else if (!r.optBoolean("vocabTargetReached", true)) sb.append(" (target 256,000 not reached: corpus exhausted)")
         val streamStorage = r.optString("tokenStreamStorage")
         sb.append("\ntoken stream: ").append(r.optString("tokenStream")).append(" (")
-            .append(String.format(Locale.US, "%,d", r.optLong("streamTokens"))).append(" tokens, ")
+            .append(fmtUs("%,d", r.optLong("streamTokens"))).append(" tokens, ")
             .append(if (streamStorage == "saf") "microSD" else if (streamStorage == "saf_folder") "SAF folder" else "internal").append(")\n")
         val chunksDone = r.optInt("chunksDone")
         val chunkSize = r.optInt("chunkTokens", AutoPrototype.CHUNK_TOKENS)
         val sessionMs = r.optDouble("sessionMs", 0.0)
         sb.append("training: ").append(chunksDone).append(" chunks · ")
-            .append(String.format(Locale.US, "%,d", r.optLong("trainedTokens"))).append(" tokens of max ")
-            .append(String.format(Locale.US, "%,d", chunksDone.toLong() * chunkSize)).append(" (chunks stop at EOS) · ")
-            .append(String.format(Locale.US, "%.2f", r.optDouble("tokensPerSec", 0.0))).append(" tok/s")
-        if (sessionMs > 0 && chunksDone > 0) sb.append(" · ").append(String.format(Locale.US, "%.0f", sessionMs / chunksDone)).append(" ms/chunk")
+            .append(fmtUs("%,d", r.optLong("trainedTokens"))).append(" tokens of max ")
+            .append(fmtUs("%,d", chunksDone.toLong() * chunkSize)).append(" (chunks stop at EOS) · ")
+            .append(fmtUs("%.2f", r.optDouble("tokensPerSec", 0.0))).append(" tok/s")
+        if (sessionMs > 0 && chunksDone > 0) sb.append(" · ").append(fmtUs("%.0f", sessionMs / chunksDone)).append(" ms/chunk")
         // Continued runs since v1.17.0 record the stream token index where training read started in
         // `streamOffset`; older results also carry `resumedTokens`, but that was not a data offset.
         val streamOffset = r.optLong("streamOffset", 0)
-        if (streamOffset > 0) sb.append(" · starts at token ").append(String.format(Locale.US, "%,d", streamOffset))
+        if (streamOffset > 0) sb.append(" · starts at token ").append(fmtUs("%,d", streamOffset))
         // Since v1.22.0 the automatic run scores its loss over the built vocabulary; older results
         // have no vocabLossMask and print no note (their loss covers all 256,000 ids).
         val lossMask = PrototypeFormat.lossMask(r)
@@ -264,9 +263,9 @@ object PrototypeCard {
                 .append(" · engram hit ").append(PrototypeFormat.pct(r.optDouble("engramHitRate", 0.0)))
         }
         if (r.has("avgCycles")) {
-            sb.append("\ndepth: ").append(String.format(Locale.US, "%.2f", r.optDouble("avgCycles", 0.0))).append(" cycles · flip rate ")
-                .append(String.format(Locale.US, "%.2e", r.optDouble("flipRate", 0.0))).append(" · engram confidence ")
-                .append(String.format(Locale.US, "%.3f", r.optDouble("engramConfidence", 0.0)))
+            sb.append("\ndepth: ").append(fmtUs("%.2f", r.optDouble("avgCycles", 0.0))).append(" cycles · flip rate ")
+                .append(fmtUs("%.2e", r.optDouble("flipRate", 0.0))).append(" · engram confidence ")
+                .append(fmtUs("%.3f", r.optDouble("engramConfidence", 0.0)))
         }
         sb.append("\ncheckpoint: ").append(r.optString("checkpoint")).append(" (see Checkpoints)")
         // Results saved since v1.14.0 carry evalNll, or evalError when no tokens remained after the
@@ -293,7 +292,7 @@ object PrototypeCard {
         val start = startLine(r)
         if (start.isNotEmpty()) sb.append("\nstart: ").append(start)
         sb.append("\nprogress: ").append(r.optLong("chunksDone")).append(" chunks · ")
-            .append(String.format(Locale.US, "%,d", r.optLong("trainedTokens"))).append(" tokens · loss EMA ")
+            .append(fmtUs("%,d", r.optLong("trainedTokens"))).append(" tokens · loss EMA ")
             .append(PrototypeFormat.f3(r.optDouble("loss", -1.0))).append(" · next-token ").append(PrototypeFormat.f3(r.optDouble("lossNext", -1.0)))
         if (r.has("lossMtp")) sb.append("\n      MTP ").append(PrototypeFormat.f3(r.optDouble("lossMtp", -1.0))).append(" · ACL scope ")
             .append(PrototypeFormat.f3(r.optDouble("lossScope", -1.0))).append(" · boundary ").append(PrototypeFormat.f3(r.optDouble("lossBoundary", -1.0)))

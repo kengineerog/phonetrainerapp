@@ -19,7 +19,12 @@ import org.junit.Test
  * `screenNumbersUseTheUsLocale` checks [fmtUs], one helper for the screen number text
  * (Locale.US), under `Locale.GERMANY`; before, the other screen formats called `String.format`
  * with the default locale and a German app showed `0,00e+00`, `0,0 s` and `0,000 tok/s` on the
- * Dashboard while the report and the core showed dots.
+ * Dashboard while the report and the core showed dots. Six tests since v1.49.39:
+ * `usLocaleFormattingKeepsAsciiDigitsAndHexOnALocalizedPhone` checks that `fmtUs` digits,
+ * grouping and `%02x` hex stay ASCII under locales whose default formatter uses non-ASCII
+ * digits (`ar-EG`, `hi-IN-u-nu-deva`); the 40 direct `String.format(Locale.US, ...)` calls
+ * and the two `"%02x".format(it)` calls now go through `fmtUs` too (v1.49.39), so `Ui.fmtUs`
+ * is the only `String.format` call in `app/src/main`.
  */
 class FmtBytesTest {
     @Test
@@ -65,6 +70,24 @@ class FmtBytesTest {
             assertEquals("7  |", fmtUs("%-3d|", 7))
             assertEquals("3.7%", fmtUs("%.1f%%", 3.7))
             assertEquals("1.1 MB", fmtBytes(1_200_000))
+        } finally {
+            java.util.Locale.setDefault(old)
+        }
+    }
+
+    @Test
+    fun usLocaleFormattingKeepsAsciiDigitsAndHexOnALocalizedPhone() {
+        val old = java.util.Locale.getDefault()
+        try {
+            for (tag in listOf("ar-EG", "hi-IN-u-nu-deva")) {
+                java.util.Locale.setDefault(java.util.Locale.forLanguageTag(tag))
+                // On these phones the default formatter prints non-ASCII digits; fmtUs must not.
+                assertFalse(tag, fmtUs("%,d", 5483).any { it.code > 127 })
+                assertEquals("5,483 tokens", fmtUs("%,d tokens", 5483))
+                assertEquals("12.5%", fmtUs("%.1f%%", 12.5))
+                assertEquals("ab", fmtUs("%02x", 171))
+                assertEquals("00ff", fmtUs("%02x%02x", 0, 255))
+            }
         } finally {
             java.util.Locale.setDefault(old)
         }

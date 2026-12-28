@@ -2,7 +2,6 @@ package com.iqmax.ima
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 
 /**
  * Pure text helpers of the automatic prototype, shared by the pipeline ([AutoPrototype]), the
@@ -16,7 +15,7 @@ import java.util.Locale
  * the ETA text run in the Rust core (`appcore/src/protoformat.rs`; `CoreNative.proto*`), and
  * the arm mask note runs in `protoeval.rs` (`CoreNative.evalArmMaskNote`); this object keeps
  * the UI tables (locked to the core rules by `CoreProtoTest`) and the delegates. `f3` and `pct`
- * stay Kotlin (`String.format(Locale.US, ...)`; the tie rounding belongs to the platform
+ * stay Kotlin (`fmtUs(...)`; the tie rounding belongs to the platform
  * Formatter) and `floats` stays Kotlin (a `JSONArray` accessor of a chart series).
  *
  * Since v1.49.13 (step 4k) the stream-choice rules and refusal texts (from `offsetError` to
@@ -103,7 +102,7 @@ object PrototypeFormat {
      * check and the `unseen:` line of the card detail and report. Since v1.49.10 the reference
      * choice (label → ln ids, stored NLL fallbacks) runs in the Rust core
      * (`CoreNative.evalReference`; since v1.49.11 the value arrives as a JNI `double` and the
-     * label as text); this function formats the numbers with `String.format(Locale.US, ...)`,
+     * label as text); this function formats the numbers with `fmtUs(...)`,
      * because the rounding of `%.3f` / `%.2f` at a tie belongs to the platform `Formatter`.
      */
     fun unseenSummary(r: JSONObject): String {
@@ -111,8 +110,8 @@ object PrototypeFormat {
         // Reference value and label from one source (see above); a missing reference falls back
         // to the full head.
         val (uniform, ln) = CoreNative.evalReference(r.toString()) ?: (UNIFORM_NLL to VOCAB_LABEL)
-        val ref = String.format(Locale.US, "uniform reference %.3f", uniform) + (if (ln.isEmpty()) "" else " (ln $ln)")
-        return String.format(Locale.US, "NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · %s",
+        val ref = fmtUs("uniform reference %.3f", uniform) + (if (ln.isEmpty()) "" else " (ln $ln)")
+        return fmtUs("NLL %.3f (%.2f bits/token) on %,d tokens after the trained part · %s",
             nll, nll / Math.log(2.0), r.optInt("evalTokens", 0), ref)
     }
 
@@ -164,11 +163,11 @@ object PrototypeFormat {
         val d = p.gain
         val change = when {
             Math.abs(d) < 0.0005 -> "no change"
-            d > 0 -> String.format(Locale.US, "%.3f lower", d)
-            else -> String.format(Locale.US, "%.3f higher", -d)
+            d > 0 -> fmtUs("%.3f lower", d)
+            else -> fmtUs("%.3f higher", -d)
         }
-        return "probe: same " + String.format(Locale.US, "%,d", p.tokens) + " tokens at token " +
-            String.format(Locale.US, "%,d", p.start) + ": NLL " + f3(p.before) + " before training → " + f3(p.after) +
+        return "probe: same " + fmtUs("%,d", p.tokens) + " tokens at token " +
+            fmtUs("%,d", p.start) + ": NLL " + f3(p.before) + " before training → " + f3(p.after) +
             " after (" + change + ")"
     }
 
@@ -367,10 +366,10 @@ object PrototypeFormat {
     fun armMaskNote(o: JSONObject): String = CoreNative.evalArmMaskNote(o.toString())
 
     /** Three-decimal number, or "–" for a missing negative value. */
-    fun f3(v: Double): String = if (v < 0) "–" else String.format(Locale.US, "%.3f", v)
+    fun f3(v: Double): String = if (v < 0) "–" else fmtUs("%.3f", v)
 
     /** Percent with one decimal. */
-    fun pct(v: Double): String = String.format(Locale.US, "%.1f%%", v * 100.0)
+    fun pct(v: Double): String = fmtUs("%.1f%%", v * 100.0)
 
     /** Time left as m:ss or h:mm:ss. Since v1.49.12 in the Rust core (`CoreNative.protoFmtEta`; `protoformat.rs`, integer arithmetic only). */
     fun fmtEta(sec: Long): String = CoreNative.protoFmtEta(sec)

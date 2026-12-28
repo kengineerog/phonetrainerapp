@@ -237,8 +237,14 @@ private const val BYTES_GB_SWITCH = 1_073_689_396L
  * locale: on a decimal-comma phone (for example German) the Dashboard and Training cards
  * showed `0,00e+00` and `0,0 s` and the Checkpoints screen showed `5.483`, where the auto
  * card, the report and the core showed `0.00e+00`, `0.0 s` and `5,483` (emulator, app locale
- * de-DE). The pattern and arguments are those of `String.format`; only screen text uses it;
- * stored values and report text are unchanged.
+ * de-DE). The pattern and arguments are those of `String.format`. Since v1.49.39 it is the
+ * only direct `String.format` call in `app/src/main`: the 40 remaining
+ * `String.format(Locale.US, ...)` calls (the pipeline detail lines, the automatic card, the
+ * run history, the experiment result block, `f3` / `pct`) and the two `"%02x".format(it)`
+ * hex fingerprints (`StreamIdentity`, `Update`) go through it, so every screen, card, report
+ * and fingerprint number has one owner. `Locale.US` keeps `.` decimals, `,` grouping and
+ * ASCII digits and hex on phones with other digits (for example `ar-EG`); stored values are
+ * unchanged.
  */
 fun fmtUs(pattern: String, vararg args: Any?): String = String.format(Locale.US, pattern, *args)
 

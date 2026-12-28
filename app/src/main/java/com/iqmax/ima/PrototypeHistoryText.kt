@@ -25,7 +25,7 @@ internal object PrototypeHistoryText {
 
     /** Output ids a run's loss covers, for the comparison line: all 256,000 or the masked vocabulary. */
     private fun lossRange(mask: Int): String =
-        if (PrototypeFormat.normalizeMask(mask) > 0) String.format(Locale.US, "%,d vocabulary ids", mask)
+        if (PrototypeFormat.normalizeMask(mask) > 0) fmtUs("%,d vocabulary ids", mask)
         else "all " + PrototypeFormat.VOCAB_LABEL + " ids"
 
     /**
@@ -65,18 +65,18 @@ internal object PrototypeHistoryText {
             val budgetText = if (name.isEmpty()) "$chunks chunks" else "$name $chunks chunks"
             val start = when (h.optString("startWeights")) {
                 "fresh" -> "fresh weights"
-                "checkpoint" -> "from ${h.optString("resumedFrom")} (" + String.format(Locale.US, "%,d", h.optLong("resumedTokens", 0)) + " tokens before)"
+                "checkpoint" -> "from ${h.optString("resumedFrom")} (" + fmtUs("%,d", h.optLong("resumedTokens", 0)) + " tokens before)"
                 else -> "start not recorded"
             }
             val top1 = h.optDouble("top1Acc", -1.0)
             val sb = StringBuilder()
             sb.append("#").append(i + 1).append("  ").append(date.format(java.util.Date(h.optLong("time", 0L))))
                 .append(" · ").append(budgetText).append(" · ").append(start).append("\n")
-            sb.append("    ").append(String.format(Locale.US, "%,d", h.optLong("trainedTokens", 0))).append(" tokens · EMA ")
+            sb.append("    ").append(fmtUs("%,d", h.optLong("trainedTokens", 0))).append(" tokens · EMA ")
                 .append(PrototypeFormat.f3(h.optDouble("loss", -1.0))).append(" · next ").append(PrototypeFormat.f3(h.optDouble("lossNext", -1.0)))
                 .append(" · top-1 ").append(if (top1 >= 0) PrototypeFormat.pct(top1) else "–")
                 .append(" · eval ").append(PrototypeFormat.f3(h.optDouble("evalNll", -1.0))).append("\n")
-            sb.append("    ").append(String.format(Locale.US, "%.2f tok/s", h.optDouble("tokensPerSec", 0.0)))
+            sb.append("    ").append(fmtUs("%.2f tok/s", h.optDouble("tokensPerSec", 0.0)))
                 .append(" · ").append(h.optString("checkpoint").ifEmpty { "no checkpoint" })
             // Entries since v1.22.0 record vocabLossMask: their loss values cover the built
             // vocabulary, not the 256,000 output ids (older entries have no field and no marker).
@@ -156,21 +156,21 @@ internal object PrototypeHistoryText {
         val curMask = PrototypeFormat.lossMask(r)
         val prevMask = PrototypeFormat.lossMask(p)
         if (curMask == prevMask) {
-            delta("next-token loss", "lossNext") { String.format(Locale.US, "%.3f", it) }
-            delta("loss EMA", "loss") { String.format(Locale.US, "%.3f", it) }
-            delta("top-1 accuracy", "top1Acc") { String.format(Locale.US, "%.1f%%", it * 100.0) }
-            delta("unseen NLL", "evalNll") { String.format(Locale.US, "%.3f", it) }
+            delta("next-token loss", "lossNext") { fmtUs("%.3f", it) }
+            delta("loss EMA", "loss") { fmtUs("%.3f", it) }
+            delta("top-1 accuracy", "top1Acc") { fmtUs("%.1f%%", it * 100.0) }
+            delta("unseen NLL", "evalNll") { fmtUs("%.3f", it) }
             // v1.49.25: probe gain (before − after: how much training lowered the probe NLL on
             // the same tokens) of this run minus the previous run's; left out when either run
             // has no valid probe (older results, a probe that was not measured).
             val g = PrototypeFormat.probeGain(r); val pg = PrototypeFormat.probeGain(p)
             if (g != null && pg != null) {
-                parts.add("probe gain " + (if (g - pg >= 0) "+" else "\u2212") + String.format(Locale.US, "%.3f", Math.abs(g - pg)))
+                parts.add("probe gain " + (if (g - pg >= 0) "+" else "\u2212") + fmtUs("%.3f", Math.abs(g - pg)))
             }
         } else {
             parts.add("loss not compared (previous run scored " + lossRange(prevMask) + ", this run scored " + lossRange(curMask) + ")")
         }
-        delta("speed", "tokensPerSec") { String.format(Locale.US, "%.2f tok/s", it) }
+        delta("speed", "tokensPerSec") { fmtUs("%.2f tok/s", it) }
         if (parts.isEmpty()) return ""
         val chunks = p.optInt("budgetChunks", 0)
         val n = budgetName(chunks)

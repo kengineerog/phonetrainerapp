@@ -8,7 +8,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -293,7 +292,7 @@ object AutoPrototype {
             probeBeforeNll = -1.0
         } else {
             setStep("probe", "Scoring " + (EVAL_CHUNKS * CHUNK_TOKENS) + " probe tokens at token " +
-                String.format(Locale.US, "%,d", probeStart) + " before training…")
+                fmtUs("%,d", probeStart) + " before training…")
             checkCancel()
             val pb = scoreWindow(tk, probeStart, "the token stream has no tokens at the probe window")
             probeErr = pb.optString("error")
@@ -348,7 +347,7 @@ object AutoPrototype {
         //    on the next EVAL_CHUNKS chunks of the same stream, after the tokens training consumed.
         // The unseen tokens start after the part this run trained: stream offset + trained tokens.
         val evalStart = streamOffset + res.optLong("trainedTokens")
-        setStep("eval", "Scoring unseen tokens after token " + String.format(Locale.US, "%,d", evalStart) + "…")
+        setStep("eval", "Scoring unseen tokens after token " + fmtUs("%,d", evalStart) + "…")
         val ev = scoreWindow(tk, evalStart, "the token stream has no tokens after the trained part")
         // The evaluator scores the same vocabulary mask as training (vocabMaskHi in its result;
         // 0 = the full 256,000 ids). The uniform reference is ln(mask) for a masked evaluation, so
@@ -396,16 +395,16 @@ object AutoPrototype {
         // Streams skipped because they could not be opened for reading (v1.49.4), named on the data line.
         val unreadable = r.optJSONArray("unreadableStreams")
         val skippedNames = if (unreadable != null) (0 until unreadable.length()).map { unreadable.optString(it) } else emptyList()
-        add("data", streamTokens > 0, "token stream ${r.optString("tokenStream")} · ${String.format(Locale.US, "%,d", streamTokens)} tokens" + PrototypeFormat.skippedUnreadableNote(skippedNames))
+        add("data", streamTokens > 0, "token stream ${r.optString("tokenStream")} · ${fmtUs("%,d", streamTokens)} tokens" + PrototypeFormat.skippedUnreadableNote(skippedNames))
         val vSize = r.optInt("vocabSize")
-        add("vocabulary", vSize > SAMPLE_VOCAB_MIN, String.format(Locale.US, "%,d", vSize) + " tokens loaded · hash " + r.optString("vocabHash").take(12))
+        add("vocabulary", vSize > SAMPLE_VOCAB_MIN, fmtUs("%,d", vSize) + " tokens loaded · hash " + r.optString("vocabHash").take(12))
         val chunks = r.optInt("chunksDone")
         val budget = r.optInt("budgetChunks")
         val tokens = r.optLong("trainedTokens")
         val maxTokens = chunks.toLong() * r.optInt("chunkTokens", CHUNK_TOKENS)
         // A chunk stops at an EOS token, so a run can train fewer tokens than chunks × chunk size.
         add("training", chunks == budget && chunks > 0 && tokens > 0 && tokens <= maxTokens,
-            "$chunks / $budget chunks · ${String.format(Locale.US, "%,d", tokens)} tokens of max ${String.format(Locale.US, "%,d", maxTokens)} (chunks stop at EOS)")
+            "$chunks / $budget chunks · ${fmtUs("%,d", tokens)} tokens of max ${fmtUs("%,d", maxTokens)} (chunks stop at EOS)")
         val info = CheckpointStore.list(ctx).firstOrNull { it.name == ckptName }
         add("checkpoint", info != null && info.valid,
             if (info == null) "$ckptName not found"
@@ -707,7 +706,7 @@ object AutoPrototype {
             val tps = st.optDouble("tokensPerSec", 0.0)
             val etaSec = if (target > doneChunks && tps > 0) ((target - doneChunks) * CHUNK_TOKENS / tps).toLong() else 0L
             progress = "chunks $doneChunks / ${if (target > 0) target else "∞"} · ${st.optLong("tokensThisRun")} tokens · " +
-                String.format(Locale.US, "%.2f", tps) + " tok/s\nloss EMA " + PrototypeFormat.f3(st.optDouble("loss", -1.0)) +
+                fmtUs("%.2f", tps) + " tok/s\nloss EMA " + PrototypeFormat.f3(st.optDouble("loss", -1.0)) +
                 " · next-token " + PrototypeFormat.f3(st.optDouble("lossNext", -1.0)) + " · MTP " + PrototypeFormat.f3(st.optDouble("lossMtp", -1.0)) +
                 (if (etaSec > 0) " · ETA " + PrototypeFormat.fmtEta(etaSec) else "")
         }
@@ -855,7 +854,7 @@ object AutoPrototype {
 
     /** One spinner line for a valid checkpoint: name and trained tokens from its summary. */
     fun checkpointChoiceLabel(info: CheckpointStore.Info): String {
-        val toks = if (info.summary.has("processedTokens")) String.format(Locale.US, "%,d", info.summary.optLong("processedTokens")) + " tokens" else "tokens unknown"
+        val toks = if (info.summary.has("processedTokens")) fmtUs("%,d", info.summary.optLong("processedTokens")) + " tokens" else "tokens unknown"
         return "${info.name} · $toks"
     }
 

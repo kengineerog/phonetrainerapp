@@ -225,7 +225,7 @@ object Updates {
             c.disconnect()
             if (done <= 0) throw RuntimeException("empty file")
             if (assetSize > 0 && done != assetSize) throw RuntimeException("size mismatch (got $done bytes, release lists $assetSize)")
-            val got = md.digest().joinToString("") { "%02x".format(it) }
+            val got = md.digest().joinToString("") { fmtUs("%02x", it) }
             if (assetSha256.isNotEmpty() && !got.equals(assetSha256, ignoreCase = true)) throw RuntimeException("SHA-256 mismatch")
             verified = if (assetSha256.isNotEmpty()) "SHA-256 verified" else "size verified, no SHA-256 digest published"
             if (target.exists()) target.delete()
