@@ -6,6 +6,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -333,6 +334,22 @@ class PrototypeTextTest {
         assertEquals("RUN HISTORY — newest first (6 runs)", PrototypeReport.historyHeading(6, 6))
         assertEquals("RUN HISTORY — newest first (1 run)", PrototypeReport.historyHeading(1, 1))
         assertEquals("", PrototypeReport.historyHeading(0, 0))
+    }
+
+    @Test fun historyViewKeyIncludesTheHeading() {
+        // v1.49.27: the Dashboard rebuilds the history block from historyViewKey(heading, rows), so a
+        // stored-count change alone (same 6 rows, different total) gives a different redraw key.
+        val rows = listOf("#1  12-28 01:45 · Quick 32 chunks", "#2  12-28 00:51 · Quick 32 chunks")
+        val a = PrototypeReport.historyViewKey(PrototypeReport.historyHeading(6, 13), rows)
+        val b = PrototypeReport.historyViewKey(PrototypeReport.historyHeading(6, 7), rows)
+        assertNotEquals(a, b)
+        assertEquals(a, PrototypeReport.historyViewKey(PrototypeReport.historyHeading(6, 13), rows.toList()))
+        // The key text is the heading, then the rows (v1.49.26 row key with the heading in front).
+        assertEquals("RUN HISTORY — newest first (2 runs)|#1  x|#2  y",
+            PrototypeReport.historyViewKey("RUN HISTORY — newest first (2 runs)", listOf("#1  x", "#2  y")))
+        // When every stored run is shown the heading names the count, so adding a stored run changes the key.
+        assertNotEquals(PrototypeReport.historyViewKey(PrototypeReport.historyHeading(3, 3), rows.take(3)),
+            PrototypeReport.historyViewKey(PrototypeReport.historyHeading(3, 4), rows.take(3)))
     }
 
     @Test fun previousLineShowsTheProbeGainDelta() {

@@ -34,8 +34,12 @@ object PrototypeReport {
         val checks: List<CheckRow> = emptyList(),
         val history: List<String> = emptyList(),
         val longSample: SampleRow? = null,
-        /** Heading of the history block (v1.49.26): [historyHeading]; "" when no run is stored. */
-        val historyHeading: String = ""
+        /**
+         * Stored run count behind [history] (v1.49.27): `PrototypeStore.loadHistory(ctx).length()`, or
+         * 0 when none is stored. The Dashboard builds the history heading from `history.size` and
+         * this count with [historyHeading].
+         */
+        val historyTotal: Int = 0
     )
 
     @Volatile private var cardCacheFor: JSONObject? = null
@@ -53,17 +57,17 @@ object PrototypeReport {
         // The ticker calls this every 1.5 s; build the card once per saved result object.
         cardCacheValue?.let { if (cardCacheFor === r) return it }
         val series = PrototypeFormat.floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
-        val history = historyLines(ctx)
-        val histTotal = if (history.isEmpty()) 0 else runCatching { PrototypeStore.loadHistory(ctx).length() }.getOrDefault(history.size)
-        val hh = historyHeading(history.size, histTotal)
+        val history = runCatching { PrototypeStore.loadHistory(ctx) }.getOrNull()
+        val rows = if (history == null) emptyList() else formatHistory(history, HISTORY_SHOWN)
+        val histTotal = history?.length() ?: 0
         val st = r.optString("status")
         val cs = if (st == "ready") {
-            CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r), history, longSampleRow(r), hh)
+            CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r), rows, longSampleRow(r), histTotal)
         } else when (st) {
-            "error" -> CardState("error", "ERROR", 0, series, otherDetail(r), history = history, historyHeading = hh)
-            "stopped" -> CardState("stopped", "STOPPED", 0, series, otherDetail(r), history = history, historyHeading = hh)
-            "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(), otherDetail(r), history = history, historyHeading = hh)
-            else -> CardState("none", "NOT RUN YET", 0, emptyList(), otherDetail(r), history = history, historyHeading = hh)
+            "error" -> CardState("error", "ERROR", 0, series, otherDetail(r), history = rows, historyTotal = histTotal)
+            "stopped" -> CardState("stopped", "STOPPED", 0, series, otherDetail(r), history = rows, historyTotal = histTotal)
+            "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(), otherDetail(r), history = rows, historyTotal = histTotal)
+            else -> CardState("none", "NOT RUN YET", 0, emptyList(), otherDetail(r), history = rows, historyTotal = histTotal)
         }
         cardCacheFor = r
         cardCacheValue = cs
@@ -152,23 +156,17 @@ object PrototypeReport {
             sb.append(manualLine(manual)).append("\n")
         }
         val hist = runCatching { PrototypeStore.loadHistory(ctx) }.getOrNull()
-        val hn = hist?.length() ?: 0
-        if (hn > 0) {
+        if (hist != null && hist.length() > 0) {
+            val hn = hist.length()
             sb.append("\nRUN HISTORY (newest first, ").append(hn).append(if (hn == 1) " run)\n" else " runs)\n")
             // The report prints every saved run (the card shows only the newest HISTORY_SHOWN).
-            for (l in historyLines(ctx, hn, hist)) sb.append(l).append("\n")
+            for (l in formatHistory(hist, hn)) sb.append(l).append("\n")
         }
         return sb.toString().trimEnd() + "\n"
     }
 
     // One owner for budget names since v1.28.0: PrototypeFormat.AUTO_BUDGETS.
     private fun budgetName(chunks: Int): String = PrototypeFormat.autoBudgetName(chunks)
-
-    /** History lines for the Dashboard card: the newest [HISTORY_SHOWN] runs, three short lines each. */
-    private fun historyLines(ctx: Context, max: Int = HISTORY_SHOWN, loaded: JSONArray? = null): List<String> {
-        val arr = loaded ?: runCatching { PrototypeStore.loadHistory(ctx) }.getOrNull() ?: return emptyList()
-        return formatHistory(arr, max)
-    }
 
     /**
      * Heading of the Dashboard run-history block (v1.49.26): names the shown rows and, when the
@@ -181,6 +179,13 @@ object PrototypeReport {
         if (total > shown) return "RUN HISTORY — newest $shown of $total runs"
         return "RUN HISTORY — newest first ($total " + (if (total == 1) "run" else "runs") + ")"
     }
+
+    /**
+     * Redraw key of the Dashboard run-history block (v1.49.27): the heading and the shown rows,
+     * so the block is rebuilt when the heading changes alone (a stored-count change with the same
+     * rows), not only when a row changes. Pure text.
+     */
+    internal fun historyViewKey(heading: String, rows: List<String>): String = heading + "|" + rows.joinToString("|")
 
     /**
      * Three lines per saved history entry, newest first, at most [max] entries. Pure JSON-to-text.

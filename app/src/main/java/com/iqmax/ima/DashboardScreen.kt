@@ -383,7 +383,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 }
             }
         }
-        val hSig = cs.history.joinToString("|")
+        val hh = PrototypeReport.historyHeading(cs.history.size, cs.historyTotal)
+        val hSig = PrototypeReport.historyViewKey(hh, cs.history)
         if (cs.history.isEmpty()) {
             autoHistoryHolder.visibility = View.GONE
             historySig = ""
@@ -392,7 +393,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             if (hSig != historySig) {
                 historySig = hSig
                 autoHistoryHolder.removeAllViews()
-                autoHistoryHolder.addView(act.label(cs.historyHeading, 10f, Palette.accent, bold = true).apply {
+                autoHistoryHolder.addView(act.label(hh, 10f, Palette.accent, bold = true).apply {
                     letterSpacing = 0.08f; setPadding(0, act.dp(6f), 0, act.dp(2f))
                 })
                 for (hline in cs.history) {
