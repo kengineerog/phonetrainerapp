@@ -37,7 +37,9 @@
 //! JSON text; `nativeHistoryAppend` takes the old history array text, the result text and the
 //! clock and returns the new array text (newest first, at most 32); `nativeHistorySeed` takes
 //! the saved result text and returns the one-entry array text of a ready result. The three
-//! return null when the entry cannot be written (a non-finite number).
+//! return null when the entry cannot be written (a non-finite number). Since v1.49.41
+//! `nativeHistoryCsv` takes a history array text and returns its CSV text (header line plus
+//! one row per object entry, 17 columns; header only for no object entry or invalid text).
 //! Mask and evaluation rules of the automatic prototype (`protoeval.rs`; v1.49.10, step 4i,
 //! audit follow-up v1.49.11): `nativeEvalNormalizeMask`, `nativeEvalVocabMask`,
 //! `nativeEvalVocabLabel` and `nativeEvalIdsFromLabel` are the mask and uniform-reference label
@@ -774,6 +776,16 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeHistorySeed(
         Some(s) => new_jstr(&mut env, &s),
         None => std::ptr::null_mut(),
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeHistoryCsv(
+    mut env: JNIEnv,
+    _this: JObject,
+    history: JString,
+) -> jstring {
+    let h = jstr(&mut env, &history);
+    new_jstr(&mut env, &protohistory::csv(&h))
 }
 
 // ---- Step 4i (v1.49.10; audit follow-up v1.49.11): mask and evaluation rules of the automatic prototype (appcore/src/protoeval.rs) ----

@@ -270,4 +270,54 @@ class CoreHistoryTest {
             dir.walkBottomUp().forEach { it.delete() }
         }
     }
+
+    /**
+     * v1.49.41: CSV export of the run history for the Dashboard "Export history (CSV)" button.
+     * `PrototypeHistoryText.csvText` passes the stored array text to `CoreNative.historyCsv`
+     * (Rust `protohistory::csv`): the header line, then one row per object entry (newest first,
+     * 17 columns, empty cells for not-measured values); "" when no entry is stored or the text
+     * holds no object entry.
+     */
+    @Test
+    fun historyCsvTextHasTheHeaderAndOneRowPerRun() {
+        val header = "time_ms,budget_chunks,start_weights,resumed_from,resumed_tokens,trained_tokens,loss,loss_next,top1_acc,tokens_per_sec,eval_nll,vocab_loss_mask,checkpoint,probe_before_nll,probe_after_nll,probe_tokens,probe_start_token"
+        val full = JSONObject("""{"status":"ready","finishedAt":1404,"budgetChunks":32,"startWeights":"checkpoint","resumedFrom":"proto_1225_110754","resumedTokens":512,"trainedTokens":512,"loss":18.719,"lossNext":12.041,"top1Acc":0.021,"tokensPerSec":2.39,"evalNll":12.344,"vocabLossMask":11262,"checkpoint":"proto_1225_140008","probeBeforeNll":9.282,"probeAfterNll":9.191,"probeTokens":128,"probeStartToken":1024}""")
+        val one = CoreNative.historyAppend("[]", full.toString(), 0L)!!
+        val two = CoreNative.historyAppend(one, """{"status":"ready","budgetChunks":128}""", 7000L)!!
+        val csv = PrototypeHistoryText.csvText(JSONArray(two))
+        assertTrue(csv.endsWith("\n"))
+        val lines = csv.trimEnd('\n').split('\n')
+        assertEquals(3, lines.size)
+        assertEquals(header, lines[0])
+        assertEquals(17, lines[0].split(',').size)
+        assertEquals(listOf("7000", "128", "", "", "0", "0", "", "", "", "0", "", "0", "", "", "", "", "").joinToString(","), lines[1])
+        assertEquals(listOf("1404", "32", "checkpoint", "proto_1225_110754", "512", "512", "18.719", "12.041", "0.021", "2.39", "12.344", "11262", "proto_1225_140008", "9.282", "9.191", "128", "1024").joinToString(","), lines[2])
+    }
+
+    @Test
+    fun historyCsvTextIsEmptyWithoutAnObjectEntry() {
+        val header = CoreNative.historyCsv("not json")
+        assertEquals(17, header.trimEnd('\n').split(',').size)
+        assertEquals("", PrototypeHistoryText.csvText(JSONArray("[]")))
+        assertEquals("", PrototypeHistoryText.csvText(JSONArray("""[1,"x",null,[]]""")))
+        // One object entry among non-objects is exported alone; zero values are kept, not empty.
+        val csv = PrototypeHistoryText.csvText(JSONArray("""[1,{"time":1,"loss":0,"top1Acc":0,"evalNll":0,"probeTokens":0,"probeStartToken":-1},null]"""))
+        val lines = csv.trimEnd('\n').split('\n')
+        assertEquals(2, lines.size)
+        assertEquals(header.trimEnd('\n'), lines[0])
+        assertEquals(listOf("1", "0", "", "", "0", "0", "0", "", "0", "0", "0", "0", "", "", "", "", "").joinToString(","), lines[1])
+    }
+
+    @Test
+    fun historyCsvQuotesTextCellsAndUsesTheHistoryReaders() {
+        // Text cells with a comma or a quote are RFC 4180 quoted; string numbers follow the
+        // org.json readers of the history rows (a non-number string gives an empty cell).
+        val csv = PrototypeHistoryText.csvText(JSONArray("""[{"time":"55","resumedFrom":"a,b","loss":"12.5","lossNext":"x","top1Acc":true,"evalNll":0,"checkpoint":"my \"run\", 1","probeTokens":64,"probeStartToken":"8"}]"""))
+        val lines = csv.trimEnd('\n').split('\n')
+        assertEquals(2, lines.size)
+        assertEquals(listOf("55", "0", "", "\"a,b\"", "0", "0", "12.5", "", "", "0", "0", "0", "\"my \"\"run\"\", 1\"", "", "", "64", "8").joinToString(","), lines[1])
+        // A checkpoint with a newline stays one quoted cell; the dialog text shows it as stored.
+        val multi = PrototypeHistoryText.csvText(JSONArray("""[{"time":2,"checkpoint":"a\nb"}]"""))
+        assertTrue(multi.contains("\"a\nb\""))
+    }
 }

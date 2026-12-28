@@ -40,7 +40,8 @@ package com.iqmax.ima
  * built in the core too (`proto*`, `evalArmMaskNote`; `protoformat.rs`); since v1.49.13
  * (step 4k) the stream choice and refusal texts too (`protostream.rs`); since v1.49.14
  * (step 4l) the report text helpers of `PrototypeReport`, `PrototypeCard` and
- * `PrototypeHistoryText` too (`protoreport.rs`; 104 functions).
+ * `PrototypeHistoryText` too (`protoreport.rs`; 104 functions); since v1.49.41 the run-history
+ * CSV text (`protohistory.rs`; 105 functions).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -377,6 +378,18 @@ object CoreNative {
     fun historySeed(resultJson: String): String? =
         runCatching { nativeHistorySeed(resultJson) }.getOrNull()
 
+    /**
+     * CSV text of a run-history array ([historyJson] = `JSONArray.toString()`, v1.49.41): the
+     * header line `time_ms,budget_chunks,start_weights,resumed_from,resumed_tokens,
+     * trained_tokens,loss,loss_next,top1_acc,tokens_per_sec,eval_nll,vocab_loss_mask,checkpoint,
+     * probe_before_nll,probe_after_nll,probe_tokens,probe_start_token`, then one row per object
+     * entry in stored order (newest first); a not-measured value is an empty cell, text cells
+     * are RFC 4180 quoted when needed, non-object entries are skipped and an invalid, non-array
+     * or entry-less text gives the header line only (`protohistory::csv`). "" on failure.
+     */
+    fun historyCsv(historyJson: String): String =
+        runCatching { nativeHistoryCsv(historyJson) }.getOrNull() ?: ""
+
     // ---- Step 4i (v1.49.10): mask and evaluation rules of the automatic prototype (appcore/src/protoeval.rs) ----
 
     /**
@@ -640,6 +653,7 @@ object CoreNative {
     private external fun nativeHistoryEntry(resultJson: String, fallbackTime: Long): String?
     private external fun nativeHistoryAppend(oldJson: String, resultJson: String, now: Long): String?
     private external fun nativeHistorySeed(resultJson: String): String?
+    private external fun nativeHistoryCsv(historyJson: String): String?
     private external fun nativeEvalNormalizeMask(mask: Int): Int
     private external fun nativeEvalVocabMask(vocabSize: Int, minVocab: Int): Int
     private external fun nativeEvalVocabLabel(mask: Int): String?

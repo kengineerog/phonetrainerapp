@@ -97,4 +97,16 @@ object PrototypeReport {
         }
         return sb.toString().trimEnd() + "\n"
     }
+
+    /**
+     * CSV text of the saved run history for the Dashboard "Export history (CSV)" button
+     * (v1.49.41): the stored history array ([PrototypeStore.loadHistory]) turned into CSV by the
+     * Rust core ([PrototypeHistoryText.csvText]): header line plus one row per stored run,
+     * newest first, all stored runs (up to 32, like the report section). "" when no run is
+     * stored or the native call fails.
+     */
+    fun historyCsv(ctx: Context): String {
+        val hist = runCatching { PrototypeStore.loadHistory(ctx) }.getOrNull() ?: return ""
+        return PrototypeHistoryText.csvText(hist)
+    }
 }

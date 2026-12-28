@@ -114,6 +114,72 @@ pub fn seed_json(result_json: &str) -> Option<String> {
     Some(Value::Array(vec![entry_value(&o, fallback)?]).to_string())
 }
 
+
+/// CSV header of [csv] (v1.49.41): the 17 history entry fields, one column each.
+pub const CSV_HEADER: &str = "time_ms,budget_chunks,start_weights,resumed_from,resumed_tokens,trained_tokens,loss,loss_next,top1_acc,tokens_per_sec,eval_nll,vocab_loss_mask,checkpoint,probe_before_nll,probe_after_nll,probe_tokens,probe_start_token";
+
+/// One CSV text cell: wrapped in `"` with inner quotes doubled when it holds `,`, `"`, CR or LF.
+fn csv_field(s: &str) -> String {
+    if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+/// A number as CSV text: `format!("{}", v)` (dot decimal, `1.0` reads `1`); empty when the value is
+/// below zero (loss, top1, eval and the two probe NLLs use -1 for "not recorded") or not finite.
+fn csv_number(v: f64, missing_below_zero: bool) -> String {
+    if !v.is_finite() || (missing_below_zero && v < 0.0) {
+        return String::new();
+    }
+    format!("{}", v)
+}
+
+/// CSV text of a run-history array ([history_json] = `JSONArray.toString()`): [CSV_HEADER], then
+/// one row per object entry in stored order (newest first), 17 columns read by the same org.json
+/// readers and defaults as [entry_value] (`opt_long`, `opt_int`, `opt_double`, `opt_string`).
+/// A not-measured value is an empty cell: `loss`, `lossNext`, `top1Acc`, `evalNll`,
+/// `probeBeforeNll` and `probeAfterNll` below 0, `probeTokens` 0 or less, `probeStartToken` below
+/// 0. Text cells are quoted per RFC 4180 when needed ([csv_field]). Non-object entries are skipped
+/// (like the report rows); an invalid or non-array text, or an array with no object entry, gives
+/// the header line only. The text ends with a newline.
+pub fn csv(history_json: &str) -> String {
+    let mut out = String::from(CSV_HEADER);
+    out.push('\n');
+    let entries: Vec<Value> = match serde_json::from_str::<Value>(history_json) {
+        Ok(Value::Array(a)) => a,
+        _ => Vec::new(),
+    };
+    for v in &entries {
+        let Value::Object(o) = v else { continue };
+        let probe_tokens = opt_int(o, "probeTokens", 0);
+        let probe_start = opt_long(o, "probeStartToken", -1);
+        let cols: [String; 17] = [
+            opt_long(o, "time", 0).to_string(),
+            opt_int(o, "budgetChunks", 0).to_string(),
+            csv_field(&opt_string(o.get("startWeights"), "")),
+            csv_field(&opt_string(o.get("resumedFrom"), "")),
+            opt_long(o, "resumedTokens", 0).to_string(),
+            opt_long(o, "trainedTokens", 0).to_string(),
+            csv_number(opt_double(o, "loss", -1.0), true),
+            csv_number(opt_double(o, "lossNext", -1.0), true),
+            csv_number(opt_double(o, "top1Acc", -1.0), true),
+            csv_number(opt_double(o, "tokensPerSec", 0.0), false),
+            csv_number(opt_double(o, "evalNll", -1.0), true),
+            opt_int(o, "vocabLossMask", 0).to_string(),
+            csv_field(&opt_string(o.get("checkpoint"), "")),
+            csv_number(opt_double(o, "probeBeforeNll", -1.0), true),
+            csv_number(opt_double(o, "probeAfterNll", -1.0), true),
+            if probe_tokens <= 0 { String::new() } else { probe_tokens.to_string() },
+            if probe_start < 0 { String::new() } else { probe_start.to_string() },
+        ];
+        out.push_str(&cols.join(","));
+        out.push('\n');
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,5 +367,59 @@ mod tests {
         assert_eq!(seed("not json"), None);
         assert_eq!(seed(r#"{"status":"ready","loss":1e400}"#), None);
         assert_eq!(seed(r#"{"status":"READY"}"#), None); // case matters
+    }
+
+    /// One CSV row text from its 17 column cells.
+    fn csv_row(fields: &[&str; 17]) -> String {
+        fields.join(",")
+    }
+
+    #[test]
+    fn csv_has_the_header_and_one_row_per_object_entry() {
+        let full = r#"{"status":"ready","finishedAt":1404,"budgetChunks":32,"startWeights":"checkpoint","resumedFrom":"proto_1225_110754","resumedTokens":512,"trainedTokens":512,"loss":18.719,"lossNext":12.041,"top1Acc":0.021,"tokensPerSec":2.39,"evalNll":12.344,"vocabLossMask":11262,"checkpoint":"proto_1225_140008","probeBeforeNll":9.282,"probeAfterNll":9.191,"probeTokens":128,"probeStartToken":1024}"#;
+        let old = append_json("[]", full, 0).unwrap();
+        let mixed = append_json(&old, r#"{"status":"ready","budgetChunks":128}"#, 7000).unwrap();
+        let text = csv(&mixed);
+        assert!(text.ends_with('\n'));
+        assert!(!text.ends_with("\n\n"));
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], CSV_HEADER);
+        assert_eq!(CSV_HEADER.split(',').count(), 17);
+        // Newest first, like the stored array: the minimal entry leaves the unmeasured cells empty.
+        assert_eq!(lines[1], csv_row(&["7000", "128", "", "", "0", "0", "", "", "", "0", "", "0", "", "", "", "", ""]));
+        assert_eq!(lines[2], csv_row(&["1404", "32", "checkpoint", "proto_1225_110754", "512", "512", "18.719", "12.041", "0.021", "2.39", "12.344", "11262", "proto_1225_140008", "9.282", "9.191", "128", "1024"]));
+        // Zero loss, top-1 and eval are measured values, not empty cells; probe tokens 0 / start -1 are empty.
+        let zero = csv(r#"[{"time":1,"loss":0,"top1Acc":0,"evalNll":0,"probeTokens":0,"probeStartToken":-1}]"#);
+        let zl: Vec<&str> = zero.lines().collect();
+        assert_eq!(zl.len(), 2);
+        assert_eq!(zl[1], csv_row(&["1", "0", "", "", "0", "0", "0", "", "0", "0", "0", "0", "", "", "", "", ""]));
+        assert_eq!(zl[1].split(',').count(), 17);
+    }
+
+    #[test]
+    fn csv_quotes_text_cells_with_commas_quotes_and_line_breaks() {
+        assert_eq!(csv_field("plain"), "plain");
+        assert_eq!(csv_field("a,b"), "\"a,b\"");
+        assert_eq!(csv_field("a\"b"), "\"a\"\"b\"");
+        assert_eq!(csv_field("a\nb"), "\"a\nb\"");
+        assert_eq!(csv_field("a\rb"), "\"a\rb\"");
+        let h = r#"[{"time":1,"resumedFrom":"a,b","checkpoint":"my \"run\", 1","loss":0,"top1Acc":0.5,"evalNll":0}]"#;
+        let text = csv(h);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1], csv_row(&["1", "0", "", "\"a,b\"", "0", "0", "0", "", "0.5", "0", "0", "0", "\"my \"\"run\"\", 1\"", "", "", "", ""]));
+    }
+
+    #[test]
+    fn csv_skips_non_objects_and_reads_like_the_history_rows() {
+        for t in ["not json", "{}", "[]", "[1,\"x\",null,[]]"] {
+            assert_eq!(csv(t), format!("{}\n", CSV_HEADER));
+        }
+        let h = r#"[1,{"time":"55","loss":"12.5","lossNext":"x","top1Acc":true,"evalNll":0,"checkpoint":5,"probeTokens":64,"probeStartToken":"8"},null]"#;
+        let text = csv(h);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1], csv_row(&["55", "0", "", "", "0", "0", "12.5", "", "", "0", "0", "0", "5", "", "", "64", "8"]));
     }
 }

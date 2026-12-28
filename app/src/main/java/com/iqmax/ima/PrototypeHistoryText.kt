@@ -41,6 +41,20 @@ internal object PrototypeHistoryText {
     }
 
     /**
+     * CSV text of the run-history block for the Dashboard "Export history (CSV)" button
+     * (v1.49.41): the core `CoreNative.historyCsv` text of [arr] (header line plus one row per
+     * object entry, newest first, 17 columns), or "" when [arr] is empty or the text holds no
+     * row (header line only: no object entry or a failed native call). Pure pass-through plus
+     * the empty rule.
+     */
+    internal fun csvText(arr: JSONArray): String {
+        if (arr.length() == 0) return ""
+        val csv = CoreNative.historyCsv(arr.toString())
+        val first = csv.indexOf('\n')
+        return if (first < 0 || first == csv.length - 1) "" else csv
+    }
+
+    /**
      * Redraw key of the Dashboard run-history block (v1.49.27): the heading and the shown rows,
      * so the block is rebuilt when the heading changes alone (a stored-count change with the same
      * rows), not only when a row changes. Pure text.

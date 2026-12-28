@@ -399,6 +399,9 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 for (hline in cs.history) {
                     autoHistoryHolder.addView(act.label(hline, 10f, Palette.text, mono = true).apply { setPadding(0, act.dp(2f), 0, 0) })
                 }
+                // v1.49.41: CSV export of every stored run (not only the shown rows); the
+                // dialog offers Copy and Share like the report.
+                autoHistoryHolder.addRow(act.button("Export history (CSV)") { showHistoryCsv() })
             }
         }
         // The hint and the Continue checkpoint selector only change when a run changes state, a checkpoint
@@ -520,6 +523,13 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
 
     /** Plain-text report dialog: selectable text with Copy (clipboard) and Share (text intent). */
     private fun showReport() = act.textReportDialog("Automatic prototype report", PrototypeReport.report(act), "IMA Trainer report")
+
+    /** Run-history CSV dialog (v1.49.41): selectable text with Copy (clipboard) and Share. */
+    private fun showHistoryCsv() {
+        val csv = PrototypeReport.historyCsv(act)
+        if (csv.isEmpty()) { act.toast("No run history saved yet"); return }
+        act.textReportDialog("Run history (CSV)", csv, "IMA Trainer run history (CSV)")
+    }
 
     private fun startAuto() {
         if (AutoPrototype.running) { act.toast("Automatic run already active"); return }
