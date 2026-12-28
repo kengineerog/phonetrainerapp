@@ -11,22 +11,26 @@ package com.iqmax.ima
  * Threading: [state] is the only mutable field and it is @Volatile. Every change replaces the
  * whole snapshot under the object lock (the mutators are @Synchronized), so a reader that takes
  * `val s = TokenizeJob.state` once always formats one consistent job (never an old label with a
- * new byte count). [progress] and [requestCancel] do nothing unless the job is RUNNING.
+ * new byte count). [progress] and [requestCancel] do nothing unless the job is RUNNING. Since
+ * v1.49.20 [begin] also takes the source size ([State.total]) so the running line shows how far
+ * the job got, and the screen disables its `Tokenize raw file…` button while a job runs.
  */
 object TokenizeJob {
     /** Lifecycle of the job; [RUNNING] is the only phase with an active job. */
     enum class Phase { IDLE, RUNNING, DONE, CANCELLED, FAILED }
 
     /**
-     * One immutable snapshot of the job. [note] is the detail of the finished job: text tokens,
-     * output file and speed for [Phase.DONE]; the error for [Phase.FAILED]; unused for
-     * [Phase.CANCELLED]. The [Phase.IDLE] snapshot is the empty default.
+     * One immutable snapshot of the job. [total] is the size of the source file in bytes when
+     * known (0 = unknown; set by [begin] and shown only in the running line). [note] is the detail
+     * of the finished job: text tokens, output file and speed for [Phase.DONE]; the error for
+     * [Phase.FAILED]; unused for [Phase.CANCELLED]. The [Phase.IDLE] snapshot is the empty default.
      */
     data class State(
         val phase: Phase = Phase.IDLE,
         val label: String = "",
         val bytes: Long = 0L,
         val tokens: Long = 0L,
+        val total: Long = 0L,
         val cancelRequested: Boolean = false,
         val note: String = ""
     )
@@ -42,16 +46,17 @@ object TokenizeJob {
     val cancelRequested: Boolean get() = state.cancelRequested
 
     /**
-     * Claims the job for [label] (the raw file name); false when another tokenization job is
-     * active. The new RUNNING snapshot carries no old label, byte count, note or cancel flag.
+     * Claims the job for [label] (the raw file name) and the source size [total] in bytes (0 =
+     * unknown; a negative value counts as unknown, v1.49.20); false when another tokenization job
+     * is active. The new RUNNING snapshot carries no old label, byte count, note or cancel flag.
      * [label] must not be empty; the screen falls back to "raw" when a picked document has no
      * name (`ifEmpty { "raw" }`), so the picker path cannot hit this require.
      */
     @Synchronized
-    fun begin(label: String): Boolean {
+    fun begin(label: String, total: Long = 0L): Boolean {
         require(label.isNotEmpty()) { "the job needs the raw file name" }
         if (active) return false
-        state = State(phase = Phase.RUNNING, label = label)
+        state = State(phase = Phase.RUNNING, label = label, total = total.coerceAtLeast(0L))
         return true
     }
 
@@ -89,14 +94,21 @@ object TokenizeJob {
      */
     fun doneNote(tokens: Long, outName: String, via: String = ""): String = "$tokens text tokens → $outName$via"
 
-    /** Progress line of the running job: `Tokenizing input.txt: 1.0 MB → 240000 text tokens` (+ ` · cancelling…`). */
-    private fun runningLine(s: State): String =
-        "Tokenizing ${s.label}: ${fmtBytes(s.bytes)} → ${s.tokens} text tokens" + (if (s.cancelRequested) " · cancelling…" else "")
+    /**
+     * Progress line of the running job: `Tokenizing input.txt: 1.0 MB / 1.1 MB → 240000 text tokens`
+     * when the source size is known (v1.49.20), else `Tokenizing input.txt: 1.0 MB → 240000 text
+     * tokens`; plus ` · cancelling…` after a Cancel tap.
+     */
+    private fun runningLine(s: State): String {
+        val read = if (s.total > 0L) "${fmtBytes(s.bytes)} / ${fmtBytes(s.total)}" else fmtBytes(s.bytes)
+        return "Tokenizing ${s.label}: $read → ${s.tokens} text tokens" + (if (s.cancelRequested) " · cancelling…" else "")
+    }
 
     /**
      * Text of the Token stream card's job status line, built from [s] (default: the current
      * [state] snapshot): the progress line while a job runs, else the outcome of the last job, or
      * "" when no job ran since the screen was built:
+     * `Tokenizing big_cancel.txt: 8.0 MB / 25.5 MB → 3607940 text tokens`,
      * `Tokenized input.txt: 480812 text tokens → input.txt_86849.tokens · parallel, 4 threads, 4364 ms`,
      * `Tokenization cancelled: big_cancel.txt (4.0 MB read, 900000 text tokens)`,
      * `Tokenization failed: big_cancel.txt: open failed: EACCES` (or `Tokenization failed: big_cancel.txt`

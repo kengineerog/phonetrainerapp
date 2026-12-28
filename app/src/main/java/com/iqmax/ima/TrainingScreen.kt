@@ -48,6 +48,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private lateinit var genMax: EditText
     private lateinit var genPrompt: EditText
     private lateinit var genOut: TextView
+    private lateinit var tokenizeRawBtn: android.widget.Button
     private lateinit var cancelTokBtn: android.widget.Button
     private lateinit var tokenJobText: TextView
     private data class TokenPick(val label: String, val name: String, val size: Long, val file: File?, val uri: Uri?, val key: String)
@@ -85,7 +86,9 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         }
         data.addV(tokenSpinner)
         data.addRow(act.button("Rescan files") { refreshTokens() }, act.button("Go to Vocabulary") { act.selectTab(2) })
-        data.addRow(act.button("Import .tokens via SAF") { importTokens() }, act.button("Tokenize raw file…") { tokenizeRaw() })
+        // v1.49.20: disabled by refresh() while a raw-file tokenization job runs (one job at a time).
+        tokenizeRawBtn = act.button("Tokenize raw file…") { tokenizeRaw() }
+        data.addRow(act.button("Import .tokens via SAF") { importTokens() }, tokenizeRawBtn)
         // v1.49.15: shown only while a raw-file tokenization job is running (TokenizeJob).
         cancelTokBtn = act.button("Cancel tokenization") {
             TokenizeJob.requestCancel(); cancelTokBtn.text = "Cancelling…"; cancelTokBtn.isEnabled = false
@@ -328,7 +331,9 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
             // Code domain only for datasets/files whose id or name says so; everything else is treated as text.
             val codeDomain = Regex("(?i)code|commit|github|python|jupyter|program|math|search-net").containsMatchIn("$datasetId $srcName")
             // v1.49.15: one tokenization job at a time; its state lives in TokenizeJob (a tab switch keeps it).
-            if (!TokenizeJob.begin(srcName)) { act.toast("Tokenization is already running"); return@setItems }
+            // v1.49.20: the source size goes with the job so the running line shows <read> / <size>.
+            val srcTotal = (if (srcFile != null) srcFile.length() else srcDoc?.length() ?: 0L).coerceAtLeast(0L)
+            if (!TokenizeJob.begin(srcName, srcTotal)) { act.toast("Tokenization is already running"); return@setItems }
             refresh() // show the Cancel button and the job line at once (v1.49.16)
             thread {
                 try {
@@ -558,6 +563,9 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
             cancelTokBtn.isEnabled = running && !job.cancelRequested
             cancelTokBtn.text = if (job.cancelRequested) "Cancelling…" else "Cancel tokenization"
         }
+        // v1.49.20: one job at a time: the Tokenize button looks inactive while a job runs (from
+        // the same snapshot; tokenizeRaw() keeps its toast guard for a tap in the same frame).
+        if (::tokenizeRawBtn.isInitialized) tokenizeRawBtn.isEnabled = job.phase != TokenizeJob.Phase.RUNNING
         // v1.49.16: the tokenization job has its own status line in the Token stream card (progress
         // while it runs, then the result); written only here from TokenizeJob. stateText below shows
         // the training state only.

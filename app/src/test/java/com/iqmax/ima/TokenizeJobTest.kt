@@ -12,10 +12,10 @@ import org.junit.Test
  * Host tests of the Training-tab tokenization job state [TokenizeJob] (v1.49.15; status line text
  * since v1.49.16; typed phases, text-token unit and the file name in the failure line since
  * v1.49.17; one [TokenizeJob.State] snapshot, ignores progress/cancel after the end and the
- * [TokenizeJob.doneNote] helper since v1.49.18; `statusLine(state)` since v1.49.19): one job at
- * a time, progress values, the cancel request, the outcome stored on `end`, the text of the job
- * status line in the Token stream card and the text of a captured snapshot. No native code is
- * loaded.
+ * [TokenizeJob.doneNote] helper since v1.49.18; `statusLine(state)` since v1.49.19; source size
+ * in the running line since v1.49.20): one job at a time, progress values, the cancel request,
+ * the outcome stored on `end`, the text of the job status line in the Token stream card and the
+ * text of a captured snapshot. No native code is loaded.
  * The encoder side of cancel (progress callback returns false, `.tmp` removed, `Err("cancelled")`)
  * is tested in `tokenizer/src/lib.rs` `stream_tests::cancelled_encode_stops_and_removes_partial_tmp`.
  */
@@ -23,8 +23,8 @@ class TokenizeJobTest {
     @Before
     fun reset() { TokenizeJob.end() }
 
-    private fun beginJob(label: String) {
-        assertTrue(TokenizeJob.begin(label))
+    private fun beginJob(label: String, total: Long = 0L) {
+        assertTrue(TokenizeJob.begin(label, total))
         assertTrue(TokenizeJob.active)
         assertEquals(TokenizeJob.Phase.RUNNING, TokenizeJob.state.phase)
     }
@@ -33,11 +33,12 @@ class TokenizeJobTest {
     fun beginClaimsTheJobOnceAndClearsTheLastResult() {
         assertFalse(TokenizeJob.active)
         assertEquals(TokenizeJob.Phase.IDLE, TokenizeJob.state.phase)
-        beginJob("input.txt")
+        beginJob("input.txt", 26_769_456L)
         var s = TokenizeJob.state
         assertEquals("input.txt", s.label)
         assertEquals(0L, s.bytes)
         assertEquals(0L, s.tokens)
+        assertEquals(26_769_456L, s.total)
         assertEquals("", s.note)
         assertFalse(s.cancelRequested)
         TokenizeJob.progress(524288L, 123456L)
@@ -61,6 +62,7 @@ class TokenizeJobTest {
         assertEquals("second.txt", s.label)
         assertEquals(0L, s.bytes)
         assertEquals(0L, s.tokens)
+        assertEquals(0L, s.total)
         assertEquals("", s.note)
         assertFalse(s.cancelRequested)
     }
@@ -109,6 +111,25 @@ class TokenizeJobTest {
         assertEquals("Tokenizing big_cancel.txt: 1.0 MB → 480812 text tokens", TokenizeJob.statusLine())
         TokenizeJob.requestCancel()
         assertEquals("Tokenizing big_cancel.txt: 1.0 MB → 480812 text tokens · cancelling…", TokenizeJob.statusLine())
+    }
+
+    @Test
+    fun runningLineShowsTheReadBytesAndTheSourceSize() {
+        // v1.49.20: with a known source size the running line shows <read> / <size>; a negative
+        // size counts as unknown and keeps the short line. The outcome lines do not repeat it.
+        beginJob("big_cancel.txt", 26_769_456L)
+        assertEquals("Tokenizing big_cancel.txt: 0 B / 25.5 MB → 0 text tokens", TokenizeJob.statusLine())
+        TokenizeJob.progress(8_388_608L, 3607940L)
+        assertEquals("Tokenizing big_cancel.txt: 8.0 MB / 25.5 MB → 3607940 text tokens", TokenizeJob.statusLine())
+        TokenizeJob.requestCancel()
+        assertEquals("Tokenizing big_cancel.txt: 8.0 MB / 25.5 MB → 3607940 text tokens · cancelling…", TokenizeJob.statusLine())
+        TokenizeJob.end(TokenizeJob.Phase.CANCELLED)
+        assertEquals("Tokenization cancelled: big_cancel.txt (8.0 MB read, 3607940 text tokens)", TokenizeJob.statusLine())
+        assertTrue(TokenizeJob.begin("nodim.txt", -5L))
+        assertEquals(0L, TokenizeJob.state.total)
+        TokenizeJob.progress(1_048_576L, 480812L)
+        assertEquals("Tokenizing nodim.txt: 1.0 MB → 480812 text tokens", TokenizeJob.statusLine())
+        TokenizeJob.end()
     }
 
     @Test
