@@ -5,6 +5,100 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.22: Delete stream — remove an internal token stream from the Training tab
+
+### 1. What problem or opportunity was identified
+Token streams accumulate in the app's internal `tokenized/` folder and the app had no way to
+remove one. The AVD held ten streams: two 44.0 MB streams from the full tokenizes of the
+25,669,456-byte raw file `big_cancel.txt` and eight 1.8 MB streams of `input.txt` (480,812 ids
+each). The only way to reclaim the space was to clear the app data, which also removes the
+vocabulary, the saved results, the history and every checkpoint. Data management and storage
+efficiency are standing responsibilities, and the v1.49.21 audit advised the next code pass to
+add a real capability or user-visible item instead of another refactor-only round. This round
+adds a Delete stream action to the Training tab.
+
+### 2. What was investigated
+`TrainingScreen.kt` (the Token stream card: `build()`, `refreshTokens()`, `TokenPick`,
+`selectedTokenKey`, `restoreIndex`, the `refresh()` job snapshot), `Engine.tokenizedDir()`
+(`filesDir/tokenized`: internal streams are regular `File`s; microSD/SAF streams come from
+`Storage.safTokenDocs` as documents with a URI and no internal file), the Checkpoints card's
+`Delete` dialog (the AlertDialog pattern), `TokenizeJob.isRunning(state)` (the busy rule of
+v1.49.21), and what depends on a stream: a continued automatic run compares the checkpoint's
+recorded stream identity (`AutoPrototype.findTokenStream`, `PrototypeFormat.streamMismatchError`)
+and the datasets manifest stores a `tokenName` hint that nothing reads back. The device check
+of this round also lists the ten streams on the AVD (`[internal] big_cancel.txt_26549.tokens
+(44.0 MB · ~11539448 tokens)` and `big_cancel.txt_2317.tokens`).
+
+### 3. What changes were implemented
+- `TokenStreams.kt` (new, 58 lines): `disabledReason(tokenizing, training, hasStream)` returns
+  the tokenization message first, then the training message, then `No token stream selected`,
+  else null; `notDeletableReason(internal)` returns the microSD/SAF message for a document;
+  `nextKeyAfterDelete(keys, removedPos)` returns the next older stream key, else the newer one
+  for the oldest stream, null for a single/empty list or an invalid position; `deleteMessage`
+  and `deletedNote` hold the dialog and toast texts.
+- `TrainingScreen.kt` (665 lines, was 627): field `deleteTokBtn`, a new row in the Token stream
+  card (`Delete stream…`), `confirmDeleteStream()`, `deleteStream(key, f)`, and one line in
+  `refresh()` that sets `deleteTokBtn.isEnabled` from `TokenStreams.disabledReason(running,
+  Engine.training, tokenFiles.getOrNull(tokenSpinner.selectedItemPosition) != null) == null`.
+- `TokenStreamsTest.kt` (new, 86 lines): 10 tests.
+- `app/build.gradle.kts`: versionCode 108, versionName 1.49.22; `dist/IMA-Trainer-1.49.22.apk`.
+
+### 4. Which files and components were affected
+Kotlin: `TokenStreams.kt` (new), `TrainingScreen.kt`; tests: `TokenStreamsTest.kt` (new);
+`app/build.gradle.kts`; `dist/IMA-Trainer-1.49.22.apk`; docs. No Rust, engine, tokenizer,
+storage or data-format change.
+
+### 5. Why the chosen implementation was appropriate
+The decisions live in a small pure object with host tests, and the screen keeps only what
+needs a device: widgets, dialog and `File.delete()`. The button state and the tap guard call
+the same `disabledReason`, so the busy rule exists once; `TokenizeJob.isRunning(job)` stays the
+one running-job snapshot (v1.49.21). The busy rule is checked again at the `Delete` tap because
+a tokenization job or a training run can start while the dialog is open. The next selection
+comes from an explicit rule instead of the clamp side effect of `restoreIndex`. Only internal
+streams are deleted: a SAF document belongs to the storage folder permission model and is left
+in the file manager, and the toast says so. The dialog states both consequences (the file is
+gone permanently; a continued run from a checkpoint that recorded the stream is refused), and
+the manifest's `tokenName` hint is not rewritten because nothing reads it back and the raw file
+can be tokenized again.
+
+### 6. What tests or checks were performed
+- Host JVM: 256 tests in 34 classes, 0 failed (`TokenStreamsTest` 10, `TokenizeJobTest` 15).
+- Build 554: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  7m 23s, EXIT=0, `grep -c 'warning'` = 0, `grep -c '^w: '` = 0 (first run passed).
+- Rust: not re-run (no Rust file changed since v1.49.19); `appcore/` stays at 85 host tests,
+  `ima_core` 0.21.1; `tokenizer/` unchanged.
+- APK: 12,640,929 B, SHA-256 `e1516f0f30d67ddc1b3fedfceaa9af1b9c1a9086c146a48d9e9e3224fc237ebb`, versionCode 108 / 1.49.22, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.21; `AndroidManifest.xml`,
+  `classes.dex` (9,032,220 B, was 9,028,692), `baseline.prof` (2,442 B, was 2,459),
+  `baseline.profm` (229 B, was 228) and `META-INF/version-control-info.textproto` differ; all
+  six library files in the APK are byte-identical to v1.49.21.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.21 with its data): the v1.49.22 release APK (versionCode 108, 12,640,929 B) was installed with `adb install -r` over the v1.49.21 app (versionCode 107) on its data (latest valid checkpoint proto_1227_210851, 10 token streams: input.txt_29528.tokens, input.txt_95819.tokens, input.txt_92727.tokens, input.txt_68638.tokens, input.txt_8635.tokens, input.txt_10648.tokens, big_cancel.txt_26549.tokens and big_cancel.txt_2317.tokens (44.0 MB · ~11539448 tokens each), input.txt_86849.tokens and auto_1227_094921.tokens (1.8 MB · ~480812 tokens each), vocabulary 11,262 tokens); the v1.49.21 launch check at 21:50:10 downloaded v1.49.22 (the card then read `Installed: v1.49.21 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.22 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.` / `Last check: 2026-12-27 21:50:10`), Check now at 21:52:52 served the cached APK (`Update v1.49.22 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.22 launch check at 21:53:08 and Check now at 21:54:38 showed `Installed: v1.49.22 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.22 (latest release: v1.49.22).`; Hardware card: `Computed by the Rust core: ima_core 0.21.1 (Rust).`; the first launch met a boot-time ANR dialog of another process (the script's dialog loop tapped `Close app`) and Settings opened on attempt 1; Training tab, Token stream card before any job: `Tokenize raw file…` enabled, `Delete stream…` present and enabled, no `Cancel tokenization` button and no job line, 10 streams listed with `input.txt_29528.tokens` selected; the 26,769,456-byte raw file `big_cancel.txt` was on the device; `Tokenize raw file…` listed `[internal] input.txt (1.1 MB)` and `[internal] big_cancel.txt (25.5 MB)`; picking big_cancel.txt showed the job line `Tokenizing big_cancel.txt: 0 B / 25.5 MB → 0 text tokens` (script t=4.5 s) and both `Tokenize raw file…` and `Delete stream…` read `enabled=false` during the job; a tap on the disabled `Tokenize raw file…` button at t=10.9 s opened no picker and the job continued with `Tokenizing big_cancel.txt: 8.0 MB / 25.5 MB → 3607940 text tokens`; `Cancel tokenization` was tapped: the job line became `Tokenization cancelled: big_cancel.txt (13.0 MB read, 5863778 text tokens)`, the Cancel button was gone 4.5 s after the tap, `Tokenize raw file…` and `Delete stream…` read `enabled=true` again, the spinner still listed its 10 entries with the selected stream unchanged (`input.txt_29528.tokens`) and no big_cancel stream was added; the Run control card's state line read `State: idle`; a normal tokenize of `input.txt` (1.1 MB) added `input.txt_72666.tokens` with the job line `Tokenized input.txt: 479873 text tokens → input.txt_72666.tokens · parallel, 4 threads, 1068 ms` (spinner then 11 entries, new stream selected, `Delete stream…` enabled); `big_cancel.txt_2317.tokens` (44.0 MB) was then picked from the spinner (the spinner showed it, `Delete stream…` enabled) and `Delete stream…` was tapped: the dialog `Delete token stream` read `Delete big_cancel.txt_2317.tokens (44.0 MB)?` / `This removes the internal token stream file permanently.` / `A continued run from a checkpoint that recorded this stream is refused with a clear error.` with buttons `CANCEL` and `DELETE`; on the follow-up probe `CANCEL` closed the dialog and left the spinner and its 11 entries unchanged (target present); `DELETE` closed the dialog, the spinner moved to the next older stream `[internal] input.txt_86849.tokens (1.8 MB · ~480812 tokens)`, the list then had 10 entries without `big_cancel.txt_2317.tokens`, `Delete stream…` stayed enabled and the job line was unchanged (`Tokenized input.txt: 479873 text tokens → input.txt_72666.tokens · parallel, 4 threads, 1068 ms`); the v1.49.22 app then ran a fresh Quick run on `input.txt_72666.tokens` (480,812 tokens, internal): READY at T+175 s, 32 chunks · 512 tokens · 3.35 tok/s · 4816 ms/chunk, EMA 15.313, next-token 9.162, top-1 2.0%, unseen NLL 9.015 (13.01 bits/token) vs uniform 9.329, checks 7/7, checkpoint `proto_1227_220106`, history #1 `12-27 22:03` (15th run of the device; the report read `RUN HISTORY (newest first, 12 runs)`, the card `RUN HISTORY — newest first (6 runs)`); the main script's crash buffer held 113 lines from two `uiautomator` dump-process crashes (`com.android.commands.uiautomator`, `UiAutomationService … already registered!`) while dumps overlapped around the dialog steps and no `com.iqmax.ima` entry; the crash buffer was cleared before the probe and held 0 lines after it.
+
+### 7. Results
+v1.49.22 released: commit `c767237`, tag `v1.49.22`, release id `500411032`. The
+Training tab can remove an internal token stream; the rules are host-tested and the action was
+checked on the emulator (see §6). No change to the engine, tokenizer or core.
+
+### 8. What remains unresolved
+- The `Only internal streams can be deleted here…` toast (microSD/SAF stream selected) is
+  host-tested only: the AVD target is internal storage and it holds no SAF/microSD stream (and
+  toasts are not in the UI dumps).
+- The `Delete failed: <name>` toast (a failing `File.delete()`) and the busy-state toasts
+  (`Tokenization is running…`, `Training is running: stop it before deleting a stream`) are
+  guards only: the button is disabled in both states, so a tap cannot reach them; the button
+  state during training (rather than only during a tokenization job) was not exercised on the
+  device.
+- The `Deleted token stream <name>` toast is not in the UI dumps; the spinner, the entry count
+  and the next selection show the result of the delete.
+- A continued automatic run from a checkpoint whose recorded stream was deleted (the
+  stream-mismatch refusal) was not run on the device.
+- The ` · cancelling…` job-line suffix, the automatic run's Stop during its tokenize step, the
+  SAF streaming cancel path and tapping `Install update` through the system installer remain
+  as before (host-tested or code-reviewed only).
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.21: one TokenizeJob.isRunning rule, tokenize failure line proven on the device
 
 ### 1. What problem or opportunity was identified

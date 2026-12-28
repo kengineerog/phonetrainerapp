@@ -1001,6 +1001,21 @@ the job ends until the next job starts or the app process restarts. The Run cont
 `cancelled` in its tokenize step, so Stop ends a run in that step as `stopped` with the note
 `Stopped by user at step: tokenize`.
 
+Delete stream (v1.49.22): `TokenStreams` (`TokenStreams.kt`) holds the rules of the Token stream
+card's `Delete stream…` button and is host-tested (`TokenStreamsTest`):
+`disabledReason(tokenizing, training, hasStream)` (a tokenization job first, then a training
+run, then no stream), `notDeletableReason(internal)`, `nextKeyAfterDelete(keys, removedPos)`
+(the next older stream, else the newer one, null when none remains), `deleteMessage(name,
+sizeText)` and `deletedNote(name)`. `TrainingScreen.confirmDeleteStream()` shows the `Delete
+token stream` dialog (`Delete` / `Cancel`) or the rules' toast; `deleteStream(key, f)` deletes
+the internal `File` (never a microSD/SAF document) and calls `refreshTokens(next)` with the next
+key, so the spinner moves to the next stream or to `(no tokenized files yet)`; a failed delete
+shows `Delete failed: <name>` and refreshes the list. `refresh()` sets `deleteTokBtn.isEnabled`
+from the same rule with the tick's one `TokenizeJob.isRunning(job)` snapshot. A continued
+automatic run whose checkpoint recorded the deleted stream is refused by the stream identity
+check (`AutoPrototype.findTokenStream` finds no match, the fresh choice picks another stream,
+and `PrototypeFormat.streamMismatchError` names both).
+
 ### Training tab saved inputs (TrainingForm.kt, TrainingExtras.kt)
 
 Since v1.28.0 the rest of the Configuration form is restored in `TrainingScreen.build()` from
