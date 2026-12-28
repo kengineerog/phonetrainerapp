@@ -259,14 +259,24 @@ fun fmtBytes(b: Long): String = when {
     else -> "$b B"
 }
 
-/** Compact line chart for loss curves. */
+/**
+ * Compact line chart for loss curves. Since v1.49.35 the view sets its [contentDescription] to
+ * the text summary of [ChartText.line] (title, points, last, min, max): the drawn canvas text
+ * is not read by TalkBack, so the chart was silent for screen readers before.
+ */
 class LineChartView(private val ctx: Context) : View(ctx) {
     var series: List<Float> = emptyList()
-        set(value) { field = value; invalidate() }
+        set(value) { field = value; refreshDescription(); invalidate() }
     var title: String = ""
+        set(value) { field = value; refreshDescription() }
     var lineColor: Int = Palette.accent
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Palette.dim; textSize = ctx.dp(10f).toFloat() }
+
+    init { refreshDescription() }
+
+    /** Screen-reader text: `no data yet` until a series is set; see [ChartText.line]. */
+    private fun refreshDescription() { contentDescription = ChartText.line(title, series) }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -314,14 +324,27 @@ class LineChartView(private val ctx: Context) : View(ctx) {
     }
 }
 
-/** Horizontal bar histogram (recurrent depth / scope distributions). */
+/**
+ * Horizontal bar histogram (recurrent depth / scope distributions). Since v1.49.35 the view
+ * sets its [contentDescription] to the text summary of [ChartText.bars] ([title], row labels,
+ * counts and shares): the drawn canvas text is not read by TalkBack.
+ */
 class BarHistView(private val ctx: Context) : View(ctx) {
     var values: IntArray = IntArray(0)
-        set(value) { field = value; invalidate() }
+        set(value) { field = value; refreshDescription(); invalidate() }
     var labels: List<String> = emptyList()
+        set(value) { field = value; refreshDescription() }
+    /** Name in the screen-reader text only; not drawn (the screen shows its own heading). */
+    var title: String = ""
+        set(value) { field = value; refreshDescription() }
     var barColor: Int = Palette.blue
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Palette.dim; textSize = ctx.dp(10f).toFloat() }
+
+    init { refreshDescription() }
+
+    /** Screen-reader text: `no data yet` until values are set; see [ChartText.bars]. */
+    private fun refreshDescription() { contentDescription = ChartText.bars(title, labels, values) }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
