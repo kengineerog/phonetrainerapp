@@ -199,6 +199,65 @@ class PrototypeTextTest {
         assertFalse(d.contains("NLL"))
     }
 
+    // ---- v1.49.24: held-out probe line ----
+
+    private fun probeResult(before: Double, after: Double, tokens: Int = 128, start: Long = 512L): JSONObject =
+        JSONObject().put("probeTokens", tokens).put("probeStartToken", start)
+            .put("probeBeforeNll", before).put("probeAfterNll", after)
+
+    @Test fun probeLineTellsLowerHigherAndNoChange() {
+        assertEquals("probe: same 128 tokens at token 512: NLL 16.204 before training → 9.015 after (7.189 lower)",
+            PrototypeFormat.probeLine(probeResult(16.204, 9.015)))
+        assertEquals("probe: same 128 tokens at token 512: NLL 9.128 before training → 9.215 after (0.087 higher)",
+            PrototypeFormat.probeLine(probeResult(9.128, 9.215)))
+        // A difference below 0.0005 rounds to 0.000 and reads "no change".
+        assertEquals("probe: same 128 tokens at token 512: NLL 9.015 before training → 9.015 after (no change)",
+            PrototypeFormat.probeLine(probeResult(9.0154, 9.015)))
+        assertEquals("probe: same 128 tokens at token 512: NLL 9.015 before training → 9.015 after (no change)",
+            PrototypeFormat.probeLine(probeResult(9.015, 9.0154)))
+        // Token count and start position are grouped with commas.
+        assertEquals("probe: same 1,024 tokens at token 65,536: NLL 9.200 before training → 9.100 after (0.100 lower)",
+            PrototypeFormat.probeLine(probeResult(9.2, 9.1, 1024, 65536L)))
+    }
+
+    @Test fun probeLineNeedsBothNumbersAndAPosition() {
+        // Results saved before v1.49.24 have no probe fields, and an empty result has none.
+        assertEquals("", PrototypeFormat.probeLine(JSONObject().put("evalNll", 9.015)))
+        assertEquals("", PrototypeFormat.probeLine(JSONObject()))
+        // A missing, negative or non-numeric value claims nothing.
+        assertEquals("", PrototypeFormat.probeLine(probeResult(16.204, 9.015).put("probeAfterNll", -1.0)))
+        assertEquals("", PrototypeFormat.probeLine(probeResult(16.204, 9.015).put("probeBeforeNll", "NaN")))
+        assertEquals("", PrototypeFormat.probeLine(JSONObject().put("probeTokens", 128).put("probeStartToken", 512L)
+            .put("probeBeforeNll", 16.204)))
+        assertEquals("", PrototypeFormat.probeLine(probeResult(16.204, 9.015, tokens = 0)))
+        assertEquals("", PrototypeFormat.probeLine(probeResult(16.204, 9.015, start = -1L)))
+        val noStart = probeResult(16.204, 9.015); noStart.remove("probeStartToken")
+        assertEquals("", PrototypeFormat.probeLine(noStart))
+    }
+
+    @Test fun probeLineShowsWhyTheProbeWasNotScored() {
+        assertEquals("probe: not measured: the token stream has no tokens at the probe window",
+            PrototypeFormat.probeLine(JSONObject().put("probeError", "the token stream has no tokens at the probe window")))
+        assertEquals("probe: not measured: no probe result", PrototypeFormat.probeLine(JSONObject().put("probeError", "")))
+        // The error wins over stale numbers.
+        assertTrue(PrototypeFormat.probeLine(probeResult(16.204, 9.015).put("probeError", "evaluator failed"))
+            .startsWith("probe: not measured: evaluator failed"))
+    }
+
+    @Test fun readyDetailShowsTheProbeLineAfterTheUnseenLine() {
+        val r = readyResult().put("probeStartToken", 512L).put("probeTokens", 128)
+            .put("probeBeforeNll", 9.318).put("probeAfterNll", 9.015)
+        val lines = PrototypeReport.readyDetail(r).split("\n")
+        val ui = lines.indexOfFirst { it.startsWith("unseen: ") }
+        assertTrue(ui >= 0)
+        assertEquals("probe: same 128 tokens at token 512: NLL 9.318 before training → 9.015 after (0.303 lower)", lines[ui + 1])
+        // Results without probe fields keep the old text exactly (no probe line).
+        assertFalse(PrototypeReport.readyDetail(readyResult()).contains("probe"))
+        // A failed probe says why, in the same place after the unseen line.
+        val f = PrototypeReport.readyDetail(readyResult().put("probeError", "the evaluator returned no result")).split("\n")
+        assertEquals("probe: not measured: the evaluator returned no result", f[f.indexOfFirst { it.startsWith("unseen: ") } + 1])
+    }
+
     @Test fun readyDetailOfResultBeforeUnseenEvaluationHasNoUnseenLine() {
         val r = JSONObject().put("budgetChunks", 128).put("vocabSize", 11262).put("vocabTargetReached", false)
             .put("tokenStream", "auto_x.tokens").put("streamTokens", 1000).put("tokenStreamStorage", "saf")

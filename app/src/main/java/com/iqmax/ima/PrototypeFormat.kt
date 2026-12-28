@@ -115,6 +115,36 @@ object PrototypeFormat {
     }
 
     /**
+     * v1.49.24: one line for the held-out probe of an automatic run — the same stream tokens
+     * (the window right after the planned trained part) scored on the starting weights before
+     * training and on the trained session after the run: `probe: same 128 tokens at token 512:
+     * NLL 16.204 before training → 9.015 after (7.189 lower)`. The words `lower`, `higher` or
+     * `no change` compare the after score with the before score; a difference that rounds to
+     * 0.000 (below 0.0005) is `no change`. Returns `probe: not measured: <why>` when the run
+     * recorded `probeError`, and "" when the result has no probe fields (results saved before
+     * v1.49.24) or the recorded values are missing, negative or not a number (a corrupt saved
+     * result claims nothing). Pure JSON-to-text; the caller adds the `\n`.
+     */
+    internal fun probeLine(r: JSONObject): String {
+        if (r.has("probeError")) return "probe: not measured: " + r.optString("probeError").ifEmpty { "no probe result" }
+        val before = r.optDouble("probeBeforeNll", -1.0)
+        val after = r.optDouble("probeAfterNll", -1.0)
+        if (!(before >= 0.0) || !(after >= 0.0)) return ""
+        val start = r.optLong("probeStartToken", -1L)
+        val tokens = r.optInt("probeTokens", 0)
+        if (start < 0 || tokens <= 0) return ""
+        val d = before - after
+        val change = when {
+            Math.abs(d) < 0.0005 -> "no change"
+            d > 0 -> String.format(Locale.US, "%.3f lower", d)
+            else -> String.format(Locale.US, "%.3f higher", -d)
+        }
+        return "probe: same " + String.format(Locale.US, "%,d", tokens) + " tokens at token " +
+            String.format(Locale.US, "%,d", start) + ": NLL " + f3(before) + " before training → " + f3(after) +
+            " after (" + change + ")"
+    }
+
+    /**
      * Learning-rate multiplier label (engine flipScale) after the engine rule: 0.5 -> "0.5",
      * 0.25 -> "0.25", 2 -> "2"; out-of-range values show the rate the engine would use
      * (0.01 -> "0.0625", 100 -> "16"). Since v1.49.12 the text is built in the Rust core

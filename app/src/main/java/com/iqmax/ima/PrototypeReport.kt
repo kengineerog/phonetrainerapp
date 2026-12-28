@@ -426,6 +426,9 @@ object PrototypeReport {
                 sb.append("not measured: ").append(r.optString("evalError").ifEmpty { "no evaluation result" })
             }
         }
+        // v1.49.24: the held-out probe (the same tokens scored before and after training).
+        val probe = PrototypeFormat.probeLine(r)
+        if (probe.isNotEmpty()) sb.append("\n").append(probe)
         val prev = previousLine(r)
         if (prev.isNotEmpty()) sb.append("\n").append(prev)
         return sb.toString()

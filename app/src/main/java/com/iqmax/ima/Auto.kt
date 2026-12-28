@@ -264,6 +264,26 @@ object AutoPrototype {
         // PrototypeFormat.AUTO_BUDGETS (Quick 1.0, Standard and Long 0.5).
         val flipScale = PrototypeFormat.autoLearnScale(maxChunks).toFloat()
         res.put("flipScale", flipScale.toDouble())
+        // v1.49.24 held-out probe: score the window right after the planned trained part on the
+        // starting weights before any training step (the probe window starts at the planned end,
+        // streamOffset + budget × chunkTokens). The session config carries the vocabulary mask
+        // first, so the probe scores the same ids as training and the unseen evaluation; the
+        // evaluator is a forward pass only and changes no weight. The after score is taken in
+        // step 7. A probe that cannot run (no tokens there, evaluator error) records probeError.
+        val probeStart = streamOffset + maxChunks.toLong() * CHUNK_TOKENS
+        res.put("probeStartToken", probeStart)
+        Engine.setConfig(autoConfig(maskHi, flipScale))
+        setStep("probe", "Scoring " + (EVAL_CHUNKS * CHUNK_TOKENS) + " probe tokens at token " +
+            String.format(Locale.US, "%,d", probeStart) + " before training…")
+        checkCancel()
+        val probeBefore = evaluateUnseen(tk, probeStart)
+        val probeErr = when {
+            !probeBefore.optBoolean("ok", false) -> probeBefore.optString("error").ifEmpty { "the evaluator returned no result" }
+            probeBefore.optInt("tokens", 0) <= 0 -> "the token stream has no tokens at the probe window"
+            else -> ""
+        }
+        val probeTokens = if (probeErr.isEmpty()) probeBefore.optInt("tokens", 0) else 0
+        val probeBeforeNll = if (probeErr.isEmpty()) probeBefore.optDouble("nll", -1.0) else -1.0
         setStep("train", "Training: 0 / $maxChunks chunks")
         progressPm = 0
         val st = train(ctx, tk, maxChunks, ckptName, streamOffset, streamId, maskHi, flipScale)
@@ -328,6 +348,25 @@ object AutoPrototype {
         } else {
             res.put("evalError", if (!ev.optBoolean("ok", false)) ev.optString("error").ifEmpty { "the evaluator returned no result" }
                 else "the token stream has no tokens after the trained part")
+        }
+        // v1.49.24 held-out probe, after score: the same window with the same mask. When the run
+        // trained exactly the planned tokens (no chunk ended early at EOS) the unseen evaluation
+        // above scored that window, so no second forward pass runs; otherwise the probe window
+        // is scored once more on the trained session. Both scores must cover the same tokens.
+        if (probeErr.isNotEmpty()) {
+            res.put("probeError", probeErr)
+        } else {
+            val sameWindow = ev.optBoolean("ok", false) && ev.optInt("tokens", 0) > 0 && ev.optLong("startToken", -1L) == probeStart
+            val probeAfter = if (sameWindow) ev else { checkCancel(); evaluateUnseen(tk, probeStart) }
+            val afterOk = probeAfter.optBoolean("ok", false)
+            val afterTokens = probeAfter.optInt("tokens", 0)
+            when {
+                afterOk && afterTokens > 0 && afterTokens == probeTokens ->
+                    res.put("probeTokens", probeTokens).put("probeBeforeNll", probeBeforeNll).put("probeAfterNll", probeAfter.optDouble("nll", -1.0))
+                !afterOk -> res.put("probeError", probeAfter.optString("error").ifEmpty { "the evaluator returned no result" })
+                afterTokens <= 0 -> res.put("probeError", "the token stream has no tokens at the probe window")
+                else -> res.put("probeError", "the probe window changed between the two scores")
+            }
         }
         res.put("checks", buildChecks(ctx, res, ckptName, s.optJSONArray("candidates") ?: JSONArray()))
         prevSummary?.let { res.put("previous", it) }
@@ -614,6 +653,19 @@ object AutoPrototype {
         return Src(name, f, null)
     }
 
+    /**
+     * Engine config of one automatic training run (same values as before v1.49.24, now one
+     * owner): the held-out probe sets it before the pre-training score so that score uses the
+     * same vocabulary mask and learning-rate scale as the run, and [train] sets it again before
+     * training starts (identical values, so the engine keeps its state).
+     */
+    private fun autoConfig(vocabMaskHi: Int, flipScale: Float): String = JSONObject()
+        .put("optimizer", "diode").put("recurrentEnabled", true).put("adaptiveDepth", true)
+        .put("fixedCycles", 2).put("maxCycles", 4).put("engramEnabled", true)
+        .put("engramNgramEnabled", true).put("engramAssocEnabled", true)
+        .put("mtpEnabled", true).put("aclEnabled", true).put("binaryKvCache", true)
+        .put("vocabMaskHi", vocabMaskHi).put("flipScale", flipScale.toDouble()).toString()
+
     /** Starts training in the engine thread from stream token [streamOffset], keeps the process in the foreground through TrainingService, waits for the result. */
     private fun train(ctx: Context, token: Src, chunks: Int, name: String, streamOffset: Long, stream: StreamIdentity, vocabMaskHi: Int = 0, flipScale: Float = 1.0f): JSONObject {
         val ed = Storage.prefs(ctx).edit()
@@ -625,12 +677,7 @@ object AutoPrototype {
         if (token.file != null) ed.putString("train_token_file", token.file.absolutePath).putString("train_token_uri", "")
         else ed.putString("train_token_file", "").putString("train_token_uri", token.uri!!.toString())
         ed.apply()
-        Engine.setConfig(JSONObject()
-            .put("optimizer", "diode").put("recurrentEnabled", true).put("adaptiveDepth", true)
-            .put("fixedCycles", 2).put("maxCycles", 4).put("engramEnabled", true)
-            .put("engramNgramEnabled", true).put("engramAssocEnabled", true)
-            .put("mtpEnabled", true).put("aclEnabled", true).put("binaryKvCache", true)
-            .put("vocabMaskHi", vocabMaskHi).put("flipScale", flipScale.toDouble()).toString())
+        Engine.setConfig(autoConfig(vocabMaskHi, flipScale))
         val latch = CountDownLatch(1)
         val done = AtomicReference<JSONObject>()
         val cb: (JSONObject) -> Unit = { jo -> done.set(jo); latch.countDown() }

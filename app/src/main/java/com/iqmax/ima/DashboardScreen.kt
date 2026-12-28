@@ -84,6 +84,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         val auto = act.card("Automatic prototype (one tap)",
             "Press Start: get data, build the vocabulary, tokenize, train, save a checkpoint, make 3 sample completions (best first) plus one longer sample with the ACL boundary stop off (up to 64 tokens), " +
                 "score the model on unseen tokens that follow the trained part and run automatic checks. " +
+                "Each run also scores 128 tokens at the end of the planned budget once on the starting weights and once after training (the probe line), so the card and the report show the run's own learning gain on that window. " +
                 "It uses an existing token stream or raw file first; if none exist it downloads Trelis/tiny-shakespeare/input.txt (1.1 MB, public) from Hugging Face. " +
                 "Train more continues from the newest valid checkpoint with the same budget, so each run trains the next tokens and the vs-previous line shows the change. " +
                 "Samples are masked to the built vocabulary, so the text decodes. You can also type a prompt and press Check now for a manual check; the length and boundary choice are saved. " +
