@@ -24,16 +24,18 @@ import java.io.File
  * 32 entries since v1.49.26) and the first-use seed of a saved ready result. This object keeps the files, the
  * `prototype.json` cache keyed on its file stamp, the shared file stamp (`fileStamp`, v1.49.29; `historyStamp`
  * for the history file since v1.49.28) and the `running` → `interrupted` fix. Since v1.49.30 the cache is
- * one immutable `ResultEntry` behind one `@Volatile` field, like the card cache in [PrototypeReport].
+ * one immutable `ResultEntry` behind one field; every read and write runs under the `@Synchronized`
+ * monitor (the `@Volatile` was dropped in v1.49.31), so the monitor alone gives visibility and
+ * atomicity. The card cache in [PrototypeReport] keeps its `@Volatile` entry.
  */
 object PrototypeStore {
     private const val RESULT_NAME = "prototype.json"
     private const val HISTORY_NAME = "prototype_history.json"
     private const val MANUAL_CHECK_NAME = "manual_check.json"
 
-    /** Cached result with the directory it came from and the stamp it was read at (the cache never crosses directories; v1.49.30 one immutable entry). */
+    /** Cached result with the directory it came from and the stamp it was read at (the cache never crosses directories; one immutable entry since v1.49.30, guarded by the `@Synchronized` monitor since v1.49.31). */
     private class ResultEntry(val dir: String, val stamp: String, val value: JSONObject)
-    @Volatile private var cache: ResultEntry? = null
+    private var cache: ResultEntry? = null
 
     /** Last finished run (ready / error / stopped / interrupted), or null when none exists. */
     fun load(ctx: Context): JSONObject? = load(Engine.logsDir())
@@ -60,8 +62,11 @@ object PrototypeStore {
 
     @Synchronized
     internal fun persist(dir: File, jo: JSONObject) {
-        runCatching { File(dir, RESULT_NAME).writeText(jo.toString(1)) }
-        cache = ResultEntry(dir.path, fileStamp(dir, RESULT_NAME), jo)
+        // Publish only after a successful write (v1.49.31): a failed write keeps the previous
+        // cache entry, so the cache never pairs the new object with the stamp of the old file.
+        if (runCatching { File(dir, RESULT_NAME).writeText(jo.toString(1)) }.isSuccess) {
+            cache = ResultEntry(dir.path, fileStamp(dir, RESULT_NAME), jo)
+        }
     }
 
     /** Drops the in-memory result cache; host tests call it in teardown, so no temporary directory stays cached (v1.49.29). */

@@ -45,6 +45,30 @@ class PrototypeStoreTest {
         assertSame(r, PrototypeStore.load(dir))
     }
 
+    @Test fun failedPersistKeepsTheCachedResultAndTheFile() {
+        // v1.49.31: persist publishes only after a successful write. A read-only prototype.json
+        // makes the write fail; the cache keeps the old entry and its stamp, never the new object
+        // paired with the stamp of the old file.
+        val r1 = JSONObject().put("status", "ready").put("trainedTokens", 100)
+        val r2 = JSONObject().put("status", "ready").put("trainedTokens", 900)
+        PrototypeStore.persist(dir, r1)
+        val f = File(dir, "prototype.json")
+        val stamp = PrototypeStore.fileStamp(dir, "prototype.json")
+        assertTrue(f.setReadOnly())
+        try {
+            PrototypeStore.persist(dir, r2)
+            assertSame(r1, PrototypeStore.load(dir))
+            assertEquals(stamp, PrototypeStore.fileStamp(dir, "prototype.json"))
+            assertEquals(100, JSONObject(f.readText()).getInt("trainedTokens"))
+        } finally {
+            f.setWritable(true)
+        }
+        // Once the file is writable again, persist publishes the new object and its stamp.
+        PrototypeStore.persist(dir, r2)
+        assertSame(r2, PrototypeStore.load(dir))
+        assertEquals(900, JSONObject(f.readText()).getInt("trainedTokens"))
+    }
+
     @Test fun loadTurnsLeftoverRunningIntoInterrupted() {
         File(dir, "prototype.json").writeText(
             JSONObject().put("status", "running").put("budgetChunks", 32).toString())
