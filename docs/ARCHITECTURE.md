@@ -969,13 +969,16 @@ encoded piece (pieces are returned in batches of up to the thread count); `false
 (`{ok:false, error:"cancelled"}`, `.tmp` removed). It returns `{ok, bytes, tokens, ms, threads,
 file}` and removes the `.tmp` file on failure. SAF documents cannot be passed as paths, so those
 streams use `tokenizeStreamTo`. `TokenizeJob` (v1.49.15) holds the state of the single
-Training-tab tokenization job outside the screen (`active`, `label`, `bytes`, `tokens`,
-`cancelRequested`, `lastNote`), so a tab switch or activity recreation keeps the job state and
-the Cancel button; `TrainingScreen.tokenizeRaw()` shows `Cancel tokenization` only while a job
-runs and refuses a second job. The job's progress and result text is the Run control card's
-`stateText` (below the Token stream card, not beside the Cancel button): `tokenizeLine()` while
-the job runs, `State: idle` + `lastNote` after it, and on the next 1.5 s refresh the stored
-training state again unless that state is `idle`. `AutoPrototype` passes the run's `cancelRequested` flag as
+Training-tab tokenization job outside the screen (`active`, `phase`, `label`, `bytes`, `tokens`,
+`cancelRequested`, `note`), so a tab switch or activity recreation keeps the job state, the job
+line and the Cancel button; `TrainingScreen.tokenizeRaw()` shows `Cancel tokenization` only while
+a job runs and refuses a second job. Since v1.49.16 the job's progress, result and error text is
+the Token stream card's own `tokenJobText` label below the Cancel button, written only by
+`refresh()` from `TokenizeJob.statusLine()`: `runningLine()` while a job runs (`Tokenizing <file>:
+<read> → <tokens> tokens`, plus ` · cancelling…`), then `Tokenized <file>: <note>`,
+`Tokenization cancelled: <file> (<read> read, <tokens> tokens)` or `Tokenization failed: <error>`;
+the line stays after the job ends until the next job starts or the app process restarts. The Run
+control card's `stateText` is the training state only. `AutoPrototype` passes the run's `cancelRequested` flag as
 `cancelled` in its tokenize step, so Stop ends a run in that step as `stopped` with the note
 `Stopped by user at step: tokenize`.
 
@@ -1252,7 +1255,9 @@ leaves the output untouched. `nativeEncodeFile(input, output, vocab, threads, cp
 eosEvery, progress)` calls `progress.onProgress(read, written)` (`(JJ)V`) on the calling thread
 once per encoded 1 MiB piece (after each batch of up to the thread count) and never cancels;
 `nativeEncodeFileCancellable(...)` calls `progress.onProgress(read, written)` (`(JJ)Z`) and stops
-when it returns false; both share `encode_file_jni` (12 Java exports). The host CLI
+when it returns false; both share `encode_file_jni` (12 Java exports). `Native.kt` binds only
+`nativeEncodeFileCancellable` since v1.49.16 (`EncodeProgress` and the `nativeEncodeFile` binding
+were removed; the library keeps both exports). The host CLI
 `encode_file_streaming` keeps ids-only output. Host tests `stream_tests` in `tokenizer/src/lib.rs`
 check the layout against the Kotlin reference on a > 9 MiB input for 1, 2 and 4 threads and both
 code-domain values, the per-piece progress calls, the `.tmp` cleanup and the cancel path

@@ -21,7 +21,7 @@ The Android app module has thirty-two JVM unit-test classes since v1.49.15 (thir
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
 with metrics, mask notes and error arms; since v1.46.1: saved arm config line, non-object arm
 entries skipped, non-object run entries not counted),
-`TokenizeJobTest` (4 tests, added in v1.49.15: the Training-tab tokenization job state — one job at a time, reset on a new job, progress values, cancel request ignored when idle, note kept on `end(null)`, shared `cancelled` text; no native code loaded), `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
+`TokenizeJobTest` (7 tests, added in v1.49.15, line texts since v1.49.16: the Training-tab tokenization job state — one job at a time, reset on a new job, progress values, cancel request ignored when idle, `end(outcome, note)`; and the job line texts: running progress with and without the cancel tap, done notes (parallel and streaming), cancelled with and without progress, failed with and without error text, idle/cleared; no native code loaded), `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `CoreHistoryTest` (8 tests since v1.49.8: the history entry,
 62 string forms of org.json `optDouble`, the hex float difference, the non-finite refusal, the append
 rule, the seed rule and `PrototypeStore` history through the core), `CoreEvalTest` (7 tests since
@@ -907,6 +907,29 @@ verified build): 11,625,772 bytes, SHA-256
   64 tokens (the `ACL boundary hit: none` text is covered by a host test only). The manual-check
   length and `Stop at ACL boundary` choice are not saved: they return to 24 tokens / on when the
   Dashboard is rebuilt.
+
+### v1.49.16 Tokenize job status line in the Token stream card, build 548
+
+- Host JVM: 234 tests in 32 classes, 0 failed; `TokenizeJobTest` 7 tests (was 4):
+  `beginClaimsTheJobOnceAndClearsTheLastResult`, `cancelRequestNeedsAnActiveJob`,
+  `runningLineShowsProgressAndTheCancelRequest`, `statusLineIsEmptyWhenIdleOrCleared`,
+  `statusLineShowsTheDoneResult`, `statusLineShowsCancelledWithTheProgressReached`,
+  `statusLineShowsTheFailureText`. No native code is loaded by this class.
+- Build 548: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 10m 49s, EXIT=0; `grep -c 'warning'` = 0. The test task stalled about 7 minutes
+  on a host disk I/O hang inside `CoreHashTest` (unchanged test; the thread dump showed a 32 MB
+  `writeBytes` blocked at 0 bytes on the C: drive; a plain 64 MiB write test then ran at
+  725 MB/s); the build finished afterwards, and a second run of the same command reported BUILD
+  SUCCESSFUL in 36 s with all tasks up to date.
+- APK: 12,632,657 B, SHA-256 `089ac23904a78cb7ec346665f6f06a706e21d7cd09f2ce47563782772ee78ab8`,
+  versionCode 102 / 1.49.16, cert unchanged; `libima_engine.so`, `libima_core.so` and
+  `libima_tokenizer.so` inside the APK are byte-identical to v1.49.15; packaged `libima_core.so`
+  780,208 / 878,408 B and `libima_tokenizer.so` 549,888 / 607,696 B match `jniLibs`.
+- Emulator (main AVD `ima_test`, API 37): the v1.49.16 release APK (versionCode 102, 12,632,657 B) was installed with `adb install -r` over the v1.49.15 app (versionCode 101) on its data (checkpoint proto_1227_155827, 4 token streams: big_cancel.txt_26549.tokens and big_cancel.txt_2317.tokens 44.0 MB, input.txt_86849.tokens and auto_1227_094921.tokens 480,812 ids, vocabulary 11,262 tokens); the v1.49.15 launch check at 16:59:08 downloaded v1.49.16 (`Update v1.49.16 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 17:01:54 served the cached APK (`Update v1.49.16 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.16 launch check at 17:02:10 and Check now at 17:03:30 showed `Installed: v1.49.16 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.16 (latest release: v1.49.16).`; Hardware card: `Computed by the Rust core: ima_core 0.20.0 (Rust).`; the emulator boot showed the usual System UI and Pixel Launcher "isn't responding" dialogs (closed by the script; none from `com.iqmax.ima`); Training tab, Token stream card before any job (fresh app process): no `Cancel tokenization` button and no job line; a 26,769,456-byte raw file `big_cancel.txt` was pushed to the app's raw folder and `Tokenize raw file…` listed `[internal] input.txt (1.1 MB)` and `[internal] big_cancel.txt (25.5 MB)`; picking big_cancel.txt showed the job line right below the Cancel button: `Tokenizing big_cancel.txt: 0 B → 0 tokens` (script t=6.1 s; a follow-up probe: same line at 3.6 s, then `Tokenizing big_cancel.txt: 8.0 MB → 3607940 tokens` at 8.4 s); `Cancel tokenization` was tapped (script t=6.1 s; probe t=9.0 s): the job stopped, the job line became `Tokenization cancelled: big_cancel.txt (2.0 MB read, 901263 tokens)` (probe: `Tokenization cancelled: big_cancel.txt (13.0 MB read, 5863778 tokens)`), the Cancel button was gone 5.5 s after the tap, the spinner still listed its 4 entries with the selected stream unchanged (`[internal] big_cancel.txt_26549.tokens`) and no new `big_cancel` stream was added; the Run control card's state line read `State: idle` (the training state only); a normal tokenize of `[internal] input.txt (1.1 MB)` added `[internal] input.txt_10648.tokens (1.8 MB · ~480812 tokens)` and selected it (t=4.1 s; spinner then 5 entries) with the job line `Tokenized input.txt: 479873 tokens → input.txt_10648.tokens · parallel, 4 threads, 1208 ms`; the `Cancel tokenization` button was gone after the jobs; a fresh Quick 32-chunk run started from the Dashboard trained on the new stream (`data: input.txt_10648.tokens`, `token stream: input.txt_10648.tokens (480,812 tokens, internal)`, `vocabulary: 11,262 tokens (reused existing)`): READY in 151 s → checkpoint `proto_1227_170825` (512 tokens, 3.77 tok/s, 4315 ms/chunk, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015, `✓ checkpoint: proto_1227_170825 · 64.1 MB · weights 32,000,000 B + manifest ok`); the report (5,276 characters, 90 lines) showed `AUTOMATIC CHECKS (7 / 7 passed)` and `RUN HISTORY (newest first, 9 runs)` with `#1  12-27 17:10 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.77 tok/s · proto_1227_170825 · loss masked to 11,262 ids` first; the Dashboard card label read `RUN HISTORY — newest first (6 runs)` and `Latest valid: proto_1227_170825`; the crash buffer was cleared at the start of the device session and was empty at the end (0 lines); the `Cancelling…` button text and the toasts were not captured in the dumps, no tokenize failure was provoked (the failure line is host-tested), the pushed raw file was removed from the AVD's raw folder, tapping `Install update` through the Android system installer was not exercised, arm64 and a physical phone were not tested.
+- Not exercised: the failure line on the device (no tokenize failure provoked; host-tested); the
+  automatic run's Stop during its tokenize step and the SAF streaming cancel path (code-reviewed
+  only); the `Cancelling…` button text and the toasts in the UI dumps; the second-start refusal;
+  tapping `Install update` through the Android system installer; arm64; a physical phone.
 
 ### v1.49.15 Cancellable tokenization: Training-tab Cancel button, cancellable Rust file encoder, build 547
 
