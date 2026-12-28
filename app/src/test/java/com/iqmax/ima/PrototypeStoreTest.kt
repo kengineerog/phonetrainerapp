@@ -31,6 +31,8 @@ class PrototypeStoreTest {
 
     @After fun removeDirs() {
         for (d in listOf(dir, other)) d.walkBottomUp().forEach { it.delete() }
+        // v1.49.29: no temporary directory stays cached between tests.
+        PrototypeStore.clearCache()
     }
 
     @Test fun persistWritesTheFileAndLoadReturnsTheCachedObject() {
@@ -165,6 +167,35 @@ class PrototypeStoreTest {
         assertEquals(File(dir, "prototype_history.json").length().toString(), three.substringAfter(':'))
         File(dir, "prototype_history.json").delete()
         assertEquals("none", PrototypeStore.historyStamp(dir))
+    }
+
+    @Test fun resultCacheRereadsAnExternallyChangedResultFile() {
+        // v1.49.29: the result cache keys on the stamp of prototype.json (fileStamp), like the
+        // history stamp (v1.49.28): an external rewrite is read again, a missing file reads as null.
+        assertEquals("none", PrototypeStore.fileStamp(dir, "prototype.json"))
+        File(dir, "prototype.json").writeText(JSONObject().put("status", "stopped").toString())
+        val a = PrototypeStore.load(dir)!!
+        assertEquals("stopped", a.getString("status"))
+        assertSame(a, PrototypeStore.load(dir))
+        val stampA = PrototypeStore.fileStamp(dir, "prototype.json")
+        assertTrue(stampA, stampA != "none" && stampA.endsWith(":" + File(dir, "prototype.json").length()))
+        File(dir, "prototype.json").writeText(JSONObject().put("status", "ready").put("trainedTokens", 512).toString())
+        val b = PrototypeStore.load(dir)!!
+        assertEquals("ready", b.getString("status"))
+        assertEquals(512, b.getInt("trainedTokens"))
+        assertNotEquals(stampA, PrototypeStore.fileStamp(dir, "prototype.json"))
+        assertSame(b, PrototypeStore.load(dir))
+        // A persisted result is served from memory; an external rewrite after persist is read again too.
+        val p = JSONObject().put("status", "ready").put("trainedTokens", 64)
+        PrototypeStore.persist(dir, p)
+        assertSame(p, PrototypeStore.load(dir))
+        File(dir, "prototype.json").writeText(JSONObject().put("status", "error").put("error", "boom").toString())
+        assertEquals("boom", PrototypeStore.load(dir)!!.getString("error"))
+        // A deleted result file reads as null; a new file after that is read again.
+        File(dir, "prototype.json").delete()
+        assertNull(PrototypeStore.load(dir))
+        File(dir, "prototype.json").writeText(JSONObject().put("status", "stopped").put("note", "stopped in a test").toString())
+        assertEquals("stopped in a test", PrototypeStore.load(dir)!!.getString("note"))
     }
 
     @Test fun manualCheckRoundTrip() {

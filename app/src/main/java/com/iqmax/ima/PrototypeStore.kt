@@ -22,15 +22,17 @@ import java.io.File
  * the 17 entry fields (13 original fields plus the four held-out probe fields since v1.49.25)
  * with the org.json readers of the result, the newest-first append (at most
  * 32 entries since v1.49.26) and the first-use seed of a saved ready result. This object keeps the files, the
- * `prototype.json` cache, the history-file stamp (`historyStamp`, v1.49.28) and the `running` → `interrupted` fix.
+ * `prototype.json` cache keyed on its file stamp, the shared file stamp (`fileStamp`, v1.49.29; `historyStamp`
+ * for the history file since v1.49.28) and the `running` → `interrupted` fix.
  */
 object PrototypeStore {
     private const val RESULT_NAME = "prototype.json"
     private const val HISTORY_NAME = "prototype_history.json"
     private const val MANUAL_CHECK_NAME = "manual_check.json"
 
-    /** Cached result and the directory it came from (the cache never crosses directories). */
+    /** Cached result, the directory it came from and the stamp it was read at (the cache never crosses directories). */
     @Volatile private var cachedDir: String? = null
+    @Volatile private var cachedStamp: String = ""
     @Volatile private var cachedResult: JSONObject? = null
 
     /** Last finished run (ready / error / stopped / interrupted), or null when none exists. */
@@ -38,11 +40,19 @@ object PrototypeStore {
 
     @Synchronized
     internal fun load(dir: File): JSONObject? {
-        if (cachedDir == dir.path) cachedResult?.let { return it }
-        val r = readObject(File(dir, RESULT_NAME)) ?: return null
+        // Since v1.49.29 the cache also keys on the stamp of prototype.json, so an external change
+        // of the saved result (new size or time) is read again, like the history file (v1.49.28).
+        val stamp = fileStamp(dir, RESULT_NAME)
+        if (cachedDir == dir.path && cachedStamp == stamp) cachedResult?.let { return it }
+        val r = readObject(File(dir, RESULT_NAME))
+        if (r == null) {
+            if (cachedDir == dir.path) clearCache()
+            return null
+        }
         // A run marked "running" can only be left over from a process that was closed (or cut off).
         val fixed = if (r.optString("status") == "running") JSONObject().put("status", "interrupted") else r
         cachedDir = dir.path
+        cachedStamp = stamp
         cachedResult = fixed
         return fixed
     }
@@ -52,9 +62,18 @@ object PrototypeStore {
 
     @Synchronized
     internal fun persist(dir: File, jo: JSONObject) {
+        runCatching { File(dir, RESULT_NAME).writeText(jo.toString(1)) }
         cachedDir = dir.path
         cachedResult = jo
-        runCatching { File(dir, RESULT_NAME).writeText(jo.toString(1)) }
+        cachedStamp = fileStamp(dir, RESULT_NAME)
+    }
+
+    /** Drops the in-memory result cache; host tests call it in teardown, so no temporary directory stays cached (v1.49.29). */
+    @Synchronized
+    internal fun clearCache() {
+        cachedDir = null
+        cachedStamp = ""
+        cachedResult = null
     }
 
     /**
@@ -73,14 +92,23 @@ object PrototypeStore {
 
     /**
      * Stamp of the history file (v1.49.28): `none` when the file does not exist, else
-     * `lastModified:length`. The Dashboard card cache keys on it, so a change of the history
-     * file alone (not only a new saved result) rebuilds the card.
+     * `lastModified:length` (`fileStamp`, v1.49.29). The Dashboard card cache keys on it, so a
+     * change of the history file alone (not only a new saved result) rebuilds the card.
      */
     fun historyStamp(ctx: Context): String = historyStamp(Engine.logsDir())
 
     @Synchronized
-    internal fun historyStamp(dir: File): String {
-        val f = File(dir, HISTORY_NAME)
+    internal fun historyStamp(dir: File): String = fileStamp(dir, HISTORY_NAME)
+
+    /**
+     * Stamp of a saved file (v1.49.29): `none` when it does not exist, else `lastModified:length`.
+     * Both caches key on it (the result cache in `load`/`persist` on `prototype.json`, the
+     * Dashboard card cache on `prototype_history.json`), so a change of either file alone is read
+     * again. An equal-length rewrite inside one filesystem timestamp tick is not detected.
+     */
+    @Synchronized
+    internal fun fileStamp(dir: File, name: String): String {
+        val f = File(dir, name)
         return if (!f.exists()) "none" else f.lastModified().toString() + ":" + f.length()
     }
 

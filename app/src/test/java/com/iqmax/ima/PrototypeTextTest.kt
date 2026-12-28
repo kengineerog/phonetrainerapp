@@ -41,6 +41,9 @@ class PrototypeTextTest {
     }
 
     @After fun restoreDefaults() {
+        // v1.49.29: no temporary directory or cached card stays between tests.
+        PrototypeReport.clearCardCache()
+        PrototypeStore.clearCache()
         TimeZone.setDefault(zone)
         Locale.setDefault(locale)
     }
@@ -405,6 +408,38 @@ class PrototypeTextTest {
             assertEquals(1, c.historyTotal)
             assertEquals(1, c.history.size)
             assertEquals("RUN HISTORY — newest first (1 run)", PrototypeReport.historyHeading(c.history.size, c.historyTotal))
+        } finally {
+            dir.walkBottomUp().forEach { it.delete() }
+        }
+    }
+
+    @Test fun cardStateRebuildsWhenTheSavedResultFileChanges() {
+        // v1.49.29: the result cache keys on the stamp of prototype.json, so an external rewrite
+        // of the saved result reaches the card (a new CardState, the same history file).
+        val dir = Files.createTempDirectory("ima_card_").toFile()
+        try {
+            PrototypeStore.persist(dir, freshQuickResult("proto_1228_040000", 3.8).put("status", "ready").put("finishedAt", t1404))
+            val hist = JSONArray()
+            for (i in 0 until 3) hist.put(historyEntry(freshQuickResult("proto_1228_04%02d".format(i), 3.5)
+                .put("finishedAt", t1404 - i * 60_000L), t1404))
+            File(dir, "prototype_history.json").writeText(hist.toString())
+            val a = PrototypeReport.cardState(dir)
+            assertEquals("ready", a.state)
+            assertEquals(3, a.historyTotal)
+            assertEquals(3, a.history.size)
+            // External rewrite of prototype.json: the card is rebuilt for the new result, the history stays.
+            File(dir, "prototype.json").writeText(JSONObject().put("status", "stopped")
+                .put("note", "stopped in a test").put("finishedAt", t1404).toString())
+            val b = PrototypeReport.cardState(dir)
+            assertEquals("stopped", b.state)
+            assertEquals("STOPPED", b.badge)
+            assertEquals(3, b.historyTotal)
+            assertEquals(a.history, b.history)
+            assertEquals(
+                PrototypeReport.historyViewKey(PrototypeReport.historyHeading(a.history.size, a.historyTotal), a.history),
+                PrototypeReport.historyViewKey(PrototypeReport.historyHeading(b.history.size, b.historyTotal), b.history))
+            // A second call with no file change hits the cache: the same card instance.
+            assertSame(b, PrototypeReport.cardState(dir))
         } finally {
             dir.walkBottomUp().forEach { it.delete() }
         }

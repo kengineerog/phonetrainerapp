@@ -43,9 +43,9 @@ object PrototypeReport {
         val historyTotal: Int = 0
     )
 
-    @Volatile private var cardCacheFor: JSONObject? = null
-    @Volatile private var cardCacheStamp: String = ""
-    @Volatile private var cardCacheValue: CardState? = null
+    /** Cached Dashboard card with the inputs it was built from (v1.49.29), published as one immutable entry. */
+    private class CardEntry(val forResult: JSONObject, val stamp: String, val value: CardState)
+    @Volatile private var cardCache: CardEntry? = null
 
     /**
      * True when the cached card can be reused (v1.49.28): the saved result is the same object
@@ -53,8 +53,11 @@ object PrototypeReport {
      * external change of the history file (rows or stored count) reaches the card even when the
      * saved result stays the same object. Pure.
      */
-    internal fun cardFresh(cachedFor: Any?, cachedStamp: String, r: Any, stamp: String): Boolean =
+    internal fun cardFresh(cachedFor: JSONObject?, cachedStamp: String, r: JSONObject, stamp: String): Boolean =
         cachedFor === r && cachedStamp == stamp
+
+    /** Drops the cached Dashboard card; host tests call it in teardown, so no temporary directory stays cached (v1.49.29). */
+    internal fun clearCardCache() { cardCache = null }
 
     /** State, badge, progress, loss curve, detail text and sample for the Dashboard card. [live] is an optional fresh status JSON while running. */
     fun cardState(ctx: Context, live: JSONObject? = null): CardState = cardState(Engine.logsDir(), live)
@@ -69,9 +72,10 @@ object PrototypeReport {
         val r = PrototypeStore.load(dir) ?: return CardState("none", "NOT RUN YET", 0, emptyList(),
             "No prototype run yet.\nPick a budget, then press Start.")
         // The ticker calls this every 1.5 s; build the card once per saved result object and
-        // history-file stamp (v1.49.28), so a history file change alone rebuilds the card.
+        // history-file stamp (v1.49.28), so a history file change alone rebuilds the card. The
+        // cache is one immutable entry (v1.49.29): a reader never sees a torn result/stamp pair.
         val stamp = runCatching { PrototypeStore.historyStamp(dir) }.getOrDefault("")
-        cardCacheValue?.let { if (cardFresh(cardCacheFor, cardCacheStamp, r, stamp)) return it }
+        cardCache?.let { if (cardFresh(it.forResult, it.stamp, r, stamp)) return it.value }
         val series = PrototypeFormat.floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
         val history = runCatching { PrototypeStore.loadHistory(dir) }.getOrNull()
         val rows = if (history == null) emptyList() else formatHistory(history, HISTORY_SHOWN)
@@ -85,9 +89,7 @@ object PrototypeReport {
             "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(), otherDetail(r), history = rows, historyTotal = histTotal)
             else -> CardState("none", "NOT RUN YET", 0, emptyList(), otherDetail(r), history = rows, historyTotal = histTotal)
         }
-        cardCacheFor = r
-        cardCacheStamp = stamp
-        cardCacheValue = cs
+        cardCache = CardEntry(r, stamp, cs)
         return cs
     }
 
