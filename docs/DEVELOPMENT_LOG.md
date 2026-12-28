@@ -5,6 +5,81 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.20: tokenize job running line with the source size, Tokenize button disabled during a job
+
+### 1. What problem or opportunity was identified
+The v1.49.19 audit advised against further cleanup-only rounds and named the next useful steps:
+device evidence for the paths still labelled "not exercised" and a better tokenize job display.
+Two small gaps in the Token stream card: while a long raw file is tokenized, the job line
+(`Tokenizing big_cancel.txt: 8.0 MB → 3607940 text tokens`) shows the bytes read but not the
+size of the source, so the user cannot tell how far the job is; and the `Tokenize raw file…`
+button looks active while a job runs, though `tokenizeRaw()` only answers such a tap with the
+toast `Tokenization is already running`.
+
+### 2. What was investigated
+`TokenizeJob.kt` (`State`, `begin`, `progress`, `runningLine`, `statusLine`), `TrainingScreen.kt`
+(the Token stream card in `build()`, `tokenizeRaw()`, `refresh()`), `TokenizeJobTest.kt`, the
+emulator scripts (T section: cancel and normal tokenize; probe: cancel on a progress line) and
+the docs that quote the running line (`ARCHITECTURE.md`, `FEATURES.md`, `TESTING.md`,
+`PROJECT_STATUS.md`, `README.md`, `RUST_MIGRATION.md`).
+
+### 3. What changes were implemented
+- `TokenizeJob.kt`: `State.total: Long = 0L` (source size in bytes; 0 = unknown);
+  `begin(label, total = 0L)` stores `total.coerceAtLeast(0L)`; `runningLine()` shows
+  `<read> / <total>` when `total > 0`, else the old `<read>` form.
+- `TrainingScreen.kt`: `tokenizeRawBtn` keeps the `Tokenize raw file…` button; the picker passes
+  `srcFile.length()` / `srcDoc.length()` as `total`; `refresh()` sets
+  `tokenizeRawBtn.isEnabled = job.phase != TokenizeJob.Phase.RUNNING` from the same snapshot as
+  the Cancel button and the job line.
+- Tests: `TokenizeJobTest` 13 → 14 tests (new `runningLineShowsTheReadBytesAndTheSourceSize`;
+  `beginClaimsTheJobOnceAndClearsTheLastResult` checks `total` set and cleared).
+- `app/build.gradle.kts`: versionCode 106, versionName 1.49.20; `dist/IMA-Trainer-1.49.20.apk`.
+
+### 4. Which files and components were affected
+Kotlin: `TokenizeJob.kt`, `TrainingScreen.kt`; tests: `TokenizeJobTest.kt`;
+`app/build.gradle.kts`; `dist/IMA-Trainer-1.49.20.apk`; docs (README, CHANGELOG,
+DEVELOPMENT_LOG, PROJECT_STATUS, FEATURES, ARCHITECTURE, TESTING, RUST_MIGRATION). No Rust,
+engine, tokenizer, storage or data-format change.
+
+### 5. Why the chosen implementation was appropriate
+`total` belongs to the job snapshot like `label`, so `statusLine(state)` stays a pure formatter
+and the screen keeps one state read. The size comes from the same value the picker label already
+shows (`[internal] big_cancel.txt (25.5 MB)`), and 0 (unknown SAF documents) keeps the previous
+text. Disabling the button in `refresh()` uses the snapshot the screen already takes and makes
+the one-job rule visible; the toast guard stays for a tap in the same frame.
+
+### 6. What tests or checks were performed
+- Host JVM: 245 tests in 33 classes, 0 failed (`TokenizeJobTest` 14).
+- Build 552: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 42s, EXIT=0, `grep -c 'warning'` = 0, `grep -c '^w: '` = 0 (first run
+  passed).
+- Rust: not re-run (no Rust file changed since v1.49.19); `appcore/` stays at 85 host tests,
+  `ima_core` 0.21.1; `tokenizer/` unchanged.
+- APK: 12,637,245 B, SHA-256 `32cc9b0a276d615571faacd016cb99dd9909d806815c4853aa28f4b3bb1c15b8`, versionCode 106 / 1.49.20, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.19; `AndroidManifest.xml`,
+  `classes.dex` (9,028,532 B, was 9,027,760), `baseline.prof` (2,445 B, was 2,447) and
+  `META-INF/version-control-info.textproto` differ; all four prebuilt libraries inside the
+  APK are byte-identical to v1.49.19.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.19 with its data): the v1.49.20 release APK (versionCode 106, 12,637,245 B) was installed with `adb install -r` over the v1.49.19 app (versionCode 105) on its data (checkpoint proto_1227_192947, 8 token streams: input.txt_92727.tokens, input.txt_68638.tokens, input.txt_8635.tokens, input.txt_10648.tokens, big_cancel.txt_26549.tokens and big_cancel.txt_2317.tokens 44.0 MB, input.txt_86849.tokens and auto_1227_094921.tokens 480,812 ids, vocabulary 11,262 tokens); the v1.49.19 launch check at 20:12:13 downloaded v1.49.20 (the card then read `Installed: v1.49.19 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.20 downloaded (12.1 MB, SHA-256 verified). Tap Install update.` / `Last check: 2026-12-27 20:12:13`), Check now at 20:15:13 served the cached APK (`Update v1.49.20 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.20 launch check at 20:15:31 and Check now at 20:16:47 showed `Installed: v1.49.20 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.20 (latest release: v1.49.20).`; Hardware card: `Computed by the Rust core: ima_core 0.21.1 (Rust).`; the script tapped `Close app` on two boot-time ANR dialogs right after the second boot (as on the earlier boots; no `FATAL EXCEPTION` in the log and the crash buffer was empty at the end); Training tab, Token stream card before any job (fresh app process): `Tokenize raw file…` enabled, no `Cancel tokenization` button and no job line, 8 streams listed with `input.txt_92727.tokens` selected; the 26,769,456-byte raw file `big_cancel.txt` was pushed to the app's raw folder by the script and `Tokenize raw file…` listed `[internal] input.txt (1.1 MB)` and `[internal] big_cancel.txt (25.5 MB)`; picking big_cancel.txt showed the job line `Tokenizing big_cancel.txt: 0 B / 25.5 MB → 0 text tokens` (script t=5.6 s) and `Tokenize raw file…` read `enabled=false` during the job; a tap on the disabled button at t=10.6 s opened no picker (dialog absent) and the job continued with `Tokenizing big_cancel.txt: 8.0 MB / 25.5 MB → 3607940 text tokens`; `Cancel tokenization` was tapped: the job stopped, the job line became `Tokenization cancelled: big_cancel.txt (13.0 MB read, 5863778 text tokens)`, the Cancel button was gone 4.3 s after the tap, `Tokenize raw file…` read `enabled=true` again, the spinner still listed its 8 entries with the selected stream unchanged (`[internal] input.txt_92727.tokens (1.8 MB · ~480812 tokens)`) and no big_cancel stream was added; the Run control card's state line read `State: idle` (training state only); a normal tokenize of `input.txt` (1.1 MB) ran with the new selected stream `[internal] input.txt_95819.tokens (1.8 MB · ~480812 tokens)` and the job line `Tokenized input.txt: 479873 text tokens → input.txt_95819.tokens · parallel, 4 threads, 928 ms`, the spinner then listed 9 entries (the new stream first), `Tokenize raw file…` stayed enabled and no Cancel button was shown after the jobs; the v1.49.20 app then ran a fresh Quick run on that stream (`Start: fresh weights`, 32 chunks × 16 tokens): READY after 154 s, 3.70 tok/s, 4385 ms/chunk, unseen NLL 9.015 (uniform 9.329), checks 7/7, checkpoint `proto_1227_202129` (64.1 MB), history entry #1 `12-27 20:24` (the 13th run on the device; the stored history keeps the newest 12), the report read `RUN HISTORY (newest first, 12 runs)` and the Dashboard label `RUN HISTORY — newest first (6 runs)`; crash buffer 0 lines; a follow-up probe (same session) cancelled a tokenize of big_cancel.txt at the `Tokenizing big_cancel.txt: 8.0 MB / 25.5 MB → 3607940 text tokens` line: it showed the button text `Cancelling…` after its Cancel tap (t=13.5 s) and `Tokenization cancelled: big_cancel.txt (17.0 MB read, 7669024 text tokens)` with the cancel button gone (the probe's cancel arrived at 17.0 MB read, so it did not land on a boundary value; the byte boundary is host-tested by `FmtBytesTest`, the Rust test and `DownloadTextTest`); arm64 and a physical phone were not tested; the first cold boot after the publish hit a boot storm (ANR dialogs for System UI and IMA Trainer — `Input dispatching timed out (d9a8e54 com.iqmax.ima/com.iqmax.ima.MainActivity is not responding. Waited 5012ms for FocusEvent(hasFocus=true))`; phone, GMS and Settings also failed to start in that boot); the emulator was restarted with a 45 s post-boot settle and the second boot (described above) was clean.
+
+### 7. Results
+v1.49.20 released: commit `69b7f35`, tag `v1.49.20`, release id `500327523`. The
+running job line shows the read bytes and the source size, and the Tokenize button is disabled
+while a job runs. No behaviour change outside the tokenize job display and the button state.
+
+### 8. What remains unresolved
+- The failure line (`Tokenization failed: <file>: <error>`) remains host-tested only (no
+  tokenize failure was provoked on the device).
+- The `Tokenization is already running` toast is now a guard only (the button is disabled while
+  a job runs); it was not exercised on the device.
+- The automatic run's Stop during its tokenize step and the SAF (microSD) streaming cancel path
+  remain code-reviewed only.
+- `libima_tokenizer.so` still contains the old `nativeEncodeFile` export without a Kotlin caller.
+- Tapping `Install update` through the Android system installer was not exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.19: dead helper removal, named byte switch constants, one job snapshot in refresh
 
 ### 1. What problem or opportunity was identified

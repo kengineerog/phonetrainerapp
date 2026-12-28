@@ -1,18 +1,18 @@
 # Rust-first migration: evaluation, plan and step record (steps 1–4l, audit fixes)
 
-Updated: 2026-12-27 (v1.49.19: `ima_core` 0.21.1 — byte-size switch constants in `fmt_bytes`, no behaviour change, 104 JNI functions; `libima_core.so` rebuilt 780,224 / 878,408 B; tokenizer crate unchanged; Rust core 8,191 lines, 85 tests on Windows; Kotlin 48 files / 9781 lines, 244 tests in 33 classes).
+Updated: 2026-12-27 (v1.49.20: no Rust file changed; `ima_core` stays 0.21.1, 104 JNI functions; `libima_core.so` 780,224 / 878,408 B unchanged; tokenizer crate unchanged; Rust core 8,191 lines, 85 tests on Windows (last run in v1.49.19); Kotlin 48 files / 9801 lines, 245 tests in 33 classes).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.49.19)
+## Where the code is (v1.49.20)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 48 files, 9781 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 33 files, 5443 lines, 244 tests | Desktop JVM (Gradle) | Gradle |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 48 files, 9801 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 33 files, 5464 lines, 245 tests | Desktop JVM (Gradle) | Gradle |
 | Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `src/protoformat.rs`, `src/protostream.rs`, `src/protoreport.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 8,191 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,364 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 549,888 B | 607,696 B | v1.10.0; rebuilt in v1.49.15 (cancellable parallel encoder) |
-| `libima_core.so` | 780,224 B | 878,408 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8 and v1.49.9, 0.16.0 in v1.49.10, 0.17.0 in v1.49.11, 0.18.0 in v1.49.12, 0.19.0 in v1.49.13, 0.20.0 in v1.49.14, 0.21.0 in v1.49.18, 0.21.1 in v1.49.19) |
+| `libima_core.so` | 780,224 B | 878,408 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8 and v1.49.9, 0.16.0 in v1.49.10, 0.17.0 in v1.49.11, 0.18.0 in v1.49.12, 0.19.0 in v1.49.13, 0.20.0 in v1.49.14, 0.21.0 in v1.49.18, 0.21.1 in v1.49.19, unchanged in v1.49.20) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -1492,6 +1492,11 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Windows (57 on Unix hosts), Kotlin 47 files / 9332 lines with 196 tests in 26 classes
   (`UpdateCacheTest` 6 tests, `UpdateVersionTest` 5 tests); libraries 692,328 / 774,336 B; APK
   12,548,397 B; stored data and formats unchanged.
+* v1.49.20 (tokenize job display) changes no Rust code: `ima_core` stays 0.21.1, `libima_core.so`
+  780,224 / 878,408 B unchanged, Rust core 8,191 lines with 85 tests on Windows, 104 JNI
+  exports; Kotlin 48 files / 9801 lines with 245 tests in 33 classes (`TokenizeJobTest` 14,
+  `FmtBytesTest` 4), Rust tokenizer 1,364 lines with 3 host tests, APK 12,637,245 B `32cc9b0a…`,
+  versionCode 106; stored data and formats unchanged.
 * v1.49.19 (cleanup after the v1.49.18 audit) changes the Rust core without behaviour change:
   `fmt_bytes` uses the named constants `BYTES_KB`, `BYTES_MB_SWITCH` and `BYTES_GB_SWITCH`
   (`appcore/src/lib.rs`, 825 lines), `ima_core` 0.21.0 → 0.21.1, 104 JNI exports, 85 Rust tests
@@ -1667,6 +1672,10 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   libraries are interchangeable for the app; `fmtNum` and the three `PrototypeStore` path helpers
   return, `statusLine()` takes no argument again and the Training tab reads the `active` /
   `cancelRequested` getters again.
+  v1.49.20 (tokenize job running line, disabled Tokenize button) rollback: revert the commit; no
+  JNI signature, data or library change; `TokenizeJob.begin` takes no `total` parameter again and
+  `State` has no `total` field, the running line drops the `/ <size>` part and the button stays
+  enabled (the toast guard remains).
 
 ## Build and test commands (steps 1–4l)
 

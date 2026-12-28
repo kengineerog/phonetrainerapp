@@ -976,20 +976,23 @@ encoded piece (pieces are returned in batches of up to the thread count); `false
 file}` and removes the `.tmp` file on failure. SAF documents cannot be passed as paths, so those
 streams use `tokenizeStreamTo`. `TokenizeJob` (`TokenizeJob.kt`, typed `Phase` since v1.49.17, one `State` snapshot since
 v1.49.18; v1.49.15) holds the state of the single Training-tab tokenization job outside the
-screen: one immutable `data class State(phase, label, bytes, tokens, cancelRequested, note)` in a
+screen: one immutable `data class State(phase, label, bytes, tokens, total, cancelRequested, note)` in a
 private-set `@Volatile var state` that the `@Synchronized` mutators (`begin`, `progress`,
-`requestCancel`, `end`) replace as a whole; `active` and `cancelRequested` read one snapshot,
+`requestCancel`, `end`) replace as a whole (`begin(label, total)` also stores the source size in
+`total` since v1.49.20); `active` and `cancelRequested` read one snapshot,
 `progress` and `requestCancel` do nothing unless the phase is `RUNNING`, `end(Phase.IDLE)` resets
 to the empty snapshot, `doneNote(tokens, outName, via)` builds the DONE note and the toast text,
 and `statusLine(s: State = state)` formats a given snapshot (v1.49.19), so a tab switch or
 activity recreation keeps the job state, the job line and the Cancel button;
-`TrainingScreen.tokenizeRaw()` shows `Cancel tokenization` only while a job runs and refuses a
-second job. Since v1.49.16 the job's progress, result and error text is the Token stream card's
+`TrainingScreen.tokenizeRaw()` shows `Cancel tokenization` only while a job runs, disables the
+`Tokenize raw file…` button while a job runs (v1.49.20) and refuses a second job
+(`Tokenization is already running`). Since v1.49.16 the job's progress, result and error text is the Token stream card's
 own `tokenJobText` label below the Cancel button, written only by `refresh()` from
 `TokenizeJob.statusLine()` (formatted from one `state` snapshot; since v1.49.19 `refresh()` takes
 `TokenizeJob.state` once and uses it for the Cancel button and for `statusLine(job)`): the
 private `runningLine()` while a job runs (`Tokenizing <file>:
-<read> → <tokens> text tokens`, plus ` · cancelling…`), then `Tokenized <file>: <note>`,
+<read> / <size> → <tokens> text tokens` when the source size is known since v1.49.20, else
+`<read>`; plus ` · cancelling…`), then `Tokenized <file>: <note>`,
 `Tokenization cancelled: <file> (<read> read, <tokens> text tokens)` or `Tokenization failed:
 <file>: <error>` (the counts are text tokens; the stream adds the markers); the line stays after
 the job ends until the next job starts or the app process restarts. The Run control card's
