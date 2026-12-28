@@ -512,7 +512,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         val ckptEvery = form.ckptEvery
         val cfgOk = Engine.setConfig(TrainingForm.configJson(form, liveRate()))
         if (!cfgOk) { act.toast("Config rejected"); return }
-        val name = "run_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
+        val name = "run_" + fmtStamp("MMdd_HHmmss", System.currentTimeMillis())
         // Resume from previous checkpoint if one was loaded: store offset 0 (loaded checkpoint already has weights).
         val ed = Storage.prefs(act).edit()
             .putInt("train_max_chunks", maxChunks)
@@ -537,7 +537,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun saveNow() {
-        val name = "manual_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
+        val name = "manual_" + fmtStamp("MMdd_HHmmss", System.currentTimeMillis())
         thread {
             val r = Engine.saveCheckpoint(name)
             act.runOnUiThread { act.toast(if (r.optBoolean("ok")) "Checkpoint saved: $name" else "Save failed: ${r.optString("error")}") }

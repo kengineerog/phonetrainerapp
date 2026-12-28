@@ -269,7 +269,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         live.addRow(
             act.button("Open Training") { act.selectTab(3) },
             act.button("Save checkpoint", primary = true) {
-                val name = "manual_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis())
+                val name = "manual_" + fmtStamp("MMdd_HHmmss", System.currentTimeMillis())
                 thread {
                     val r = Engine.saveCheckpoint(name.toString())
                     act.runOnUiThread { act.toast(if (r.optBoolean("ok")) "Checkpoint saved: $name" else "Save failed: ${r.optString("error")}") }

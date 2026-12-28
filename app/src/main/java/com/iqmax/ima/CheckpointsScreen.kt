@@ -76,7 +76,7 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
             act.button("Refresh") { refresh() },
             act.button("Save checkpoint", primary = true) {
                 if (Engine.training) { act.toast("Training is running: wait until it ends or stop it before saving"); return@button }
-                val name = "manual_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
+                val name = "manual_" + fmtStamp("MMdd_HHmmss", System.currentTimeMillis())
                 thread {
                     val r = Engine.saveCheckpoint(name)
                     main.post { act.toast(if (r.optBoolean("ok")) "Saved $name" else "Save failed: ${r.optString("error")}"); refresh() }

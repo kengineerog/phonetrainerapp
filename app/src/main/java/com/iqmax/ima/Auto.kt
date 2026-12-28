@@ -260,7 +260,7 @@ object AutoPrototype {
 
         // 5. Train with the chosen starting weights; wait for the end of the run.
         if (Engine.training) throw RuntimeException("A training run is already active. Stop it first.")
-        val ckptName = "proto_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString()
+        val ckptName = "proto_" + fmtStamp("MMdd_HHmmss", System.currentTimeMillis())
         // Since v1.22.0 the automatic run trains and scores its loss over the built vocabulary
         // (ids [0, vocabSize)) instead of all 256,000 output ids; 0 when the vocabulary is too small
         // for a mask (the native engine then uses the full 256,000 ids). Recorded in the result as
@@ -626,7 +626,7 @@ object AutoPrototype {
     /** Streams the raw file into a .tokens stream: ima/tokenized/ on the storage target (microSD) or internal. */
     private fun tokenize(ctx: Context, src: Src, onProg: (String) -> Unit): Src {
         if (Tokenizer.handle == 0L && !Tokenizer.load(ctx)) throw RuntimeException("tokenizer not loaded")
-        val name = "auto_" + android.text.format.DateFormat.format("MMdd_HHmmss", System.currentTimeMillis()).toString() + ".tokens"
+        val name = "auto_" + fmtStamp("MMdd_HHmmss", System.currentTimeMillis()) + ".tokens"
         val t = Storage.target(ctx)
         fun openInput() = (if (src.file != null) FileInputStream(src.file) else ctx.contentResolver.openInputStream(src.uri!!))
             ?: throw RuntimeException("cannot open ${src.name}")
