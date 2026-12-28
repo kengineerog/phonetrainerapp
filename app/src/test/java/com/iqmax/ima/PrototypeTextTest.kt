@@ -258,6 +258,93 @@ class PrototypeTextTest {
         assertEquals("probe: not measured: the evaluator returned no result", f[f.indexOfFirst { it.startsWith("unseen: ") } + 1])
     }
 
+    // ---- v1.49.25: probe gain in the history rows and the comparison line, named probe rules ----
+
+    @Test fun probeWindowStartAndReuseRule() {
+        // The probe window starts at the planned trained end: stream offset + chunks × tokens per chunk.
+        assertEquals(512L, PrototypeFormat.probeWindowStart(0L, 32, 16))
+        assertEquals(1024L, PrototypeFormat.probeWindowStart(512L, 32, 16))
+        assertEquals(2048L, PrototypeFormat.probeWindowStart(0L, 128, 16))
+        assertEquals(65536L, PrototypeFormat.probeWindowStart(0L, 4096, 16))
+        assertEquals(100L, PrototypeFormat.probeWindowStart(100L, 0, 16))
+        // The unseen evaluation is the probe's after score only when it succeeded and scored that window.
+        val ev = JSONObject().put("ok", true).put("tokens", 128).put("startToken", 512L)
+        assertTrue(PrototypeFormat.probeReuseWindow(ev, 512L))
+        assertFalse(PrototypeFormat.probeReuseWindow(JSONObject(ev.toString()).put("startToken", 1010L), 512L))
+        assertFalse(PrototypeFormat.probeReuseWindow(JSONObject(ev.toString()).put("tokens", 0), 512L))
+        assertFalse(PrototypeFormat.probeReuseWindow(JSONObject(ev.toString()).put("ok", false), 512L))
+        val noStart = JSONObject(ev.toString()); noStart.remove("startToken")
+        assertFalse(PrototypeFormat.probeReuseWindow(noStart, 512L))
+        assertFalse(PrototypeFormat.probeReuseWindow(JSONObject(), 0L))
+        assertFalse(PrototypeFormat.probeReuseWindow(JSONObject().put("ok", true).put("tokens", 128), 512L))
+    }
+
+    @Test fun probeRuleNeedsAllFourValuesForEveryOutput() {
+        val ok = probeResult(10.039, 9.015)
+        assertTrue(PrototypeFormat.probe(ok) != null)
+        assertEquals(1.024, PrototypeFormat.probeGain(ok), 1e-12)
+        // One rule for the line, the history note and the gain: a missing, negative or non-numeric
+        // value, a zero token count, a negative start or a recorded error means no probe.
+        val bad = listOf(probeResult(10.039, 9.015).put("probeAfterNll", -1.0),
+            probeResult(10.039, 9.015).put("probeBeforeNll", "x"), probeResult(10.039, 9.015, tokens = 0),
+            probeResult(10.039, 9.015, start = -1L), probeResult(10.039, 9.015).put("probeError", "evaluator failed"),
+            JSONObject())
+        for (r in bad) {
+            assertNull(r.toString(), PrototypeFormat.probe(r))
+            assertTrue(r.toString(), PrototypeFormat.probeLine(r).let { it.isEmpty() || it.startsWith("probe: not measured: ") })
+            assertEquals(r.toString(), "", PrototypeFormat.probeHistoryNote(r))
+            assertTrue(r.toString(), PrototypeFormat.probeGain(r).isNaN())
+        }
+        assertTrue(PrototypeFormat.probeLine(probeResult(10.039, 9.015).put("probeError", "evaluator failed"))
+            .startsWith("probe: not measured"))
+    }
+
+    @Test fun historyRowsShowTheProbeBeforeAndAfter() {
+        // The measured fresh Quick run and Train more pass of v1.49.24, as stored entries.
+        val fresh = freshQuickResult("proto_1227_233203", 3.38).put("probeStartToken", 512L).put("probeTokens", 128)
+            .put("probeBeforeNll", 10.039).put("probeAfterNll", 9.015)
+        val more = freshQuickResult("proto_1227_234107", 3.93).put("startWeights", "checkpoint")
+            .put("resumedFrom", "proto_1227_233203").put("resumedTokens", 512).put("trainedTokens", 498)
+            .put("loss", 15.204).put("lossNext", 9.064).put("top1Acc", 0.018).put("evalNll", 9.272)
+            .put("probeStartToken", 1024L).put("probeTokens", 128).put("probeBeforeNll", 9.282).put("probeAfterNll", 9.191)
+        val arr = JSONArray().put(historyEntry(more, 3000L)).put(historyEntry(fresh, 2000L))
+        val lines = PrototypeReport.formatHistory(arr, 12)
+        assertTrue(lines[0], lines[0].endsWith("loss masked to 11,262 ids · probe 9.282→9.191"))
+        assertTrue(lines[1], lines[1].endsWith("loss masked to 11,262 ids · probe 10.039→9.015"))
+        // An entry saved before v1.49.25 (no probe fields in the result) shows no probe note.
+        val old = historyEntry(freshQuickResult("proto_old", 3.3), 1000L)
+        assertEquals("", PrototypeFormat.probeHistoryNote(old))
+        val probeNewest = PrototypeReport.formatHistory(JSONArray().put(historyEntry(fresh, 2000L)).put(old), 12)
+        assertTrue(probeNewest[0], probeNewest[0].endsWith("loss masked to 11,262 ids · probe 10.039→9.015 · same numbers as #2"))
+        assertFalse(probeNewest[1].contains("probe "))
+        val oldNewest = PrototypeReport.formatHistory(JSONArray().put(old).put(historyEntry(fresh, 2000L)), 12)
+        assertTrue(oldNewest[0], oldNewest[0].endsWith("loss masked to 11,262 ids · same numbers as #2"))
+        assertTrue(oldNewest[1], oldNewest[1].endsWith("loss masked to 11,262 ids · probe 10.039→9.015"))
+    }
+
+    @Test fun previousLineShowsTheProbeGainDelta() {
+        // Train more pass after a fresh Quick run: gain 0.091 vs 1.024 -> probe gain −0.933.
+        val fresh = JSONObject().put("budgetChunks", 32).put("vocabLossMask", 11262).put("lossNext", 9.162)
+            .put("probeStartToken", 512L).put("probeTokens", 128).put("probeBeforeNll", 10.039).put("probeAfterNll", 9.015)
+        val more = JSONObject().put("budgetChunks", 32).put("vocabLossMask", 11262).put("lossNext", 9.064)
+            .put("probeStartToken", 1024L).put("probeTokens", 128).put("probeBeforeNll", 9.282).put("probeAfterNll", 9.191)
+        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.098 · probe gain −0.933",
+            PrototypeReport.previousLine(JSONObject(more.toString()).put("previous", fresh)))
+        // A fresh run after the Train more pass: probe gain +0.933.
+        assertEquals("vs previous Quick run (32 chunks): next-token loss +0.098 · probe gain +0.933",
+            PrototypeReport.previousLine(JSONObject(fresh.toString()).put("previous", more)))
+        // No probe on the previous run (result saved before v1.49.24): no probe gain.
+        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.098", PrototypeReport.previousLine(
+            JSONObject(more.toString()).put("previous", JSONObject().put("budgetChunks", 32).put("vocabLossMask", 11262).put("lossNext", 9.162))))
+        // A probe that was not measured (no numbers): no probe gain either.
+        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.098", PrototypeReport.previousLine(
+            JSONObject().put("vocabLossMask", 11262).put("lossNext", 9.064).put("probeError", "the evaluator returned no result")
+                .put("previous", fresh)))
+        // A different loss range: the loss deltas and the probe gain are left out.
+        assertEquals("vs previous Quick run (32 chunks): loss not compared (previous run scored all 256,000 ids, this run scored 11,262 vocabulary ids)",
+            PrototypeReport.previousLine(JSONObject(more.toString()).put("previous", JSONObject(fresh.toString()).put("vocabLossMask", 0))))
+    }
+
     @Test fun readyDetailOfResultBeforeUnseenEvaluationHasNoUnseenLine() {
         val r = JSONObject().put("budgetChunks", 128).put("vocabSize", 11262).put("vocabTargetReached", false)
             .put("tokenStream", "auto_x.tokens").put("streamTokens", 1000).put("tokenStreamStorage", "saf")
@@ -556,6 +643,17 @@ class PrototypeTextTest {
         assertEquals("", old.getString("startWeights"))
         assertEquals("", old.getString("checkpoint"))
         assertEquals(0, old.getInt("budgetChunks"))
+        // Results without probe fields (saved before v1.49.24/25) get the "no probe" defaults.
+        assertEquals(-1L, old.getLong("probeStartToken"))
+        assertEquals(0, old.getInt("probeTokens"))
+        assertEquals(-1.0, old.getDouble("probeBeforeNll"), 0.0)
+        assertEquals(-1.0, old.getDouble("probeAfterNll"), 0.0)
+        val withProbe = historyEntry(r.put("probeStartToken", 512L).put("probeTokens", 128)
+            .put("probeBeforeNll", 10.039).put("probeAfterNll", 9.015), t1404)
+        assertEquals(512L, withProbe.getLong("probeStartToken"))
+        assertEquals(128, withProbe.getInt("probeTokens"))
+        assertEquals(10.039, withProbe.getDouble("probeBeforeNll"), 0.0)
+        assertEquals(9.015, withProbe.getDouble("probeAfterNll"), 0.0)
     }
 
     @Test fun formatHistoryPrintsThreeLinesPerRun() {

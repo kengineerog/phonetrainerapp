@@ -352,7 +352,9 @@ object CoreNative {
 
     /**
      * History entry JSON text of a finished run taken from [resultJson] (the saved result
-     * text): the 13 entry fields with the org.json 20240303 readers of `protohistory.rs`, `time`
+     * text): the 17 entry fields (the 13 original fields plus the four held-out probe fields
+     * since v1.49.25: `probeStartToken`, `probeTokens`, `probeBeforeNll`, `probeAfterNll`) with
+     * the org.json 20240303 readers of `protohistory.rs`, `time`
      * = optLong("finishedAt", [fallbackTime]). null when a double field is not finite (org.json
      * throws then) or the native call fails.
      */

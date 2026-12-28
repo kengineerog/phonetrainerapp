@@ -16,10 +16,13 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * One-tap prototype pipeline: get data -> build vocabulary -> tokenize -> set the starting weights
  * (fresh deterministic weights, or continue from the latest valid checkpoint or a chosen valid
- * checkpoint) -> train -> save a checkpoint -> generate sample completions masked to the built
- * vocabulary, so the picked ids always decode to text bytes -> score the trained session on the
- * unseen tokens that follow the trained part of the stream. The start mode is recorded in the
- * result (startWeights, resumedFrom).
+ * checkpoint) -> held-out probe before training (the 128 tokens after the planned trained end,
+ * scored on the starting weights, v1.49.24) -> train -> save a checkpoint -> generate sample
+ * completions masked to the built vocabulary, so the picked ids always decode to text bytes ->
+ * score the trained session on the unseen tokens that follow the trained part of the stream ->
+ * held-out probe after training (the same probe window on the trained session; the unseen
+ * evaluation itself when it scored that window, else one more forward pass). The start mode is
+ * recorded in the result (startWeights, resumedFrom).
  * Every step acts on real files and reports real counts and measurements; nothing is pre-filled.
  * Saved files live in [PrototypeStore], shared text helpers in [PrototypeFormat], card state
  * and report text in [PrototypeReport].
@@ -70,6 +73,11 @@ object AutoPrototype {
             .put("tokensPerSec", old.optDouble("tokensPerSec", 0.0))
             .put("top1Acc", old.optDouble("top1Acc", -1.0))
             .put("evalNll", old.optDouble("evalNll", -1.0))
+            // v1.49.25: the previous run's held-out probe numbers, so the comparison line can
+            // show the probe gain change (a result saved before v1.49.24 gives the defaults,
+            // which read as no valid probe).
+            .put("probeBeforeNll", old.optDouble("probeBeforeNll", -1.0)).put("probeAfterNll", old.optDouble("probeAfterNll", -1.0))
+            .put("probeTokens", old.optInt("probeTokens", 0)).put("probeStartToken", old.optLong("probeStartToken", -1L))
             .put("vocabLossMask", old.optInt("vocabLossMask", 0))
             .put("time", old.optLong("time", 0))
         else null
@@ -266,24 +274,31 @@ object AutoPrototype {
         res.put("flipScale", flipScale.toDouble())
         // v1.49.24 held-out probe: score the window right after the planned trained part on the
         // starting weights before any training step (the probe window starts at the planned end,
-        // streamOffset + budget × chunkTokens). The session config carries the vocabulary mask
-        // first, so the probe scores the same ids as training and the unseen evaluation; the
-        // evaluator is a forward pass only and changes no weight. The after score is taken in
-        // step 7. A probe that cannot run (no tokens there, evaluator error) records probeError.
-        val probeStart = streamOffset + maxChunks.toLong() * CHUNK_TOKENS
+        // PrototypeFormat.probeWindowStart(streamOffset, maxChunks, CHUNK_TOKENS)). The session
+        // config carries the vocabulary mask first, so the probe scores the same ids as training
+        // and the unseen evaluation; the evaluator is a forward pass only and changes no weight.
+        // Since v1.49.25 a config the engine does not accept records probeError instead of a
+        // number measured with the wrong mask. The after score is taken in step 7. A probe that
+        // cannot run (no tokens there, evaluator error) records probeError.
+        val probeStart = PrototypeFormat.probeWindowStart(streamOffset, maxChunks, CHUNK_TOKENS)
         res.put("probeStartToken", probeStart)
-        Engine.setConfig(autoConfig(maskHi, flipScale))
-        setStep("probe", "Scoring " + (EVAL_CHUNKS * CHUNK_TOKENS) + " probe tokens at token " +
-            String.format(Locale.US, "%,d", probeStart) + " before training…")
-        checkCancel()
-        val probeBefore = evaluateUnseen(tk, probeStart)
-        val probeErr = when {
-            !probeBefore.optBoolean("ok", false) -> probeBefore.optString("error").ifEmpty { "the evaluator returned no result" }
-            probeBefore.optInt("tokens", 0) <= 0 -> "the token stream has no tokens at the probe window"
-            else -> ""
+        val probeCfgOk = Engine.setConfig(autoConfig(maskHi, flipScale))
+        val probeErr: String
+        val probeTokens: Int
+        val probeBeforeNll: Double
+        if (!probeCfgOk) {
+            probeErr = "the engine did not accept the run config"
+            probeTokens = 0
+            probeBeforeNll = -1.0
+        } else {
+            setStep("probe", "Scoring " + (EVAL_CHUNKS * CHUNK_TOKENS) + " probe tokens at token " +
+                String.format(Locale.US, "%,d", probeStart) + " before training…")
+            checkCancel()
+            val pb = scoreWindow(tk, probeStart, "the token stream has no tokens at the probe window")
+            probeErr = pb.optString("error")
+            probeTokens = if (probeErr.isEmpty()) pb.optInt("tokens", 0) else 0
+            probeBeforeNll = if (probeErr.isEmpty()) pb.optDouble("nll", -1.0) else -1.0
         }
-        val probeTokens = if (probeErr.isEmpty()) probeBefore.optInt("tokens", 0) else 0
-        val probeBeforeNll = if (probeErr.isEmpty()) probeBefore.optDouble("nll", -1.0) else -1.0
         setStep("train", "Training: 0 / $maxChunks chunks")
         progressPm = 0
         val st = train(ctx, tk, maxChunks, ckptName, streamOffset, streamId, maskHi, flipScale)
@@ -333,7 +348,7 @@ object AutoPrototype {
         // The unseen tokens start after the part this run trained: stream offset + trained tokens.
         val evalStart = streamOffset + res.optLong("trainedTokens")
         setStep("eval", "Scoring unseen tokens after token " + String.format(Locale.US, "%,d", evalStart) + "…")
-        val ev = evaluateUnseen(tk, evalStart)
+        val ev = scoreWindow(tk, evalStart, "the token stream has no tokens after the trained part")
         // The evaluator scores the same vocabulary mask as training (vocabMaskHi in its result;
         // 0 = the full 256,000 ids). The uniform reference is ln(mask) for a masked evaluation, so
         // the unseen NLL is compared with the right baseline (uniform over the scored ids).
@@ -343,11 +358,10 @@ object AutoPrototype {
         res.put("evalStartToken", ev.optLong("startToken")).put("evalChunks", ev.optInt("chunks", 0))
             .put("evalTokens", ev.optInt("tokens", 0)).put("evalMs", ev.optDouble("ms", 0.0))
             .put("evalUniformLabel", PrototypeFormat.vocabLabel(evMask))
-        if (ev.optBoolean("ok") && ev.optInt("tokens", 0) > 0) {
+        if (ev.optBoolean("ok")) {
             res.put("evalNll", ev.optDouble("nll", -1.0))
         } else {
-            res.put("evalError", if (!ev.optBoolean("ok", false)) ev.optString("error").ifEmpty { "the evaluator returned no result" }
-                else "the token stream has no tokens after the trained part")
+            res.put("evalError", ev.optString("error"))
         }
         // v1.49.24 held-out probe, after score: the same window with the same mask. When the run
         // trained exactly the planned tokens (no chunk ended early at EOS) the unseen evaluation
@@ -356,15 +370,12 @@ object AutoPrototype {
         if (probeErr.isNotEmpty()) {
             res.put("probeError", probeErr)
         } else {
-            val sameWindow = ev.optBoolean("ok", false) && ev.optInt("tokens", 0) > 0 && ev.optLong("startToken", -1L) == probeStart
-            val probeAfter = if (sameWindow) ev else { checkCancel(); evaluateUnseen(tk, probeStart) }
-            val afterOk = probeAfter.optBoolean("ok", false)
-            val afterTokens = probeAfter.optInt("tokens", 0)
+            val sameWindow = PrototypeFormat.probeReuseWindow(ev, probeStart)
+            val pa = if (sameWindow) ev else { checkCancel(); scoreWindow(tk, probeStart, "the token stream has no tokens at the probe window") }
             when {
-                afterOk && afterTokens > 0 && afterTokens == probeTokens ->
-                    res.put("probeTokens", probeTokens).put("probeBeforeNll", probeBeforeNll).put("probeAfterNll", probeAfter.optDouble("nll", -1.0))
-                !afterOk -> res.put("probeError", probeAfter.optString("error").ifEmpty { "the evaluator returned no result" })
-                afterTokens <= 0 -> res.put("probeError", "the token stream has no tokens at the probe window")
+                pa.optBoolean("ok") && pa.optInt("tokens", 0) == probeTokens ->
+                    res.put("probeTokens", probeTokens).put("probeBeforeNll", probeBeforeNll).put("probeAfterNll", pa.optDouble("nll", -1.0))
+                !pa.optBoolean("ok") -> res.put("probeError", pa.optString("error"))
                 else -> res.put("probeError", "the probe window changed between the two scores")
             }
         }
@@ -805,6 +816,27 @@ object AutoPrototype {
             JSONObject().put("ok", false).put("error", t.message ?: t.toString())
         }
         return r.put("startToken", trainedTokens).put("ms", (System.nanoTime() - t0) / 1_000_000.0)
+    }
+
+    /**
+     * One held-out window score, normalized (v1.49.25): [evaluateUnseen] plus the classification
+     * the three scoring sites share (the probe before score, the unseen evaluation and the probe
+     * after score). The returned object is the evaluator result with `ok` true only when the
+     * evaluator succeeded and scored at least one token, and `error` set to the reason otherwise:
+     * the evaluator error (or "the evaluator returned no result"), or [emptyText] when the
+     * evaluator succeeded but scored no tokens because the stream has none at that window.
+     * `nll`, `tokens`, `startToken`, `chunks`, `vocabMaskHi` and `ms` stay as returned.
+     */
+    private fun scoreWindow(tk: Src, start: Long, emptyText: String): JSONObject {
+        val r = evaluateUnseen(tk, start)
+        val ok = r.optBoolean("ok", false)
+        val tokens = r.optInt("tokens", 0)
+        val err = when {
+            !ok -> r.optString("error").ifEmpty { "the evaluator returned no result" }
+            tokens <= 0 -> emptyText
+            else -> ""
+        }
+        return r.put("ok", ok && tokens > 0).put("error", err)
     }
 
     /** First [n] entries of a JSON array of ids. */

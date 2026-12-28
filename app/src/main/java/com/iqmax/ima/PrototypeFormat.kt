@@ -21,6 +21,8 @@ import java.util.Locale
  *
  * Since v1.49.13 (step 4k) the stream-choice rules and refusal texts (from `offsetError` to
  * `continueHint`) run in the Rust core (`appcore/src/protostream.rs`; `CoreNative.proto*`).
+ * Since v1.49.24 this object also holds the held-out probe rules and texts ([probeLine],
+ * [probeHistoryNote], [probeGain], [probeWindowStart], [probeReuseWindow]).
  */
 object PrototypeFormat {
     /** Number of output ids of the model head. */
@@ -115,34 +117,93 @@ object PrototypeFormat {
     }
 
     /**
+     * Validated held-out probe numbers of a result or history entry (v1.49.25): the window
+     * start token, the scored token count and the two NLL values. [gain] is `before - after`:
+     * how much training lowered the probe NLL on the same tokens (positive = lower).
+     */
+    internal class Probe(val start: Long, val tokens: Int, val before: Double, val after: Double) {
+        val gain: Double get() = before - after
+    }
+
+    /**
+     * Probe numbers of a result or history entry, or null when the record has no valid probe:
+     * results saved before v1.49.24, history entries without the probe fields, or a corrupt
+     * record (a value missing, negative or not a number, start < 0, tokens <= 0). One rule shared
+     * by [probeLine], [probeHistoryNote] and [probeGain], so the result line, the history row and
+     * the comparison line always agree on which records carry a probe.
+     */
+    internal fun probe(r: JSONObject): Probe? {
+        // A recorded probe error wins: the line says not measured and no gain is claimed.
+        if (r.has("probeError")) return null
+        val before = r.optDouble("probeBeforeNll", -1.0)
+        val after = r.optDouble("probeAfterNll", -1.0)
+        if (!(before >= 0.0) || !(after >= 0.0)) return null
+        val start = r.optLong("probeStartToken", -1L)
+        val tokens = r.optInt("probeTokens", 0)
+        if (start < 0 || tokens <= 0) return null
+        return Probe(start, tokens, before, after)
+    }
+
+    /**
      * v1.49.24: one line for the held-out probe of an automatic run — the same stream tokens
      * (the window right after the planned trained part) scored on the starting weights before
      * training and on the trained session after the run: `probe: same 128 tokens at token 512:
      * NLL 16.204 before training → 9.015 after (7.189 lower)`. The words `lower`, `higher` or
      * `no change` compare the after score with the before score; a difference that rounds to
      * 0.000 (below 0.0005) is `no change`. Returns `probe: not measured: <why>` when the run
-     * recorded `probeError`, and "" when the result has no probe fields (results saved before
-     * v1.49.24) or the recorded values are missing, negative or not a number (a corrupt saved
-     * result claims nothing). Pure JSON-to-text; the caller adds the `\n`.
+     * recorded `probeError`, and "" when the record has no valid probe ([probe]: results saved
+     * before v1.49.24, or values missing, negative or not a number — a corrupt saved result
+     * claims nothing). Pure JSON-to-text; the caller adds the `\n`.
      */
     internal fun probeLine(r: JSONObject): String {
         if (r.has("probeError")) return "probe: not measured: " + r.optString("probeError").ifEmpty { "no probe result" }
-        val before = r.optDouble("probeBeforeNll", -1.0)
-        val after = r.optDouble("probeAfterNll", -1.0)
-        if (!(before >= 0.0) || !(after >= 0.0)) return ""
-        val start = r.optLong("probeStartToken", -1L)
-        val tokens = r.optInt("probeTokens", 0)
-        if (start < 0 || tokens <= 0) return ""
-        val d = before - after
+        val p = probe(r) ?: return ""
+        val d = p.gain
         val change = when {
             Math.abs(d) < 0.0005 -> "no change"
             d > 0 -> String.format(Locale.US, "%.3f lower", d)
             else -> String.format(Locale.US, "%.3f higher", -d)
         }
-        return "probe: same " + String.format(Locale.US, "%,d", tokens) + " tokens at token " +
-            String.format(Locale.US, "%,d", start) + ": NLL " + f3(before) + " before training → " + f3(after) +
+        return "probe: same " + String.format(Locale.US, "%,d", p.tokens) + " tokens at token " +
+            String.format(Locale.US, "%,d", p.start) + ": NLL " + f3(p.before) + " before training → " + f3(p.after) +
             " after (" + change + ")"
     }
+
+    /**
+     * History-row suffix of one saved run (v1.49.25): " · probe 10.039→9.015" — the same probe
+     * tokens before → after training; "" when the entry has no valid probe ([probe]). History
+     * entries store the probe fields since v1.49.25; older entries show no probe note.
+     */
+    internal fun probeHistoryNote(r: JSONObject): String {
+        val p = probe(r) ?: return ""
+        return " · probe " + f3(p.before) + "→" + f3(p.after)
+    }
+
+    /**
+     * Probe gain of a result or history entry (v1.49.25) for the comparison line: `before − after`
+     * (how much training lowered the probe NLL on the same tokens), or NaN when the record has
+     * no valid probe ([probe]).
+     */
+    internal fun probeGain(r: JSONObject): Double = probe(r)?.gain ?: Double.NaN
+
+    /**
+     * Start token of the held-out probe window (v1.49.24; named rule since v1.49.25): the token
+     * index of the planned trained end, `streamOffset + chunks × chunkTokens`. The probe scores
+     * the 128-token window from there on the starting weights before training and on the trained
+     * session at the end of the run.
+     */
+    internal fun probeWindowStart(streamOffset: Long, chunks: Int, chunkTokens: Int): Long =
+        streamOffset + chunks.toLong() * chunkTokens
+
+    /**
+     * True when the unseen evaluation [ev] already scored the probe window (named rule since
+     * v1.49.25): the evaluation succeeded, scored tokens and started at [probeStart]. Then its
+     * result is the probe's after score and no second forward pass runs; otherwise the probe
+     * window is scored once more. [ev] is an evaluation result with `ok`, `tokens` and
+     * `startToken`.
+     */
+    internal fun probeReuseWindow(ev: JSONObject, probeStart: Long): Boolean =
+        ev.optBoolean("ok", false) && ev.optInt("tokens", 0) > 0 && ev.optLong("startToken", -1L) == probeStart
 
     /**
      * Learning-rate multiplier label (engine flipScale) after the engine rule: 0.5 -> "0.5",

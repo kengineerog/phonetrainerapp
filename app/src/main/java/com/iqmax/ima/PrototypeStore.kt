@@ -19,7 +19,8 @@ import java.io.File
  *
  * Since v1.49.8 (Rust migration step 4h) the history rules run in the Rust core
  * (`CoreNative.historyEntry`, `historyAppend`, `historySeed`; `appcore/src/protohistory.rs`):
- * the 13 entry fields with the org.json readers of the result, the newest-first append (at most
+ * the 17 entry fields (13 original fields plus the four held-out probe fields since v1.49.25)
+ * with the org.json readers of the result, the newest-first append (at most
  * 12 entries) and the first-use seed of a saved ready result. This object keeps the files, the
  * `prototype.json` cache and the `running` → `interrupted` fix.
  */

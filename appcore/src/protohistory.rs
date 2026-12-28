@@ -6,13 +6,16 @@
 //! `manual_check.json`) and the in-memory cache of `prototype.json` stay in Kotlin.
 //!
 //! Rules of the replaced Kotlin code:
-//! - A history entry has 13 fields, all read from the finished result with the org.json
+//! - A history entry has 17 fields, all read from the finished result with the org.json
 //!   20240303 readers of `jsonfields.rs`: `time` = `optLong("finishedAt", fallbackTime)`;
 //!   `budgetChunks` = `optInt("budgetChunks", 0)`; `startWeights`, `resumedFrom` =
 //!   `optString(..., "")`; `resumedTokens`, `trainedTokens` = `optLong(..., 0)`; `loss`,
 //!   `lossNext`, `top1Acc`, `evalNll` = `optDouble(..., -1.0)`; `tokensPerSec` =
 //!   `optDouble(..., 0.0)`; `vocabLossMask` = `optInt(..., 0)`; `checkpoint` =
-//!   `optString("checkpoint", "")`. A double that is not finite cannot be written (`JSONObject.put`
+//!   `optString("checkpoint", "")`; and the four held-out probe fields since v1.49.25:
+//!   `probeBeforeNll`, `probeAfterNll` = `optDouble(..., -1.0)`; `probeTokens` =
+//!   `optInt(..., 0)`; `probeStartToken` = `optLong(..., -1)`. A double that is not finite cannot be
+//!   written (`JSONObject.put`
 //!   throws "JSON does not allow non-finite numbers."), so the entry functions return `None`
 //!   then, like org.json throws (`1e400` as a number or as a string gives Infinity).
 //! - Appending: the new entry (time fallback = the caller's clock) first, then the first 11
@@ -48,7 +51,7 @@ fn double_value(v: f64) -> Option<Value> {
     Number::from_f64(v).map(Value::Number)
 }
 
-/// History entry of a result object: the 13 fields, or `None` when a double is not finite.
+/// History entry of a result object: the 17 fields, or `None` when a double is not finite.
 fn entry_value(o: &Map<String, Value>, fallback_time: i64) -> Option<Value> {
     let mut m = Map::new();
     m.insert("budgetChunks".to_string(), Value::Number(opt_int(o, "budgetChunks", 0).into()));
@@ -56,6 +59,10 @@ fn entry_value(o: &Map<String, Value>, fallback_time: i64) -> Option<Value> {
     m.insert("evalNll".to_string(), double_value(opt_double(o, "evalNll", -1.0))?);
     m.insert("loss".to_string(), double_value(opt_double(o, "loss", -1.0))?);
     m.insert("lossNext".to_string(), double_value(opt_double(o, "lossNext", -1.0))?);
+    m.insert("probeAfterNll".to_string(), double_value(opt_double(o, "probeAfterNll", -1.0))?);
+    m.insert("probeBeforeNll".to_string(), double_value(opt_double(o, "probeBeforeNll", -1.0))?);
+    m.insert("probeStartToken".to_string(), Value::Number(opt_long(o, "probeStartToken", -1).into()));
+    m.insert("probeTokens".to_string(), Value::Number(opt_int(o, "probeTokens", 0).into()));
     m.insert("resumedFrom".to_string(), Value::String(opt_string(o.get("resumedFrom"), "")));
     m.insert("resumedTokens".to_string(), Value::Number(opt_long(o, "resumedTokens", 0).into()));
     m.insert("startWeights".to_string(), Value::String(opt_string(o.get("startWeights"), "")));
@@ -68,7 +75,7 @@ fn entry_value(o: &Map<String, Value>, fallback_time: i64) -> Option<Value> {
 }
 
 /// History entry JSON text of a finished run taken from [result_json] (the saved result
-/// object): the 13 entry fields, `time` = `optLong("finishedAt", fallback_time)`. An invalid or
+/// object): the 17 entry fields, `time` = `optLong("finishedAt", fallback_time)`. An invalid or
 /// non-object text counts as an empty result (all defaults). `None` when a double field is not
 /// finite (org.json throws then).
 pub fn entry_json(result_json: &str, fallback_time: i64) -> Option<String> {
@@ -137,9 +144,13 @@ mod tests {
 
     #[test]
     fn entry_keeps_the_key_numbers_and_defaults() {
-        let r = r#"{"status":"ready","finishedAt":1404,"budgetChunks":32,"startWeights":"checkpoint","resumedFrom":"proto_1225_110754","resumedTokens":512,"trainedTokens":512,"loss":18.719,"lossNext":12.041,"top1Acc":0.021,"tokensPerSec":2.39,"evalNll":12.344,"checkpoint":"proto_1225_140008","vocabLossMask":11262}"#;
+        let r = r#"{"status":"ready","finishedAt":1404,"budgetChunks":32,"startWeights":"checkpoint","resumedFrom":"proto_1225_110754","resumedTokens":512,"trainedTokens":512,"loss":18.719,"lossNext":12.041,"top1Acc":0.021,"tokensPerSec":2.39,"evalNll":12.344,"checkpoint":"proto_1225_140008","vocabLossMask":11262,"probeStartToken":1024,"probeTokens":128,"probeBeforeNll":9.282,"probeAfterNll":9.191}"#;
         let e = entry(r, 9999);
-        assert_eq!(e.len(), 13);
+        assert_eq!(e.len(), 17);
+        assert_eq!(int(&e, "probeStartToken"), 1024);
+        assert_eq!(int(&e, "probeTokens"), 128);
+        assert_eq!(num(&e, "probeBeforeNll"), 9.282);
+        assert_eq!(num(&e, "probeAfterNll"), 9.191);
         assert_eq!(int(&e, "time"), 1404);
         assert_eq!(int(&e, "budgetChunks"), 32);
         assert_eq!(text(&e, "startWeights"), "checkpoint");
@@ -159,6 +170,11 @@ mod tests {
         let json = entry_json(r, 9999).unwrap();
         assert!(json.starts_with(r#"{"budgetChunks":32,"checkpoint":"proto_1225_140008","evalNll":12.344,"#));
         let d = entry("{}", 1000);
+        assert_eq!(d.len(), 17);
+        assert_eq!(int(&d, "probeStartToken"), -1);
+        assert_eq!(int(&d, "probeTokens"), 0);
+        assert_eq!(num(&d, "probeBeforeNll"), -1.0);
+        assert_eq!(num(&d, "probeAfterNll"), -1.0);
         assert_eq!(int(&d, "time"), 1000);
         assert_eq!(int(&d, "budgetChunks"), 0);
         assert_eq!(text(&d, "startWeights"), "");
@@ -178,8 +194,17 @@ mod tests {
 
     #[test]
     fn entry_fields_follow_org_json_coercion() {
-        let r = r#"{"finishedAt":"77","budgetChunks":"128","resumedTokens":"512","trainedTokens":"1e3","loss":"18.7 ","lossNext":"04","top1Acc":true,"tokensPerSec":[1],"evalNll":{"a":1},"vocabLossMask":"11262","startWeights":5,"checkpoint":null}"#;
+        let r = r#"{"finishedAt":"77","budgetChunks":"128","resumedTokens":"512","trainedTokens":"1e3","loss":"18.7 ","lossNext":"04","top1Acc":true,"tokensPerSec":[1],"evalNll":{"a":1},"vocabLossMask":"11262","startWeights":5,"checkpoint":null,"probeStartToken":"1024","probeTokens":"128","probeBeforeNll":"9.282 ","probeAfterNll":"1e1"}"#;
         let e = entry(r, 1);
+        assert_eq!(int(&e, "probeStartToken"), 1024); // numeric string
+        assert_eq!(int(&e, "probeTokens"), 128);
+        assert_eq!(num(&e, "probeBeforeNll"), 9.282); // trailing space: Double.valueOf trims it
+        assert_eq!(num(&e, "probeAfterNll"), 10.0); // "1e1" through BigDecimal
+        let p = entry(r#"{"probeStartToken":"x","probeTokens":true,"probeBeforeNll":[1],"probeAfterNll":{}}"#, 1);
+        assert_eq!(int(&p, "probeStartToken"), -1); // not a number: default
+        assert_eq!(int(&p, "probeTokens"), 0);
+        assert_eq!(num(&p, "probeBeforeNll"), -1.0);
+        assert_eq!(num(&p, "probeAfterNll"), -1.0);
         assert_eq!(int(&e, "time"), 77); // numeric string
         assert_eq!(int(&e, "budgetChunks"), 128);
         assert_eq!(int(&e, "resumedTokens"), 512);
@@ -206,6 +231,9 @@ mod tests {
         assert_eq!(entry_json(r#"{"loss":"1e400"}"#, 1), None);
         assert_eq!(entry_json(r#"{"loss":"-1e400"}"#, 1), None);
         assert_eq!(entry_json(r#"{"tokensPerSec":"1e2147483648"}"#, 1), None);
+        // The probe doubles refuse the entry the same way (org.json optDouble/put).
+        assert_eq!(entry_json(r#"{"probeBeforeNll":1e400}"#, 1), None);
+        assert_eq!(entry_json(r#"{"probeAfterNll":"1e400"}"#, 1), None);
         // A string that only Java Double.valueOf overflows is a plain fallback, not a refusal.
         assert_eq!(num(&entry(r#"{"loss":"1e999999999999"}"#, 1), "loss"), -1.0);
         assert!(entry_json(r#"{"loss":"1e999999999999"}"#, 1).is_some());

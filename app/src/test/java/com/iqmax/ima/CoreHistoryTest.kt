@@ -20,12 +20,13 @@ import java.nio.file.Files
  * host Rust library; no Android calls.
  */
 class CoreHistoryTest {
-    private val ints = listOf("budgetChunks", "vocabLossMask")
-    private val longs = listOf("time", "resumedTokens", "trainedTokens")
-    private val doubles = listOf("loss", "lossNext", "top1Acc", "tokensPerSec", "evalNll")
+    private val ints = listOf("budgetChunks", "vocabLossMask", "probeTokens")
+    private val longs = listOf("time", "resumedTokens", "trainedTokens", "probeStartToken")
+    private val doubles = listOf("loss", "lossNext", "top1Acc", "tokensPerSec", "evalNll", "probeBeforeNll", "probeAfterNll")
     private val strings = listOf("startWeights", "resumedFrom", "checkpoint")
 
-    /** The replaced Kotlin `PrototypeStore.historyEntry` with org.json readers (reference). */
+    /** The replaced Kotlin `PrototypeStore.historyEntry` with org.json readers (reference; the 13
+     * fields, plus the four held-out probe fields since v1.49.25). */
     private fun refEntry(r: JSONObject, fallback: Long): JSONObject = JSONObject()
         .put("time", r.optLong("finishedAt", fallback))
         .put("budgetChunks", r.optInt("budgetChunks", 0))
@@ -35,6 +36,8 @@ class CoreHistoryTest {
         .put("loss", r.optDouble("loss", -1.0)).put("lossNext", r.optDouble("lossNext", -1.0))
         .put("top1Acc", r.optDouble("top1Acc", -1.0)).put("tokensPerSec", r.optDouble("tokensPerSec", 0.0))
         .put("evalNll", r.optDouble("evalNll", -1.0))
+        .put("probeBeforeNll", r.optDouble("probeBeforeNll", -1.0)).put("probeAfterNll", r.optDouble("probeAfterNll", -1.0))
+        .put("probeTokens", r.optInt("probeTokens", 0)).put("probeStartToken", r.optLong("probeStartToken", -1L))
         .put("vocabLossMask", r.optInt("vocabLossMask", 0))
         .put("checkpoint", r.optString("checkpoint"))
 
@@ -71,11 +74,22 @@ class CoreHistoryTest {
             .put("startWeights", "checkpoint").put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512)
             .put("trainedTokens", 512).put("loss", 18.719).put("lossNext", 12.041).put("top1Acc", 0.021)
             .put("tokensPerSec", 2.39).put("evalNll", 12.344).put("vocabLossMask", 11262)
+            .put("probeStartToken", 1024L).put("probeTokens", 128).put("probeBeforeNll", 9.282).put("probeAfterNll", 9.191)
             .put("checkpoint", "proto_1225_140008").put("samples", JSONArray().put("x"))
         sameOn(r, 9999L)
-        // The core keeps exactly the 13 entry fields.
+        // The core keeps exactly the 17 entry fields (13 + the four probe fields since v1.49.25).
         val e = JSONObject(CoreNative.historyEntry(r.toString(), 9999L)!!)
-        assertEquals(13, e.length())
+        assertEquals(17, e.length())
+        assertEquals(1024L, e.getLong("probeStartToken"))
+        assertEquals(128, e.getInt("probeTokens"))
+        assertEquals(9.282, e.getDouble("probeBeforeNll"), 0.0)
+        assertEquals(9.191, e.getDouble("probeAfterNll"), 0.0)
+        // A result without probe fields (saved before v1.49.24/25) gets the defaults: no probe.
+        val old = JSONObject(CoreNative.historyEntry(JSONObject().put("budgetChunks", 32).toString(), 1L)!!)
+        assertEquals(-1L, old.getLong("probeStartToken"))
+        assertEquals(0, old.getInt("probeTokens"))
+        assertEquals(-1.0, old.getDouble("probeBeforeNll"), 0.0)
+        assertEquals(-1.0, old.getDouble("probeAfterNll"), 0.0)
         assertFalse(e.has("status"))
         assertFalse(e.has("samples"))
         // No finishedAt: the caller's fallback is the time.
@@ -108,6 +122,11 @@ class CoreHistoryTest {
         // Numbers parsed from text (BigDecimal in org.json, number text in the core): the same.
         sameOn(JSONObject("""{"trainedTokens":1e30,"budgetChunks":1e10,"loss":1e-400,"resumedTokens":9223372036854775808}"""), 5L)
         sameOn(JSONObject("""{"trainedTokens":16.9,"budgetChunks":"1e2","resumedTokens":" 5","loss":"18.7 "}"""), 5L)
+        // The probe fields follow the same readers: numeric strings read, booleans/arrays/objects fall back.
+        sameOn(JSONObject().put("probeStartToken", "1024").put("probeTokens", "128").put("probeBeforeNll", "9.282 ")
+            .put("probeAfterNll", 9), 5L)
+        sameOn(JSONObject().put("probeStartToken", 1024.9).put("probeTokens", true).put("probeBeforeNll", JSONArray())
+            .put("probeAfterNll", JSONObject()), 5L)
     }
 
     @Test fun doubleStringsMatchOrgJson() {
@@ -141,7 +160,7 @@ class CoreHistoryTest {
     @Test fun nonFiniteNumbersAreRefusedLikeOrgJson() {
         // 1e400 parses into a BigDecimal in org.json; optDouble gives Infinity and put throws.
         for (text in listOf("""{"loss":1e400}""", """{"loss":"1e400"}""", """{"loss":"-1e400"}""",
-            """{"tokensPerSec":"1e2147483648"}""")) {
+            """{"tokensPerSec":"1e2147483648"}""", """{"probeBeforeNll":1e400}""", """{"probeAfterNll":"-1e400"}""")) {
             val r = JSONObject(text)
             assertNull("core entry for $text", CoreNative.historyEntry(r.toString(), 1L))
             assertNull("core append for $text", CoreNative.historyAppend("[]", r.toString(), 1L))

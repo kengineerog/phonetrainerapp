@@ -36,7 +36,9 @@
 //!   since v1.49.7).
 //! - run-history JSON of the automatic prototype (`protohistory.rs`, v1.49.8, migration step 4h):
 //!   the `PrototypeStore.historyEntry` entry rule, the first-use seeding of `loadHistory` and
-//!   the newest-first `appendHistory` rule (at most 12 entries).
+//!   the newest-first `appendHistory` rule (at most 12 entries); since v1.49.25 the 17 entry
+//!   fields include the four held-out probe fields (`probeStartToken`, `probeTokens`,
+//!   `probeBeforeNll`, `probeAfterNll`).
 //! - mask and evaluation rules of the automatic prototype (`protoeval.rs`, v1.49.10, migration
 //!   step 4i; audit follow-up v1.49.11; the arm mask note since v1.49.12): the vocabulary mask
 //!   and uniform-reference label rules, the org.json mask reads, the held-out reference
@@ -516,7 +518,7 @@ mod tests {
         assert_eq!(fmt_bytes(1_073_741_823), "1.00 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.21.1 (Rust)");
+        assert_eq!(version(), "ima_core 0.22.0 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }
