@@ -49,6 +49,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private lateinit var genPrompt: EditText
     private lateinit var genOut: TextView
     private lateinit var tokenizeRawBtn: android.widget.Button
+    private lateinit var deleteTokBtn: android.widget.Button
     private lateinit var cancelTokBtn: android.widget.Button
     private lateinit var tokenJobText: TextView
     private data class TokenPick(val label: String, val name: String, val size: Long, val file: File?, val uri: Uri?, val key: String)
@@ -89,6 +90,10 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         // v1.49.20: disabled by refresh() while a raw-file tokenization job runs (one job at a time).
         tokenizeRawBtn = act.button("Tokenize raw file…") { tokenizeRaw() }
         data.addRow(act.button("Import .tokens via SAF") { importTokens() }, tokenizeRawBtn)
+        // v1.49.22: removes the selected internal token stream (dialog confirms; microSD/SAF streams
+        // are not touched and the screen says so). Disabled while a job or training can read it.
+        deleteTokBtn = act.button("Delete stream…") { confirmDeleteStream() }
+        data.addRow(deleteTokBtn)
         // v1.49.15: shown only while a raw-file tokenization job is running (TokenizeJob).
         cancelTokBtn = act.button("Cancel tokenization") {
             TokenizeJob.requestCancel(); cancelTokBtn.text = "Cancelling…"; cancelTokBtn.isEnabled = false
@@ -296,6 +301,35 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                 act.runOnUiThread { if (!::tokenSpinner.isInitialized) return@runOnUiThread; act.toast("Imported ${dst.name}"); refreshTokens(dst.absolutePath) }
             } catch (t: Throwable) { act.runOnUiThread { act.toast("Import failed: ${t.message}") } }
         }
+    }
+
+    /**
+     * v1.49.22: confirmation dialog for the selected internal token stream. The confirm button
+     * runs [deleteStream]; [TokenStreams] holds the rules (busy states, internal-only, next pick).
+     */
+    private fun confirmDeleteStream() {
+        val pick = tokenFiles.getOrNull(tokenSpinner.selectedItemPosition)
+        TokenStreams.disabledReason(TokenizeJob.isRunning(), Engine.training, pick != null)?.let { act.toast(it); return }
+        if (pick == null) return
+        val f = pick.file
+        TokenStreams.notDeletableReason(f != null)?.let { act.toast(it); return }
+        f!!
+        val name = f.name
+        android.app.AlertDialog.Builder(act).setTitle("Delete token stream").setMessage(TokenStreams.deleteMessage(name, fmtBytes(f.length())))
+            .setPositiveButton("Delete") { _, _ -> deleteStream(pick.key, f) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    /** Deletes the internal stream file and moves the spinner to the next stream (v1.49.22). */
+    private fun deleteStream(key: String, f: File) {
+        // Check again at the Delete tap: a job or a training run may have started while the dialog was open.
+        TokenStreams.disabledReason(TokenizeJob.isRunning(), Engine.training, true)?.let { act.toast(it); return }
+        if (!f.delete()) { act.toast("Delete failed: ${f.name}"); refreshTokens(); return }
+        val keys = tokenFiles.map { it.key }
+        val next = TokenStreams.nextKeyAfterDelete(keys, keys.indexOf(key))
+        act.toast(TokenStreams.deletedNote(f.name))
+        refreshTokens(next)
+        refresh()
     }
 
     private fun tokenizeRaw() {
@@ -567,6 +601,10 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         // v1.49.20: the Tokenize button looks inactive while a job runs (same snapshot, same
         // rule; tokenizeRaw() keeps its toast guard for a tap in the same frame).
         if (::tokenizeRawBtn.isInitialized) tokenizeRawBtn.isEnabled = !running
+        // v1.49.22: Delete stream… is enabled only when a stream is selected and no job or training
+        // run can read it (TokenStreams.disabledReason, the same rule as the tap guard).
+        if (::deleteTokBtn.isInitialized) deleteTokBtn.isEnabled = TokenStreams.disabledReason(
+            running, Engine.training, tokenFiles.getOrNull(tokenSpinner.selectedItemPosition) != null) == null
         // v1.49.16: the tokenization job has its own status line in the Token stream card (progress
         // while it runs, then the result); written only here from TokenizeJob. stateText below shows
         // the training state only.
