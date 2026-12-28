@@ -590,7 +590,7 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   totalBytes, dsFiles, dsBytes, appFiles, appBytes)`, `dataset`, `token(token, gatedId,
   gated)`, `token_testing`, `with_result(c, status, text)` (status 0..3; unknown → NOT
   CHECKED; a VALID result keeps the base level and percent), `gpu_no_data`, `vulkan`,
-  `opencl`, `cpu`, `ram`; 7 host unit tests.
+  `opencl`, `cpu`, `ram`; 8 host unit tests (since v1.49.18: `fmt_bytes_promotes_before_1024`).
 * `appcore/src/hash.rs`: streaming SHA-256 (`sha256_bytes`, `sha256_reader`, `sha256_file`,
   `sha256_fd` — Unix, takes ownership of a detached descriptor; 64 KiB buffer; crate `sha2`
   0.10.9) and `verify_manifest(dir, text)` with the checkpoint rules of
@@ -683,7 +683,9 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   target."`); counts, Unicode and newlines pass through unchanged; 2 host unit tests. Kotlin
   caller: `DownloadText` (thin wrapper; `DatasetsScreen`). `Ui.fmtBytes` formats with `Locale.US`
   since v1.42.1, the same `.` decimal separator as `fmt_bytes`, so UI sizes and core sizes match
-  on every locale.
+  on every locale. Since v1.49.18 both pick the unit from the rounded value, with the same
+  whole-byte thresholds (switch at 1_048_525 B and 1_073_689_396 B: 1 MiB − 51 B reads `1.0 MB`,
+  1 GiB − 52,428 B reads `1.00 GB`), so no size text reads `1024.0 KB` or `1024.0 MB`.
 * `appcore/src/configsplit.rs` (v1.43.0, audit fixes v1.43.1): `Pattern { path, config, split }`,
   `patterns_from_fields` (flat triples), `normalize` (non-empty, first position kept),
   `fixed_fields` (`[config count, configs…, split count, splits…]`), `is_data_name`, `label`,
@@ -943,8 +945,9 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (709,208 B) and `x86_64`
-  (794,216 B), NDK 28.2.13676358, Android 29, 59 JNI exports. Dependencies `jni` 0.21, `sha2` 0.10.9 and
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (780,224 B) and `x86_64`
+  (878,408 B) since v1.49.18 (`ima_core` 0.21.0), NDK 28.2.13676358, Android 29, 104 JNI exports.
+  Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
   aarch64 build enables the crate's SHA-2 extension backend (runtime detected, software
@@ -968,14 +971,18 @@ layout and calls `EncodeProgressCancel.onProgress(read, written)` on the calling
 encoded piece (pieces are returned in batches of up to the thread count); `false` stops the encode
 (`{ok:false, error:"cancelled"}`, `.tmp` removed). It returns `{ok, bytes, tokens, ms, threads,
 file}` and removes the `.tmp` file on failure. SAF documents cannot be passed as paths, so those
-streams use `tokenizeStreamTo`. `TokenizeJob` (`TokenizeJob.kt`, typed `Phase` since v1.49.17; v1.49.15) holds the state of the
-single Training-tab tokenization job outside the screen (`phase`: `IDLE`/`RUNNING`/`DONE`/
-`CANCELLED`/`FAILED`, `active` derived from it, `label`, `bytes`, `tokens`, `cancelRequested`,
-`note`), so a tab switch or activity recreation keeps the job state, the job line and the Cancel
+streams use `tokenizeStreamTo`. `TokenizeJob` (`TokenizeJob.kt`, typed `Phase` since v1.49.17, one `State` snapshot since
+v1.49.18; v1.49.15) holds the state of the single Training-tab tokenization job outside the
+screen: one immutable `data class State(phase, label, bytes, tokens, cancelRequested, note)` in a
+private-set `@Volatile var state` that the `@Synchronized` mutators (`begin`, `progress`,
+`requestCancel`, `end`) replace as a whole; `active` and `cancelRequested` read one snapshot,
+`progress` and `requestCancel` do nothing unless the phase is `RUNNING`, `end(Phase.IDLE)` resets
+to the empty snapshot, and `doneNote(tokens, outName, via)` builds the DONE note and the toast
+text, so a tab switch or activity recreation keeps the job state, the job line and the Cancel
 button; `TrainingScreen.tokenizeRaw()` shows `Cancel tokenization` only while a job runs and
 refuses a second job. Since v1.49.16 the job's progress, result and error text is the Token
 stream card's own `tokenJobText` label below the Cancel button, written only by `refresh()` from
-`TokenizeJob.statusLine()`: the private `runningLine()` while a job runs (`Tokenizing <file>:
+`TokenizeJob.statusLine()` (formatted from one `state` snapshot): the private `runningLine()` while a job runs (`Tokenizing <file>:
 <read> → <tokens> text tokens`, plus ` · cancelling…`), then `Tokenized <file>: <note>`,
 `Tokenization cancelled: <file> (<read> read, <tokens> text tokens)` or `Tokenization failed:
 <file>: <error>` (the counts are text tokens; the stream adds the markers); the line stays after

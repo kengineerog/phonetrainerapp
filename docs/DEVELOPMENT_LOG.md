@@ -5,6 +5,104 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.18: byte-size 1024 boundary fix in core and UI, single-snapshot tokenize job state
+
+### 1. What problem or opportunity was identified
+The v1.49.17 audit queued these items for this release: `fmtBytes` printed `1024.0 KB` for
+bytes just below 1 MiB (seen on the device in the v1.49.17 probe: `Tokenization cancelled:
+big_cancel.txt (1024.0 KB read, 450796 text tokens)`) and `1024.0 MB` just below 1 GiB; the
+Rust core `fmt_bytes` (manifest, dataset and download texts) had the same thresholds, so it had
+to change with the UI or the host parity test would fail; `TokenizeJob` kept six separate
+`@Volatile` fields, so a reader could pair an old label with a new byte count; the DONE note and
+the toast each repeated the `N text tokens → name$via` format; and `begin("")` threw on the UI
+path when a picked document name was empty.
+
+### 2. What was investigated
+`Ui.kt` (`fmtBytes` at lines 236-241 before the change), `appcore/src/lib.rs` (`fmt_bytes`,
+`fmt_fixed` — half-up rounding like Java `%.Nf` — and `version()` from `CARGO_PKG_VERSION`),
+`appcore/src/download.rs` and the other `fmt_bytes` callers, `DownloadTextTest` (compares the UI
+`fmtBytes` with the core through `DownloadText.progress`), `TokenizeJob.kt`,
+`TrainingScreen.tokenizeRaw()` (the source-name fallback and the DONE note and toast),
+`TokenizeJobTest.kt`, the NDK build commands in `docs/RUST_MIGRATION.md`, and the `fmtBytes`
+paragraphs in the docs.
+
+### 3. What changes were implemented
+- `appcore/src/lib.rs`: `fmt_bytes` switches unit at 1_073_689_396 bytes (GB, was `1 << 30`),
+  1_048_525 bytes (MB, was `1 << 20`) and 1024 (KB): where one decimal would round to 1024.0
+  (1023.95 × unit, rounded up to whole bytes); new test `fmt_bytes_promotes_before_1024`; the
+  `version()` assertion expects `ima_core 0.21.0 (Rust)`; 84 → 85 tests.
+- `appcore/Cargo.toml`, `appcore/Cargo.lock`: `ima_core` 0.20.0 → 0.21.0.
+- `Ui.kt`: `fmtBytes` with the same two thresholds; KDoc states the rule.
+- `TokenizeJob.kt`: one immutable `State` snapshot in a private-set `@Volatile var state`;
+  `@Synchronized` `begin`, `progress`, `requestCancel`, `end`; `progress` and `requestCancel`
+  ignored unless `RUNNING`; `end(Phase.IDLE)` resets to `State()`; `doneNote(tokens, outName,
+  via = "")`; `statusLine()` formats one snapshot.
+- `TrainingScreen.kt`: the picked name is `(file?.name ?: doc?.name ?: "").ifEmpty { "raw" }`,
+  so `TokenizeJob.begin()` cannot receive an empty name from the picker; the DONE note and the
+  toast use `doneNote()`.
+- Tests: new `FmtBytesTest` (5 tests); `TokenizeJobTest` 9 → 12 tests; `DownloadTextTest`
+  boundary values in the parity loop; 236 → 244 tests in 32 → 33 classes.
+- Libraries: `libima_core.so` rebuilt for arm64-v8a and x86_64 (NDK 28.2.13676358, stripped).
+- `app/build.gradle.kts`: versionCode 104, versionName 1.49.18; `dist/IMA-Trainer-1.49.18.apk`.
+
+### 4. Which files and components were affected
+Rust core: `appcore/src/lib.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`; Android libraries:
+`jniLibs/arm64-v8a/libima_core.so`, `jniLibs/x86_64/libima_core.so`; Kotlin: `Ui.kt`,
+`TokenizeJob.kt`, `TrainingScreen.kt`; tests: `FmtBytesTest.kt` (new), `TokenizeJobTest.kt`,
+`DownloadTextTest.kt`; `app/build.gradle.kts`; `dist/IMA-Trainer-1.49.18.apk`; docs (README,
+CHANGELOG, DEVELOPMENT_LOG, PROJECT_STATUS, FEATURES, ARCHITECTURE, TESTING, RUST_MIGRATION).
+No engine, tokenizer, storage or data-format change.
+
+### 5. Why the chosen implementation was appropriate
+The unit is chosen from the rounded value, not from the raw size: 1023.95 × 1024 and
+1023.95 × 1 MiB are the first values one decimal would print as `1024.0`, so the rule makes
+`1024.0 KB` and `1024.0 MB` impossible. Integer thresholds give Kotlin and Rust exactly the same
+switch points (no floating-point tie), so the core texts and the UI texts stay identical on
+every locale. One immutable snapshot removes the multi-field read hazard and the write ordering
+inside `begin()`, and `progress`/`requestCancel` gated on `RUNNING` keep a finished result
+stable. `doneNote()` gives the job line and the toast one format. The `ifEmpty { "raw" }`
+fallback keeps the `begin("")` require as a programming-error guard that the picker cannot hit.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --offline` in `appcore/`: 85 passed, 0 failed on the Windows host
+  (84 → 85: `fmt_bytes_promotes_before_1024`).
+- Android core libraries: `cargo build --release --locked --offline --lib --target
+  aarch64-linux-android` (with the NDK clang and `llvm-ar` for `sha2-asm`) and
+  `--target x86_64-linux-android`, then `llvm-strip --strip-unneeded`; copied to `jniLibs`.
+- Host JVM: 244 tests in 33 classes, 0 failed (`TokenizeJobTest` 12,
+  `FmtBytesTest` 5, `DownloadTextTest` 4).
+- Build 550: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease`: first run
+  failed in 2m 48s (243 tests, 1 failed: `runningLineShowsProgressAndTheCancelRequest` called
+  `beginJob()` for the new boundary assertion while the first job was still active); the
+  assertion moved into its own test `runningLineUsesTheFixedByteBoundary`; second run BUILD
+  SUCCESSFUL in 57s, EXIT=0, `grep -c 'warning'` = 0, `grep -c '^w: '` = 0.
+- APK: 12,637,081 B, SHA-256 `0f2b3261203d7c613ce549eba78f2525d36d5bc0eee89e9d4a54414b077e0d47`, versionCode 104 / 1.49.18, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.17 (none added or removed);
+  `AndroidManifest.xml`, `classes.dex` (9,028,384 B, was 9,025,488), `baseline.prof`,
+  `baseline.profm`, `META-INF/version-control-info.textproto` and the two `libima_core.so`
+  files differ; `libima_engine.so` and `libima_tokenizer.so` are byte-identical to v1.49.17;
+  packaged core libraries match `jniLibs` (sha256 prefix 31ae4093f2712cdb arm64-v8a,
+  55ecbb986c7cd962 x86_64).
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.17 with its data): the v1.49.18 release APK (versionCode 104, 12,637,081 B) was installed with `adb install -r` over the v1.49.17 app (versionCode 103) on its data (checkpoint proto_1227_180004, 6 token streams: input.txt_8635.tokens, input.txt_10648.tokens, big_cancel.txt_26549.tokens and big_cancel.txt_2317.tokens 44.0 MB, input.txt_86849.tokens and auto_1227_094921.tokens 480,812 ids, vocabulary 11,262 tokens); the v1.49.17 launch check at 18:36:51 downloaded v1.49.18 (the card then read `Installed: v1.49.17 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.18 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.` / `Last check: 2026-12-27 18:36:51`), Check now at 18:40:02 served the cached APK (`Update v1.49.18 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.18 launch check at 18:40:18 and Check now at 18:41:33 showed `Installed: v1.49.18 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.18 (latest release: v1.49.18).`; Hardware card: `Computed by the Rust core: ima_core 0.21.0 (Rust).`; the script tapped one `Close app` dialog button during the first launch after boot (as on the earlier boots; no `FATAL EXCEPTION` in the log and the crash buffer was empty at the end); Training tab, Token stream card before any job (fresh app process): no `Cancel tokenization` button and no job line; a 26,769,456-byte raw file `big_cancel.txt` was pushed to the app's raw folder and `Tokenize raw file…` listed `[internal] input.txt (1.1 MB)` and `[internal] big_cancel.txt (25.5 MB)`; picking big_cancel.txt showed the job line `Tokenizing big_cancel.txt: 0 B → 0 text tokens` (script t=3.9 s); `Cancel tokenization` was tapped: the job stopped, the job line became `Tokenization cancelled: big_cancel.txt (5.0 MB read, 2254277 text tokens)`, the Cancel button was gone 3.6 s after the tap, the spinner still listed its 6 entries with the selected stream unchanged (`[internal] input.txt_8635.tokens (1.8 MB · ~480812 tokens)`) and no big_cancel stream was added; the Run control card's state line read `State: idle` (training state only); a normal tokenize of `input.txt` (1.1 MB) ran with the new selected stream `[internal] input.txt_68638.tokens (1.8 MB · ~480812 tokens)` and the job line `Tokenized input.txt: 479873 text tokens → input.txt_68638.tokens · parallel, 4 threads, 810 ms`, the spinner then listed 7 entries (the new stream first) and no Cancel button was shown after the jobs; the v1.49.18 app then ran a fresh Quick run on that stream (`Start: fresh weights`, 32 chunks × 16 tokens): READY after 167 s, 3.41 tok/s, 4757 ms/chunk, unseen NLL 9.015 (uniform 9.329), checks 7/7, checkpoint `proto_1227_184601` (64.1 MB), history entry #1 `12-27 18:48` (the 11th run on the device), the report read `RUN HISTORY (newest first, 11 runs)` and the Dashboard label `RUN HISTORY — newest first (6 runs)`; crash buffer 0 lines; a follow-up probe (same session) cancelled a tokenize of big_cancel.txt at the `Tokenizing big_cancel.txt: 4.0 MB → 1803330 text tokens` line: `Tokenization cancelled: big_cancel.txt (9.0 MB read, 4058427 text tokens)`, cancel button gone (the probe's cancel arrived at 9.0 MB read, so it did not land on a boundary value; the byte boundary is host-tested by `FmtBytesTest`, the Rust test and `DownloadTextTest`); arm64 and a physical phone were not tested.
+
+### 7. Results
+v1.49.18 released: commit `0d6a225`, tag `v1.49.18`, release id `500261720`. Byte sizes
+never read `1024.0 KB` or `1024.0 MB`; `ima_core` is 0.21.0 with both Android libraries rebuilt;
+`TokenizeJob` is one immutable snapshot with `doneNote()`. Both byte-size texts and the job
+line are verified on the host and on the emulator.
+
+### 8. What remains unresolved
+- The failure line (`Tokenization failed: <file>: <error>`) and the failure toast remain
+  host-tested only (no tokenize failure was provoked on the device).
+- The automatic run's Stop during its tokenize step and the SAF (microSD) streaming cancel path
+  remain code-reviewed only (unchanged since v1.49.15).
+- `libima_tokenizer.so` still contains the old `nativeEncodeFile` export without a Kotlin caller
+  (kept for the old `(JJ)V` callback signature and rollback).
+- Tapping `Install update` through the Android system installer was not exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.17: tokenize job cleanup (typed Phase, file name in the failure line, text-token unit)
 
 ### 1. What problem or opportunity was identified

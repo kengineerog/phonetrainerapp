@@ -1,19 +1,19 @@
 # Rust-first migration: evaluation, plan and step record (steps 1–4l, audit fixes)
 
-Updated: 2026-12-27 (v1.49.17: no core change — `ima_core` 0.20.0, 104 JNI functions; libraries and tokenizer crate unchanged; Kotlin 48 files / 9737 lines, 236 tests in 32 classes).
+Updated: 2026-12-27 (v1.49.18: `ima_core` 0.21.0 — `fmt_bytes` boundary fix, 104 JNI functions; `libima_core.so` rebuilt 780,224 / 878,408 B; tokenizer crate unchanged; Rust core 8,175 lines, 85 tests on Windows; Kotlin 48 files / 9785 lines, 244 tests in 33 classes).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.49.17)
+## Where the code is (v1.49.18)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 48 files, 9737 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 32 files, 5321 lines, 236 tests | Desktop JVM (Gradle) | Gradle |
-| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `src/protoformat.rs`, `src/protostream.rs`, `src/protoreport.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 8,143 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 48 files, 9785 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 33 files, 5430 lines, 244 tests | Desktop JVM (Gradle) | Gradle |
+| Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `src/protoformat.rs`, `src/protostream.rs`, `src/protoreport.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 8,175 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,364 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
 
@@ -25,7 +25,7 @@ them when it builds the APK):
 |---|---:|---:|---|
 | `libima_engine.so` | 1,218,008 B | 1,243,624 B | v1.22.1 (unchanged) |
 | `libima_tokenizer.so` | 549,888 B | 607,696 B | v1.10.0; rebuilt in v1.49.15 (cancellable parallel encoder) |
-| `libima_core.so` | 780,208 B | 878,408 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8 and v1.49.9, 0.16.0 in v1.49.10, 0.17.0 in v1.49.11, 0.18.0 in v1.49.12, 0.19.0 in v1.49.13, 0.20.0 in v1.49.14) |
+| `libima_core.so` | 780,224 B | 878,408 B | v1.35.0 (0.1.1 in v1.35.1, 0.2.0 in v1.36.0, 0.2.1 in v1.36.1, 0.3.0 in v1.37.0, 0.3.1 in v1.37.1, 0.4.0 in v1.38.0, 0.5.0 in v1.39.0, 0.5.1 in v1.39.1, 0.6.0 in v1.40.0, 0.6.1 in v1.40.1, 0.7.0 in v1.41.0, 0.7.1 in v1.41.1, 0.8.0 in v1.42.0, 0.9.0 in v1.43.0, 0.9.1 in v1.43.1, 0.10.0 in v1.44.0, 0.11.0 in v1.45.0, 0.12.0 in v1.45.1, 0.13.0 in v1.49.6, 0.14.0 in v1.49.7, 0.15.0 in v1.49.8 and v1.49.9, 0.16.0 in v1.49.10, 0.17.0 in v1.49.11, 0.18.0 in v1.49.12, 0.19.0 in v1.49.13, 0.20.0 in v1.49.14, 0.21.0 in v1.49.18) |
 
 ## Criteria: what goes to Rust and what stays
 
@@ -1492,6 +1492,13 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Windows (57 on Unix hosts), Kotlin 47 files / 9332 lines with 196 tests in 26 classes
   (`UpdateCacheTest` 6 tests, `UpdateVersionTest` 5 tests); libraries 692,328 / 774,336 B; APK
   12,548,397 B; stored data and formats unchanged.
+* v1.49.18 (byte-size boundary, tokenize job snapshot) changes the Rust core: `fmt_bytes` in
+  `appcore/src/lib.rs` picks the unit from the rounded value (switch at 1_048_525 and
+  1_073_689_396 bytes), `ima_core` 0.20.0 → 0.21.0, 104 JNI exports, one new Rust test (84 → 85
+  on Windows), Rust core 8,175 lines; `libima_core.so` rebuilt: 780,224 / 878,408 B. Kotlin 48
+  files / 9785 lines with 244 tests in 33 classes (`TokenizeJobTest` 12, `FmtBytesTest` 5),
+  Rust tokenizer 1,364 lines with 3 host tests, APK 12,637,081 B `0f2b3261…`, versionCode 104;
+  stored data and formats unchanged.
 * v1.49.17 (tokenize job cleanup) is an application release: core unchanged (`ima_core`
   0.20.0, 104 JNI exports), libraries unchanged, Kotlin 48 files / 9737 lines with 236 tests in
   32 classes (`TokenizeJobTest` 9), Rust tokenizer 1,364 lines with 3 host tests, APK 12,634,261 B
@@ -1642,6 +1649,11 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   v1.49.17 (tokenize job cleanup) rollback: revert the commit; nothing native changed;
   `TokenizeJob` returns into `Tokenizer.kt`, the failure line loses the file name and the counts
   say `tokens` again.
+  v1.49.18 (fmt_bytes boundary, TokenizeJob snapshot) rollback: revert the commit; no JNI
+  signature changed, so the old `libima_core.so` (0.20.0) still loads and the old and new core
+  libraries are interchangeable for the app; byte sizes just below 1 MiB / 1 GiB read
+  `1024.0 KB` / `1024.0 MB` again and `TokenizeJob` returns to six separate `@Volatile` fields
+  without `doneNote()`.
 
 ## Build and test commands (steps 1–4l)
 
