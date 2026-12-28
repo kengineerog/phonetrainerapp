@@ -5,6 +5,102 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.35: screen-reader text for the chart views (ChartText, contentDescription)
+
+### 1. What problem or opportunity was identified
+A scan of the views for accessibility found no content description anywhere in the app. Six
+custom views draw their content on a canvas: the Dashboard auto-card chart
+(`next-token loss per chunk`), the Training charts (`loss next-token`, `loss EMA`) and
+histograms (`Recurrent depth distribution`, `ACL scope distribution`), and the Experiments
+chart (`arm A`). Canvas text is not in the accessibility tree, so TalkBack read nothing for
+any of them: a screen-reader user got no data from the app's visualizations.
+
+### 2. What was investigated
+All `: View(` subclasses (`Ui.kt`: `LineChartView`, `BarHistView`), every place they are
+created and fed (Dashboard 1, Training 4, Experiments 1), the existing chart text and
+rounding (`%.3f` axis labels, `%d (%.0f%%)` histogram rows, `total = sum.coerceAtLeast(1)`,
+label index fallback), the `content-desc` attribute in `uiautomator dump` output, and the
+KDoc/test conventions for host-testable text helpers (`FmtBytesTest`; `ChartText` sits in
+the same package as `fmtUs`). No view in the app set a content description before.
+
+### 3. What changes were implemented
+- `ChartText.kt` (new): `object ChartText` with `line(name, series)` → `<name>: no data yet` /
+  `<name>: 1 point, 9.081` / `<name>: N points, last X, min Y, max Z` and
+  `bars(name, labels, values)` → `<name>: <label>: <count> (<share>%), …`; empty names fall
+  back to `Line chart` / `Histogram`; `fmtUs` for all numbers.
+- `Ui.kt`: `LineChartView` (`series`, `title`) and `BarHistView` (`values`, `labels`, new
+  `title`) refresh `contentDescription` in their setters and in `init`; KDoc updated.
+- `TrainingScreen.kt`: the two histograms set `title = "Recurrent depth distribution"` /
+  `"ACL scope distribution"`.
+- `ChartTextTest.kt` (new, 5 tests).
+- `app/build.gradle.kts`: versionCode 121, versionName 1.49.35; `dist/IMA-Trainer-1.49.35.apk`.
+- Emulator harness (outside the repo): `emu1535.py` reads `content-desc` via `uiautomator
+  dump` (`descs`, `collect_descs`) and prints the descriptions plus an `A11Y_VERDICT` line; a
+  failed verdict exits with code 3.
+
+### 4. Which files and components were affected
+Kotlin: new `ChartText.kt`; `Ui.kt`, `TrainingScreen.kt`; test `ChartTextTest.kt`;
+`app/build.gradle.kts`; `dist/IMA-Trainer-1.49.35.apk`; docs. No change in the Rust core, the
+engine, the tokenizer, the layout or any stored format (all native libraries byte-identical
+to v1.49.34).
+
+### 5. Why the chosen implementation was appropriate
+The views own the description, so no screen can forget it, and it is computed from the same
+fields the drawing uses (same min/max, same rounding, same fallback label). A pure Kotlin
+object keeps the text rules host-testable without Android; `fmtUs` keeps the dot decimal on
+every phone language. `contentDescription` is the standard Android hook: TalkBack reads the
+node with the chart's bounds, with no new UI, permission or dependency and without touching
+the drawing. The emulator check reads the real accessibility tree through `uiautomator
+dump`, the same data a screen reader gets.
+
+### 6. What tests or checks were performed
+- Host JVM: 284 tests in 35 classes, 0 failed (`PrototypeTextTest` 83, `TokenizeJobTest` 15,
+  `PrototypeStoreTest` 13, `ExperimentReportTest` 12, `ConfigSplitIndexTest` 12,
+  `TokenStreamsTest` 10, `CoreHistoryTest` 8, `CoreEvalTest` 7, `ChartTextTest` 5,
+  `CoreReportTest` 5, `FmtBytesTest` 5, `DownloadTextTest` 4).
+- Build 567: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  3m 3s on the first run, EXIT=0, `grep -c 'warning:'` = 0, `grep -c '^w: '` = 0; the first-run
+  log is kept as `g1535_first.log`.
+- APK: 12,656,133 B (was 12,653,521), SHA-256 `f027aeb461c3fc8ab346252894b20b4d48e1d7c185b229c4da9993c3449b5fc0`, versionCode 121 / 1.49.35,
+  minSdk 29, targetSdk 36, cert unchanged; 891 entries; changed vs v1.49.34:
+  `AndroidManifest.xml`, `classes.dex` (9,045,324 B, was 9,042,716),
+  `assets/dexopt/baseline.prof` (2,446 B, was 2,441), `assets/dexopt/baseline.profm` (228 B,
+  new CRC), `META-INF/version-control-info.textproto`; all six `.so` files byte-identical.
+- Rust: no Rust file changed (85 tests, last run in v1.49.30); Rust core 8,223 lines.
+- Emulator (main AVD `ima_test`, API 37, x86_64; the AVD had v1.49.34 with its data): the AVD held v1.49.34 (versionCode 120) and its data (latest valid checkpoint proto_1228_072848, 6,477 tokens trained; 21 stored runs; data stream input.txt_72666.tokens 480,812 tokens and vocabulary 11,262 tokens, hash 69afe6f26e40, reused unchanged; app locale []); boot 64 s; at cold start the script's launch dialog loop tapped `Close app` once; **install:** `adb install -r` printed `Performing Streamed Install` / `Success` and the app read `versionCode=121` / `versionName=1.49.35`; **chart descriptions before a run:** the Dashboard auto card restored the saved result and its chart node read `next-token loss per chunk: 32 points, last 9.164, min 8.256, max 9.604` in the `content-desc` attribute; the Training tab (fresh process) read `loss next-token: no data yet`, `loss EMA: no data yet`, `Recurrent depth distribution: fixed/0: 0 (0%), 1 cycle: 0 (0%), 2 cycles: 0 (0%), 3 cycles: 0 (0%), 4 cycles: 0 (0%)` and `ACL scope distribution: word: 0 (0%), phrase: 0 (0%), sentence: 0 (0%), paragraph: 0 (0%), block: 0 (0%)`; the Experiments tab read `arm A: no data yet`; **one Quick run:** Start mode `continue from a checkpoint`, `Latest valid: proto_1228_072848`; `RUNNING` at t=3 s; the mid-run probe at t=49 s read `next-token loss per chunk: 13 points, last 9.954, min 8.200, max 9.954`; `READY` at t=195 s (card: `budget: Quick (32 chunks)` / `start: continued from proto_1228_072848 (6,477 tokens trained before this run)` / `training: 32 chunks · 497 tokens of max 512 (chunks stop at EOS)` / `checkpoint: proto_1228_082111 · 64.1 MB · weights 32,000,000 B + manifest ok` / `unseen: NLL 9.132 (13.17 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`); after READY the Dashboard chart node read `next-token loss per chunk: 32 points, last 9.230, min 8.200, max 10.075`, and the Training tab read `loss next-token: 32 points, last 9.230, min 8.200, max 10.075`, `loss EMA: 32 points, last 15.292, min 11.738, max 16.447`, `Recurrent depth distribution: fixed/0: 0 (0%), 1 cycle: 193 (39%), 2 cycles: 84 (17%), 3 cycles: 43 (9%), 4 cycles: 177 (36%)` and `ACL scope distribution: word: 178 (36%), phrase: 110 (22%), sentence: 96 (19%), paragraph: 113 (23%), block: 0 (0%)`; the new #1 history row was `12-28 08:24 · Quick 32 chunks · from proto_1228_072848 (6,477 tokens before)` / `497 tokens · EMA 15.360 · next 9.081 · top-1 3.8% · eval 9.132` / `3.00 tok/s · proto_1228_082111 · loss masked to 11,262 ids · probe 9.186→9.109` and #2–#6 are the rows that were #1–#5 before; the runner printed `A11Y_VERDICT dash_after=True dash_mid=True train_before=True train_after_lines=True train_after_hists=True exp=True ok=True`; crash buffer 0 lines, FATAL []; the AVD now holds v1.49.35 (versionCode 121) with 22 history entries, latest valid checkpoint proto_1228_082111 (6,974 tokens trained) and app locale []; emulator killed, qemu 0.
+
+### 7. Results
+v1.49.35 released: commit `f95f366`, tag `v1.49.35`, release id `501123797` (`dist/` APK in
+the follow-up commit `7d216da`, as in earlier rounds). The six chart views now set a
+`contentDescription` built by `ChartText`; 284 JVM tests in 35 classes pass; build 567 passed
+on the first run with 0 warnings. Emulator: the chart nodes carried
+`next-token loss per chunk: 32 points, last 9.164, min 8.256, max 9.604` (saved result),
+`next-token loss per chunk: 13 points, last 9.954, min 8.200, max 9.954` while RUNNING and
+`next-token loss per chunk: 32 points, last 9.230, min 8.200, max 10.075` after READY; the
+Training tab read `no data yet` and zero histogram rows before the run and both line
+summaries plus the two nonzero histograms after it; Experiments read `arm A: no data yet`;
+the runner printed `A11Y_VERDICT dash_after=True dash_mid=True train_before=True
+train_after_lines=True train_after_hists=True exp=True ok=True`.
+
+### 8. What remains unresolved
+- TalkBack speech itself was not heard: the check reads the accessibility tree (`content-desc`
+  via `uiautomator dump`), not audio.
+- The chart drawing is unchanged; a chart with exactly 1 point, the Dashboard `no data yet`
+  case (the chart is hidden while the card has no series), the Experiments chart with data
+  (no recorded experiments on the AVD) and the accessibility focus order were not seen on the
+  device; `ChartTextTest` covers `1 point, …` and `no data yet`.
+- Priority 1 (physical phone), 2 (a learning lever beyond the current 1-bit prototype) and 3
+  (the declared-tensor list) remain open; arm64 and a physical phone were not tested.
+- The v1.49.34 audit's notes remain open: routing the 40 direct `String.format(Locale.US, …)`
+  calls in `Auto.kt`, `PrototypeCard`, `PrototypeFormat`, `PrototypeHistoryText` and
+  `ExperimentReport` and the two `"%02x".format(it)` calls through `fmtUs`, the six other
+  screens under de-DE, the five-way emulator-paragraph duplication in the docs and the
+  v1.49.33 design notes.
+- As before: the `Install update` button and the system installer screen (installed with
+  `adb install -r`), and the remaining not-exercised paths in TESTING.
+
+---
+
 ## 2026-12-28 — v1.49.34: every screen number formatted with Locale.US (fmtUs)
 
 ### 1. What problem or opportunity was identified

@@ -62,6 +62,7 @@ app/src/main/java/com/iqmax/ima/
   StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json; since v1.36.0 `hash(File)` uses the Rust core file hash; since v1.45.0 `parse` / `toJson` of the sidecar use the Rust core
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver, thin wrapper over the Rust core (v1.43.0)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers; fmtUs / fmtBytes (Locale.US number text, v1.49.34)
+  ChartText.kt              screen-reader text of the charts: line(name, series), bars(name, labels, values) (v1.49.35)
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
   DashboardScreen.kt        Dashboard screen
   DatasetsScreen.kt         Datasets screen
@@ -713,6 +714,8 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   `PrototypeCard.kt` (11), `PrototypeFormat.kt` (10), `PrototypeHistoryText.kt` (10) and
   `ExperimentReport.kt` (1), plus hex `"%02x".format(it)` in `StreamIdentity.kt` and `Update.kt`
   (locale-independent); routing them through `fmtUs` is left for a later round (the v1.49.34 audit named it).
+  Since v1.49.35 `ChartText.kt` gives the six chart views their `contentDescription` (`LineChartView` /
+  `BarHistView` setters and `init`, `BarHistView.title` text only); the numbers come from `fmtUs`.
 * `appcore/src/configsplit.rs` (v1.43.0, audit fixes v1.43.1): `Pattern { path, config, split }`,
   `patterns_from_fields` (flat triples), `normalize` (non-empty, first position kept),
   `fixed_fields` (`[config count, configs…, split count, splits…]`), `is_data_name`, `label`,
