@@ -3,6 +3,7 @@ package com.iqmax.ima
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 
 /**
@@ -43,21 +44,36 @@ object PrototypeReport {
     )
 
     @Volatile private var cardCacheFor: JSONObject? = null
+    @Volatile private var cardCacheStamp: String = ""
     @Volatile private var cardCacheValue: CardState? = null
 
+    /**
+     * True when the cached card can be reused (v1.49.28): the saved result is the same object
+     * and the history-file stamp is unchanged. A different stamp rebuilds the card, so an
+     * external change of the history file (rows or stored count) reaches the card even when the
+     * saved result stays the same object. Pure.
+     */
+    internal fun cardFresh(cachedFor: Any?, cachedStamp: String, r: Any, stamp: String): Boolean =
+        cachedFor === r && cachedStamp == stamp
+
     /** State, badge, progress, loss curve, detail text and sample for the Dashboard card. [live] is an optional fresh status JSON while running. */
-    fun cardState(ctx: Context, live: JSONObject? = null): CardState {
+    fun cardState(ctx: Context, live: JSONObject? = null): CardState = cardState(Engine.logsDir(), live)
+
+    /** Directory form of [cardState] for host JVM tests (`PrototypeTextTest`): reads the saved files in [dir]. */
+    internal fun cardState(dir: File, live: JSONObject? = null): CardState {
         if (AutoPrototype.running) {
             val st = live ?: runCatching { Engine.refreshStatus() }.getOrNull()
             val series = PrototypeFormat.floats(st?.optJSONArray("lossNextSeries"))
             return CardState("running", "RUNNING", AutoPrototype.progressPm, series, "step: ${AutoPrototype.step}\n${AutoPrototype.progress}")
         }
-        val r = PrototypeStore.load(ctx) ?: return CardState("none", "NOT RUN YET", 0, emptyList(),
+        val r = PrototypeStore.load(dir) ?: return CardState("none", "NOT RUN YET", 0, emptyList(),
             "No prototype run yet.\nPick a budget, then press Start.")
-        // The ticker calls this every 1.5 s; build the card once per saved result object.
-        cardCacheValue?.let { if (cardCacheFor === r) return it }
+        // The ticker calls this every 1.5 s; build the card once per saved result object and
+        // history-file stamp (v1.49.28), so a history file change alone rebuilds the card.
+        val stamp = runCatching { PrototypeStore.historyStamp(dir) }.getOrDefault("")
+        cardCacheValue?.let { if (cardFresh(cardCacheFor, cardCacheStamp, r, stamp)) return it }
         val series = PrototypeFormat.floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
-        val history = runCatching { PrototypeStore.loadHistory(ctx) }.getOrNull()
+        val history = runCatching { PrototypeStore.loadHistory(dir) }.getOrNull()
         val rows = if (history == null) emptyList() else formatHistory(history, HISTORY_SHOWN)
         val histTotal = history?.length() ?: 0
         val st = r.optString("status")
@@ -70,6 +86,7 @@ object PrototypeReport {
             else -> CardState("none", "NOT RUN YET", 0, emptyList(), otherDetail(r), history = rows, historyTotal = histTotal)
         }
         cardCacheFor = r
+        cardCacheStamp = stamp
         cardCacheValue = cs
         return cs
     }

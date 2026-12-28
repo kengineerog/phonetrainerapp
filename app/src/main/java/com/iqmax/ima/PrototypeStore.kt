@@ -22,7 +22,7 @@ import java.io.File
  * the 17 entry fields (13 original fields plus the four held-out probe fields since v1.49.25)
  * with the org.json readers of the result, the newest-first append (at most
  * 32 entries since v1.49.26) and the first-use seed of a saved ready result. This object keeps the files, the
- * `prototype.json` cache and the `running` → `interrupted` fix.
+ * `prototype.json` cache, the history-file stamp (`historyStamp`, v1.49.28) and the `running` → `interrupted` fix.
  */
 object PrototypeStore {
     private const val RESULT_NAME = "prototype.json"
@@ -69,6 +69,19 @@ object PrototypeStore {
         val r = load(dir) ?: return JSONArray()
         // Seed rule in the core (v1.49.8): one entry for a saved ready result, else nothing.
         return CoreNative.historySeed(r.toString())?.let { JSONArray(it) } ?: JSONArray()
+    }
+
+    /**
+     * Stamp of the history file (v1.49.28): `none` when the file does not exist, else
+     * `lastModified:length`. The Dashboard card cache keys on it, so a change of the history
+     * file alone (not only a new saved result) rebuilds the card.
+     */
+    fun historyStamp(ctx: Context): String = historyStamp(Engine.logsDir())
+
+    @Synchronized
+    internal fun historyStamp(dir: File): String {
+        val f = File(dir, HISTORY_NAME)
+        return if (!f.exists()) "none" else f.lastModified().toString() + ":" + f.length()
     }
 
     /** Writes the full history array to the history file. */

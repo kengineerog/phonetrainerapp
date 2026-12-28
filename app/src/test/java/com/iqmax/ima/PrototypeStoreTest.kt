@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -144,6 +145,26 @@ class PrototypeStoreTest {
         // A directory with no saved result seeds nothing and writes no file.
         assertEquals(0, PrototypeStore.historyBeforeRun(other).length())
         assertFalse(File(other, "prototype_history.json").exists())
+    }
+
+    @Test fun historyStampFollowsTheHistoryFile() {
+        // v1.49.28: the stamp of the history file: `none` when absent, else `lastModified:length`.
+        assertEquals("none", PrototypeStore.historyStamp(dir))
+        File(dir, "prototype_history.json").writeText("[]")
+        val one = PrototypeStore.historyStamp(dir)
+        assertTrue(one, one != "none" && one.contains(":"))
+        assertEquals(File(dir, "prototype_history.json").length().toString(), one.substringAfter(':'))
+        File(dir, "prototype_history.json").writeText("[{\"time\":1},{\"time\":2}]")
+        val two = PrototypeStore.historyStamp(dir)
+        assertNotEquals(one, two)
+        // The length part is the file length, so a shorter file gives a different stamp.
+        assertEquals(File(dir, "prototype_history.json").length().toString(), two.substringAfter(':'))
+        File(dir, "prototype_history.json").writeText("[{\"time\":2}]")
+        val three = PrototypeStore.historyStamp(dir)
+        assertNotEquals(two, three)
+        assertEquals(File(dir, "prototype_history.json").length().toString(), three.substringAfter(':'))
+        File(dir, "prototype_history.json").delete()
+        assertEquals("none", PrototypeStore.historyStamp(dir))
     }
 
     @Test fun manualCheckRoundTrip() {

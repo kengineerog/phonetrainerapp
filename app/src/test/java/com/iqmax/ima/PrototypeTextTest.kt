@@ -8,9 +8,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 import java.util.Locale
 import java.util.TimeZone
 
@@ -350,6 +353,61 @@ class PrototypeTextTest {
         // When every stored run is shown the heading names the count, so adding a stored run changes the key.
         assertNotEquals(PrototypeReport.historyViewKey(PrototypeReport.historyHeading(3, 3), rows.take(3)),
             PrototypeReport.historyViewKey(PrototypeReport.historyHeading(3, 4), rows.take(3)))
+    }
+
+    // ---- v1.49.28: the card cache keys on the history-file stamp ----
+
+    @Test fun cardFreshNeedsTheSameResultAndTheSameHistoryStamp() {
+        // The card cache is reused only while the saved result object and the history-file stamp
+        // are both unchanged; a new stamp (an external history write) rebuilds the card.
+        val a = JSONObject().put("status", "ready")
+        val b = JSONObject().put("status", "ready")
+        assertTrue(PrototypeReport.cardFresh(a, "100:5", a, "100:5"))
+        assertTrue(PrototypeReport.cardFresh(a, "none", a, "none"))
+        assertFalse(PrototypeReport.cardFresh(a, "100:5", a, "100:4"))
+        assertFalse(PrototypeReport.cardFresh(a, "100:5", a, "none"))
+        assertFalse(PrototypeReport.cardFresh(a, "none", a, "100:5"))
+        assertFalse(PrototypeReport.cardFresh(a, "100:5", b, "100:5"))
+        assertFalse(PrototypeReport.cardFresh(null, "", a, "100:5"))
+    }
+
+    @Test fun cardStateRebuildsWhenOnlyTheHistoryFileChanges() {
+        // An external trim of the history file (the six shown rows stay the same, the stored
+        // count drops from 13 to 7) rebuilds the card through the file stamp: the heading becomes
+        // `RUN HISTORY — newest 6 of 7 runs` with the same saved result object and no new run.
+        val dir = Files.createTempDirectory("ima_card_").toFile()
+        try {
+            PrototypeStore.persist(dir, freshQuickResult("proto_1228_030000", 3.9).put("status", "ready").put("finishedAt", t1404))
+            val hist = JSONArray()
+            for (i in 0 until 13) hist.put(historyEntry(freshQuickResult("proto_1228_03%02d".format(i), 3.5)
+                .put("finishedAt", t1404 - i * 60_000L), t1404))
+            File(dir, "prototype_history.json").writeText(hist.toString())
+            val a = PrototypeReport.cardState(dir)
+            assertEquals(13, a.historyTotal)
+            assertEquals(6, a.history.size)
+            val ha = PrototypeReport.historyHeading(a.history.size, a.historyTotal)
+            assertEquals("RUN HISTORY — newest 6 of 13 runs", ha)
+            // A second call with no file change hits the cache: the same card instance.
+            assertSame(a, PrototypeReport.cardState(dir))
+            // External trim to 7 entries: the six shown rows stay the same, the stored count changes.
+            val trimmed = JSONArray()
+            for (i in 0 until 7) trimmed.put(hist.get(i))
+            File(dir, "prototype_history.json").writeText(trimmed.toString())
+            val b = PrototypeReport.cardState(dir)
+            assertEquals(7, b.historyTotal)
+            assertEquals(a.history, b.history)
+            val hb = PrototypeReport.historyHeading(b.history.size, b.historyTotal)
+            assertEquals("RUN HISTORY — newest 6 of 7 runs", hb)
+            assertNotEquals(PrototypeReport.historyViewKey(ha, a.history), PrototypeReport.historyViewKey(hb, b.history))
+            // Removing the file (stamp `none`) rebuilds again: the history is seeded from the saved result.
+            File(dir, "prototype_history.json").delete()
+            val c = PrototypeReport.cardState(dir)
+            assertEquals(1, c.historyTotal)
+            assertEquals(1, c.history.size)
+            assertEquals("RUN HISTORY — newest first (1 run)", PrototypeReport.historyHeading(c.history.size, c.historyTotal))
+        } finally {
+            dir.walkBottomUp().forEach { it.delete() }
+        }
     }
 
     @Test fun previousLineShowsTheProbeGainDelta() {
