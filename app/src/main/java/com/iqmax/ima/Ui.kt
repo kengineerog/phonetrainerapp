@@ -327,7 +327,9 @@ class LineChartView(private val ctx: Context) : View(ctx) {
 /**
  * Horizontal bar histogram (recurrent depth / scope distributions). Since v1.49.35 the view
  * sets its [contentDescription] to the text summary of [ChartText.bars] ([title], row labels,
- * counts and shares): the drawn canvas text is not read by TalkBack.
+ * counts and shares): the drawn canvas text is not read by TalkBack. Since v1.49.36 the drawn
+ * row text comes from [ChartText.rowLabel] and [ChartText.rowValue] too, the same helpers
+ * [ChartText.bars] uses (one owner of the row text).
  */
 class BarHistView(private val ctx: Context) : View(ctx) {
     var values: IntArray = IntArray(0)
@@ -356,7 +358,7 @@ class BarHistView(private val ctx: Context) : View(ctx) {
             val y = i * rowH + rowH * 0.2f
             val bh = rowH * 0.6f
             val labelW = ctx.dp(86f).toFloat()
-            canvas.drawText(labels.getOrElse(i) { "$i" }, 0f, y + bh * 0.8f, textPaint)
+            canvas.drawText(ChartText.rowLabel(labels, i), 0f, y + bh * 0.8f, textPaint)
             val barMax = width - labelW - ctx.dp(64f)
             paint.color = Palette.cardStroke
             canvas.drawRoundRect(RectF(labelW, y, labelW + barMax, y + bh), 4f, 4f, paint)
@@ -364,7 +366,7 @@ class BarHistView(private val ctx: Context) : View(ctx) {
             val frac = values[i].toFloat() / total
             canvas.drawRoundRect(RectF(labelW, y, labelW + barMax * frac, y + bh), 4f, 4f, paint)
             textPaint.color = Palette.text
-            canvas.drawText(fmtUs("%d (%.0f%%)", values[i], frac * 100), labelW + barMax + 4f, y + bh * 0.85f, textPaint)
+            canvas.drawText(ChartText.rowValue(values[i], total), labelW + barMax + 4f, y + bh * 0.85f, textPaint)
             textPaint.color = Palette.dim
         }
     }

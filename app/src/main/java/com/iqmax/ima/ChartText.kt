@@ -13,35 +13,48 @@ package com.iqmax.ima
  *   `<title>: 32 points, last 9.081, min 8.950, max 9.512` (the point count, the last value and
  *   the minimum and maximum of the series, 3 decimals like the drawn axis labels of
  *   [LineChartView]; the drawing pads a flat series by ±0.5 for the plot, the description names
- *   the data values). An empty title reads `Line chart: …`.
- * - [bars]: `<title>: fixed/0: 0 (0%), 1 cycle: 512 (100%), …` — each row as the view draws
- *   it: the label (the index when the label list is shorter), the count and the rounded share
- *   of the total (`%d (%.0f%%)` in [BarHistView]; a zero total counts as 1, so every share
- *   reads 0%). An empty title reads `Histogram: …`.
+ *   the data values). A NaN or infinite value anywhere in the series reads
+ *   `<title>: N points, not a finite value` (since v1.49.36): the text gives no number for it.
+ *   An empty title reads `Line chart: …`.
+ * - [bars]: `<title>: fixed/0: 0 (0%), 1 cycle: 512 (100%), …` — each row is [rowLabel] and
+ *   [rowValue], the same two helpers [BarHistView] draws with (one owner of the row text since
+ *   v1.49.36). An empty array, or a total of 0 (the five zeros every histogram holds before a
+ *   run), reads `<title>: no data yet` (since v1.49.36; before, ten `0 (0%)` rows). An empty
+ *   title reads `Histogram: …`.
  *
  * Pure functions (no Android types), so `ChartTextTest` runs them on the host JVM.
  */
 object ChartText {
+    private const val NOT_FINITE = "not a finite value"
+
     /** Screen-reader text of a line chart: [name], then the series summary or `no data yet`. */
     fun line(name: String, series: List<Float>): String {
         val title = name.ifEmpty { "Line chart" }
         if (series.isEmpty()) return "$title: no data yet"
-        if (series.size == 1) return "$title: 1 point, " + fmtUs("%.3f", series[0])
+        val n = series.size
+        if (series.any { !it.isFinite() }) return "$title: $n ${if (n == 1) "point" else "points"}, $NOT_FINITE"
+        if (n == 1) return "$title: 1 point, " + fmtUs("%.3f", series[0])
         val mn = series.minOrNull()!!
         val mx = series.maxOrNull()!!
-        return "$title: ${series.size} points, last ${fmtUs("%.3f", series.last())}, " +
+        return "$title: $n points, last ${fmtUs("%.3f", series.last())}, " +
             "min ${fmtUs("%.3f", mn)}, max ${fmtUs("%.3f", mx)}"
     }
 
     /** Screen-reader text of a bar histogram: [name], then `label: count (share%)` per row. */
     fun bars(name: String, labels: List<String>, values: IntArray): String {
         val title = name.ifEmpty { "Histogram" }
-        if (values.isEmpty()) return "$title: no data yet"
-        val total = values.sum().coerceAtLeast(1)
+        val total = values.sum()
+        if (total <= 0) return "$title: no data yet"
         val rows = (0 until values.size).joinToString(", ") { i ->
-            labels.getOrElse(i) { "$i" } + ": " +
-                fmtUs("%d (%.0f%%)", values[i], values[i].toFloat() / total * 100)
+            rowLabel(labels, i) + ": " + rowValue(values[i], total)
         }
         return "$title: $rows"
     }
+
+    /** Label of histogram row [i]: its entry in [labels], or the index as text, like the drawing. */
+    fun rowLabel(labels: List<String>, i: Int): String = labels.getOrElse(i) { "$i" }
+
+    /** Value text of a histogram row: `count (share%)`, the drawn `%d (%.0f%%)` in `Locale.US`. */
+    fun rowValue(count: Int, total: Int): String =
+        fmtUs("%d (%.0f%%)", count, count.toFloat() / total.coerceAtLeast(1) * 100)
 }

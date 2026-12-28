@@ -9,9 +9,12 @@ import org.junit.Test
  * their numbers on a canvas, which a screen reader cannot read. The tests pin the words and the
  * numbers of both helpers: the line summary (points, last, min, max, 1 point, no data yet, the
  * `Line chart` fallback title), the bar rows (label, count, rounded share, the index fallback
- * label, a zero total), and the `Histogram` fallback title. `germanDefaultLocaleKeepsDotDecimals`
- * sets `Locale.GERMANY` (restored in `finally`) and checks that the text still uses the dot
- * decimal, like the other screen numbers since v1.49.34.
+ * label, the `Histogram` fallback title), and `germanDefaultLocaleKeepsDotDecimals` sets
+ * `Locale.GERMANY` (restored in `finally`) and checks that the text still uses the dot decimal.
+ * Since v1.49.36 (6th and 7th tests): `rowTextIsOneRuleForDrawingAndDescription` checks the
+ * [ChartText.rowLabel] / [ChartText.rowValue] helpers the view draws with, and the zero total
+ * reads `no data yet` (the five zeros before a run); `lineWithNonFiniteValueSaysSo` checks the
+ * `not a finite value` text for NaN and infinite values.
  */
 class ChartTextTest {
     @Test
@@ -37,12 +40,32 @@ class ChartTextTest {
     }
 
     @Test
-    fun barsRoundSharesUseTheIndexAsFallbackLabelAndHandleAZeroTotal() {
+    fun barsRoundSharesUseTheIndexAsFallbackLabelAndTreatAZeroTotalAsNoData() {
         assertEquals("ACL scope distribution: word: 1 (33%), 1: 2 (67%)",
             ChartText.bars("ACL scope distribution", listOf("word"), intArrayOf(1, 2)))
-        assertEquals("ACL scope distribution: word: 0 (0%), 1: 0 (0%)",
+        assertEquals("ACL scope distribution: no data yet",
             ChartText.bars("ACL scope distribution", listOf("word"), intArrayOf(0, 0)))
         assertEquals("Histogram: no data yet", ChartText.bars("", emptyList(), IntArray(0)))
+    }
+
+    @Test
+    fun rowTextIsOneRuleForDrawingAndDescription() {
+        assertEquals("1 cycle", ChartText.rowLabel(listOf("fixed/0", "1 cycle"), 1))
+        assertEquals("4", ChartText.rowLabel(listOf("fixed/0", "1 cycle"), 4))
+        assertEquals("512 (100%)", ChartText.rowValue(512, 512))
+        assertEquals("1 (33%)", ChartText.rowValue(1, 3))
+        assertEquals("193 (39%)", ChartText.rowValue(193, 497))
+    }
+
+    @Test
+    fun lineWithNonFiniteValueSaysSo() {
+        assertEquals("loss EMA: 3 points, not a finite value",
+            ChartText.line("loss EMA", listOf(9.0f, Float.NaN, 9.2f)))
+        assertEquals("loss EMA: 1 point, not a finite value", ChartText.line("loss EMA", listOf(Float.NaN)))
+        assertEquals("loss EMA: 2 points, not a finite value",
+            ChartText.line("loss EMA", listOf(9.0f, Float.POSITIVE_INFINITY)))
+        assertEquals("Line chart: 2 points, not a finite value",
+            ChartText.line("", listOf(Float.NEGATIVE_INFINITY, 9.0f)))
     }
 
     @Test
