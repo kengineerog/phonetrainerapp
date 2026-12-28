@@ -1001,6 +1001,20 @@ the job ends until the next job starts or the app process restarts. The Run cont
 `cancelled` in its tokenize step, so Stop ends a run in that step as `stopped` with the note
 `Stopped by user at step: tokenize`.
 
+Repeat marker (v1.49.23): `PrototypeReport.repeatOfNewest(arr)` and `sameResult(a, b)`
+(`PrototypeReport.kt`, host-tested in `PrototypeTextTest`) compare the newest history entry
+with the older ones: equal `budgetChunks`, `startWeights`, `resumedFrom`, `resumedTokens`,
+`trainedTokens` (> 0), `vocabLossMask`, and exact equality of `loss`, `lossNext`, `top1Acc`
+and `evalNll`, each present on both sides (`time`, `tokensPerSec` and `checkpoint` differ
+between runs and are left out). `formatHistory(arr, max)` appends ` · same numbers as #N` to
+the newest row only when the first matching older index lies inside `1 until minOf(len, max)`.
+The marker is plain text in the existing history rows (card and report); the stored history
+JSON keeps its 13 fields and no extra key. `TrainingScreen.deleteStream()` now calls
+`saveExtras()` after `refreshTokens(next)`: `refreshTokens()` swaps the adapter with
+`loadingExtras = true`, so its `select()` does not save; the explicit save persists the
+post-delete selection for the next tab switch or restart, and the dialog body lives in
+`showDeleteDialog(key, f)`.
+
 Delete stream (v1.49.22): `TokenStreams` (`TokenStreams.kt`) holds the rules of the Token stream
 card's `Delete stream…` button and is host-tested (`TokenStreamsTest`):
 `disabledReason(tokenizing, training, hasStream)` (a tokenization job first, then a training
@@ -1009,7 +1023,8 @@ run, then no stream), `notDeletableReason(internal)`, `nextKeyAfterDelete(keys, 
 sizeText)` and `deletedNote(name)`. `TrainingScreen.confirmDeleteStream()` shows the `Delete
 token stream` dialog (`Delete` / `Cancel`) or the rules' toast; `deleteStream(key, f)` deletes
 the internal `File` (never a microSD/SAF document) and calls `refreshTokens(next)` with the next
-key, so the spinner moves to the next stream or to `(no tokenized files yet)`; a failed delete
+key, so the spinner moves to the next stream or to `(no tokenized files yet)`, and calls
+`saveExtras()` so a tab switch or restart keeps that selection (v1.49.23); a failed delete
 shows `Delete failed: <name>` and refreshes the list. `refresh()` sets `deleteTokBtn.isEnabled`
 from the same rule with the tick's one `TokenizeJob.isRunning(job)` snapshot. A continued
 automatic run whose checkpoint recorded the deleted stream is refused by the stream identity

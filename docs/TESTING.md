@@ -15,8 +15,8 @@ real command output or emulator UI dumps; nothing here is estimated.
 | Emulator UI | Real app behavior on Android emulator API 37 (`x86_64`) | `adb install -r`, `uiautomator dump`, `screencap`, `input tap/swipe` |
 | Device probe script | Hardware/software facts on a connected physical phone | `bash tools/device_probe.sh` |
 
-The Android app module has thirty-four JVM unit-test classes since v1.49.22 (thirty-three since v1.49.18, thirty-two since v1.49.15, thirty-one since v1.49.14, thirty since v1.49.13, twenty-nine since v1.49.12, twenty-eight since v1.49.10, twenty-seven since v1.49.8, twenty-six since v1.49.7, twenty-five since v1.49.6, twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
-(12 tests since v1.43.0, added in v1.11.0, pure Kotlin), `PrototypeTextTest` (64 tests since v1.49.5, added in v1.16.0),
+The Android app module has thirty-four JVM unit-test classes since v1.49.23 (thirty-four since v1.49.22, thirty-three since v1.49.18, thirty-two since v1.49.15, thirty-one since v1.49.14, thirty since v1.49.13, twenty-nine since v1.49.12, twenty-eight since v1.49.10, twenty-seven since v1.49.8, twenty-six since v1.49.7, twenty-five since v1.49.6, twenty-four since v1.46.0, twenty-three since v1.40.0, twenty-two since v1.39.0, twenty-one since v1.38.0, twenty since v1.37.0, nineteen since v1.36.0, eighteen since v1.34.0): `ConfigSplitIndexTest`
+(12 tests since v1.43.0, added in v1.11.0, pure Kotlin), `PrototypeTextTest` (68 tests since v1.49.23, 64 since v1.49.5, added in v1.16.0: since v1.49.23 the repeat marker `PrototypeReport.repeatOfNewest` / `sameResult` and the ` · same numbers as #N` suffix of `formatHistory` for both shown ranges),
 `ExperimentReportTest` (12 tests since v1.46.1, added in v1.46.0: header lines, empty and capped
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
 with metrics, mask notes and error arms; since v1.46.1: saved arm config line, non-object arm
@@ -917,6 +917,24 @@ verified build): 11,625,772 bytes, SHA-256
   (need a new version and APK): `saveExtras()` after a delete, the dead `if (pick == null)
   return` line, the `TokenStreams.kt` KDoc first sentence, two filler assertions, and the
   `TrainingScreen` split. No test was added, removed or changed.
+
+### v1.49.23 Post-delete selection saved and repeat marker on the newest history row, build 555
+
+* Host JVM: 260 tests in 34 classes, 0 failed; `PrototypeTextTest` 68 tests (+4),
+  `TokenStreamsTest` 10 tests (two filler assertions removed). `PrototypeTextTest` calls the
+  host `ima_core` through `CoreNative.historyEntry`; `TokenStreamsTest` loads no native code.
+* Build 555: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  2m 40s, EXIT=0, `grep -c 'warning'` = 0, `grep -c '^w: '` = 0. The first run had 2
+  `Condition is always 'true'` warnings at `TrainingScreen.kt:315`; the redundant `pick != null`
+  check was removed and the second run passed clean.
+* Rust: no Rust file changed since v1.49.19 (not re-run); `appcore/` 85 host tests, `ima_core`
+  0.21.1; `tokenizer/` 3 host tests.
+* APK: 12,641,805 B, SHA-256 `c12fda2ecac3f052d107c59b163b90d506ed2fb6420aea081aabc203c9055627`, versionCode 109 / 1.49.23, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.22; `AndroidManifest.xml`,
+  `classes.dex` (9,033,084 B, was 9,032,220), `baseline.prof` (2,451 B, was 2,442) and
+  `META-INF/version-control-info.textproto` differ; `baseline.profm` and all six library files
+  byte-identical to v1.49.22.
+* Emulator (main AVD `ima_test`, API 37, x86_64; log `emu1523.log`, `EMU1523_EXIT=0`): the v1.49.23 release APK (versionCode 109, 12,641,805 B) was installed with `adb install -r` over the v1.49.22 app (versionCode 108) on its data (latest valid checkpoint proto_1227_220106, 10 token streams incl. big_cancel.txt_26549.tokens and big_cancel.txt_2317.tokens (44.0 MB · ~11539448 tokens each), vocabulary 11,262 tokens); at cold boot the script's launch dialog loop tapped `Close app` on an ANR dialog (the log does not record the process name), then the system Settings safety screen (`com.android.settings/.Settings$SafetyCenterActivity`, `Device may be at risk`) stayed in front for A0 attempts 1–7; the runner closed `com.android.settings` (`adb shell am force-stop com.android.settings`) and brought the app task to the front, and attempt 8 opened the app's Settings tab; the v1.49.22 launch check had already downloaded v1.49.23 (`Installed: v1.49.22 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.23 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.`, `Last check: 2026-12-27 22:38:30`; A1's 2.3 s wait saw no `Downloading` state because that ready text was already on screen), Check now at 22:45:31 served the cached APK (same ready text, no new download); the v1.49.23 launch check at 22:45:46 and Check now at 22:47:00 showed `Installed: v1.49.23 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.23 (latest release: v1.49.23).`; Hardware card: `Computed by the Rust core: ima_core 0.21.1 (Rust).`; fresh Quick run (16th history entry): data `input.txt_72666.tokens` (480,812 tokens), vocabulary 11,262 reused, 32 chunks · 512 tokens, READY at 156 s, 3.74 tok/s, 4315 ms/chunk, EMA 15.313, next-token 9.162, top-1 2.0%, unseen NLL 9.015, 7/7 automatic checks, checkpoint `proto_1227_224816` (64.1 MB); Dashboard history `RUN HISTORY — newest first (6 runs)` with `#1  12-27 22:50 · Quick 32 chunks · fresh weights / 512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015 / 3.74 tok/s · proto_1227_224816 · loss masked to 11,262 ids · same numbers as #2`, while `#2` (22:03, proto_1227_220106, 3.35 tok/s), `#3` (21:11), `#4` and `#5` had no marker; the report (5,847 chars, 99 lines) listed `RUN HISTORY (newest first, 12 runs)` and its only ` · same numbers as` text was on row `#1` (` · same numbers as #2`); Training tab: spinner `input.txt_86849.tokens` (the key saved in v1.49.22), 10 entries, `Delete stream…` enabled; picking `big_cancel.txt_26549.tokens (44.0 MB · ~11539448 tokens)` and tapping `Delete stream…` opened the `Delete token stream` dialog (buttons `CANCEL` / `DELETE`); after `DELETE` the dialog closed, the entry was gone (9 entries), the spinner showed the next older stream `input.txt_86849.tokens` and `Delete stream…` stayed enabled; after Dashboard→Training and Settings→Training the spinner still showed `input.txt_86849.tokens` with 9 entries (the stream shown after the delete, not the newest `input.txt_72666.tokens`); crash buffer 0 lines (`adb logcat -b crash -d`); `EMU1523_EXIT=0`.
 
 ### v1.49.22 Delete stream: remove an internal token stream from the Training tab, build 554
 
