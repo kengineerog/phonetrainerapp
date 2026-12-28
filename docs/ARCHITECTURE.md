@@ -61,7 +61,7 @@ app/src/main/java/com/iqmax/ima/
   PrefsJson.kt              shared prefs JSON helper for the saved forms: load(ctx, key), save(ctx, key, json), str(obj, key, maxLen) (v1.30.1)
   StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json; since v1.36.0 `hash(File)` uses the Rust core file hash; since v1.45.0 `parse` / `toJson` of the sidecar use the Rust core
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver, thin wrapper over the Rust core (v1.43.0)
-  Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers
+  Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers; fmtUs / fmtBytes (Locale.US number text, v1.49.34)
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
   DashboardScreen.kt        Dashboard screen
   DatasetsScreen.kt         Datasets screen
@@ -702,7 +702,14 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   whole-byte thresholds (switch at 1_048_525 B and 1_073_689_396 B: 1 MiB − 51 B reads `1.0 MB`,
   1 GiB − 52,428 B reads `1.00 GB`), so no size text reads `1024.0 KB` or `1024.0 MB`. The
   switch points are the named constants `BYTES_KB`, `BYTES_MB_SWITCH` and `BYTES_GB_SWITCH` in
-  `fmt_bytes` and the same private constants in `fmtBytes` (v1.49.19).
+  `fmt_bytes` and the same private constants in `fmtBytes` (v1.49.19). Since v1.49.34 `Ui.fmtUs(pattern, vararg args)`
+  (`String.format(Locale.US, pattern, *args)`) is the one owner of the screen number format: `fmtBytes`, the
+  `LineChartView` / `BarHistView` labels and the 44 screen call sites that used default-locale `String.format`
+  (Dashboard 9, Training 15, Hardware 7, TrainingService 5, Checkpoints 2, Vocabulary 2, Settings 1, Ui.kt 3)
+  call it, so every screen number matches `fmt_bytes`, the report and the prompt-format text on every phone
+  language (before, an app with the locale de-DE showed `0,00e+00`, `0,0 s` and `0,000 tok/s` on the Dashboard
+  next to the core's dot decimals; seen on the emulator). `FmtBytesTest.screenNumbersUseTheUsLocale` checks it
+  under `Locale.GERMANY`.
 * `appcore/src/configsplit.rs` (v1.43.0, audit fixes v1.43.1): `Pattern { path, config, split }`,
   `patterns_from_fields` (flat triples), `normalize` (non-empty, first position kept),
   `fixed_fields` (`[config count, configs…, split count, splits…]`), `is_data_name`, `label`,

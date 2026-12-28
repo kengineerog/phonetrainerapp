@@ -5,6 +5,102 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.34: every screen number formatted with Locale.US (fmtUs)
+
+### 1. What problem or opportunity was identified
+The v1.49.33 audit's remaining notes were design observations with no behavior risk, and the
+engine item on the priority list is high risk (needs NDK builds and device measurement). A
+review of the screen number formats found a real user-visible defect: `fmtBytes` was aligned
+to `Locale.US` in v1.42.1, and the auto card, the report, the run history and the Rust core all
+print dot decimals, but 44 other screen `String.format` calls used the default locale. On a
+decimal-comma phone the Dashboard, Training, Hardware, Checkpoints, Vocabulary and Settings
+screens showed `0,00e+00`, `0,0 s`, `0,000 tok/s` and `5.483`, next to `3.94 tok/s` and
+`5,483` from the core on the same screen.
+
+### 2. What was investigated
+All `String.format(` calls in `app/src/main/java/com/iqmax/ima/*.kt`, the `SimpleDateFormat`
+sites (all pass `Locale.US`), `fmtBytes` and the existing locale tests
+(`DownloadTextTest.byteSizesIgnoreTheDefaultLocale`, `PrototypeTextTest.numberFormatsIgnoreTheDefaultLocale`).
+On the AVD (API 37) `cmd locale set-app-locales com.iqmax.ima --user 0 --locales de-DE` was
+tried on the installed v1.49.33 app: `Locale.getDefault()` in the app followed the per-app
+locale while the app's own texts stayed English, and the Dashboard `CURRENT SESSION` card read
+`0 / ∞ · session 0,0 s`, `0,000 tok/s · 0 ms/token`, `0,00e+00` and `top-1 0,00%` — the
+defect, reproduced on the device.
+
+### 3. What changes were implemented
+- `Ui.kt`: new `fmtUs(pattern, vararg args): String = String.format(Locale.US, pattern, *args)`
+  with a KDoc (one owner of the screen number format); `fmtBytes` calls `fmtUs` for its three
+  decimal branches (same output); the `LineChartView` and `BarHistView` labels call `fmtUs`.
+- 44 call sites changed from `String.format(` to `fmtUs(`: `DashboardScreen.kt` 9,
+  `TrainingScreen.kt` 15, `HardwareScreen.kt` 7, `TrainingService.kt` 5,
+  `CheckpointsScreen.kt` 2, `VocabularyScreen.kt` 2, `SettingsScreen.kt` 1, `Ui.kt` 3. No
+  `String.format` in `app/src/main` uses the default locale any more.
+- `FmtBytesTest.kt`: new `screenNumbersUseTheUsLocale` (5th test, class KDoc updated) sets
+  `Locale.GERMANY`, restores the old locale in `finally`, and checks `fmtUs` for `%.2e`,
+  `%.1f s`, `%.3f` / `%.0f`, `%,d`, `%.4f`, `%-3d`, `%.1f%%` and `fmtBytes(1_200_000)`.
+- `app/build.gradle.kts`: versionCode 120, versionName 1.49.34;
+  `dist/IMA-Trainer-1.49.34.apk`.
+- Emulator harness (outside the repo): `emu1534.py` adds the L1/L2 locale steps (`set_locale`,
+  `restart_app`, `session_rows`, `locale_check`) and a `LOCALE_VERDICT` line; a failed verdict
+  exits with code 3.
+
+### 4. Which files and components were affected
+Kotlin: `Ui.kt`, `CheckpointsScreen.kt`, `DashboardScreen.kt`, `HardwareScreen.kt`,
+`SettingsScreen.kt`, `TrainingScreen.kt`, `TrainingService.kt`, `VocabularyScreen.kt`; test
+`FmtBytesTest.kt`; `app/build.gradle.kts`; `dist/IMA-Trainer-1.49.34.apk`; docs. No change in the
+Rust core, the engine, the tokenizer, the layout or any stored format (all native libraries
+byte-identical to v1.49.33).
+
+### 5. Why the chosen implementation was appropriate
+One helper makes the rule visible in one place and lets a host test pin it under a foreign
+default locale; the call-site change is mechanical, so screen texts stay the same on
+dot-decimal phones and match the report and the core on comma-decimal phones. `fmtBytes` has
+had the rule since v1.42.1, so routing it through `fmtUs` leaves one formatting path. Stored
+values, history and report text are untouched, so no data migration is needed. The per-app
+locale on the AVD gives a before/after device check on the same card without changing the
+system language.
+
+### 6. What tests or checks were performed
+- Host JVM: 279 tests in 34 classes, 0 failed (`PrototypeTextTest` 83, `TokenizeJobTest` 15,
+  `PrototypeStoreTest` 13, `ExperimentReportTest` 12, `ConfigSplitIndexTest` 12,
+  `TokenStreamsTest` 10, `CoreHistoryTest` 8, `CoreEvalTest` 7, `FmtBytesTest` 5,
+  `CoreReportTest` 5, `DownloadTextTest` 4).
+- Build 566: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  2m 49s on the first run, EXIT=0, `grep -c 'warning:'` = 0, `grep -c '^w: '` = 0; the first-run
+  log is kept as `g1534_first.log`.
+- APK: 12,653,521 B (was 12,654,545), SHA-256 `29bf4087e011e4e706786566edbe450c3698b19802ec31de731a02cf0d4b4501`, versionCode 120 / 1.49.34,
+  minSdk 29, targetSdk 36, cert unchanged; 891 entries; changed vs v1.49.33:
+  `AndroidManifest.xml`, `classes.dex` (9,042,716 B, was 9,043,736), `assets/dexopt/baseline.prof`
+  (2,441 B, was 2,445), `META-INF/version-control-info.textproto`; all six `.so` files
+  byte-identical.
+- Rust: no Rust file changed (85 tests, last run in v1.49.30); Rust core 8,223 lines.
+- Emulator (main AVD `ima_test`, API 37, x86_64; the AVD had v1.49.33 with its data): the AVD held v1.49.33 (versionCode 119) and its data (latest valid checkpoint proto_1228_062421, 5,980 tokens trained; 20 stored runs; data stream input.txt_72666.tokens 480,812 tokens and vocabulary 11,262 tokens, hash 69afe6f26e40, unchanged); boot 60 s; at cold start the script's launch dialog loop tapped `Close app` once; **L1 (v1.49.33, app locale de-DE):** `cmd locale set-app-locales com.iqmax.ima --user 0 --locales de-DE` gave `Locales for com.iqmax.ima for user 0 are [de-DE]`, the app was force-stopped and restarted, the Dashboard `CURRENT SESSION` card read (9 rows up to `Flip rate / step`) showed the comma decimals — `State idle`, `0 / ∞ · session 0,0 s`, `engram hit 0,0%`, `top-1 0,00% · MTP top-1 0,00%` / `scope 0,0% · boundary 0,0% · conf 0,00`, `0,000 tok/s · 0 ms/token`, `0,00e+00` — while the history rows above it showed `4.4%` and `3.94 tok/s` (`comma decimals = True`); clearing the locale (`--locales ""` → `[]`) and restarting the same app read `0 / ∞ · session 0.0 s`, `engram hit 0.0%`, `top-1 0.00%`, `0.000 tok/s · 0 ms/token`, `0.00e+00` and `Engine memory 75.9 MB (params 32 MB + optimizer 32 MB + KV 3.0 MB)` (10 rows, `dot decimals = True`); the app's own launch check at that restart found release v1.49.34 (`Last check: 2026-12-28 07:18:53`); the Settings tab (attempt 1) read `Installed: v1.49.33 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.34 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.`, Check now re-verified the cached APK (5.9 s, same line, `Last check: 2026-12-28 07:21:36`), `adb install -r` printed `Performing Streamed Install` / `Success` and the app read `versionCode=120` / `versionName=1.49.34`; the v1.49.34 launch check (4.7 s) read `Up to date: v1.49.34 (latest release: v1.49.34).` (`Last check: 2026-12-28 07:21:53`), Check now (4.6 s) read it again (`07:23:13`), and the Hardware tab read `ima_core 0.23.0 (Rust)`; **L2 (v1.49.34, app locale de-DE):** after the same locale change and restart the `CURRENT SESSION` card (10 rows) read `0 / ∞ · session 0.0 s`, `engram hit 0.0%`, `top-1 0.00% · MTP top-1 0.00%` / `scope 0.0% · boundary 0.0% · conf 0.00`, `0.000 tok/s · 0 ms/token`, `0.00e+00` and `Engine memory 75.9 MB` (`dot decimals = True`), and the locale was cleared again (`[]`); the runner printed `LOCALE_VERDICT old_de_comma=True old_default_dot=True new_de_dot=True ok=True`; on the Dashboard the history heading was `RUN HISTORY — newest 6 of 20 runs`, the budget spinner was `Quick: 32 chunks × 16 tokens (512 tokens)`, Start mode `continue from a checkpoint` with `Latest valid: proto_1228_062421`; the Quick run went `RUNNING` at t=8 s and `READY` at t=157 s (card: `budget: Quick (32 chunks)` / `start: continued from proto_1228_062421 (5,980 tokens trained before this run)` / `training: 32 chunks · 497 tokens of max 512 (chunks stop at EOS)` / `checkpoint: proto_1228_072848 · 64.1 MB · weights 32,000,000 B + manifest ok` / `unseen: NLL 9.076 (13.09 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)` / `probe: same 128 tokens at token 6,492: NLL 8.794 before training → 9.119 after (0.325 higher)` / `vs previous Quick run (32 chunks): next-token loss +0.012 · loss EMA +0.177 · top-1 accuracy −2.0% · unseen NLL +0.252 · probe gain −0.399 · speed −0.06 tok/s`); the heading moved to `RUN HISTORY — newest 6 of 21 runs`, the new #1 row was `12-28 07:31 · Quick 32 chunks · from proto_1228_062421 (5,980 tokens before)` / `497 tokens · EMA 15.508 · next 8.867 · top-1 2.4% · eval 9.076` / `3.88 tok/s · proto_1228_072848 · loss masked to 11,262 ids · probe 8.794→9.119`, and #2–#6 are the rows that were #1–#5 before; the report dialog opened after 5 swipes (`Automatic prototype report`, 7,896 chars, 127 lines) with `RUN HISTORY (newest first, 21 runs)` and 21 rows; the Dashboard came back with `Latest valid: proto_1228_072848`; crash buffer 0 lines, FATAL []; the AVD now holds v1.49.34 (versionCode 120) with 21 history entries, latest valid checkpoint proto_1228_072848, history 21 of 32 and app locale []; emulator killed, qemu 0.
+
+### 7. Results
+v1.49.34 released: commit `b01dbba`, tag `v1.49.34`, release id `501049593`.
+`Ui.fmtUs` is the one owner of the screen number format (`Locale.US`); 44 call sites moved to
+it, `fmtBytes` and the chart labels included. 279 JVM tests in 34 classes pass; build 566
+passed on the first run with 0 warnings. Emulator: on the v1.49.33 app with app locale de-DE
+the Dashboard `CURRENT SESSION` card showed the comma decimals (`0,00e+00`, `0,0 s`,
+`0,000 tok/s`), the same app under the default locale showed dots, and v1.49.34 under de-DE
+showed dots; the update flow, one Quick run and the report passed as in earlier rounds.
+
+### 8. What remains unresolved
+- Priority 1 (physical phone), 2 (a learning lever beyond the current 1-bit prototype) and 3
+  (the declared-tensor list) remain open; the Android emulator runs x86_64 under translation,
+  and arm64 and a physical phone were not tested.
+- The emulator locale check reads the Dashboard `CURRENT SESSION` card under app locale de-DE;
+  the Training, Hardware, Checkpoints, Vocabulary and Settings screens and the TrainingService
+  notification text use the same `fmtUs` helper and are covered by `FmtBytesTest` and the
+  call sites, not read on the device under de-DE.
+- The v1.49.33 audit's design notes (PrototypeCard state/cache next to its builders,
+  `HISTORY_SHOWN` placement, visibility asymmetry, the `clearCardCache()` wrapper) stay notes;
+  the auditor said no further split is worth a pass on its own.
+- As before: the `Install update` button and the system installer screen (installed with
+  `adb install -r`), the `Downloading` state, and the remaining not-exercised paths in TESTING.
+
+---
+
 ## 2026-12-28 — v1.49.33: PrototypeCard and PrototypeHistoryText split out of PrototypeReport
 
 ### 1. What problem or opportunity was identified
