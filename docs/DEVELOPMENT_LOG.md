@@ -88,8 +88,9 @@ fallback keeps the `begin("")` require as a programming-error guard that the pic
 ### 7. Results
 v1.49.18 released: commit `0d6a225`, tag `v1.49.18`, release id `500261720`. Byte sizes
 never read `1024.0 KB` or `1024.0 MB`; `ima_core` is 0.21.0 with both Android libraries rebuilt;
-`TokenizeJob` is one immutable snapshot with `doneNote()`. Both byte-size texts and the job
-line are verified on the host and on the emulator.
+`TokenizeJob` is one immutable snapshot with `doneNote()`. The byte-size boundary is verified
+on the host (Kotlin test, Rust test, core/UI parity test through JNI); the job line is verified
+on the host and on the emulator (no boundary value was reached on the device this round).
 
 ### 8. What remains unresolved
 - The failure line (`Tokenization failed: <file>: <error>`) and the failure toast remain
@@ -100,6 +101,21 @@ line are verified on the host and on the emulator.
   (kept for the old `(JJ)V` callback signature and rollback).
 - Tapping `Install update` through the Android system installer was not exercised.
 - arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+### 9. Audit follow-up
+The v1.49.18 audit found no defect in the changed code (thresholds and rounding parity, the
+snapshot gating and `doneNote()` held up; the audit re-ran the new Rust test and checked the
+test XMLs, the APK, the library hashes and every quoted device value). Fixed here in the docs
+(no code, APK or tag change): the CHANGELOG and release body said `DownloadTextTest` gained
+"four boundary values"; the diff adds six values to the loop (`1_048_524`, `1_048_525`,
+`1_073_689_395`, `1_073_689_396`, `1_073_741_823`, `1_073_741_824`); §7 above no longer claims
+the byte boundary was verified on the emulator (it is host-tested only; the job line is
+verified on both). Queued for the next code pass (audit's minor notes, none blocking): name the
+two switch thresholds as constants in `fmtBytes` / `fmt_bytes` (the derivation lives in
+comments; the parity test guards drift), let `TrainingScreen.refresh()` read one
+`TokenizeJob.state` snapshot instead of repeated `active` / `cancelRequested` getters, and
+merge the two `FmtBytesTest` cases that repeat values already pinned in `DownloadTextTest`
+(`belowOneKibShowsBytes`, `valuesAwayFromTheBoundariesKeepTheirUnit`).
 
 ---
 

@@ -940,6 +940,14 @@ verified build): 11,625,772 bytes, SHA-256
   job-line suffix and the toasts in the UI dumps; the second-start refusal; tapping
   `Install update` through the Android system installer; arm64; a physical phone.
 
+- Audit follow-up (v1.49.18, docs only): the CHANGELOG and release body now say
+  `DownloadTextTest` adds six boundary values to the parity loop (not four), and the
+  DEVELOPMENT_LOG §7 no longer claims the byte boundary was verified on the emulator (host
+  tests only; the job line is verified on host and device). Queued for the next code pass
+  (minor, none blocking): named constants for the two switch thresholds, one
+  `TokenizeJob.state` read in `TrainingScreen.refresh()`, and merging the two `FmtBytesTest`
+  cases that repeat `DownloadTextTest` values. No code, APK or tag change.
+
 ### v1.49.17 Tokenize job cleanup: typed Phase, file name in the failure line, text-token unit, build 549
 
 - Host JVM: 236 tests in 32 classes, 0 failed; `TokenizeJobTest` 9 tests (was 7):
