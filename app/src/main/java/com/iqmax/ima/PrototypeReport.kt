@@ -221,7 +221,8 @@ object PrototypeReport {
             // entries saved before v1.49.25 have no probe fields and show no note.
             sb.append(PrototypeFormat.probeHistoryNote(h))
             // v1.49.23: a run that repeats an older run's numbers says so on the newest row, when
-            // that older row is in the shown range (the report shows 12, the card 6).
+            // that older row is in the shown range (the report shows every stored run, up
+            // to 32 since v1.49.26; the card 6).
             if (i == 0) {
                 val j = repeatOfNewest(arr)
                 if (j in 1 until minOf(arr.length(), max)) sb.append(" · same numbers as #").append(j + 1)

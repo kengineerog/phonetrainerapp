@@ -36,8 +36,9 @@ label), `PrototypeFormat.kt` (probe block lines 121-195), `PrototypeStore.kt` /
 - `PrototypeReport.kt` (494 lines, was 478): new pure `historyHeading(shown, total)`
   (`RUN HISTORY — newest 6 of 13 runs` when `total > shown`; `RUN HISTORY — newest first
   (N run/runs)` otherwise; `""` when `total <= 0`); `CardState.historyHeading: String = ""`;
-  `cardState()` computes the stored count with `runCatching { PrototypeStore.loadHistory(ctx) }
-  .getOrNull()?.length() ?: history.size` when the history is not empty and passes the heading
+  `cardState()` computes the stored count with
+  `runCatching { PrototypeStore.loadHistory(ctx).length() }.getOrDefault(history.size)` when the
+  history is not empty and passes the heading
   to all five `CardState` branches; `previousLine` checks `probeGain(r)` / `probeGain(p)` for
   null instead of `isFinite()`.
 - `DashboardScreen.kt`: the history label uses `cs.historyHeading`.

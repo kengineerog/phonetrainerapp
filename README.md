@@ -922,7 +922,7 @@ histogram), foreground training service with notification actions (pause/resume/
   result lines), the automatic checks with a passed count, the samples best first and the longer
   sample block (`LONG SAMPLE (ACL boundary stop off, up to 64 tokens)`), the last manual
   check when one is saved, and the run history (every saved run in `prototype_history.json`, up to
-  12, while the card shows the newest 6). Copy puts the report on the clipboard; Share opens
+  32 since v1.49.26, 12 before, while the card shows the newest 6). Copy puts the report on the clipboard; Share opens
   Android's share sheet with the report as plain text. A run that is active prints its live step
   and progress; a stopped, interrupted or failed run prints the card detail text instead of result
   lines; when no result is saved the report says so. The report only prints saved or measured

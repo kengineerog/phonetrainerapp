@@ -936,7 +936,10 @@ verified build): 11,625,772 bytes, SHA-256
   `classes.dex` (9,038,568 B, was 9,037,600), `assets/dexopt/baseline.prof` (2,446 B, was
   2,458), `META-INF/version-control-info.textproto` and both `libima_core.so` files differ;
   `libima_engine.so` and `libima_tokenizer.so` byte-identical to v1.49.25.
-* Not exercised on the device: a full 32-entry history file and the 32-entry trim (the device
+* Not exercised on the device: the Dashboard heading before the run (12 stored runs →
+  `RUN HISTORY — newest 6 of 12 runs`: the script's heading probe read only the top of the
+  screen and the history block was below the fold; the heading was read after the run:
+  `newest 6 of 13 runs`), a full 32-entry history file and the 32-entry trim (the device
   history had 13 entries after this round; host-tested), the heading `newest 6 of 32 runs`
   (host test), and a heading change from an older non-ready card state (the Dashboard result
   was READY).
