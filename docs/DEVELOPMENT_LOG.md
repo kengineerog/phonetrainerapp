@@ -5,6 +5,113 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.26: 32-run history, stored count in the Dashboard heading, probe helper cleanup
+
+### 1. What problem or opportunity was identified
+The history file kept only the newest 12 runs (v1.49.8 cap), so the run history lost its
+middle after a dozen runs: the report could never list more than 12 entries and the probe
+rows of older rounds aged out quickly. The Dashboard history block showed 6 rows under the
+fixed heading `RUN HISTORY — newest first (N runs)` with N = shown rows, which hid how many
+runs the file keeps. The v1.49.25 audit also queued three code notes: `probeGain` returned
+NaN for an invalid record (callers had to test `isFinite()`), the `probeError` check was
+written twice (`probeLine` and `probe`), and the probe validity rule was repeated in several
+KDoc comments. This round raises the cap to 32, names the stored count in the heading, and
+does the three probe cleanups.
+
+### 2. What was investigated
+`appcore/src/protohistory.rs` (`MAX`, `append_json`, the append test), `appcore/src/bridge.rs`
+and `appcore/src/lib.rs` docs and version test, `appcore/Cargo.toml`; `PrototypeReport.kt`
+(`CardState`, `cardState`, `historyLines`, `previousLine`), `DashboardScreen.kt` (history
+label), `PrototypeFormat.kt` (probe block lines 121-195), `PrototypeStore.kt` /
+`CoreNative.kt` KDoc, and the cap references in `CoreHistoryTest.kt`, `PrototypeStoreTest.kt`,
+`PrototypeTextTest.kt`.
+
+### 3. What changes were implemented
+- `appcore/src/protohistory.rs` (305 lines, was 303): `pub const MAX: usize = 32` (was 12);
+  header doc and constant doc name the old cap; test renamed to
+  `append_keeps_thirty_two_newest_first` (33 old entries → new + times 1..=31, `out[31]`
+  `trainedTokens` 310). `ima_core` 0.22.0 → 0.23.0 (`Cargo.toml`, `Cargo.lock`, `lib.rs` test).
+  `libima_core.so` rebuilt: arm64-v8a 782,712 B `39cf78a7…`, x86_64 879,656 B `97842837…`;
+  104 JNI exports each. `bridge.rs` / `lib.rs` docs say "at most 32".
+- `PrototypeReport.kt` (494 lines, was 478): new pure `historyHeading(shown, total)`
+  (`RUN HISTORY — newest 6 of 13 runs` when `total > shown`; `RUN HISTORY — newest first
+  (N run/runs)` otherwise; `""` when `total <= 0`); `CardState.historyHeading: String = ""`;
+  `cardState()` computes the stored count with `runCatching { PrototypeStore.loadHistory(ctx) }
+  .getOrNull()?.length() ?: history.size` when the history is not empty and passes the heading
+  to all five `CardState` branches; `previousLine` checks `probeGain(r)` / `probeGain(p)` for
+  null instead of `isFinite()`.
+- `DashboardScreen.kt`: the history label uses `cs.historyHeading`.
+- `PrototypeFormat.kt` (504 lines, was 502): `probeGain(r): Double? = probe(r)?.gain`; new
+  private `probeNotMeasured(r)` (the `probe: not measured: <why>` text or null) used by
+  `probeLine` and `probe(r)`; the validity rule is stated once on `probe(r)`.
+- `PrototypeStore.kt`, `CoreNative.kt`: KDoc 32 runs / 31 old entries.
+- Tests: `PrototypeTextTest.kt` (1,188 lines, was 1,175): +1 test
+  `historyHeadingNamesTheShownAndStoredRuns` (76 → 77 tests), `probeGain` asserts `!!` /
+  `assertNull`; `CoreHistoryTest.kt` (273 lines): 33 old entries, expect 32, entry 31
+  `trainedTokens` 310 (8 tests); `PrototypeStoreTest.kt` (159 lines):
+  `appendHistoryKeepsThirtyTwoNewestFirst` (33 old, times `99, 1..31`, index 31 310, on-disk
+  length 32; 10 tests).
+- `app/build.gradle.kts`: versionCode 112, versionName 1.49.26; `dist/IMA-Trainer-1.49.26.apk`.
+
+### 4. Which files and components were affected
+Rust core: `appcore/src/protohistory.rs`, `appcore/src/bridge.rs`, `appcore/src/lib.rs`,
+`appcore/Cargo.toml`, `appcore/Cargo.lock`, both `libima_core.so` files. Kotlin:
+`PrototypeFormat.kt`, `PrototypeReport.kt`, `DashboardScreen.kt`, `PrototypeStore.kt`,
+`CoreNative.kt`; tests `PrototypeTextTest.kt`, `CoreHistoryTest.kt`, `PrototypeStoreTest.kt`;
+`app/build.gradle.kts`; `dist/IMA-Trainer-1.49.26.apk`; docs. No engine, tokenizer, storage
+or checkpoint change.
+
+### 5. Why the chosen implementation was appropriate
+The cap is one constant in the Rust core and the append rule already copies `MAX - 1` old
+entries, so raising it to 32 is a one-line change to the rule plus the test; the entry format
+stays 17 fields, so old readers and old files are unaffected. The heading is a pure text
+function next to `formatHistory`, so both the stored count and the shown count can be
+host-tested without Android; `cardState` reads the stored count from the same file the report
+reads (one extra file read per result object, cached with the card state). `probeGain` as
+`Double?` removes the NaN sentinel and the `isFinite()` checks; folding the `probeError` check
+into `probeNotMeasured` keeps the `not measured` text and the validity rule in one place, so
+the line, the note and the gain cannot disagree.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 85 passed, 0 failed;
+  `bash /tmp/imatest/build_libs.sh` rebuilt both `libima_core.so` files (arm64-v8a 782,712 B
+  `39cf78a7…`, x86_64 879,656 B `97842837…`, 104 exports each).
+- Host JVM: 269 tests in 34 classes, 0 failed (`PrototypeTextTest` 77, `TokenizeJobTest` 15,
+  `ExperimentReportTest` 12, `ConfigSplitIndexTest` 12, `PrototypeStoreTest` 10,
+  `TokenStreamsTest` 10, `CoreHistoryTest` 8, `FmtBytesTest` 4, `DownloadTextTest` 4).
+- Build 558: `./gradlew --no-daemon testDebugUnitTest assembleRelease`. First run: BUILD
+  SUCCESSFUL in 10m38s (the test worker spent most of the time in the 32 MB checkpoint writes
+  of the existing `CoreHashTest` on the Windows temp drive), EXIT=0, `grep -c 'warning'` = 0,
+  `grep -c '^w: '` = 0.
+- APK: 12,649,373 B, SHA-256 `f92c075a0947c4ed7438d8103bc942d3eb1a3142ed9a81e3de33b1958774f99d`, versionCode 112 / 1.49.26, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.25; `AndroidManifest.xml`,
+  `classes.dex` (9,038,568 B, was 9,037,600), `assets/dexopt/baseline.prof` (2,446 B, was
+  2,458), `META-INF/version-control-info.textproto` and both `libima_core.so` files differ;
+  `libima_engine.so` and `libima_tokenizer.so` byte-identical to v1.49.25.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.25 with its data): the AVD held v1.49.25 (versionCode 111) and its data (latest valid checkpoint proto_1228_004824, 2,004 tokens trained; data stream input.txt_72666.tokens 480,812 tokens; vocabulary 11,262 tokens); boot 68 s; the script's launch dialog loop tapped `Close app` on an ANR dialog once at cold start (the log does not record the process name), the next launch opened the app and the Settings tab opened on attempt 1; the emulator network was not yet up after the cold boot, so the v1.49.25 launch check read `Update check failed: Unable to resolve host "api.github.com": No address associated with hostname` (no `Last check` line) and the Settings tab showed the same text; Check now at 2026-12-28 01:39:17 then downloaded the v1.49.26 APK in that check (`Installed: v1.49.25 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.26 downloaded (12.1 MB, SHA-256 verified). Tap Install update.` / `Last check: 2026-12-28 01:39:17`; the `Downloading` state was seen); the runner then installed the released APK with `adb install -r` (`Performing Streamed Install` / `Success`; the `Install update` button itself was not tapped); afterwards `versionCode=112 minSdk=29 targetSdk=36`, `versionName=1.49.26`; the v1.49.26 launch check at 01:39:42 read `Installed: v1.49.26 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.26 (latest release: v1.49.26).` / `Last check: 2026-12-28 01:39:42` and Check now at 01:40:59 the same text with `Last check: 2026-12-28 01:40:59`; Hardware card: `Computed by the Rust core: ima_core 0.23.0 (Rust).`; the Start mode was `continue from a checkpoint` (kept from the previous session; the script picked the Quick budget only), so the run continued from proto_1228_004824: 32 chunks · 497 tokens of max 512 (a chunk ended early at EOS), starts at token 2,004, READY at 170 s, 3.78 tok/s, 4159 ms/chunk, checkpoint `proto_1228_014317` (2,501 tokens trained), unseen NLL 8.959 on the 128 tokens after the trained part (token 2,501), card and report probe line `probe: same 128 tokens at token 2,516: NLL 8.804 before training → 9.073 after (0.269 higher)`, card and report `vs previous Quick run (32 chunks): next-token loss +0.091 · loss EMA −0.494 · top-1 accuracy −2.0% · unseen NLL −0.118 · probe gain −0.439 · speed +0.30 tok/s`; Dashboard history (12 stored runs before the run, 13 after): #1 `#1  12-28 01:45 · Quick 32 chunks · from proto_1228_004824 (2,004 tokens before)` / `497 tokens · EMA 15.319 · next 9.078 · top-1 2.0% · eval 8.959` / `3.78 tok/s · proto_1228_014317 · loss masked to 11,262 ids · probe 8.804→9.073`, #2 and #3 with their probe notes (`probe 9.266→9.096`, `probe 9.071→9.125`), #4–#6 without a probe note; the Dashboard history heading read `RUN HISTORY — newest 6 of 13 runs` (13 stored runs, 6 shown rows; read in a follow-up pass on the live app after the script, the app was left on the Dashboard with the 13-run history); the report (opened with `Report (view, copy, share)` after 6 swipes) was 6,386 chars / 103 lines, `RUN HISTORY (newest first, 13 runs)`, and listed all 13 rows: #12 `proto_1227_180004` (12-27 18:02) and #13 `proto_1227_170825` (12-27 17:10) were both still stored (the v1.49.25 core's 12-entry cap would have dropped #13 on this append), #4–#13 without a probe note; the crash buffer held 0 lines.
+
+### 7. Results
+v1.49.26 released: commit `bb0b6d3`, tag `v1.49.26`, release id `500631507`. The
+history file and append keep the newest 32 runs (`ima_core` 0.23.0, `MAX = 32`), the
+Dashboard history heading names the stored count (`RUN HISTORY — newest 6 of N runs`), the
+report lists every stored run, and the probe helpers have one `probeError` check, one
+validity rule and a nullable `probeGain`.
+
+### 8. What remains unresolved
+- The history file still keeps a fixed count (32), so after 32 newer runs the oldest entries
+  (including rows saved before v1.49.25 that show no probe note) are dropped; there is no
+  archive or export of old entries.
+- Priority 1 (physical phone), 2 (a learning lever beyond the current 1-bit prototype) and 3
+  (the declared-tensor list) remain open; the Android emulator runs x86_64 under translation,
+  and arm64 and a physical phone were not tested.
+- As before: the `Install update` button and the system installer screen (installed with
+  `adb install -r`), the ANR dialog's process name, a real 32-entry history file on the
+  device (the device history had 13 entries after this round, so the 32-entry trim is
+  host-tested only), and the heading with 32 stored runs (host test `6 of 32`) were not
+  exercised on the device.
+
+---
+
 ## 2026-12-28 — v1.49.25: probe gain in the history rows and the vs-previous line, probe hardening
 
 ### 1. What problem or opportunity was identified

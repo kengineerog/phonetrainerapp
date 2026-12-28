@@ -186,7 +186,7 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
 * `PrototypeStore` (`PrototypeStore.kt`): the only writer of the three saved files in
   `Engine.logsDir()`: `prototype.json` (`load`, `persist`), `prototype_history.json`
   (`loadHistory`, `saveHistory`, `appendHistory`, `historyEntry`,
-  `historyBeforeRun`; the 12-entry cap is `MAX = 12` in `protohistory.rs` since v1.49.8) and `manual_check.json`
+  `historyBeforeRun`; the cap is `MAX = 32` in `protohistory.rs` since v1.49.26, 12 in v1.49.8–v1.49.25) and `manual_check.json`
   (`loadManualCheck`, `saveManualCheck`). The unused path helpers `stateFile`, `historyFile` and
   `manualCheckFile` were removed in v1.49.19. `load` caches the result with the directory it came from
   (the cache never crosses directories) and turns a leftover `running` status into `interrupted`
@@ -389,7 +389,7 @@ values are described in the README; this is the call structure):
    `0 < tokens <= chunks × chunkTokens`).
 7. **Save and history**: `PrototypeStore.persist` writes `prototype.json` (result, per-chunk loss
    curves, candidates, checks, `finishedAt`, `previous`); a `ready` run is appended to
-   `prototype_history.json` first (`appendHistory`, at most `MAX = 12` entries in `protohistory.rs`, newest
+   `prototype_history.json` first (`appendHistory`, at most `MAX = 32` entries in `protohistory.rs` since v1.49.26 (12 before), newest
    first; `historyBeforeRun` seeds one entry from a saved ready result on first use).
 
 `start()` captures the key numbers of the last finished `ready` run in `prevSummary` (budget,
@@ -440,7 +440,7 @@ not re-checked.
 detail text for a saved non-ready result (`error`, `stopped`, `interrupted`, fallback `none`),
 shared by `cardState` and `report`. `historyLines(ctx, max = HISTORY_SHOWN, loaded = null)` uses
 the given array or loads the history and calls the pure `formatHistory(entries, max)` (three
-lines per entry); the card shows the newest 6, the report every saved run (up to 12).
+lines per entry); the card shows the newest 6, the report every saved run (up to 32 since v1.49.26, 12 before). `historyHeading(shown, total)` (v1.49.26) is the Dashboard history label: `RUN HISTORY — newest 6 of 13 runs` when more stored runs exist than the 6 shown, `RUN HISTORY — newest first (N run(s))` when every stored run is shown, `""` for none; `cardState()` stores it in `CardState.historyHeading` (stored count from `PrototypeStore.loadHistory(ctx)`, falling back to the shown count).
 
 `PrototypeReport.report(ctx)` builds the plain-text report from saved files and native spec data
 only: app and device header (`ReportEnv.app(ctx)` / `ReportEnv.device()` since v1.46.1: `PackageManager`, `Build`, `SUPPORTED_ABIS`; plus time),
@@ -743,8 +743,8 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   digits of the 36 BMP Unicode `Nd` blocks, Int range); 6 host unit tests.
 * `appcore/src/protohistory.rs` (v1.49.8, step 4h): `entry_json(result_json, fallback_time)`
   (history entry of 17 fields since v1.49.25 — 13 in v1.49.8 — with the four probe fields kept via the org.json readers; a non-finite double returns None),
-  `append_json(old_json, result_json, now)` (new entry first, then the first 11 old entries
-  unchanged; `MAX = 12`), `seed_json(result_json)` (one entry only when `status` is `"ready"`,
+  `append_json(old_json, result_json, now)` (new entry first, then the first 31 old entries
+  unchanged; `MAX = 32` since v1.49.26, 12 before), `seed_json(result_json)` (one entry only when `status` is `"ready"`,
   `time` = `optLong("finishedAt", optLong("time", 0))`). 5 host unit tests. Used by
   `CoreNative.historyEntry` (host tests and the append rule; the `PrototypeStore` wrapper was
   removed in v1.49.9), `CoreNative.historyAppend` (`PrototypeStore.appendHistory`) and
