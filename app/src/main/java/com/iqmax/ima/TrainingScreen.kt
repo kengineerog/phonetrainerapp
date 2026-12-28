@@ -314,7 +314,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
             val obj = picks[which].second
             val srcFile: File? = obj as? File
             val srcDoc: DocumentFile? = obj as? DocumentFile
-            val srcName = srcFile?.name ?: srcDoc?.name ?: "raw"
+            // Never empty: TokenizeJob.begin() needs a file name ("raw" when a document has none; v1.49.18).
+            val srcName = (srcFile?.name ?: srcDoc?.name ?: "").ifEmpty { "raw" }
             val manifest = Datasets.loadManifest(act)
             val arr = manifest.optJSONArray("files") ?: JSONArray()
             fun matchEntry(f: JSONObject): Boolean =
@@ -381,8 +382,10 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                         val via = if (res.has("threads")) String.format(" · parallel, %d threads, %.0f ms", res.optInt("threads"), res.optDouble("ms", 0.0)) else ""
                         // v1.49.16: the job result goes to the Token stream card's job line (TokenizeJob).
                         // v1.49.17: the count is text tokens (the stream adds the markers).
-                        TokenizeJob.end(TokenizeJob.Phase.DONE, "${res.optLong("tokens")} text tokens → $outName$via")
-                        act.toast("Tokenized: ${res.optLong("tokens")} text tokens → $outName$via" + (if (outDoc != null) " on " + safTarget.label else ""))
+                        // v1.49.18: one doneNote() text for the job line and the toast.
+                        val note = TokenizeJob.doneNote(res.optLong("tokens"), outName, via)
+                        TokenizeJob.end(TokenizeJob.Phase.DONE, note)
+                        act.toast("Tokenized: $note" + (if (outDoc != null) " on " + safTarget.label else ""))
                         // Pass the key of the new stream itself (path or URI), not its name: an
                         // internal file and a microSD file can share a name (v1.30.1).
                         refreshTokens(if (outFile != null) outFile.absolutePath else outDoc!!.uri.toString())

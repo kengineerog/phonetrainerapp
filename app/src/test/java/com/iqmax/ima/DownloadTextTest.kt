@@ -37,13 +37,17 @@ class DownloadTextTest {
     @Test fun byteUnitsAndFixedLinesComeFromTheCore() {
         assertEquals(listOf("Idle.", "A download is already running"), CoreNative.downloadFixed())
         // Every unit boundary matches the UI fmtBytes and the manifest text (Rust fmt_bytes).
-        for (b in longArrayOf(0L, 1L, 1023L, 1024L, 2048L, 1_048_575L, 1_048_576L, 1_610_612_736L)) {
+        // v1.49.18: the values just below 1 MiB and 1 GiB switch unit instead of reading 1024.0.
+        for (b in longArrayOf(0L, 1L, 1023L, 1024L, 2048L, 1_048_524L, 1_048_525L, 1_048_575L, 1_048_576L,
+                1_073_689_395L, 1_073_689_396L, 1_073_741_823L, 1_073_741_824L, 1_610_612_736L)) {
             assertEquals(
                 "Downloading 1/1 → t: p\n" + fmtBytes(0) + " / " + fmtBytes(b),
                 DownloadText.progress(1, 1, "t", "p", 0, b)
             )
         }
         assertEquals("Downloading 1/1 → t: p\n1.00 GB / 1.0 KB", DownloadText.progress(1, 1, "t", "p", 1_073_741_824, 1024))
+        assertEquals("Downloading 1/1 → t: p\n0 B / 1.0 MB", DownloadText.progress(1, 1, "t", "p", 0, 1_048_575))
+        assertEquals("Downloading 1/1 → t: p\n0 B / 1.00 GB", DownloadText.progress(1, 1, "t", "p", 0, 1_073_741_823))
         // Unicode, emoji and newlines pass through; counts are not clamped.
         assertEquals("Failed dir/😀.parquet: bad\nline", DownloadText.failed("dir/😀.parquet", "bad\nline"))
         assertEquals("Downloading 0 file(s) → internal storage…", DownloadText.begin(0, "internal storage"))

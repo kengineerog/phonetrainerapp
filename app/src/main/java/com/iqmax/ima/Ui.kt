@@ -232,11 +232,15 @@ fun fmtNum(v: Double, digits: Int = 3): String = when {
  * Byte sizes as the UI shows them: `B`, `KB` (1 decimal), `MB` (1 decimal), `GB` (2 decimals),
  * binary units (1024). `Locale.US` since v1.42.1: the `.` decimal separator matches the Rust
  * core `fmt_bytes` (manifest, dataset download status lines) on decimal-comma locales too.
+ * Since v1.49.18 the unit follows the rounded value, with the same thresholds as the Rust
+ * `fmt_bytes`, so the text never reads `1024.0 KB` or `1024.0 MB`: a value that would round to
+ * 1024.0 in one unit shows in the next unit (1 MiB − 51 B reads `1.0 MB`, 1 GiB − 52,428 B
+ * reads `1.00 GB`).
  */
 fun fmtBytes(b: Long): String = when {
-    b >= 1L shl 30 -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
-    b >= 1L shl 20 -> String.format(Locale.US, "%.1f MB", b / 1048576.0)
-    b >= 1024 -> String.format(Locale.US, "%.1f KB", b / 1024.0)
+    b >= 1_073_689_396L -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
+    b >= 1_048_525L -> String.format(Locale.US, "%.1f MB", b / 1048576.0)
+    b >= 1024L -> String.format(Locale.US, "%.1f KB", b / 1024.0)
     else -> "$b B"
 }
 

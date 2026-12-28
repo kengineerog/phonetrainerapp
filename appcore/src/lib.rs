@@ -150,11 +150,15 @@ fn fmt_fixed(v: f64, digits: usize) -> String {
 }
 
 /// Byte sizes as the UI shows them: `B`, `KB` (1 decimal), `MB` (1 decimal), `GB` (2 decimals),
-/// binary units (1024), same thresholds and texts as `fmtBytes` in Ui.kt.
+/// binary units (1024), same thresholds and texts as `fmtBytes` in Ui.kt. Since v1.49.18 the unit
+/// follows the rounded value, so the text never reads `1024.0 KB` or `1024.0 MB`: the switch is
+/// where one decimal would round to 1024.0 (1023.95 × 1024 = 1_048_524.8 and
+/// 1023.95 × 1 MiB = 1_073_689_395.2, rounded up to whole bytes), i.e. 1 MiB − 51 B reads
+/// `1.0 MB` and 1 GiB − 52,428 B reads `1.00 GB`.
 pub fn fmt_bytes(b: i64) -> String {
-    if b >= 1i64 << 30 {
+    if b >= 1_073_689_396 {
         format!("{} GB", fmt_fixed(b as f64 / 1_073_741_824.0, 2))
-    } else if b >= 1i64 << 20 {
+    } else if b >= 1_048_525 {
         format!("{} MB", fmt_fixed(b as f64 / 1_048_576.0, 1))
     } else if b >= 1024 {
         format!("{} KB", fmt_fixed(b as f64 / 1024.0, 1))
@@ -495,9 +499,16 @@ mod tests {
         assert_eq!(fmt_bytes(0), "0 B");
         assert_eq!(fmt_bytes(1024), "1.0 KB");
         assert_eq!(fmt_bytes(1_932_735_283), "1.80 GB");
+        // v1.49.18: the unit follows the rounded value; nothing reads 1024.0 KB / 1024.0 MB.
+        assert_eq!(fmt_bytes(1_048_524), "1023.9 KB");
+        assert_eq!(fmt_bytes(1_048_525), "1.0 MB");
+        assert_eq!(fmt_bytes(1_048_575), "1.0 MB");
+        assert_eq!(fmt_bytes(1_073_689_395), "1023.9 MB");
+        assert_eq!(fmt_bytes(1_073_689_396), "1.00 GB");
+        assert_eq!(fmt_bytes(1_073_741_823), "1.00 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.20.0 (Rust)");
+        assert_eq!(version(), "ima_core 0.21.0 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }
@@ -773,5 +784,26 @@ mod tests {
         assert_eq!(Level::Ok as i32, 0);
         assert_eq!(Level::Bad as i32, 2);
         assert_eq!(Level::Info as i32, 3);
+    }
+
+    /// v1.49.18: the unit follows the rounded value, so no byte size reads `1024.0 KB` or
+    /// `1024.0 MB`; the two switch points are 1023.95 × 1024 and 1023.95 × 1 MiB (whole bytes).
+    #[test]
+    fn fmt_bytes_promotes_before_1024() {
+        assert_eq!(fmt_bytes(1_048_523), "1023.9 KB");
+        assert_eq!(fmt_bytes(1_048_524), "1023.9 KB");
+        assert_eq!(fmt_bytes(1_048_525), "1.0 MB");
+        assert_eq!(fmt_bytes(1_048_576), "1.0 MB");
+        assert_eq!(fmt_bytes(1_073_689_395), "1023.9 MB");
+        assert_eq!(fmt_bytes(1_073_689_396), "1.00 GB");
+        assert_eq!(fmt_bytes(1_073_741_824), "1.00 GB");
+        for b in 1_044_480..=1_052_672i64 {
+            assert!(!fmt_bytes(b).starts_with("1024."), "{} -> {}", b, fmt_bytes(b));
+        }
+        let mut b = 1_069_547_520i64;
+        while b <= 1_077_936_128 {
+            assert!(!fmt_bytes(b).starts_with("1024."), "{} -> {}", b, fmt_bytes(b));
+            b += 65_536;
+        }
     }
 }

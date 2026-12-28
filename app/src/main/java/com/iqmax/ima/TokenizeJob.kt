@@ -2,63 +2,101 @@ package com.iqmax.ima
 
 /**
  * State of the single raw-file tokenization job started from the Training tab (v1.49.15; own file
- * and typed [Phase] since v1.49.17). It lives outside the screen so a tab switch or an activity
- * recreation still shows the job status and the Cancel button. One job at a time; the worker in
- * TrainingScreen updates [bytes] and [tokens] and ends the job with a [Phase]. Since v1.49.16
- * [statusLine] is the text of the Token stream card's job line (progress, result or error),
- * written only by the screen's refresh().
+ * and typed [Phase] since v1.49.17; one immutable [State] snapshot since v1.49.18). It lives
+ * outside the screen so a tab switch or an activity recreation still shows the job status and the
+ * Cancel button. One job at a time; the worker in TrainingScreen updates [State.bytes] and
+ * [State.tokens] and ends the job with a [Phase]. Since v1.49.16 [statusLine] is the text of the
+ * Token stream card's job line (progress, result or error), written only by the screen's refresh().
+ *
+ * Threading: [state] is the only mutable field and it is @Volatile. Every change replaces the
+ * whole snapshot under the object lock (the mutators are @Synchronized), so a reader that takes
+ * `val s = TokenizeJob.state` once always formats one consistent job (never an old label with a
+ * new byte count). [progress] and [requestCancel] do nothing unless the job is RUNNING.
  */
 object TokenizeJob {
     /** Lifecycle of the job; [RUNNING] is the only phase with an active job. */
     enum class Phase { IDLE, RUNNING, DONE, CANCELLED, FAILED }
 
-    @Volatile var phase = Phase.IDLE; private set
-    @Volatile var label = ""; private set
-    @Volatile var bytes = 0L; private set
-    @Volatile var tokens = 0L; private set
-    @Volatile var cancelRequested = false; private set
-    /** Detail of the finished job: text tokens, output file and speed for [Phase.DONE]; the error for [Phase.FAILED]. */
-    @Volatile var note = ""; private set
+    /**
+     * One immutable snapshot of the job. [note] is the detail of the finished job: text tokens,
+     * output file and speed for [Phase.DONE]; the error for [Phase.FAILED]; unused for
+     * [Phase.CANCELLED]. The [Phase.IDLE] snapshot is the empty default.
+     */
+    data class State(
+        val phase: Phase = Phase.IDLE,
+        val label: String = "",
+        val bytes: Long = 0L,
+        val tokens: Long = 0L,
+        val cancelRequested: Boolean = false,
+        val note: String = ""
+    )
+
+    /** The current snapshot; [begin], [progress], [requestCancel] and [end] replace it as a whole. */
+    @Volatile var state = State()
+        private set
 
     /** True while a tokenization job runs: the Cancel button and the progress line show. */
-    val active: Boolean get() = phase == Phase.RUNNING
+    val active: Boolean get() = state.phase == Phase.RUNNING
 
-    /** Claims the job for [label] (the raw file name); false when another tokenization job is active. */
+    /** True after the user tapped Cancel for the running job (the worker stops at its next check). */
+    val cancelRequested: Boolean get() = state.cancelRequested
+
+    /**
+     * Claims the job for [label] (the raw file name); false when another tokenization job is
+     * active. The new RUNNING snapshot carries no old label, byte count, note or cancel flag.
+     * [label] must not be empty; the screen falls back to "raw" when a picked document has no
+     * name (`ifEmpty { "raw" }`), so the picker path cannot hit this require.
+     */
     @Synchronized
     fun begin(label: String): Boolean {
         require(label.isNotEmpty()) { "the job needs the raw file name" }
         if (active) return false
-        // Clear the last job's text before RUNNING becomes visible, so a reader never pairs the
-        // new phase with the old label, byte count or note (v1.49.17).
-        this.label = label; bytes = 0L; tokens = 0L; cancelRequested = false; note = ""
-        phase = Phase.RUNNING
+        state = State(phase = Phase.RUNNING, label = label)
         return true
     }
 
-    fun progress(bytes: Long, tokens: Long) { this.bytes = bytes; this.tokens = tokens }
+    /** Stores the worker's progress; ignored when no job runs (e.g. a late report after [end]). */
+    @Synchronized
+    fun progress(bytes: Long, tokens: Long) {
+        val s = state
+        if (s.phase != Phase.RUNNING) return
+        state = s.copy(bytes = bytes, tokens = tokens)
+    }
 
-    fun requestCancel() { if (active) cancelRequested = true }
+    /** Asks the running job to stop at its next check; ignored when no job runs. */
+    @Synchronized
+    fun requestCancel() {
+        val s = state
+        if (s.phase == Phase.RUNNING && !s.cancelRequested) state = s.copy(cancelRequested = true)
+    }
 
     /**
      * Releases the job with its outcome ([Phase.DONE], [Phase.CANCELLED], [Phase.FAILED]) and
      * the detail [note] shown after the outcome; [Phase.IDLE] clears the line and the job text
-     * (label, bytes, tokens, note). [bytes] and [tokens] keep the last progress values for an
-     * outcome. [Phase.RUNNING] is refused: a job starts with [begin].
+     * (back to the empty default snapshot). [State.bytes] and [State.tokens] keep the last
+     * progress values for an outcome. [Phase.RUNNING] is refused: a job starts with [begin].
      */
     @Synchronized
     fun end(phase: Phase = Phase.IDLE, note: String = "") {
         require(phase != Phase.RUNNING) { "end() takes an outcome, not RUNNING" }
-        this.phase = phase; this.note = note; cancelRequested = false
-        if (phase == Phase.IDLE) { label = ""; bytes = 0L; tokens = 0L }
+        state = if (phase == Phase.IDLE) State() else state.copy(phase = phase, note = note, cancelRequested = false)
     }
 
+    /**
+     * Result text of a finished job, used for the [Phase.DONE] note and the `Tokenized: …` toast:
+     * `480812 text tokens → input.txt_86849.tokens` plus [via] (` · parallel, 4 threads, 4364 ms`
+     * for the parallel native encoder, "" for the streaming encoder).
+     */
+    fun doneNote(tokens: Long, outName: String, via: String = ""): String = "$tokens text tokens → $outName$via"
+
     /** Progress line of the running job: `Tokenizing input.txt: 1.0 MB → 240000 text tokens` (+ ` · cancelling…`). */
-    private fun runningLine(): String =
-        "Tokenizing $label: ${fmtBytes(bytes)} → $tokens text tokens" + (if (cancelRequested) " · cancelling…" else "")
+    private fun runningLine(s: State): String =
+        "Tokenizing ${s.label}: ${fmtBytes(s.bytes)} → ${s.tokens} text tokens" + (if (s.cancelRequested) " · cancelling…" else "")
 
     /**
-     * Text of the Token stream card's job status line: the progress line while a job runs, else the
-     * outcome of the last job, or "" when no job ran since the screen was built:
+     * Text of the Token stream card's job status line, built from one snapshot: the progress line
+     * while a job runs, else the outcome of the last job, or "" when no job ran since the screen
+     * was built:
      * `Tokenized input.txt: 480812 text tokens → input.txt_86849.tokens · parallel, 4 threads, 4364 ms`,
      * `Tokenization cancelled: big_cancel.txt (4.0 MB read, 900000 text tokens)`,
      * `Tokenization failed: big_cancel.txt: open failed: EACCES` (or `Tokenization failed: big_cancel.txt`
@@ -66,11 +104,14 @@ object TokenizeJob {
      * <eos> every 512 text tokens, <bos>, <|code|> / <|/code|>), so the spinner above shows a
      * slightly larger id count (v1.49.17).
      */
-    fun statusLine(): String = when (phase) {
-        Phase.RUNNING -> runningLine()
-        Phase.DONE -> "Tokenized $label: $note"
-        Phase.CANCELLED -> "Tokenization cancelled: $label" + (if (bytes > 0L || tokens > 0L) " (${fmtBytes(bytes)} read, $tokens text tokens)" else "")
-        Phase.FAILED -> "Tokenization failed: $label" + (if (note.isEmpty()) "" else ": $note")
-        Phase.IDLE -> ""
+    fun statusLine(): String {
+        val s = state
+        return when (s.phase) {
+            Phase.RUNNING -> runningLine(s)
+            Phase.DONE -> "Tokenized ${s.label}: ${s.note}"
+            Phase.CANCELLED -> "Tokenization cancelled: ${s.label}" + (if (s.bytes > 0L || s.tokens > 0L) " (${fmtBytes(s.bytes)} read, ${s.tokens} text tokens)" else "")
+            Phase.FAILED -> "Tokenization failed: ${s.label}" + (if (s.note.isEmpty()) "" else ": ${s.note}")
+            Phase.IDLE -> ""
+        }
     }
 }
