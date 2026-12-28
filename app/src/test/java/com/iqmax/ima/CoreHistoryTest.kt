@@ -177,17 +177,18 @@ class CoreHistoryTest {
     }
 
     @Test fun appendMatchesTheOldArrayRule() {
-        // Old rule: new entry (time = optLong("finishedAt", now)) first, then up to 11 old entries.
+        // Old rule: new entry (time = optLong("finishedAt", now)) first, then up to 31 old entries (v1.49.26; 11 before).
         val old = JSONArray()
-        for (i in 1..13) old.put(JSONObject().put("time", i.toLong()).put("budgetChunks", 32).put("trainedTokens", i * 10))
+        for (i in 1..33) old.put(JSONObject().put("time", i.toLong()).put("budgetChunks", 32).put("trainedTokens", i * 10))
         val r = JSONObject().put("status", "ready").put("finishedAt", 99L).put("budgetChunks", 32).put("trainedTokens", 512)
         val now = 5000L
         val want = JSONArray().put(refEntry(r, now))
-        for (i in 0 until minOf(old.length(), 11)) want.put(old.get(i))
+        for (i in 0 until minOf(old.length(), 31)) want.put(old.get(i))
         val got = JSONArray(CoreNative.historyAppend(old.toString(), r.toString(), now)!!)
-        assertEquals(12, got.length())
+        assertEquals(32, got.length())
         assertSameEntry(want.getJSONObject(0), got.getJSONObject(0), "new entry")
-        for (i in 1 until 12) {
+        assertEquals(310L, got.getJSONObject(31).getLong("trainedTokens"))
+        for (i in 1 until 32) {
             assertEquals(want.getJSONObject(i).getLong("time"), got.getJSONObject(i).getLong("time"))
             assertEquals(want.getJSONObject(i).getLong("trainedTokens"), got.getJSONObject(i).getLong("trainedTokens"))
         }

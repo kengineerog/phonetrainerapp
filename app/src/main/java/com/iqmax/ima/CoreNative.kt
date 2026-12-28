@@ -363,7 +363,7 @@ object CoreNative {
 
     /**
      * New history array JSON text: the entry of [resultJson] (time fallback [now]) first, then
-     * up to 11 entries of [oldJson]; null when the entry cannot be written or on failure.
+     * up to 31 entries of [oldJson]; null when the entry cannot be written or on failure.
      */
     fun historyAppend(oldJson: String, resultJson: String, now: Long): String? =
         runCatching { nativeHistoryAppend(oldJson, resultJson, now) }.getOrNull()

@@ -8,8 +8,8 @@ import java.io.File
 
 /**
  * Saved files of the automatic prototype in `Engine.logsDir()`: the last result
- * (`prototype.json`), the run history (`prototype_history.json`, newest first, at most 12 runs:
- * `MAX` in `appcore/src/protohistory.rs`) and the last manual check (`manual_check.json`). It is
+ * (`prototype.json`), the run history (`prototype_history.json`, newest first, at most 32 runs:
+ * `MAX` in `appcore/src/protohistory.rs`; 12 before v1.49.26) and the last manual check (`manual_check.json`). It is
  * the only writer of
  * these three files; a missing or unreadable file reads as null / empty and nothing is invented.
  * The pipeline is in [AutoPrototype], the card and report text in [PrototypeReport].
@@ -21,7 +21,7 @@ import java.io.File
  * (`CoreNative.historyEntry`, `historyAppend`, `historySeed`; `appcore/src/protohistory.rs`):
  * the 17 entry fields (13 original fields plus the four held-out probe fields since v1.49.25)
  * with the org.json readers of the result, the newest-first append (at most
- * 12 entries) and the first-use seed of a saved ready result. This object keeps the files, the
+ * 32 entries since v1.49.26) and the first-use seed of a saved ready result. This object keeps the files, the
  * `prototype.json` cache and the `running` → `interrupted` fix.
  */
 object PrototypeStore {
@@ -79,12 +79,12 @@ object PrototypeStore {
         runCatching { File(dir, HISTORY_NAME).writeText(arr.toString(1)) }
     }
 
-    /** Adds one ready run to the history (newest first, at most 12); called by [AutoPrototype]. */
+    /** Adds one ready run to the history (newest first, at most 32); called by [AutoPrototype]. */
     fun appendHistory(ctx: Context, old: JSONArray, r: JSONObject) = appendHistory(Engine.logsDir(), old, r)
 
     /**
      * Append rule in the core (v1.49.8): the new entry (time = optLong("finishedAt", now)) first,
-     * then up to 11 entries of [old]; a non-finite double throws JSONException like before.
+     * then up to 31 entries of [old]; a non-finite double throws JSONException like before.
      */
     @Synchronized
     internal fun appendHistory(dir: File, old: JSONArray, r: JSONObject) {

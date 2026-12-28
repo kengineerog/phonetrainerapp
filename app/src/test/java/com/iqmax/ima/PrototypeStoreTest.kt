@@ -73,20 +73,21 @@ class PrototypeStoreTest {
         assertNull(PrototypeStore.load(File(dir, "sub").apply { mkdirs() }))
     }
 
-    @Test fun appendHistoryKeepsTwelveNewestFirst() {
+    @Test fun appendHistoryKeepsThirtyTwoNewestFirst() {
+        // v1.49.26: the history file keeps the newest 32 runs (12 before).
         val old = JSONArray()
-        for (i in 1..13) old.put(JSONObject().put("time", i.toLong()).put("budgetChunks", 32).put("trainedTokens", i * 10))
+        for (i in 1..33) old.put(JSONObject().put("time", i.toLong()).put("budgetChunks", 32).put("trainedTokens", i * 10))
         val r = JSONObject().put("status", "ready").put("finishedAt", 99L).put("budgetChunks", 32).put("trainedTokens", 512)
         PrototypeStore.appendHistory(dir, old, r)
         val h = PrototypeStore.loadHistory(dir)
-        assertEquals(12, h.length())
+        assertEquals(32, h.length())
         val times = (0 until h.length()).map { h.getJSONObject(it).getLong("time") }
-        assertEquals(listOf(99L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L), times)
+        assertEquals(listOf(99L) + (1L..31L).toList(), times)
         assertEquals(512L, h.getJSONObject(0).getLong("trainedTokens"))
-        assertEquals(110L, h.getJSONObject(11).getLong("trainedTokens"))
+        assertEquals(310L, h.getJSONObject(31).getLong("trainedTokens"))
         // The same array is written to the history file.
         val onDisk = JSONArray(File(dir, "prototype_history.json").readText())
-        assertEquals(12, onDisk.length())
+        assertEquals(32, onDisk.length())
         assertEquals(99L, onDisk.getJSONObject(0).getLong("time"))
     }
 

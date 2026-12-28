@@ -18,8 +18,9 @@
 //!   written (`JSONObject.put`
 //!   throws "JSON does not allow non-finite numbers."), so the entry functions return `None`
 //!   then, like org.json throws (`1e400` as a number or as a string gives Infinity).
-//! - Appending: the new entry (time fallback = the caller's clock) first, then the first 11
-//!   entries of the old array (any JSON values, unchanged), so the file keeps at most 12.
+//! - Appending: the new entry (time fallback = the caller's clock) first, then the first 31
+//!   entries of the old array (any JSON values, unchanged), so the file keeps at most 32
+//!   (12 in v1.49.8–v1.49.25; since v1.49.26).
 //! - Seeding on first use: only a saved result whose `status` is `"ready"` gives one entry, with
 //!   `time` = `optLong("finishedAt", optLong("time", 0))`; any other status or text seeds nothing.
 //!
@@ -35,8 +36,9 @@
 use crate::jsonfields::{opt_double, opt_int, opt_long, opt_string};
 use serde_json::{Map, Number, Value};
 
-/// Finished runs kept in the history file (Kotlin `PrototypeStore.HISTORY_MAX` before v1.49.8).
-pub const MAX: usize = 12;
+/// Finished runs kept in the history file (12 in v1.49.8–v1.49.25; `PrototypeStore.HISTORY_MAX`
+/// before v1.49.8).
+pub const MAX: usize = 32;
 
 /// A result text as a JSON object; an invalid text or another JSON value counts as empty.
 fn object_of(text: &str) -> Map<String, Value> {
@@ -240,9 +242,9 @@ mod tests {
     }
 
     #[test]
-    fn append_keeps_twelve_newest_first() {
+    fn append_keeps_thirty_two_newest_first() {
         let mut old = String::from("[");
-        for i in 1..=13 {
+        for i in 1..=33 {
             if i > 1 {
                 old.push(',');
             }
@@ -251,13 +253,13 @@ mod tests {
         old.push(']');
         let r = r#"{"status":"ready","finishedAt":99,"budgetChunks":32,"trainedTokens":512}"#;
         let out = list(&append_json(&old, r, 5000).unwrap());
-        assert_eq!(out.len(), 12);
+        assert_eq!(out.len(), 32);
         let first = out[0].as_object().unwrap();
         assert_eq!(int(first, "time"), 99);
         assert_eq!(int(first, "trainedTokens"), 512);
         let times: Vec<i64> = out[1..].iter().map(|v| int(v.as_object().unwrap(), "time")).collect();
-        assert_eq!(times, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-        assert_eq!(int(out[11].as_object().unwrap(), "trainedTokens"), 110);
+        assert_eq!(times, (1..=31).collect::<Vec<i64>>());
+        assert_eq!(int(out[31].as_object().unwrap(), "trainedTokens"), 310);
         // Without finishedAt the caller's clock is the time.
         let now = list(&append_json("[]", r#"{"status":"ready","budgetChunks":128}"#, 7000).unwrap());
         assert_eq!(now.len(), 1);

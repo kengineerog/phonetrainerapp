@@ -392,7 +392,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             if (hSig != historySig) {
                 historySig = hSig
                 autoHistoryHolder.removeAllViews()
-                autoHistoryHolder.addView(act.label("RUN HISTORY — newest first (" + cs.history.size + (if (cs.history.size == 1) " run" else " runs") + ")", 10f, Palette.accent, bold = true).apply {
+                autoHistoryHolder.addView(act.label(cs.historyHeading, 10f, Palette.accent, bold = true).apply {
                     letterSpacing = 0.08f; setPadding(0, act.dp(6f), 0, act.dp(2f))
                 })
                 for (hline in cs.history) {

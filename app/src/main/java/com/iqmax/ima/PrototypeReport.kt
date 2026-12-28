@@ -33,7 +33,9 @@ object PrototypeReport {
         val sampleSummary: String = "",
         val checks: List<CheckRow> = emptyList(),
         val history: List<String> = emptyList(),
-        val longSample: SampleRow? = null
+        val longSample: SampleRow? = null,
+        /** Heading of the history block (v1.49.26): [historyHeading]; "" when no run is stored. */
+        val historyHeading: String = ""
     )
 
     @Volatile private var cardCacheFor: JSONObject? = null
@@ -52,14 +54,16 @@ object PrototypeReport {
         cardCacheValue?.let { if (cardCacheFor === r) return it }
         val series = PrototypeFormat.floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
         val history = historyLines(ctx)
+        val histTotal = if (history.isEmpty()) 0 else runCatching { PrototypeStore.loadHistory(ctx).length() }.getOrDefault(history.size)
+        val hh = historyHeading(history.size, histTotal)
         val st = r.optString("status")
         val cs = if (st == "ready") {
-            CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r), history, longSampleRow(r))
+            CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r), history, longSampleRow(r), hh)
         } else when (st) {
-            "error" -> CardState("error", "ERROR", 0, series, otherDetail(r), history = history)
-            "stopped" -> CardState("stopped", "STOPPED", 0, series, otherDetail(r), history = history)
-            "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(), otherDetail(r), history = history)
-            else -> CardState("none", "NOT RUN YET", 0, emptyList(), otherDetail(r), history = history)
+            "error" -> CardState("error", "ERROR", 0, series, otherDetail(r), history = history, historyHeading = hh)
+            "stopped" -> CardState("stopped", "STOPPED", 0, series, otherDetail(r), history = history, historyHeading = hh)
+            "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(), otherDetail(r), history = history, historyHeading = hh)
+            else -> CardState("none", "NOT RUN YET", 0, emptyList(), otherDetail(r), history = history, historyHeading = hh)
         }
         cardCacheFor = r
         cardCacheValue = cs
@@ -164,6 +168,18 @@ object PrototypeReport {
     private fun historyLines(ctx: Context, max: Int = HISTORY_SHOWN, loaded: JSONArray? = null): List<String> {
         val arr = loaded ?: runCatching { PrototypeStore.loadHistory(ctx) }.getOrNull() ?: return emptyList()
         return formatHistory(arr, max)
+    }
+
+    /**
+     * Heading of the Dashboard run-history block (v1.49.26): names the shown rows and, when the
+     * history file keeps more runs than the card shows, the stored count: "RUN HISTORY — newest
+     * 6 of 13 runs"; "RUN HISTORY — newest first (4 runs)" when every stored run is shown;
+     * "" when no run is stored. Pure text.
+     */
+    internal fun historyHeading(shown: Int, total: Int): String {
+        if (total <= 0) return ""
+        if (total > shown) return "RUN HISTORY — newest $shown of $total runs"
+        return "RUN HISTORY — newest first ($total " + (if (total == 1) "run" else "runs") + ")"
     }
 
     /**
@@ -365,7 +381,7 @@ object PrototypeReport {
             // the same tokens) of this run minus the previous run's; left out when either run
             // has no valid probe (older results, a probe that was not measured).
             val g = PrototypeFormat.probeGain(r); val pg = PrototypeFormat.probeGain(p)
-            if (g.isFinite() && pg.isFinite()) {
+            if (g != null && pg != null) {
                 parts.add("probe gain " + (if (g - pg >= 0) "+" else "\u2212") + String.format(Locale.US, "%.3f", Math.abs(g - pg)))
             }
         } else {

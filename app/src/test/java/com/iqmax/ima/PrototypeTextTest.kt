@@ -282,7 +282,7 @@ class PrototypeTextTest {
     @Test fun probeRuleNeedsAllFourValuesForEveryOutput() {
         val ok = probeResult(10.039, 9.015)
         assertTrue(PrototypeFormat.probe(ok) != null)
-        assertEquals(1.024, PrototypeFormat.probeGain(ok), 1e-12)
+        assertEquals(1.024, PrototypeFormat.probeGain(ok)!!, 1e-12)
         // One rule for the line, the history note and the gain: a missing, negative or non-numeric
         // value, a zero token count, a negative start or a recorded error means no probe.
         val bad = listOf(probeResult(10.039, 9.015).put("probeAfterNll", -1.0),
@@ -293,7 +293,7 @@ class PrototypeTextTest {
             assertNull(r.toString(), PrototypeFormat.probe(r))
             assertTrue(r.toString(), PrototypeFormat.probeLine(r).let { it.isEmpty() || it.startsWith("probe: not measured: ") })
             assertEquals(r.toString(), "", PrototypeFormat.probeHistoryNote(r))
-            assertTrue(r.toString(), PrototypeFormat.probeGain(r).isNaN())
+            assertNull(r.toString(), PrototypeFormat.probeGain(r))
         }
         assertTrue(PrototypeFormat.probeLine(probeResult(10.039, 9.015).put("probeError", "evaluator failed"))
             .startsWith("probe: not measured"))
@@ -320,6 +320,19 @@ class PrototypeTextTest {
         val oldNewest = PrototypeReport.formatHistory(JSONArray().put(old).put(historyEntry(fresh, 2000L)), 12)
         assertTrue(oldNewest[0], oldNewest[0].endsWith("loss masked to 11,262 ids · same numbers as #2"))
         assertTrue(oldNewest[1], oldNewest[1].endsWith("loss masked to 11,262 ids · probe 10.039→9.015"))
+    }
+
+    @Test fun historyHeadingNamesTheShownAndStoredRuns() {
+        // The card shows the newest 6 runs; the heading names how many the history file keeps since v1.49.26.
+        assertEquals("RUN HISTORY — newest 6 of 13 runs", PrototypeReport.historyHeading(6, 13))
+        assertEquals("RUN HISTORY — newest 6 of 32 runs", PrototypeReport.historyHeading(6, 32))
+        assertEquals("RUN HISTORY — newest 6 of 7 runs", PrototypeReport.historyHeading(6, 7))
+        assertEquals("RUN HISTORY — newest 3 of 9 runs", PrototypeReport.historyHeading(3, 9))
+        // Every stored run is shown: the old heading text (v1.12.0–v1.49.25).
+        assertEquals("RUN HISTORY — newest first (4 runs)", PrototypeReport.historyHeading(4, 4))
+        assertEquals("RUN HISTORY — newest first (6 runs)", PrototypeReport.historyHeading(6, 6))
+        assertEquals("RUN HISTORY — newest first (1 run)", PrototypeReport.historyHeading(1, 1))
+        assertEquals("", PrototypeReport.historyHeading(0, 0))
     }
 
     @Test fun previousLineShowsTheProbeGainDelta() {

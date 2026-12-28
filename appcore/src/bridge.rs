@@ -35,7 +35,7 @@
 //! Run-history JSON of the automatic prototype (`protohistory.rs`; v1.49.8, step 4h):
 //! `nativeHistoryEntry` takes the result JSON text and the fallback time and returns the entry
 //! JSON text; `nativeHistoryAppend` takes the old history array text, the result text and the
-//! clock and returns the new array text (newest first, at most 12); `nativeHistorySeed` takes
+//! clock and returns the new array text (newest first, at most 32); `nativeHistorySeed` takes
 //! the saved result text and returns the one-entry array text of a ready result. The three
 //! return null when the entry cannot be written (a non-finite number).
 //! Mask and evaluation rules of the automatic prototype (`protoeval.rs`; v1.49.10, step 4i,

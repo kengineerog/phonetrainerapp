@@ -119,22 +119,27 @@ object PrototypeFormat {
     /**
      * Validated held-out probe numbers of a result or history entry (v1.49.25): the window
      * start token, the scored token count and the two NLL values. [gain] is `before - after`:
-     * how much training lowered the probe NLL on the same tokens (positive = lower).
+     * how much training lowered the probe NLL on the same tokens (positive = lower; it can be
+     * negative when the after score is higher).
      */
     internal class Probe(val start: Long, val tokens: Int, val before: Double, val after: Double) {
         val gain: Double get() = before - after
     }
 
+    /** `probe: not measured: <why>` text when the run recorded `probeError`, else null (`no probe result` when it is empty). */
+    private fun probeNotMeasured(r: JSONObject): String? =
+        if (r.has("probeError")) r.optString("probeError").ifEmpty { "no probe result" } else null
+
     /**
-     * Probe numbers of a result or history entry, or null when the record has no valid probe:
-     * results saved before v1.49.24, history entries without the probe fields, or a corrupt
-     * record (a value missing, negative or not a number, start < 0, tokens <= 0). One rule shared
-     * by [probeLine], [probeHistoryNote] and [probeGain], so the result line, the history row and
-     * the comparison line always agree on which records carry a probe.
+     * The one probe validity rule (v1.49.25): a result or history entry has a valid probe when it
+     * recorded no `probeError` ([probeNotMeasured]), both NLL values are >= 0, `probeStartToken`
+     * >= 0 and `probeTokens` > 0; then [Probe] holds its numbers, else null (results saved before
+     * v1.49.24, entries without the probe fields, corrupt values). Every probe text and number
+     * reads the probe through this function, so the result line, the history row and the
+     * comparison line agree on which records carry a probe.
      */
     internal fun probe(r: JSONObject): Probe? {
-        // A recorded probe error wins: the line says not measured and no gain is claimed.
-        if (r.has("probeError")) return null
+        if (probeNotMeasured(r) != null) return null
         val before = r.optDouble("probeBeforeNll", -1.0)
         val after = r.optDouble("probeAfterNll", -1.0)
         if (!(before >= 0.0) || !(after >= 0.0)) return null
@@ -145,18 +150,16 @@ object PrototypeFormat {
     }
 
     /**
-     * v1.49.24: one line for the held-out probe of an automatic run — the same stream tokens
-     * (the window right after the planned trained part) scored on the starting weights before
-     * training and on the trained session after the run: `probe: same 128 tokens at token 512:
-     * NLL 16.204 before training → 9.015 after (7.189 lower)`. The words `lower`, `higher` or
-     * `no change` compare the after score with the before score; a difference that rounds to
-     * 0.000 (below 0.0005) is `no change`. Returns `probe: not measured: <why>` when the run
-     * recorded `probeError`, and "" when the record has no valid probe ([probe]: results saved
-     * before v1.49.24, or values missing, negative or not a number — a corrupt saved result
-     * claims nothing). Pure JSON-to-text; the caller adds the `\n`.
+     * v1.49.24: the probe line of an automatic run — the same stream tokens (the window right
+     * after the planned trained part) scored on the starting weights before training and on the
+     * trained session after the run: `probe: same 128 tokens at token 512: NLL 16.204 before
+     * training → 9.015 after (7.189 lower)`. `lower`, `higher` or `no change` compare the after
+     * score with the before score (a difference below 0.0005 is `no change`).
+     * `probe: not measured: <why>` when the run recorded `probeError`; "" when the record is not
+     * a valid probe ([probe]). Pure JSON-to-text; the caller adds the `\n`.
      */
     internal fun probeLine(r: JSONObject): String {
-        if (r.has("probeError")) return "probe: not measured: " + r.optString("probeError").ifEmpty { "no probe result" }
+        probeNotMeasured(r)?.let { return "probe: not measured: $it" }
         val p = probe(r) ?: return ""
         val d = p.gain
         val change = when {
@@ -171,8 +174,7 @@ object PrototypeFormat {
 
     /**
      * History-row suffix of one saved run (v1.49.25): " · probe 10.039→9.015" — the same probe
-     * tokens before → after training; "" when the entry has no valid probe ([probe]). History
-     * entries store the probe fields since v1.49.25; older entries show no probe note.
+     * tokens before → after training; "" when the record is not a valid probe ([probe]).
      */
     internal fun probeHistoryNote(r: JSONObject): String {
         val p = probe(r) ?: return ""
@@ -181,10 +183,10 @@ object PrototypeFormat {
 
     /**
      * Probe gain of a result or history entry (v1.49.25) for the comparison line: `before − after`
-     * (how much training lowered the probe NLL on the same tokens), or NaN when the record has
-     * no valid probe ([probe]).
+     * (how much training lowered the probe NLL on the same tokens), or null when the record is
+     * not a valid probe ([probe]).
      */
-    internal fun probeGain(r: JSONObject): Double = probe(r)?.gain ?: Double.NaN
+    internal fun probeGain(r: JSONObject): Double? = probe(r)?.gain
 
     /**
      * Start token of the held-out probe window (v1.49.24; named rule since v1.49.25): the token
