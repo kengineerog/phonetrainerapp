@@ -5,6 +5,102 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.28: key the card cache on the history-file stamp
+
+### 1. What problem or opportunity was identified
+The v1.49.27 audit named one gap behind the redraw-key change: `cardState()` caches its
+`CardState` on the saved result object (`cardCacheFor === r`), and `PrototypeStore.load` caches
+the result per directory, so a change of `prototype_history.json` alone (an external trim that
+keeps the same six shown rows) never rebuilds the card state: the heading and the stored count
+stay old, and the new `historyViewKey` never sees a new heading. The audit queued a
+history-file stamp in the card cache key, with a host test that a changed stamp gives fresh
+rows and `historyTotal`.
+
+### 2. What was investigated
+`PrototypeStore.kt` (the `prototype.json` cache in `load`/`persist`, `loadHistory`, the file
+names), `PrototypeReport.kt` (`cardCacheFor`/`cardCacheValue`, `cardState`, the helpers it
+calls: `formatHistory`, `readyDetail`, `sampleRows`, `sampleSummary`, `checkRows`,
+`longSampleRow` — all pure or core JNI, none needs an Android `Context`), `Engine.logsDir()`
+(`filesDir/experiments`), `AutoPrototype.running` (false on the host), the test setup
+(`buildCoreHost`: host JVM tests load the real Rust core through JNI) and the AVD (image
+`google_apis_playstore`: no `adb root`; the release app is not debuggable: no `run-as`).
+
+### 3. What changes were implemented
+- `PrototypeStore.kt` (138 lines, was 125): `historyStamp(ctx: Context)` and the synchronized
+  `historyStamp(dir: File)`: `none` when `prototype_history.json` does not exist, else
+  `lastModified:length`. Class KDoc names the stamp.
+- `PrototypeReport.kt` (517 lines, was 500): `import java.io.File`; `cardCacheStamp: String`;
+  pure `cardFresh(cachedFor: Any?, cachedStamp: String, r: Any, stamp: String)` =
+  `cachedFor === r && cachedStamp == stamp`; `cardState(ctx, live)` delegates to the internal
+  `cardState(dir: File, live)`; the stamp is read after `load(dir)` and before `loadHistory`,
+  checked with `cardFresh`, and stored with the card.
+- `PrototypeTextTest.kt` (1,263 lines, was 1,205): +2 tests:
+  `cardFreshNeedsTheSameResultAndTheSameHistoryStamp` (same object and stamp → fresh; other
+  stamp, `none` ↔ stamp, other object, null cache → not fresh) and
+  `cardStateRebuildsWhenOnlyTheHistoryFileChanges` (real temp directory, real JNI core:
+  a ready result plus 13 history entries → `historyTotal` 13, 6 rows, heading `RUN HISTORY —
+  newest 6 of 13 runs`; a second call returns the same card instance; rewriting the history
+  file with its first 7 entries → same 6 rows, `historyTotal` 7, heading `RUN HISTORY — newest
+  6 of 7 runs`, different `historyViewKey`; deleting the file → the history is seeded from the
+  saved result: 1 run, `RUN HISTORY — newest first (1 run)`); new imports `assertSame`,
+  `java.io.File`, `java.nio.file.Files`. 78 → 80 tests.
+- `PrototypeStoreTest.kt` (180 lines, was 159): +1 test `historyStampFollowsTheHistoryFile`
+  (`none` before the file exists; `lastModified:length` with the length of the file after
+  writes of different sizes; distinct stamps; `none` after delete); new import
+  `assertNotEquals`. 10 → 11 tests.
+- `app/build.gradle.kts`: versionCode 114, versionName 1.49.28; `dist/IMA-Trainer-1.49.28.apk`.
+
+### 4. Which files and components were affected
+Kotlin: `PrototypeStore.kt`, `PrototypeReport.kt`; tests `PrototypeTextTest.kt`,
+`PrototypeStoreTest.kt`; `app/build.gradle.kts`; `dist/IMA-Trainer-1.49.28.apk`; docs. No Rust,
+engine, tokenizer, storage or format change (all native libraries byte-identical to v1.49.27).
+
+### 5. Why the chosen implementation was appropriate
+The card cache had one owner for the saved result; the history file had none. A stamp of the
+file itself (`lastModified` + length) is the smallest value that changes on every write, trim
+or delete without reading the file: the ticker already calls `cardState` every 1.5 s, so one
+`stat` per tick adds no visible work and keeps the string compare cheap. Reading the stamp
+before `loadHistory` makes a concurrent write cost one extra rebuild, not a stale card.
+`cardFresh` as a pure function and the `File` form of `cardState` let the host JVM test the
+real path with the real core, without an Android `Context` or a new dependency.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 85 passed, 0 failed (no
+  Rust file changed; `libima_core.so` unchanged: arm64-v8a 782,712 B `39cf78a7…`, x86_64
+  879,656 B `97842837…`, 104 exports each).
+- Host JVM: 273 tests in 34 classes, 0 failed (`PrototypeTextTest` 80, `TokenizeJobTest` 15,
+  `ExperimentReportTest` 12, `ConfigSplitIndexTest` 12, `PrototypeStoreTest` 11,
+  `TokenStreamsTest` 10, `CoreHistoryTest` 8, `FmtBytesTest` 4, `DownloadTextTest` 4).
+- Build 560: `./gradlew --no-daemon testDebugUnitTest assembleRelease`. First run: BUILD
+  SUCCESSFUL in 3m 11s, EXIT=0, `grep -c 'warning:'` = 0, `grep -c '^w: '` = 0.
+- APK: 12,650,225 B, SHA-256 `3854f50dd0dfec6ba7bb5cee4ba242acdb12c449dc6abb5a4f9a0d3a2146d7d4`, versionCode 114 / 1.49.28, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.27; `AndroidManifest.xml`,
+  `classes.dex` (9,039,404 B, was 9,038,332), `assets/dexopt/baseline.prof` (2,458 B, was
+  2,446), `META-INF/version-control-info.textproto` differ; `libima_core.so`,
+  `libima_engine.so` and `libima_tokenizer.so` byte-identical to v1.49.27.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.27 with its data): the AVD held v1.49.27 (versionCode 113) and its data (latest valid checkpoint proto_1228_022253, 2,998 tokens trained; data stream input.txt_72666.tokens 480,812 tokens; vocabulary 11,262 tokens); boot 76 s; at cold start the script's launch dialog loop tapped `Close app` once on a dialog (the log does not record the process name) and the v1.49.27 app's update notification (`IMA Trainer update v1.49.28` / `Verified. Tap to open Settings`) was in the open notification shade, so the Settings-tab loop read the shade on attempts 1–4; the runner collapsed the shade (`cmd statusbar collapse`) and started the activity again, and the Settings tab opened on attempt 5; the v1.49.27 Settings tab then read `Installed: v1.49.27 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.28 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.` / `Last check: 2026-12-28 03:01:45` (the first read after this already showed the ready text, so the `Downloading` state was not observed), Check now at 03:03:46 read the cached `Update v1.49.28 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.` (no new download); the runner then installed the released APK with `adb install -r` (`Performing Streamed Install` / `Success`; the `Install update` button itself was not tapped); afterwards `versionCode=114 minSdk=29 targetSdk=36`, `versionName=1.49.28`; the v1.49.28 launch check at 03:04:10 and Check now at 03:05:23 read `Installed: v1.49.28 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.28 (latest release: v1.49.28).`; the Hardware card read `Computed by the Rust core: ima_core 0.23.0 (Rust).`; the data-access probe in the log recorded `adb root -> adbd cannot run as root in production builds` and `run-as -> run-as: package not debuggable: com.iqmax.ima`, so the runner could not write the app's private history file; the AVD data stream stayed input.txt_72666.tokens (480,812 tokens) and the vocabulary 11,262 tokens; the Dashboard before the run (14 stored runs) read heading `RUN HISTORY — newest 6 of 14 runs` with rows #1–#6 from `#1  12-28 02:25 · Quick 32 chunks · from proto_1228_014317 (2,501 tokens before)` to `#6  12-27 23:34 · Quick 32 chunks · fresh weights`, Start mode `continue from a checkpoint`, latest valid proto_1228_022253 (2,998 tokens); one Quick run (continue from proto_1228_022253) reached READY at t=171 s: 32 chunks · 497 tokens, 3.59 tok/s, 4367 ms/chunk, starts at token 2,998, checkpoint proto_1228_030757 (3,495 tokens; 64.1 MB; weights 32,000,000 B + manifest ok), unseen NLL 8.828 (12.74 bits/token) on 128 tokens, probe `same 128 tokens at token 3,510: NLL 8.875 before training → 8.956 after (0.081 higher)`, card and report `vs previous Quick run (32 chunks): next-token loss −0.194 · loss EMA −0.139 · top-1 accuracy −0.8% · unseen NLL −0.045 · probe gain +0.031 · speed −0.37 tok/s`; after the run (15 stored runs) the heading read `RUN HISTORY — newest 6 of 15 runs`, #1 `#1  12-28 03:10 · Quick 32 chunks · from proto_1228_022253 (2,998 tokens before)` / `497 tokens · EMA 15.642 · next 8.918 · top-1 4.0% · eval 8.828` / `3.59 tok/s · proto_1228_030757 · loss masked to 11,262 ids · probe 8.875→8.956`, rows #3–#6 as read by the scroll dump (#2 was missed by the dump; the report lists it); the report (opened with `Report (view, copy, share)` after 5 swipes) was 6,495 chars / 109 lines, `RUN HISTORY (newest first, 15 runs)`, and listed all 15 rows (#15 `12-27 17:10 · Quick 32 chunks · fresh weights`, `proto_1227_170825`, still stored); the crash buffer held 113 lines, 0 from `com.iqmax.ima` (the two `FATAL EXCEPTION` lines are the uiautomator dump tool's own `UiAutomationService … already registered!`, 12 uiautomator lines); the emulator was then killed.
+
+### 7. Results
+v1.49.28 released: commit `571a7ab`, tag `v1.49.28`, release id `500719785`. The card
+cache keys on the saved result object and the history-file stamp; an external history-file
+change now gives a fresh `CardState` (same rows, new `historyTotal`, new heading) on the next
+tick; `PrototypeTextTest` has 80 tests, `PrototypeStoreTest` 11; 273 JVM tests in 34 classes.
+
+### 8. What remains unresolved
+- The external history-file trim was not run on the device: the AVD image is
+  `google_apis_playstore` (no `adb root`) and the release app is not debuggable (`run-as` is
+  refused; the log records the probe), so the runner cannot write the app's private history
+  file. The path is covered by the host tests with real files and the real core; the device
+  run shows the normal flow (heading before and after a Quick run).
+- Priority 1 (physical phone), 2 (a learning lever beyond the current 1-bit prototype) and 3
+  (the declared-tensor list) remain open; the Android emulator runs x86_64 under translation,
+  and arm64 and a physical phone were not tested.
+- As before: the `Install update` button and the system installer screen (installed with
+  `adb install -r`), the ANR dialog's process name and the remaining not-exercised paths
+  listed in TESTING were not exercised.
+
+---
+
 ## 2026-12-28 — v1.49.27: history redraw key, single owner for the stored run count
 
 ### 1. What problem or opportunity was identified

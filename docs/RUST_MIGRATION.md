@@ -1,18 +1,18 @@
 # Rust-first migration: evaluation, plan and step record (steps 1–4l, audit fixes)
 
-Updated: 2026-12-28 (v1.49.27: no Rust file changed; `ima_core` stays 0.23.0, 104 JNI functions; `libima_core.so` 782,712 / 879,656 B unchanged (hashes unchanged); tokenizer crate unchanged; Rust core 8,223 lines, 85 tests on Windows (run in v1.49.27); Kotlin 49 files / 10,184 lines, 270 tests in 34 classes).
+Updated: 2026-12-28 (v1.49.28: no Rust file changed; `ima_core` stays 0.23.0, 104 JNI functions; `libima_core.so` 782,712 / 879,656 B unchanged (hashes unchanged); tokenizer crate unchanged; Rust core 8,223 lines, 85 tests on Windows (run in v1.49.28); Kotlin 49 files / 10,214 lines, 273 tests in 34 classes).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.49.27)
+## Where the code is (v1.49.28)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 49 files, 10,184 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 34 files, 5,841 lines, 270 tests | Desktop JVM (Gradle) | Gradle |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 49 files, 10,214 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 34 files, 5,920 lines, 273 tests | Desktop JVM (Gradle) | Gradle |
 | Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `src/protoformat.rs`, `src/protostream.rs`, `src/protoreport.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 8,223 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,364 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
@@ -1497,6 +1497,12 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Windows (57 on Unix hosts), Kotlin 47 files / 9332 lines with 196 tests in 26 classes
   (`UpdateCacheTest` 6 tests, `UpdateVersionTest` 5 tests); libraries 692,328 / 774,336 B; APK
   12,548,397 B; stored data and formats unchanged.
+* v1.49.28 (history-file stamp in the card cache) changes no Rust file:
+  `ima_core` stays 0.23.0, 104 JNI exports, `libima_core.so` unchanged (782,712 / 879,656 B,
+  `39cf78a7…` / `97842837…`), 85 Rust tests on Windows, Rust core 8,223 lines. Kotlin 49 files
+  / 10,214 lines with 273 tests in 34 classes (`PrototypeTextTest` 80, `PrototypeStoreTest` 11),
+  Rust tokenizer 1,364 lines with 3 host tests, APK 12,650,225 B `3854f50d…`, versionCode 114;
+  history entry format (17 fields) and cap (32) unchanged, checkpoints and streams unchanged.
 * v1.49.27 (history redraw key, single owner for the stored run count) changes no Rust file:
   `ima_core` stays 0.23.0, 104 JNI exports, `libima_core.so` unchanged (782,712 / 879,656 B,
   `39cf78a7…` / `97842837…`), 85 Rust tests on Windows, Rust core 8,223 lines. Kotlin 49 files
