@@ -5,6 +5,120 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.31: history on a no-result card, publish after write, entry-based cardFresh
+
+### 1. What problem or opportunity was identified
+The v1.49.30 audit named four follow-ups in the card and result caches. (1) When `prototype.json`
+is missing, `cardState` returned `NOT RUN YET` before it read the history, so the Dashboard card
+hid stored runs that the report still listed. (2) `persist` ignored a failed write and then
+published the new object with the stamp of the old file, so `load` could return an object that
+was not on disk. (3) `cardFresh` took six positional arguments that mirrored `CardEntry`'s four
+fields in another order; a swapped argument at the call site would compile and silently disable
+the cache. (4) `PrototypeStore.cache` was both `@Volatile` and touched only inside
+`@Synchronized` methods. The audit also noted that the emulator runner printed no Dashboard
+attempt count, that the `cardFresh` test name did not name the directory, and that the
+cross-directory test could not tell the pre-fix bug from content (both cards were equal).
+
+### 2. What was investigated
+`PrototypeReport.cardState(dir)` (the no-result early return, the cache check, the `CardEntry`
+publication), `PrototypeStore.load`/`persist`/`clearCache`, the `ResultEntry` and class KDoc,
+`DashboardScreen.refreshAuto` (the history block renders whenever `cs.history` is not empty,
+independent of the card state, so rows on a no-result card need no UI change), the card tests
+in `PrototypeTextTest`, `PrototypeStoreTest`, and `emu1530.py` (`goto_dashboard`).
+
+### 3. What changes were implemented
+- `PrototypeReport.kt` (531 lines, was 521): the no-result branch reads
+  `PrototypeStore.loadHistory(dir)` and returns `CardState("none", "NOT RUN YET", 0,
+  emptyList(), "No prototype run yet.
+Pick a budget, then press Start.", history = histRows,
+  historyTotal = hist?.length() ?: 0)` (not cached). `CardEntry` is `internal`.
+  `cardFresh(entry: CardEntry?, r: JSONObject, dir: String, stamp: String)` = `entry != null &&
+  entry.forResult === r && entry.dir == dir && entry.stamp == stamp`; the cache check calls
+  `cardFresh(it, r, dir.path, stamp)`.
+- `PrototypeStore.kt` (163 lines, was 158): `persist(dir, jo)` publishes
+  `ResultEntry(dir.path, fileStamp(...), jo)` only when `writeText` succeeds; `cache` is a plain
+  field (the `@Volatile` is removed) read and written only under the `@Synchronized` methods
+  `load`, `persist`, `clearCache`; class and entry KDoc updated.
+- `app/build.gradle.kts`: versionCode 117, versionName 1.49.31; `dist/IMA-Trainer-1.49.31.apk`.
+- `PrototypeTextTest.kt` (1,372 lines, was 1,346, 82 tests, +0):
+  `cardFreshNeedsTheSameResultAndTheSameHistoryStamp` renamed to
+  `cardFreshNeedsTheSameResultDirectoryAndHistoryStamp` and rewritten with `CardEntry` objects;
+  `cardStateDoesNotCrossDirectories` writes two history files of the same length with the same
+  timestamp (equal stamps, different rows: `proto_1228_0400/0401` and `proto_1228_0405/0406`),
+  checks that only the directory separates the cards, and re-persists `r` into `b` right before
+  `cardState(b)` so the store cache returns the very object `cardA` was built from;
+  `cardStateRebuildsWhenTheSavedResultFileChanges` delete path now expects 3 history rows and
+  total 3 on the `NOT RUN YET` card, equal to the rows before the delete.
+- `PrototypeStoreTest.kt` (235 lines, was 211, 13 tests, +1): new
+  `failedPersistKeepsTheCachedResultAndTheFile` (read-only `prototype.json`: the write fails,
+  `load` returns the old cached object and the old stamp, the file keeps the old content; after
+  the file is writable again, `persist` publishes the new object).
+- Emulator harness (outside the repo): `goto_dashboard` prints `[dashboard] open on attempt N`.
+
+### 4. Which files and components were affected
+Kotlin: `PrototypeStore.kt`, `PrototypeReport.kt`; tests `PrototypeTextTest.kt`,
+`PrototypeStoreTest.kt`; `app/build.gradle.kts`; `dist/IMA-Trainer-1.49.31.apk`; docs. No Rust,
+engine, tokenizer, storage, UI or format change (all native libraries byte-identical to
+v1.49.30); `DashboardScreen.kt` needed no change because its history block follows `cs.history`.
+
+### 5. Why the chosen implementation was appropriate
+Reading the history before the no-result return makes the card and the report tell the same
+story from the same stored file, whatever happened to `prototype.json`; the card stays uncached
+in that branch because there is no result object to key a `CardEntry` on, and building six
+rows from a small JSON array on the 1.5 s tick costs nothing. Publishing only after a
+successful write makes the cache agree with the disk in both cases: on failure the previous
+entry is still the file's content, or the cache is for another directory and `load` reads the
+file. Passing the `CardEntry` itself removes the six-argument order trap at the one call site
+and lets the test build entries directly. Keeping one `@Synchronized` monitor and dropping
+`@Volatile` leaves one visibility mechanism for `cache`. The same-length, same-timestamp history
+files make the directory key the only difference between the two cards, so the test fails
+without it for the right reason.
+
+### 6. What tests or checks were performed
+- Host JVM: 277 tests in 34 classes, 0 failed (`PrototypeTextTest` 82, `TokenizeJobTest` 15,
+  `ExperimentReportTest` 12, `ConfigSplitIndexTest` 12, `PrototypeStoreTest` 13,
+  `TokenStreamsTest` 10, `CoreHistoryTest` 8, `FmtBytesTest` 4, `DownloadTextTest` 4).
+- First full run of build 563: the new `cardStateDoesNotCrossDirectories` failed at
+  `assertSame(r, PrototypeStore.load(b))` because `cardState(a)` had replaced the single-entry
+  store cache with `a`'s freshly read object; the test was wrong, not the code. Fixed by calling
+  `PrototypeStore.persist(b, r)` again right before `cardState(b)`. The two changed classes then
+  passed (`BUILD SUCCESSFUL in 55s`).
+- Final full build 563: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD
+  SUCCESSFUL in 45s (incremental, 69 tasks up-to-date), EXIT=0, `grep -c 'warning:'` = 0,
+  `grep -c '^w: '` = 0.
+- APK: 12,652,501 B, SHA-256 `bea2031cd2d663cf8f06a872b6f42d9d491a4db75fe9fae52bff78a3ce72348b`, versionCode 117 / 1.49.31, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.30; changed vs v1.49.30:
+  `AndroidManifest.xml`, `classes.dex` (9,041,692 B, was 9,041,664), `assets/dexopt/baseline.prof`
+  (2,446 B, content changed), `META-INF/version-control-info.textproto`; `libima_core.so`,
+  `libima_engine.so` and `libima_tokenizer.so` byte-identical to v1.49.30.
+- Rust: no Rust file changed (85 tests, last run in v1.49.30).
+- Emulator (main AVD `ima_test`, API 37, x86_64; the AVD had v1.49.30 with its data): the AVD held v1.49.30 (versionCode 116) and its data (latest valid checkpoint proto_1228_042307, 4,489 tokens trained; 17 stored runs; the data stream input.txt_72666.tokens 480,812 tokens and the vocabulary 11,262 tokens (hash 69afe6f26e40) recorded in the v1.49.28 run, unchanged); boot 88 s; at cold start the script's launch dialog loop tapped `Close app` once (after two `launch:` lines; the log does not record the process name); the v1.49.30 Settings tab opened on attempt 1 (`settings open on attempt 1`), but after the tap its update card showed none of the status texts for 214 s (`Check now` not found; the crash buffer holds 2 uiautomator dump crashes at 05:03:15 and 05:03:21 and no `com.iqmax.ima` entry, so the reason is not established), so the runner installed the released APK with `adb install -r` (`Performing Streamed Install` / `Success`); afterwards `versionCode=117 minSdk=29 targetSdk=36`, `versionName=1.49.31`; the v1.49.31 Settings tab opened on attempt 1 as well; the launch check at 05:03:39 read `Installed: v1.49.31 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.31 (latest release: v1.49.31).` / `Last check: 2026-12-28 05:03:39`, Check now at 05:04:56 read `Up to date: v1.49.31 (latest release: v1.49.31).` / `Last check: 2026-12-28 05:04:56`; in a retry, which first tried `adb install -r -d` with the v1.49.30 APK and did not downgrade the non-debuggable app (version stayed 117), the Settings tab opened on attempt 1 again and Check now at 05:15:34 and the launch check at 05:15:56 read `Up to date: v1.49.31`; the Hardware card read `Computed by the Rust core: ima_core 0.23.0 (Rust).`; the data-access probe recorded `adb root -> adbd cannot run as root in production builds` and `run-as -> run-as: package not debuggable: com.iqmax.ima`; the Dashboard opened on attempt 1 (`[dashboard] open on attempt 1`); before the run it showed Latest valid `proto_1228_042307` (4,489 tokens trained), budget `Quick: 32 chunks × 16 tokens (512 tokens)` and heading `RUN HISTORY — newest 6 of 17 runs` with rows #1 `12-28 04:25 · Quick 32 chunks · from proto_1228_034721 (3,992 tokens before)` to #6 `12-28 00:51`; one continue Quick run reached READY in 173 s (start text: `load proto_1228_042307 (4,489 tokens trained) ... from token 4,489`), the result card showed checkpoint `proto_1228_050730` (64.1 MB, weights 32,000,000 B + manifest ok; 4,986 tokens trained), `training: 32 chunks · 497 tokens of max 512 (chunks stop at EOS) · 3.56 tok/s · 4394 ms/chunk · starts at token 4,489 · loss masked to 11,262 of 256,000 ids`, `unseen: NLL 8.469 (12.22 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`, `probe: same 128 tokens at token 5,001: NLL 8.173 before training → 8.578 after (0.405 higher)` and `vs previous Quick run (32 chunks): next-token loss +0.003 · loss EMA −0.007 · top-1 accuracy −0.4% · unseen NLL +0.382 · probe gain −0.828 · speed −0.54 tok/s`; the Dashboard after the run showed heading `RUN HISTORY — newest 6 of 18 runs` with rows #1 `12-28 05:10 · Quick 32 chunks · from proto_1228_042307 (4,489 tokens before)` and Latest valid `proto_1228_050730`; the report dialog showed 7,409 characters in 118 lines, `RUN HISTORY (newest first, 18 runs)` and 18 rows (#1 `12-28 05:10 · Quick 32 chunks · from proto_1228_042307 (4,489 tokens before)` / `497 tokens · EMA 15.879 · next 9.248 · top-1 1.8% · eval 8.469` / `3.56 tok/s · proto_1228_050730 · loss masked to 11,262 ids · probe 8.173→8.578`; #18 `12-27 17:10 · Quick 32 chunks · fresh weights`, checkpoint proto_1227_170825), found after 6 swipes; after closing it the Dashboard opened on attempt 1 again; the crash buffer at the end held 113 lines, 0 from `com.iqmax.ima`, 12 uiautomator lines (two uiautomator dump processes crashed at 05:03:15 and 05:03:21); the AVD now holds v1.49.31 (versionCode 117) with 18 history entries and latest valid checkpoint proto_1228_050730; emulator killed, qemu 0.
+
+### 7. Results
+v1.49.31 released: commit `f954a58`, tag `v1.49.31`, release id `500875644`. A card with
+no saved result lists the stored history rows and count; `persist` publishes only after a
+successful write; `cardFresh` takes the `CardEntry`; the store cache keeps one monitor. 277 JVM
+tests in 34 classes (`PrototypeTextTest` 82, `PrototypeStoreTest` 13).
+
+### 8. What remains unresolved
+- The no-result card with history could not be produced on the device: it needs a deleted or
+  failed-save `prototype.json` inside the app's private directory, and the AVD image is
+  `google_apis_playstore` (no `adb root`) with a non-debuggable release app (`run-as` refused,
+  the log records the probe). Host tests with real files cover it; the Dashboard history block is
+  unchanged UI code that already renders any non-empty `cs.history`.
+- The structural refactor of `PrototypeReport.kt` (521 → 531 lines: card-state building, report
+  assembly, history formatting and `previousLine` in one object) is still open; the audit called
+  it the one refactor that would pay off.
+- An equal-length rewrite of either saved file inside one filesystem timestamp tick is not
+  detected by the stamp (named in the KDoc).
+- Priority 1 (physical phone), 2 (a learning lever beyond the current 1-bit prototype) and 3
+  (the declared-tensor list) remain open; the Android emulator runs x86_64 under translation,
+  and arm64 and a physical phone were not tested.
+- As before: the `Install update` button and the system installer screen (installed with
+  `adb install -r`), the remaining not-exercised paths listed in TESTING.
+
+---
+
 ## 2026-12-28 — v1.49.30: directory-aware card cache, one immutable result cache entry
 
 ### 1. What problem or opportunity was identified
