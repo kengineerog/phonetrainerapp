@@ -132,40 +132,6 @@ no-behaviour-change cleanup rounds; the next code pass should turn an unexercise
 emulator evidence (the second-start refusal `Tokenization is already running`, or a provoked
 tokenize failure line `Tokenization failed: <file>: <error>`).
 
-### 9. Audit follow-up
-The v1.49.19 audit found no defect in the app code (the removal of `fmtNum` and the three
-`PrototypeStore` path helpers, the `BYTES_*` constants, `statusLine(s = state)` and the
-one-snapshot `refresh()` held; the audit re-ran `cargo test` — 85 passed — and checked the test
-XMLs, the APK, the library hashes and every quoted device value). It found that the
-`FmtBytesTest` trim was recorded wrongly and lost coverage: the dropped
-`valuesAwayFromTheBoundariesKeepTheirUnit` held four assertions (200.0 KB, 1.1 MB, 12.0 MB,
-2.50 GB); only 200.0 KB, 1.1 MB and 1.50 GB were also asserted in
-`DownloadTextTest.byteSizesIgnoreTheDefaultLocale`, so 12.0 MB and 2.50 GB had no assertion
-left in build 551. The text also said `1_073_741_824` → `1.00 GB` moved into
-`mibDoesNotRoundTo1024`; that line was already there. What moved was `1_048_524` →
-`1023.9 KB` into the sub-KiB test. Fixed here:
-- `FmtBytesTest.kt` (61 lines, still 4 tests): `12.0 MB` and `2.50 GB` restored in
-  `mibDoesNotRoundTo1024`; `200.0 KB` and `1.1 MB` added to `kibDoesNotRoundTo1024`; the
-  sub-KiB test renamed `bytesAndLastKbValue` (it holds 0/1/1023 B and the last KB value); the
-  KDoc corrected (the four tests and their values are listed, no duplicate-coverage claim).
-  Test file only: the APK and the tag `v1.49.19` (code commit `55334eb`) are unchanged; the
-  test file on `main` is newer than the tag.
-- `docs/ARCHITECTURE.md`: the core crate line `ima_core` 0.15.0 → 0.21.1; the
-  prebuilt-libraries line "since v1.49.18 (`ima_core` 0.21.0)" → "since v1.49.19 (`ima_core`
-  0.21.1)" (sizes unchanged).
-- Wording corrected in CHANGELOG, DEVELOPMENT_LOG (§1, §3, §7), PROJECT_STATUS, TESTING,
-  RUST_MIGRATION (test sources 5438 → 5443 lines) and the release body; `AUDIT_PENDING` is
-  replaced in the release body.
-- Considered and not done: renaming the Rust test `fmt_bytes_promotes_before_1024` (it now also
-  checks the three constants) and dropping its `BYTES_KB == 1024` self-check — naming only, and
-  it would change the released core source.
-Checks after the fix: `./gradlew --no-daemon :app:testDebugUnitTest` → BUILD SUCCESSFUL in 53s,
-EXIT=0, 244 tests in 33 classes, 0 failed (`FmtBytesTest` 4, `TokenizeJobTest` 13), 0 warnings;
-`cargo test` was not re-run (no Rust file changed since build 551). The audit advised no further
-no-behaviour-change cleanup rounds; the next code pass should turn an unexercised path into
-emulator evidence (the second-start refusal `Tokenization is already running`, or a provoked
-tokenize failure line `Tokenization failed: <file>: <error>`).
-
 ---
 
 ## 2026-12-27 — v1.49.18: byte-size 1024 boundary fix in core and UI, single-snapshot tokenize job state
