@@ -975,18 +975,19 @@ encoded piece (pieces are returned in batches of up to the thread count); `false
 (`{ok:false, error:"cancelled"}`, `.tmp` removed). It returns `{ok, bytes, tokens, ms, threads,
 file}` and removes the `.tmp` file on failure. SAF documents cannot be passed as paths, so those
 streams use `tokenizeStreamTo`. `TokenizeJob` (`TokenizeJob.kt`, typed `Phase` since v1.49.17, one `State` snapshot since
-v1.49.18; v1.49.15) holds the state of the single Training-tab tokenization job outside the
+v1.49.18, `isRunning(state)` rule since v1.49.21; v1.49.15) holds the state of the single Training-tab tokenization job outside the
 screen: one immutable `data class State(phase, label, bytes, tokens, total, cancelRequested, note)` in a
 private-set `@Volatile var state` that the `@Synchronized` mutators (`begin`, `progress`,
 `requestCancel`, `end`) replace as a whole (`begin(label, total)` also stores the source size in
-`total` since v1.49.20); `active` and `cancelRequested` read one snapshot,
-`progress` and `requestCancel` do nothing unless the phase is `RUNNING`, `end(Phase.IDLE)` resets
+`total` since v1.49.20); `isRunning(s)` is the one rule for the `RUNNING` phase since v1.49.21
+(`active` is `isRunning()`); `cancelRequested` reads one snapshot, `progress` and
+`requestCancel` do nothing unless `isRunning(s)`, `end(Phase.IDLE)` resets
 to the empty snapshot, `doneNote(tokens, outName, via)` builds the DONE note and the toast text,
 and `statusLine(s: State = state)` formats a given snapshot (v1.49.19), so a tab switch or
 activity recreation keeps the job state, the job line and the Cancel button;
 `TrainingScreen.tokenizeRaw()` shows `Cancel tokenization` only while a job runs, disables the
-`Tokenize raw file…` button while a job runs (v1.49.20) and refuses a second job
-(`Tokenization is already running`). Since v1.49.16 the job's progress, result and error text is the Token stream card's
+`Tokenize raw file…` button while a job runs (v1.49.20; both from `TokenizeJob.isRunning(job)`
+since v1.49.21) and refuses a second job (`Tokenization is already running`). Since v1.49.16 the job's progress, result and error text is the Token stream card's
 own `tokenJobText` label below the Cancel button, written only by `refresh()` from
 `TokenizeJob.statusLine()` (formatted from one `state` snapshot; since v1.49.19 `refresh()` takes
 `TokenizeJob.state` once and uses it for the Cancel button and for `statusLine(job)`): the

@@ -5,6 +5,90 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.21: one TokenizeJob.isRunning rule, tokenize failure line proven on the device
+
+### 1. What problem or opportunity was identified
+The v1.49.20 audit queued three items: the one-job predicate existed twice in
+`TrainingScreen` (`job.phase != TokenizeJob.Phase.RUNNING` in `refresh()` and
+`TokenizeJob.active` in `tokenizeRaw()`), the raw picker's `srcTotal` expression was dense, and
+the tokenize failure line (`Tokenization failed: <file>: <error>`) had been host-tested only
+since v1.49.17 because no tokenize failure had been provoked on the device. It also noted
+that the `PrototypeStore` KDoc still named the removed `HISTORY_MAX` constant. This round
+closes the three code items and provokes the failure path on the emulator.
+
+### 2. What was investigated
+`TokenizeJob.kt` (`active`, `begin`, `progress`, `requestCancel`, `statusLine`),
+`TrainingScreen.kt` (`tokenizeRaw()`, the raw picker callback, `refresh()`),
+`Tokenizer.encodeFileParallel` and the Rust `encode_file_streaming_fmt` (opens the input first
+with `open <path>: <error>`, writes `<out>.tmp`, removes it on error), `PrototypeStore.kt`
+KDoc, `appcore/src/protohistory.rs` (`MAX = 12`) and `TokenizeJobTest.kt`.
+
+### 3. What changes were implemented
+- `TokenizeJob.kt` (136 lines, was 127): `fun isRunning(s: State = state): Boolean =
+  s.phase == Phase.RUNNING`; `active` is `isRunning()`; `progress()` and `requestCancel()` use
+  `isRunning(s)`.
+- `TrainingScreen.kt` (627 lines, was 626): `refresh()` reads
+  `val running = TokenizeJob.isRunning(job)` once for the Cancel button and
+  `tokenizeRawBtn.isEnabled = !running`; `srcTotal = (srcFile?.length() ?: srcDoc?.length()
+  ?: 0L).coerceAtLeast(0L)`.
+- `PrototypeStore.kt` (124 lines, was 123): KDoc names 12 runs (`MAX` in
+  `appcore/src/protohistory.rs`).
+- `TokenizeJobTest.kt` (259 lines, was 242): new `isRunningIsTrueOnlyForTheRunningPhase`
+  (14 → 15 tests).
+- `app/build.gradle.kts`: versionCode 107, versionName 1.49.21; `dist/IMA-Trainer-1.49.21.apk`.
+
+### 4. Which files and components were affected
+Kotlin: `TokenizeJob.kt`, `TrainingScreen.kt`, `PrototypeStore.kt` (KDoc only); tests:
+`TokenizeJobTest.kt`; `app/build.gradle.kts`; `dist/IMA-Trainer-1.49.21.apk`; docs. No Rust,
+engine, tokenizer, storage or data-format change.
+
+### 5. Why the chosen implementation was appropriate
+One predicate in `TokenizeJob` removes the second copy of the one-job rule from the screen and
+keeps it next to the state it reads; `active` stays as the no-argument form. The picker
+expression with `?.` gives the same value for a file, a document or neither without the
+nested `if`/`else`. No behaviour change in the app. The failure path needed no code change:
+the parallel encoder reports the missing file with the path and the OS error and removes its
+`.tmp` file, and the screen already ends the job as FAILED, re-enables the button and adds no
+stream.
+
+### 6. What tests or checks were performed
+- Host JVM: 246 tests in 33 classes, 0 failed (`TokenizeJobTest` 15).
+- Build 553: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 27s, EXIT=0, `grep -c 'warning'` = 0, `grep -c '^w: '` = 0 (first run
+  passed).
+- Rust: not re-run (no Rust file changed since v1.49.19); `appcore/` stays at 85 host tests,
+  `ima_core` 0.21.1; `tokenizer/` unchanged.
+- APK: 12,637,421 B, SHA-256 `398fad479b965bacb4093dd586055a687d2445e2d5a97a59d2835fc022c6934f`, versionCode 107 / 1.49.21, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.20; `AndroidManifest.xml`,
+  `classes.dex` (9,028,692 B, was 9,028,532), `baseline.prof` (2,459 B, was 2,445) and
+  `META-INF/version-control-info.textproto` differ; all six library files in the APK are
+  byte-identical to v1.49.20.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.20 with its data): the v1.49.21 release APK (versionCode 107, 12,637,421 B) was installed with `adb install -r` over the v1.49.20 app (versionCode 106) on its data (checkpoint proto_1227_202129, 9 token streams: input.txt_95819.tokens, input.txt_92727.tokens, input.txt_68638.tokens, input.txt_8635.tokens, input.txt_10648.tokens, big_cancel.txt_26549.tokens and big_cancel.txt_2317.tokens 44.0 MB, input.txt_86849.tokens and auto_1227_094921.tokens 480,812 ids, vocabulary 11,262 tokens); the v1.49.20 launch check at 20:57:56 downloaded v1.49.21 (the card then read `Installed: v1.49.20 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.21 downloaded (12.1 MB, SHA-256 verified). Tap Install update.` / `Last check: 2026-12-27 20:57:56`), Check now at 21:02:02 served the cached APK (`Update v1.49.21 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.21 launch check at 21:02:30 and Check now at 21:03:49 showed `Installed: v1.49.21 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.21 (latest release: v1.49.21).`; Hardware card: `Computed by the Rust core: ima_core 0.21.1 (Rust).`; before the app was opened the script closed the boot-time ANR dialogs of Pixel Launcher and System UI (`Close app`), and Settings opened on attempt 2; Training tab, Token stream card before any job (fresh app process): `Tokenize raw file…` enabled, no `Cancel tokenization` button and no job line, 9 streams listed with `input.txt_95819.tokens` selected; the 26,769,456-byte raw file `big_cancel.txt` was on the device; `Tokenize raw file…` listed `[internal] input.txt (1.1 MB)` and `[internal] big_cancel.txt (25.5 MB)`; picking big_cancel.txt showed the job line `Tokenizing big_cancel.txt: 4.0 MB / 25.5 MB → 1803330 text tokens` (script t=6.2 s) and `Tokenize raw file…` read `enabled=false` during the job; a tap on the disabled button at t=10.6 s opened no picker (dialog absent) and the job continued with `Tokenizing big_cancel.txt: 12.0 MB / 25.5 MB → 5412105 text tokens`; `Cancel tokenization` was tapped: the job stopped, the job line became `Tokenization cancelled: big_cancel.txt (21.0 MB read, 9472514 text tokens)`, the Cancel button was gone 3.7 s after the tap, `Tokenize raw file…` read `enabled=true` again, the spinner still listed its 9 entries with the selected stream unchanged (`[internal] input.txt_95819.tokens (1.8 MB · ~480812 tokens)`) and no big_cancel stream was added; the Run control card's state line read `State: idle` (training state only); a normal tokenize of `input.txt` (1.1 MB) ran with the new selected stream `[internal] input.txt_29528.tokens (1.8 MB · ~480812 tokens)` and the job line `Tokenized input.txt: 479873 text tokens → input.txt_29528.tokens · parallel, 4 threads, 961 ms`, the spinner then listed 10 entries (the new stream first), `Tokenize raw file…` stayed enabled and no Cancel button was shown after the jobs; the v1.49.21 app then ran a fresh Quick run on that stream (`Start: fresh weights`, 32 chunks × 16 tokens): READY after 167 s, 3.55 tok/s, 4559 ms/chunk, unseen NLL 9.015 (uniform 9.329), checks 7/7, checkpoint `proto_1227_210851` (64.1 MB), history entry #1 `12-27 21:11` (the 14th run on the device; the stored history keeps the newest 12), the report read `RUN HISTORY (newest first, 12 runs)` and the Dashboard label `RUN HISTORY — newest first (6 runs)`; crash buffer 0 lines; the failure path was then provoked on the device in a follow-up probe on the same session: the main script's failed-tokenize block first found no `probe_fail.txt` in the picker (its boot-time push had failed while the storage was not ready yet — `adb shell ls` returned nothing at that moment), so the probe pushed a 4096-byte raw file `probe_fail.txt` again (`push rc 0`, `1 file pushed, 0 skipped … (4096 bytes)`), `Tokenize raw file…` then listed `[internal] input.txt (1.1 MB)`, `[internal] big_cancel.txt (25.5 MB)` and `[internal] probe_fail.txt (4.0 KB)`, the file was removed from the raw folder while the picker was open (`rm` → `removed`), its listed item was tapped and at t=3.3 s the job line read `Tokenization failed: probe_fail.txt: open /storage/emulated/0/Android/data/com.iqmax.ima/files/raw/probe_fail.txt: No such file or directory (os error 2)` with `Tokenize raw file… enabled='true'`, no Cancel button, the spinner still 10 entries with the selected stream unchanged (`input.txt_29528.tokens`), no probe_fail stream and no new stream entry, the Run control card's state line read `State: done` (training state only) and the crash buffer 0 lines; no `Tokenizing probe_fail.txt: 0 B → 0 text tokens` running line was captured for the failing job (it had already failed at the first dump, t=3.3 s; the `0 B` form was captured in v1.49.20 and is host-tested); arm64 and a physical phone were not tested.
+
+### 7. Results
+v1.49.21 released: commit `c88a506`, tag `v1.49.21`, release id `500370336`. The
+tokenize job has one running-phase rule, and the failure line was seen on the device for the
+first time: `Tokenization failed: probe_fail.txt: open /storage/emulated/0/Android/data/
+com.iqmax.ima/files/raw/probe_fail.txt: No such file or directory (os error 2)`. No behaviour
+change in the app.
+
+### 8. What remains unresolved
+- The running line of a failing job (`Tokenizing probe_fail.txt: 0 B → 0 text tokens`) was not
+  captured on the device (the job had already failed at the first dump, t=3.3 s); the `0 B`
+  form is host-tested and was captured in v1.49.20.
+- The `Tokenization failed: …` and `Tokenized: …` toasts are not in the UI dumps.
+- The `Tokenization is already running` toast is a guard only (the button is disabled while a
+  job runs); it was not exercised on the device.
+- The ` · cancelling…` job-line suffix was not captured on the device (host-tested; the
+  `Cancelling…` button text was captured in v1.49.20).
+- The automatic run's Stop during its tokenize step and the SAF (microSD) streaming cancel path
+  remain code-reviewed only.
+- `libima_tokenizer.so` still contains the old `nativeEncodeFile` export without a Kotlin caller.
+- Tapping `Install update` through the Android system installer was not exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.20: tokenize job running line with the source size, Tokenize button disabled during a job
 
 ### 1. What problem or opportunity was identified
