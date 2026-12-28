@@ -186,7 +186,7 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
 * `PrototypeStore` (`PrototypeStore.kt`): the only writer of the three saved files in
   `Engine.logsDir()`: `prototype.json` (`load`, `persist`), `prototype_history.json`
   (`loadHistory`, `saveHistory`, `appendHistory`, `historyEntry`,
-  `historyBeforeRun`, private `HISTORY_MAX = 12`) and `manual_check.json`
+  `historyBeforeRun`; the 12-entry cap is `MAX = 12` in `protohistory.rs` since v1.49.8) and `manual_check.json`
   (`loadManualCheck`, `saveManualCheck`). The unused path helpers `stateFile`, `historyFile` and
   `manualCheckFile` were removed in v1.49.19. `load` caches the result with the directory it came from
   (the cache never crosses directories) and turns a leftover `running` status into `interrupted`
@@ -389,7 +389,7 @@ values are described in the README; this is the call structure):
    `0 < tokens <= chunks × chunkTokens`).
 7. **Save and history**: `PrototypeStore.persist` writes `prototype.json` (result, per-chunk loss
    curves, candidates, checks, `finishedAt`, `previous`); a `ready` run is appended to
-   `prototype_history.json` first (`appendHistory`, at most `HISTORY_MAX = 12` entries, newest
+   `prototype_history.json` first (`appendHistory`, at most `MAX = 12` entries in `protohistory.rs`, newest
    first; `historyBeforeRun` seeds one entry from a saved ready result on first use).
 
 `start()` captures the key numbers of the last finished `ready` run in `prevSummary` (budget,
