@@ -5,6 +5,106 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.15: cancellable tokenization (Training-tab Cancel button, cancellable Rust file encoder, Stop during the automatic tokenize step)
+
+### 1. What problem or opportunity was identified
+The docs listed "tokenization has no cancel button" as a known limitation: a large raw file
+takes minutes on a phone and there was no way to stop it. The tokenize step of the automatic
+prototype also ignored Stop until the encode returned (vocabulary building and training
+already checked `cancelRequested`). The Training-tab job was a bare `thread {}` with no guard
+against a second start, and the 1.5 s refresh overwrote its progress line with `State: idle`.
+Streaming tokenization also used the shared `Tokenizer.handle`, which a vocabulary reload (or
+the automatic run's `Tokenizer.load`) frees, so a reload during a job could free the handle the
+job was encoding with.
+
+### 2. What was investigated
+`Tokenizer.kt`, `TrainingScreen.tokenizeRaw()` and `refresh()`, `AutoPrototype.tokenize()` and
+its cancel checks, `Tokenizer.load` call sites, `Native.kt` (`TokNative`, `EncodeProgress`), and
+the tokenizer crate's `encode_file_streaming_fmt` / `nativeEncodeFile` (`tokenizer/src/lib.rs`).
+The float-formatting idea for moving the remaining report texts to the core was dropped after
+a host probe: Java `%f` formats the shortest round-trip decimal digits with half-up ties and
+Rust formats the exact binary value with half-even ties (e.g. 0.0625 → Java `0.063`, Rust
+`0.062`; 1e300 differs in the digits after the leading 1), so those helpers stay Kotlin.
+
+### 3. What changes were implemented
+- `tokenizer/src/lib.rs` (1,230 lines, was 1,120): `encode_file_streaming_fmt`'s `progress`
+  callback returns `bool`; `false` returns `Err("cancelled")` and the existing error path removes
+  the `.tmp` file (the output is never created). `encode_file_streaming` wraps its void callback;
+  JNI `nativeEncodeFile` keeps `(JJ)V`; new JNI `nativeEncodeFileCancellable` calls
+  `onProgress(JJ)Z` (exception → treated as continue); both share `encode_file_jni`.
+- `Tokenizer.kt` (224 lines, was 163): `CANCELLED = "cancelled"`; `tokenizeStream` /
+  `tokenizeStreamTo(input, …, vocabPath, codeDomain, onProgress, cancelled)` load their own
+  handle from the vocabulary file and free it in `finally`; `encodeTo` checks `cancelled`
+  before each 256 KiB read and before the final piece; `encodeFileParallel(…, onProgress,
+  cancelled)` uses `nativeEncodeFileCancellable`; new top-level `TokenizeJob` (`begin`,
+  `progress`, `requestCancel`, `end(note)`).
+- `TrainingScreen.kt` (602 lines, was 567): `cancelTokBtn` (GONE unless a job runs), busy
+  guards, progress through `TokenizeJob`, `TokenizeJob.end` in the success and error paths,
+  `tokenizeLine()` shown by `refresh()` while the job runs; `tokenizeNote` field replaced by
+  `TokenizeJob.lastNote`.
+- `Auto.kt` (829 lines, was 823): `tokenize()` passes `cancelled = { cancelRequested }` to the
+  three encoder paths, uses the vocabulary path for the streaming paths and calls `checkCancel()`
+  before throwing an encode error, so a Stop ends the run as `stopped`.
+- `Native.kt` (63 lines, was 52): `EncodeProgressCancel`, `nativeEncodeFileCancellable`.
+- `app/build.gradle.kts`: versionCode 101, versionName 1.49.15; rebuilt `libima_tokenizer.so`;
+  `dist/IMA-Trainer-1.49.15.apk`.
+
+### 4. Which files and components were affected
+Rust: `tokenizer/src/lib.rs`. Kotlin: `Tokenizer.kt`, `TrainingScreen.kt`, `Auto.kt`,
+`Native.kt`; test: `TokenizeJobTest.kt` (new). Libraries:
+`jniLibs/{arm64-v8a,x86_64}/libima_tokenizer.so`. `app/build.gradle.kts`;
+`dist/IMA-Trainer-1.49.15.apk`; docs (README, CHANGELOG, DEVELOPMENT_LOG, PROJECT_STATUS,
+FEATURES, ARCHITECTURE, TESTING, RUST_MIGRATION).
+
+### 5. Why the chosen implementation was appropriate
+The progress callback is the one point every encoder batch passes; returning a boolean from
+it gives cancellation without a second JNI entry point in the hot path and keeps the existing
+`nativeEncodeFile` signature. A new export instead of changing `onProgress` to return a value
+keeps the old `EncodeProgress` callback working. Loading a private vocabulary handle per
+streaming job removes the shared-handle lifetime hazard without a lock around the whole job.
+`TokenizeJob` keeps the job state outside the screen, like `CheckpointJobs`, so a tab switch or
+an activity recreation still shows the progress line and the Cancel button.
+
+### 6. What tests or checks were performed
+- Rust tokenizer: `cargo test --release --offline --locked` in `tokenizer/` → 3 passed, 0
+  failed (new `cancelled_encode_stops_and_removes_partial_tmp`: 3 MiB input on 2 threads, cancel
+  at the first progress report → `Err("cancelled")`, `calls == 1`, bytes below the input size,
+  no output, no `.tmp`; the same input with a never-cancelling callback writes the whole
+  stream).
+- Libraries: `libima_tokenizer.so` rebuilt with NDK 28.2.13676358: arm64-v8a 549,888 B (+992),
+  x86_64 607,696 B (+2,112), 12 Java exports each (`llvm-nm -D`; `nativeEncodeFileCancellable`
+  new). `libima_engine.so` and `libima_core.so` unchanged.
+- Build 547: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 3m 29s, EXIT=0, 231 tests in 32 classes, 0 failed (`TokenizeJobTest` 4 tests),
+  `grep -c 'warning'` = 0. APK 12,632,673 B `4ead9fe2b94f2885b45f65bd910127981d13a2f29df935107f97aeeca86e3b44`, versionCode 101 / 1.49.15, cert
+  unchanged, packaged `libima_tokenizer.so` 549,888 / 607,696 B and `libima_core.so`
+  780,208 / 878,408 B (byte-identical to `jniLibs`).
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.14 with its data): the v1.49.15 release APK (versionCode 101, 12,632,673 B) was installed with `adb install -r` over the v1.49.14 app (versionCode 100) on its data (checkpoint proto_1227_144456, stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens); the v1.49.14 launch check at 15:45:24 downloaded v1.49.15 (`Update v1.49.15 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 15:46:24 served the cached APK (`Update v1.49.15 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.15 launch check at 15:46:42 and Check now at 15:48:01 showed `Installed: v1.49.15 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.15 (latest release: v1.49.15).`; Hardware card: `Computed by the Rust core: ima_core 0.20.0 (Rust).`; Training tab, token stream spinner: one entry `[internal] auto_1227_094921.tokens (1.8 MB · ~480812 tokens)`, no `Cancel tokenization` button before any job; a 26,769,456-byte raw file `big_cancel.txt` was pushed to the app's raw folder and `Tokenize raw file…` listed `[internal] input.txt (1.1 MB)` and `[internal] big_cancel.txt (25.5 MB)`; picking big_cancel.txt showed the `Cancel tokenization` button (script t=4.3 s, tapped at t=4.8 s; in a follow-up probe visible at 3.9 s, tapped at 4.1 s, gone at 8.6 s, 4.5 s after the tap): the job stopped, the spinner still listed only `[internal] auto_1227_094921.tokens` and kept it selected, no `big_cancel` stream was added; a normal tokenize of `[internal] input.txt (1.1 MB)` added `[internal] input.txt_86849.tokens (1.8 MB · ~480812 tokens)` and selected it (t=4.1 s; spinner then 2 entries); the `Cancel tokenization` button was gone after the jobs; a fresh Quick 32-chunk run started from the Dashboard trained on the new stream (`data: input.txt_86849.tokens`, `token stream: input.txt_86849.tokens (480,812 tokens, internal)`, `vocabulary: 11,262 tokens (reused existing)`): READY in 153 s → checkpoint `proto_1227_155827` (512 tokens, 3.70 tok/s, 4365 ms/chunk, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015, `✓ checkpoint: proto_1227_155827 · 64.1 MB · weights 32,000,000 B + manifest ok`); the report (5,096 characters, 87 lines) showed `AUTOMATIC CHECKS (7 / 7 passed)` and `RUN HISTORY (newest first, 8 runs)` with `#1  12-27 16:01 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.70 tok/s · proto_1227_155827 · loss masked to 11,262 ids` first; the Dashboard card label read `RUN HISTORY — newest first (6 runs)` and `Latest valid: proto_1227_155827`; the crash buffer was cleared at the start of the device session and was empty at the end (0 lines); follow-up probes: two unplanned full tokenizations of big_cancel.txt with the parallel encoder completed during probe attempts (the 25.5 MB file tokenizes in under ~12 s on the AVD), each wrote a 44.0 MB, ~11,539,448-token stream (`big_cancel.txt_2317.tokens`, `big_cancel.txt_26549.tokens`), so the spinner then listed 4 entries; these two streams stayed in the app's internal storage (no root on the AVD, no delete action) and the pushed raw file was removed from the AVD's raw folder; the `Tokenizing …` progress line, the `Cancelling…` button text, the `State: idle · tokenization cancelled` line and the toast were not captured in the dumps (the state line sits in the control card below the Token stream card, and on the next 1.5 s refresh it showed the stored training state `State: done` again); tapping `Install update` through the Android system installer was not exercised; arm64 and a physical phone were not tested.
+
+### 7. Results
+v1.49.15 released: commit `59cabc9`, tag `v1.49.15`, release id `500127954`. Raw-file
+tokenization can be cancelled from the Training tab and by Stop during the automatic run's
+tokenize step; the Rust file encoder stops at a progress report and removes its partial `.tmp`
+file. The Rust core (`ima_core` 0.20.0, 104 exports) and the C++ engine are unchanged; the
+remaining report text helpers stay Kotlin because Java and Rust float formats differ.
+
+### 8. What remains unresolved
+- The automatic run's Stop during its tokenize step was not exercised on the device (the AVD
+  always had a token stream that fitted the budget, so the automatic run never tokenized); the
+  flag is passed to the same three encoder paths that the Training-tab cancel test exercised,
+  and the Rust cancel path is host-tested.
+- The SAF (microSD) streaming cancel path (`tokenizeStreamTo`) was not exercised on the
+  device: the AVD's active storage target was internal storage, so the Training-tab tokenize
+  used the parallel native encoder.
+- The second-start refusal (toast `Tokenization is already running`) and the `Cancelling…`
+  button state were not captured on the device; `TokenizeJobTest` covers the job state.
+- The tokenizer crate's pre-existing warnings (`mut env` in two old exports, unused `carry`
+  field, unused `libc` dependency) remain; no new warnings were added.
+- Tapping `Install update` through the Android system installer was not exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.14: Rust core migration step 4l — report text helpers of the automatic prototype in the core
 
 ### 1. What problem or opportunity was identified
