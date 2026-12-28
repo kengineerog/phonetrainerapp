@@ -12,9 +12,11 @@ import org.junit.Test
  * label, the `Histogram` fallback title), and `germanDefaultLocaleKeepsDotDecimals` sets
  * `Locale.GERMANY` (restored in `finally`) and checks that the text still uses the dot decimal.
  * Since v1.49.36 (6th and 7th tests): `rowTextIsOneRuleForDrawingAndDescription` checks the
- * [ChartText.rowLabel] / [ChartText.rowValue] helpers the view draws with, and the zero total
- * reads `no data yet` (the five zeros before a run); `lineWithNonFiniteValueSaysSo` checks the
- * `not a finite value` text for NaN and infinite values.
+ * shared row text ([ChartText.rowLabel], [ChartText.rowValue] and [ChartText.row]) the view
+ * draws with, and that `bars()` is the joined `row()` texts; the zero total reads `no data yet`
+ * (the five zeros before a run); `lineWithNonFiniteValueSaysSo` checks the `not a finite value`
+ * text for NaN and infinite values. (The views themselves need the Android canvas, so the host
+ * test pins the text they call, not their drawing calls.)
  */
 class ChartTextTest {
     @Test
@@ -55,6 +57,12 @@ class ChartTextTest {
         assertEquals("512 (100%)", ChartText.rowValue(512, 512))
         assertEquals("1 (33%)", ChartText.rowValue(1, 3))
         assertEquals("193 (39%)", ChartText.rowValue(193, 497))
+        assertEquals("0 (0%)", ChartText.rowValue(0, 0))
+        val labels = listOf("fixed/0", "1 cycle", "2 cycles")
+        val values = intArrayOf(0, 512, 48)
+        assertEquals("1 cycle: 512 (91%)", ChartText.row(labels, 1, 512, 560))
+        assertEquals(ChartText.bars("Depth", labels, values),
+            "Depth: " + (0 until values.size).joinToString(", ") { i -> ChartText.row(labels, i, values[i], 560) })
     }
 
     @Test

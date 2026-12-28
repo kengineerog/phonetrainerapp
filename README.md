@@ -258,7 +258,8 @@ Kotlin object `CoreNative.kt`):
   `0 (0%)` rows); a series value that is NaN or infinite reads `not a finite value`; each
   Training histogram heading is one literal; the Experiments chart title is `loss next-token per
   chunk` (was `arm A`). `ChartTextTest` 7 tests (+2); 286 JVM tests in 35 classes (was 284);
-  drawing, stored values, the report text and the native libraries are unchanged. On the AVD
+  drawing elsewhere, stored values, the report text and the native libraries are unchanged (the
+  Experiments chart draws its new corner title; before it was `arm A`). On the AVD
   `uiautomator dump` read `no data yet` for the four Training charts before a run and the full
   rows after one Quick run.
 * **Charts have screen-reader text (`ChartText`, v1.49.35).** `LineChartView` and `BarHistView` drew
