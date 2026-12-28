@@ -5,6 +5,116 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.29: stamp the result cache, one immutable card-cache entry
+
+### 1. What problem or opportunity was identified
+The v1.49.28 audit queued three items behind the history stamp. (1) The `prototype.json` cache
+in `PrototypeStore.load`/`persist` was keyed on the directory path only, so an external
+rewrite of the saved result was never read again in the same process — the same class of gap
+that the history stamp closed for the card. (2) The card cache was three separate `@Volatile`
+fields (`cardCacheFor`, `cardCacheStamp`, `cardCacheValue`), so a concurrent reader could see
+a torn result/stamp pair. (3) The static caches were not reset in test teardown, so a
+temporary directory could stay cached after a test class finished.
+
+### 2. What was investigated
+`PrototypeStore.kt` (`cachedDir`/`cachedResult`, `load(dir)`, `persist(dir, jo)`,
+`loadHistory`, `historyStamp(ctx/dir)`, the private read helpers), `PrototypeReport.kt` (the
+three cache fields, `cardFresh`, `cardState(ctx)`/`cardState(dir, live)`, the
+`historyStamp` call), the `@After` hooks of `PrototypeStoreTest` (`removeDirs`) and
+`PrototypeTextTest` (`restoreDefaults`), and the v1.49.28 audit notes.
+
+### 3. What changes were implemented
+- `PrototypeStore.kt` (166 lines, was 138): shared synchronized `fileStamp(dir, name)`
+  (`none` when the file does not exist, else `lastModified:length`); `historyStamp(dir)`
+  delegates to it. `load(dir)` computes the stamp of `prototype.json` first and returns the
+  cached result only when directory path, stamp and result all match; on a missing file with
+  this directory cached it calls `clearCache()` and returns `null`; it stores the stamp with
+  the result. `persist(dir, jo)` writes first, then stores result and stamp. `clearCache()`
+  resets the three fields. KDoc names the blind spot (an equal-length rewrite inside one
+  filesystem timestamp tick is not detected).
+- `PrototypeReport.kt` (519 lines, was 517): `private class CardEntry(val forResult:
+  JSONObject, val stamp: String, val value: CardState)` and one `@Volatile private var
+  cardCache: CardEntry?` replace the three fields; `cardFresh(cachedFor: JSONObject?,
+  cachedStamp: String, r: JSONObject, stamp: String)`; `cardState(dir)` reads the entry once,
+  returns `cached.value` when fresh, else publishes a new entry; `clearCardCache()`.
+- `PrototypeTextTest.kt` (1,305 lines, was 1,263): +1 test
+  `cardStateRebuildsWhenTheSavedResultFileChanges` (ready result + 3-entry history → ready,
+  total 3, rows 3; external rewrite of `prototype.json` to stopped → state stopped, badge
+  STOPPED, the same history rows and redraw key; the next call returns the same card
+  instance); `restoreDefaults()` now calls `PrototypeReport.clearCardCache()` and
+  `PrototypeStore.clearCache()`. 80 → 81 tests.
+- `PrototypeStoreTest.kt` (211 lines, was 180): +1 test
+  `resultCacheRereadsAnExternallyChangedResultFile` (`fileStamp` `none` before the file
+  exists; stopped file → cache hit returns the same object; rewritten ready+trainedTokens file
+  → new object and a different stamp; `persist` → same object; external error file → read;
+  deleted file → `null`; a new file → read); `removeDirs()` now calls
+  `PrototypeStore.clearCache()`. 11 → 12 tests.
+- `app/build.gradle.kts`: versionCode 115, versionName 1.49.29; `dist/IMA-Trainer-1.49.29.apk`.
+- Emulator harness (outside the repo): `goto_settings` and `goto_dashboard` of the runner
+  start with `cmd statusbar collapse`. In the run the first Settings attempt still read the open
+  shade (a System UI ANR dialog was on top when the collapse ran) and its tap opened Settings'
+  Safety Center page; I brought the app to the front with `am start -n
+  com.iqmax.ima/.MainActivity` from the host, and the Settings tab opened on attempt 7.
+
+### 4. Which files and components were affected
+Kotlin: `PrototypeStore.kt`, `PrototypeReport.kt`; tests `PrototypeTextTest.kt`,
+`PrototypeStoreTest.kt`; `app/build.gradle.kts`; `dist/IMA-Trainer-1.49.29.apk`; docs. No
+Rust, engine, tokenizer, storage or format change (all native libraries byte-identical to
+v1.49.28).
+
+### 5. Why the chosen implementation was appropriate
+One `stat` per `load` is cheap and matches the history stamp the card cache already uses; one
+shared `fileStamp(dir, name)` keeps both caches consistent with a single definition. The
+cache fields in both stores are written and read as one unit: `PrototypeStore` holds its lock
+in `load`, `persist` and `clearCache`, and `PrototypeReport` publishes one immutable
+`CardEntry` through one `@Volatile` field, so a reader never sees a new result with an old
+stamp (or the reverse). `persist` writes the file before it stores the stamp, so the cached
+stamp always describes the file on disk. The `clearCache`/`clearCardCache` helpers are
+internal and test-only, so test teardown is deterministic without changing any public API.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 85 passed, 0 failed (no
+  Rust file changed; `libima_core.so` unchanged: arm64-v8a 782,712 B `39cf78a7…`, x86_64
+  879,656 B `97842837…`, 104 exports each).
+- Host JVM: 275 tests in 34 classes, 0 failed (`PrototypeTextTest` 81, `TokenizeJobTest` 15,
+  `ExperimentReportTest` 12, `ConfigSplitIndexTest` 12, `PrototypeStoreTest` 12,
+  `TokenStreamsTest` 10, `CoreHistoryTest` 8, `FmtBytesTest` 4, `DownloadTextTest` 4).
+- Build 561: `./gradlew --no-daemon testDebugUnitTest assembleRelease`. BUILD SUCCESSFUL in
+  2m 6s, EXIT=0, `grep -c 'warning:'` = 0, `grep -c '^w: '` = 0.
+- APK: 12,651,533 B, SHA-256 `3692f8c2e19b37dd4ad802065c96a4ecfa790a33b67f705b8e36f98760d4862c`, versionCode 115 / 1.49.29, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.28; `AndroidManifest.xml`,
+  `classes.dex` (9,040,728 B, was 9,039,404), `assets/dexopt/baseline.prof` (2,441 B, was
+  2,458), `assets/dexopt/baseline.profm`, `META-INF/version-control-info.textproto` differ;
+  `libima_core.so`, `libima_engine.so` and `libima_tokenizer.so` byte-identical to v1.49.28.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.28 with its data): the AVD held v1.49.28 (versionCode 114) and its data (latest valid checkpoint proto_1228_030757, 3,495 tokens trained; the data stream input.txt_72666.tokens 480,812 tokens and the vocabulary 11,262 tokens recorded in the v1.49.28 run, unchanged); boot 76 s; at cold start the script's launch dialog loop tapped `Close app` once on a dialog (the log does not record the process name; a `system ui isn't responding` dialog appeared during the first Settings attempt and was closed the same way); the notification shade was open on the first Settings attempt (the runner read `Display brightness`, `Wi-Fi`, …; the update notification text itself was not read this time) and its tap on a `Settings` text in the shade opened Settings' Safety Center page (`Device may be at risk` / `See alerts` / `Device unlock` / `Set a screen lock`), which stayed in front on attempts 2–6; the runner then started the activity again (`adb shell am start -n com.iqmax.ima/.MainActivity` → `Activity not started, its current task has been brought to the front`) and the app's Settings tab opened on attempt 7; the v1.49.28 Settings tab then read `Installed: v1.49.28 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.29 downloaded (12.1 MB, SHA-256 verified). Tap Install update.` / `Last check: 2026-12-28 03:37:35` (the first read after this already showed the ready text, so the `Downloading` state was not observed), Check now at 03:43:07 read the cached `Update v1.49.29 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.` (no new download); the runner then installed the released APK with `adb install -r` (`Performing Streamed Install` / `Success`; the `Install update` button itself was not tapped); afterwards `versionCode=115 minSdk=29 targetSdk=36`, `versionName=1.49.29`; the v1.49.29 launch check at 03:43:30 and Check now at 03:44:42 read `Installed: v1.49.29 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.29 (latest release: v1.49.29).`; the Hardware card read `Computed by the Rust core: ima_core 0.23.0 (Rust).`; the data-access probe in the log recorded `adb root -> adbd cannot run as root in production builds` and `run-as -> run-as: package not debuggable: com.iqmax.ima`, so the runner could not write the app's private `prototype.json`; the Dashboard before the run showed Latest valid `proto_1228_030757` (3,495 tokens trained), budget `Quick: 32 chunks × 16 tokens (512 tokens)` and heading `RUN HISTORY — newest 6 of 15 runs` with rows #1 `12-28 03:10 · Quick 32 chunks · from proto_1228_022253 (2,998 tokens before)` to #6 `12-27 23:43 · Quick 32 chunks · from proto_1227_233203 (512 tokens before)`; one continue Quick run then reached READY in 175 s (start text named `load proto_1228_030757 (3,495 tokens trained)`), the result card showed checkpoint `proto_1228_034721` (3,992 tokens trained), `unseen: NLL 8.608 (12.42 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`, `probe: same 128 tokens at token 4,007: NLL 8.852 before training → 8.619 after (0.233 lower)` and `vs previous Quick run (32 chunks): next-token loss +0.000 · loss EMA −0.062 · top-1 accuracy −1.6% · unseen NLL −0.219 · probe gain +0.314 · speed −0.15 tok/s`; the Dashboard after the run showed heading `RUN HISTORY — newest 6 of 16 runs` with rows #1 `12-28 03:50 · Quick 32 chunks · from proto_1228_030757 (3,495 tokens before)`, #2 `12-28 03:10 · Quick 32 chunks · from proto_1228_022253 (2,998 tokens before)` to #6 `12-28 00:45`; the report dialog showed 6,801 characters in 112 lines, `training: 32 chunks · 497 tokens of max 512 (chunks stop at EOS) · 3.44 tok/s · 4555 ms/chunk · starts at token 3,495 · loss masked to 11,262 of 256,000 ids`, `RUN HISTORY (newest first, 16 runs)` and 16 rows (#16 `12-27 17:10 · Quick 32 chunks · fresh weights`, checkpoint proto_1227_170825); the crash buffer was empty at the end of the run; the AVD now holds v1.49.29 (versionCode 115) with 16 history entries and latest valid checkpoint proto_1228_034721; emulator killed, qemu 0.
+
+### 7. Results
+v1.49.29 released: commit `8df4313`, tag `v1.49.29`, release id `500774041`. The
+result cache keys on the directory and the stamp of `prototype.json`; the card cache is one
+immutable `CardEntry`; both test classes reset the static caches in teardown; `PrototypeTextTest`
+has 81 tests, `PrototypeStoreTest` 12; 275 JVM tests in 34 classes.
+
+### 8. What remains unresolved
+- The external rewrite of `prototype.json` was not run on the device: the AVD image is
+  `google_apis_playstore` (no `adb root`) and the release app is not debuggable (`run-as` is
+  refused; the log records the probe), so the runner cannot write the app's private files.
+  The path is covered by the host tests with real files and the real core; the device run
+  shows the normal flow (heading before and after a Quick run).
+- Emulator harness: the first Settings attempt still tapped a `Settings` text in the open
+  shade and opened Settings' Safety Center page; the run needed a host-side `am start` to
+  bring the app back. The next harness change is to start each Settings / Dashboard attempt
+  with `am start` (or check the focused package), so the runner recovers by itself.
+- An equal-length rewrite of either saved file inside one filesystem timestamp tick is not
+  detected by the stamp (named in the KDoc).
+- Priority 1 (physical phone), 2 (a learning lever beyond the current 1-bit prototype) and 3
+  (the declared-tensor list) remain open; the Android emulator runs x86_64 under translation,
+  and arm64 and a physical phone were not tested.
+- As before: the `Install update` button and the system installer screen (installed with
+  `adb install -r`), the ANR dialog's process name and the remaining not-exercised paths
+  listed in TESTING were not exercised.
+
+---
+
 ## 2026-12-28 — v1.49.28: key the card cache on the history-file stamp
 
 ### 1. What problem or opportunity was identified
