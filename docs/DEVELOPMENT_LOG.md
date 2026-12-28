@@ -5,6 +5,87 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.39: one fmtUs formatter for every number and hex fingerprint, all seven screens under de-DE
+
+### 1. What problem or opportunity was identified
+v1.49.34 moved the screen numbers to `fmtUs` (`Locale.US`) but left a named queue item: 40 direct
+`String.format(Locale.US, ...)` calls in `Auto.kt` (8), `PrototypeCard.kt` (11),
+`PrototypeFormat.kt` (10), `PrototypeHistoryText.kt` (10) and `ExperimentReport.kt` (1), plus two
+`"%02x".format(it)` hex fingerprints (`StreamIdentity.kt`, `Update.kt`), still formatted on their
+own. The de-DE check of v1.49.34 covered only the Dashboard on the device; the other six screens
+were unverified under a decimal-comma locale. This round closes both: one formatter for every
+number and fingerprint, and a device read of all seven screens under de-DE.
+
+### 2. What was investigated
+All `.format(` and `String.format` calls in `app/src/main`; Java's `Formatter` behaviour under
+non-Latin-digit locales (a quick `java` run showed `%d` / `%.1f` print Arabic-Indic or Devanagari
+digits on `ar-EG` / `hi-IN-u-nu-deva` while `%x` stays ASCII `ab`); the `Locale` imports of the
+six files; the docs notes that still named the 40 calls as open (ARCHITECTURE, FEATURES).
+
+### 3. What changes were implemented
+- The 40 direct calls became `fmtUs(...)`; `import java.util.Locale` is removed in `Auto.kt`,
+  `PrototypeCard.kt` and `PrototypeFormat.kt` (kept in `ExperimentReport.kt` and
+  `PrototypeHistoryText.kt` for `SimpleDateFormat(..., Locale.US)`).
+- `StreamIdentity.kt` and `Update.kt`: `"%02x".format(it)` → `fmtUs("%02x", it)`.
+- `Ui.kt` `fmtUs` KDoc: the only direct `String.format` call in `app/src/main`;
+  `PrototypeFormat.kt` KDocs name `fmtUs`.
+- `FmtBytesTest` 6th test `usLocaleFormattingKeepsAsciiDigitsAndHexOnALocalizedPhone`;
+  `app/build.gradle.kts` versionCode 125 / 1.49.39; `dist/IMA-Trainer-1.49.39.apk`.
+- Harness (outside the repo): `emu1539.py` = `emu1538.py` with the v1.49.39 checks; new
+  `loc1539.py` sets the app locale de-DE, restarts the app and reads all seven tabs, then clears it.
+
+### 4. Which files and components were affected
+Kotlin: `Auto.kt`, `PrototypeCard.kt`, `PrototypeFormat.kt`, `PrototypeHistoryText.kt`,
+`ExperimentReport.kt`, `StreamIdentity.kt`, `Update.kt`, `Ui.kt`; test `FmtBytesTest.kt`;
+`app/build.gradle.kts`; `dist/IMA-Trainer-1.49.39.apk`; docs. No change in the screens' code, the
+Rust core, the engine, the tokenizer, the layout or any stored format (all native libraries
+byte-identical to v1.49.38).
+
+### 5. Why the chosen implementation was appropriate
+`fmtUs` already existed and was already the single owner of the screen number format; routing the
+remaining call sites through it is a mechanical, text-preserving change that makes the rule
+checkable by one grep (`String.format` only in `Ui.kt`). The new test pins the reason the rule
+matters beyond Germany: on locales with non-ASCII digits the default formatter prints non-ASCII
+digits (or worse for a hex fingerprint), while `fmtUs` stays ASCII. No API, format or stored value
+changes, so no migration is needed.
+
+### 6. What tests or checks were performed
+- Host JVM: 289 tests in 35 classes, 0 failed (`FmtBytesTest` 6, `PrototypeTextTest` 83,
+  `ChartTextTest` 9, `ExperimentReportTest` 12).
+- Build 571: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  3m 32s on the first run, EXIT=0, 0 warnings; log `g1539_first.log`.
+- APK: 12,657,577 B (was 12,658,637), SHA-256 `a1ac35d06447abf35bb87265191f0bf67742b12d28385a3ce1ecb561290686be`, versionCode 125 / 1.49.39; 891
+  entries; changed vs v1.49.38: `AndroidManifest.xml`, `classes.dex` (9,047,032 B, was
+  9,048,088), `assets/dexopt/baseline.prof` (2,181 B, was 2,186),
+  `META-INF/version-control-info.textproto`; all six `.so` files and `baseline.profm`
+  byte-identical.
+- Rust: no Rust file changed (85 tests, last run in v1.49.30); Rust core 8,223 lines.
+- Emulator (main AVD `ima_test`, API 37, x86_64; the AVD had v1.49.38 with its data): the AVD held v1.49.38 (versionCode 124) and its data (latest valid checkpoint proto_1228_103335, 8,465 tokens trained; the runner printed history rows #1–#6; data stream input.txt_72666.tokens 480,812 tokens and vocabulary 11,262 tokens, hash 69afe6f26e40, reused unchanged; app locale []); boot 68 s; at cold start the script's launch dialog loop tapped `Close app` once; **install:** `adb install -r` printed `Performing Streamed Install` / `Success` and the app read `versionCode=125` / `versionName=1.49.39`; **Settings tab:** attempt 1 read the open notification shade (`Display brightness`, `Wi-Fi` …), attempt 2 opened Settings, which already showed `Installed: v1.49.39 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.39 (latest release: v1.49.39).` / `Last check: 2026-12-28 11:04:23` (launch check wait 5.0 s); Check now read the same line (`Last check: 2026-12-28 11:07:12`, 5.2 s, `saw Downloading=False`, Settings re-opened 0 times); **chart descriptions before a run:** the Dashboard auto card restored the saved result and its chart node read `next-token loss per chunk: 32 points, last 8.978, min 8.061, max 10.767` in the `content-desc` attribute; the Training tab (fresh process) read `next-token loss per chunk: no data yet`, `loss EMA: no data yet`, `Recurrent depth distribution: no data yet` and `ACL scope distribution: no data yet`; the Experiments tab read `next-token loss per chunk: no data yet`; **one Quick run:** Start mode `continue from a checkpoint`, `Latest valid: proto_1228_103335`; `RUNNING` at t=16 s; the mid-run probe at t=48 s read `next-token loss per chunk: 10 points, last 9.258, min 8.702, max 9.553`; `READY` at t=215 s (card: `budget: Quick (32 chunks)` / `start: continued from proto_1228_103335 (8,465 tokens trained before this run)` / `data: input.txt_72666.tokens` / `vocabulary: 11,262 tokens (reused existing)` / `training: 32 chunks · 497 tokens of max 512 (chunks stop at EOS)` · 2.75 tok/s · 5687 ms/chunk / `checkpoint: proto_1228_111304 · 64.1 MB · weights 32,000,000 B + manifest ok` / `unseen: NLL 8.547 (12.33 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`); after READY the Dashboard chart node read `next-token loss per chunk: 32 points, last 8.547, min 6.061, max 9.663`, and the Training tab read `next-token loss per chunk: 32 points, last 8.547, min 6.061, max 9.663`, `loss EMA: 32 points, last 15.810, min 8.675, max 16.799`, `Recurrent depth distribution: fixed/0: 0 (0%), 1 cycle: 192 (39%), 2 cycles: 80 (16%), 3 cycles: 53 (11%), 4 cycles: 172 (35%)` and `ACL scope distribution: word: 195 (39%), phrase: 134 (27%), sentence: 21 (4%), paragraph: 147 (30%), block: 0 (0%)`; the first history row read `#1 12-28 11:16 · Quick 32 chunks · from proto_1228_103335 (8,465 tokens before) / 497 tokens · EMA 15.680 · next 9.060 · top-1 1.6% · eval 8.547 / 2.75 tok/s · proto_1228_111304 · loss masked to 11,262 ids · probe 9.120→8.644` (heading `RUN HISTORY — newest 6 of 26 runs`); `A11Y_VERDICT dash_after=True dash_mid=True train_before=True train_after_lines=True train_after_hists=True exp=True ok=True`; crash buffer 0 lines, 0 app entries, no FATAL.
+- Locale check (outside the repo, `loc1539.py`): `cmd locale set-app-locales com.iqmax.ima --user 0 --locales de-DE` gave `Locales for com.iqmax.ima for user 0 are [de-DE]`; after a force-stop and restart each tab was opened and its texts read with `uiautomator dump` plus one or two swipes (Dashboard 35 texts, Training 69, Hardware 50, Experiments 29, Checkpoints 42, Vocabulary 31, Settings 29): no comma-decimal number and no non-ASCII digit on any tab (the only comma hits on Hardware were CPU core index lists, `P-cores: [0,1] · E-cores: [2,3]` and `primary workers (Gigatoken): [0,1]`, not decimal numbers); the values read with dots: Dashboard `✓ vocabulary: 11,262 tokens loaded · hash 69afe6f26e40`, `0 / ∞ · session 0.0 s`, `engram hit 0.0%`, `top-1 0.00% · MTP top-1 0.00%` / `scope 0.0% · boundary 0.0% · conf 0.00`, `0.000 tok/s · 0 ms/token`; Training `Learning-rate scale (flipScale; 1.0 = original bases)` with `1.0× (default)`, idle live metrics `0.000e+00` and `0.00%`; Hardware `free 4.28 GB of 9.70 GB`, `RAM total 3.82 GB · available 2.20 GB`, `used 1.60 GB of 3.82 GB`, `core freq kHz: [2307282,2245954,2395281,2194597]`; Experiments `Chunks per arm (1..256), then tokens per chunk`; Checkpoints `PROTO_1228_111304 · VALID LAYOUT`; Vocabulary `CONSTRUCT VOCABULARY (256,000 TOKENS)` and `Target is fixed at 256,000 (16 special + 256 byte tokens + 255,728 merges)`; Settings `Installed: v1.49.39 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.39 (latest release: v1.49.39)`; a second combined scan of 173 texts (Dashboard, Training and a repeat of the other tabs) found 0 comma-decimals and 0 non-ASCII digits; clearing the locale (`--locales \"\"` → `[]`) and restarting read the Dashboard dot rows `0 / ∞ · session 0.0 s`, `0.000 tok/s · 0 ms/token` and `0.00e+00`
+- Screenshots: the harness screenshots (`shot1539_dash_before.png`, `shot1539_train_before.png`, `shot1539_exp.png`, `shot1539_dash_mid.png`, `shot1539_dash_after.png`, `shot1539_train_after.png`, all outside the repo) show the top of each screen; v1.49.39 changes no drawn text, so no new chart screenshot was taken this round (the chart states were seen in v1.49.38, see that release); the de-DE check read the screen text from `uiautomator dump`, not from screenshots
+
+### 7. Results
+v1.49.39 released: code commit `6d831f2`, tag `v1.49.39`, release id `501332176`; dist commit
+`2cc0aba` carries `dist/IMA-Trainer-1.49.39.apk` (12,657,577 B). Build 571 passed on the first run
+in 3m 32s with 289 tests in 35 classes and 0 warnings. `grep -rn 'String.format' app/src/main`
+now finds the helper body in `Ui.kt` only plus its KDoc. On the AVD the AVD held v1.49.38 (versionCode 124) and its data (latest valid checkpoint proto_1228_103335, 8,465 tokens trained; the runner printed history rows #1–#6; data stream input.txt_72666.tokens 480,812 tokens and vocabulary 11,262 tokens, hash 69afe6f26e40, reused unchanged; app locale []); boot 68 s; at cold start the script's launch dialog loop tapped `Close app` once; **install:** `adb install -r` printed `Performing Streamed Install` / `Success` and the app read `versionCode=125` / `versionName=1.49.39`; **Settings tab:** attempt 1 read the open notification shade (`Display brightness`, `Wi-Fi` …), attempt 2 opened Settings, which already showed `Installed: v1.49.39 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.39 (latest release: v1.49.39).` / `Last check: 2026-12-28 11:04:23` (launch check wait 5.0 s); Check now read the same line (`Last check: 2026-12-28 11:07:12`, 5.2 s, `saw Downloading=False`, Settings re-opened 0 times); **chart descriptions before a run:** the Dashboard auto card restored the saved result and its chart node read `next-token loss per chunk: 32 points, last 8.978, min 8.061, max 10.767` in the `content-desc` attribute; the Training tab (fresh process) read `next-token loss per chunk: no data yet`, `loss EMA: no data yet`, `Recurrent depth distribution: no data yet` and `ACL scope distribution: no data yet`; the Experiments tab read `next-token loss per chunk: no data yet`; **one Quick run:** Start mode `continue from a checkpoint`, `Latest valid: proto_1228_103335`; `RUNNING` at t=16 s; the mid-run probe at t=48 s read `next-token loss per chunk: 10 points, last 9.258, min 8.702, max 9.553`; `READY` at t=215 s (card: `budget: Quick (32 chunks)` / `start: continued from proto_1228_103335 (8,465 tokens trained before this run)` / `data: input.txt_72666.tokens` / `vocabulary: 11,262 tokens (reused existing)` / `training: 32 chunks · 497 tokens of max 512 (chunks stop at EOS)` · 2.75 tok/s · 5687 ms/chunk / `checkpoint: proto_1228_111304 · 64.1 MB · weights 32,000,000 B + manifest ok` / `unseen: NLL 8.547 (12.33 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`); after READY the Dashboard chart node read `next-token loss per chunk: 32 points, last 8.547, min 6.061, max 9.663`, and the Training tab read `next-token loss per chunk: 32 points, last 8.547, min 6.061, max 9.663`, `loss EMA: 32 points, last 15.810, min 8.675, max 16.799`, `Recurrent depth distribution: fixed/0: 0 (0%), 1 cycle: 192 (39%), 2 cycles: 80 (16%), 3 cycles: 53 (11%), 4 cycles: 172 (35%)` and `ACL scope distribution: word: 195 (39%), phrase: 134 (27%), sentence: 21 (4%), paragraph: 147 (30%), block: 0 (0%)`; the first history row read `#1 12-28 11:16 · Quick 32 chunks · from proto_1228_103335 (8,465 tokens before) / 497 tokens · EMA 15.680 · next 9.060 · top-1 1.6% · eval 8.547 / 2.75 tok/s · proto_1228_111304 · loss masked to 11,262 ids · probe 9.120→8.644` (heading `RUN HISTORY — newest 6 of 26 runs`); `A11Y_VERDICT dash_after=True dash_mid=True train_before=True train_after_lines=True train_after_hists=True exp=True ok=True`; crash buffer 0 lines, 0 app entries, no FATAL. Locale check: `cmd locale set-app-locales com.iqmax.ima --user 0 --locales de-DE` gave `Locales for com.iqmax.ima for user 0 are [de-DE]`; after a force-stop and restart each tab was opened and its texts read with `uiautomator dump` plus one or two swipes (Dashboard 35 texts, Training 69, Hardware 50, Experiments 29, Checkpoints 42, Vocabulary 31, Settings 29): no comma-decimal number and no non-ASCII digit on any tab (the only comma hits on Hardware were CPU core index lists, `P-cores: [0,1] · E-cores: [2,3]` and `primary workers (Gigatoken): [0,1]`, not decimal numbers); the values read with dots: Dashboard `✓ vocabulary: 11,262 tokens loaded · hash 69afe6f26e40`, `0 / ∞ · session 0.0 s`, `engram hit 0.0%`, `top-1 0.00% · MTP top-1 0.00%` / `scope 0.0% · boundary 0.0% · conf 0.00`, `0.000 tok/s · 0 ms/token`; Training `Learning-rate scale (flipScale; 1.0 = original bases)` with `1.0× (default)`, idle live metrics `0.000e+00` and `0.00%`; Hardware `free 4.28 GB of 9.70 GB`, `RAM total 3.82 GB · available 2.20 GB`, `used 1.60 GB of 3.82 GB`, `core freq kHz: [2307282,2245954,2395281,2194597]`; Experiments `Chunks per arm (1..256), then tokens per chunk`; Checkpoints `PROTO_1228_111304 · VALID LAYOUT`; Vocabulary `CONSTRUCT VOCABULARY (256,000 TOKENS)` and `Target is fixed at 256,000 (16 special + 256 byte tokens + 255,728 merges)`; Settings `Installed: v1.49.39 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.39 (latest release: v1.49.39)`; a second combined scan of 173 texts (Dashboard, Training and a repeat of the other tabs) found 0 comma-decimals and 0 non-ASCII digits; clearing the locale (`--locales \"\"` → `[]`) and restarting read the Dashboard dot rows `0 / ∞ · session 0.0 s`, `0.000 tok/s · 0 ms/token` and `0.00e+00`
+
+### 8. What remains unresolved
+- TalkBack speech itself was not heard (the accessibility tree is read with `uiautomator dump`).
+- A non-finite series (the drawn and spoken `not a finite value` text) and the Experiments chart with
+  data remain host-tested/code-reviewed only; a 320dp view of the longer title was not seen.
+- The non-ASCII digit protection is host-tested (`ar-EG`, `hi-IN-u-nu-deva`); the emulator check ran
+  with de-DE only.
+- `LineChartView.title` is still one string for the drawn corner label and the accessible name.
+- Priority 1 (physical phone), 2 (a learning lever beyond the current 1-bit prototype) and 3 (the
+  declared-tensor list) remain open; arm64 and a physical phone were not tested.
+- The earlier queue remains open: the repeated emulator paragraph in the docs, and the v1.49.33
+  design notes.
+- As before: the `Install update` button and the system installer screen (installed with
+  `adb install -r`), and the remaining not-exercised paths in TESTING.
+
+---
+
 ## 2026-12-28 — v1.49.38: the chart title is drawn in every state, one rule decides each state
 
 ### 1. What problem or opportunity was identified

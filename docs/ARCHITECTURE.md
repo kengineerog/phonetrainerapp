@@ -61,7 +61,7 @@ app/src/main/java/com/iqmax/ima/
   PrefsJson.kt              shared prefs JSON helper for the saved forms: load(ctx, key), save(ctx, key, json), str(obj, key, maxLen) (v1.30.1)
   StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json; since v1.36.0 `hash(File)` uses the Rust core file hash; since v1.45.0 `parse` / `toJson` of the sidecar use the Rust core
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver, thin wrapper over the Rust core (v1.43.0)
-  Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers; fmtUs / fmtBytes (Locale.US number text, v1.49.34)
+  Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers; fmtUs / fmtBytes (Locale.US number text, v1.49.34; fmtUs the only String.format call, v1.49.39)
   ChartText.kt              chart rules and text: line(name, series), bars(name, labels, values), rowLabel, rowValue, row, lineState, total, hasBars, NO_DATA, NOT_FINITE, LOSS_NEXT_TITLE (v1.49.35; shared row text v1.49.36; drawn edge states and one loss title v1.49.37; one state rule and a title drawn in every state v1.49.38)
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
   DashboardScreen.kt        Dashboard screen
@@ -710,10 +710,11 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   call it, so every converted screen number matches `fmt_bytes`, the report and the prompt-format text on every phone
   language (before, an app with the locale de-DE showed `0,00e+00`, `0,0 s` and `0,000 tok/s` on the Dashboard
   next to the core's dot decimals; seen on the emulator). `FmtBytesTest.screenNumbersUseTheUsLocale` checks it
-  under `Locale.GERMANY`. Forty direct `String.format(Locale.US, ...)` calls remain in `Auto.kt` (8),
-  `PrototypeCard.kt` (11), `PrototypeFormat.kt` (10), `PrototypeHistoryText.kt` (10) and
-  `ExperimentReport.kt` (1), plus hex `"%02x".format(it)` in `StreamIdentity.kt` and `Update.kt`
-  (locale-independent); routing them through `fmtUs` is left for a later round (the v1.49.34 audit named it).
+  under `Locale.GERMANY`. Since v1.49.39 `fmtUs` is the only direct `String.format` call in `app/src/main`: the 40 calls
+  (`Auto.kt` 8, `PrototypeCard.kt` 11, `PrototypeFormat.kt` 10, `PrototypeHistoryText.kt` 10,
+  `ExperimentReport.kt` 1) and the two hex `"%02x".format(it)` fingerprints (`StreamIdentity.kt`,
+  `Update.kt`) call it; `FmtBytesTest.usLocaleFormattingKeepsAsciiDigitsAndHexOnALocalizedPhone`
+  checks ASCII digits, grouping and hex under `ar-EG` and `hi-IN-u-nu-deva`.
   Since v1.49.35 `ChartText.kt` gives the six chart views their `contentDescription` (`LineChartView` /
   `BarHistView` setters and `init`, `BarHistView.title` text only); the numbers come from `fmtUs`.
   Since v1.49.36 `BarHistView.onDraw` calls `ChartText.rowLabel` / `rowValue` (one row rule), a zero
