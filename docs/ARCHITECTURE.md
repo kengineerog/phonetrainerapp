@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.49.10: fail-safe `eval*` wrappers; v1.49.11: reference value as a JNI `double`; v1.49.12: fail-safe `proto*` wrappers and `evalArmMaskNote`; v1.49.13: stream-choice and refusal `proto*` wrappers; v1.49.14: report text `protoReport*` wrappers, 104 JNI functions) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.49.10: fail-safe `eval*` wrappers; v1.49.11: reference value as a JNI `double`; v1.49.12: fail-safe `proto*` wrappers and `evalArmMaskNote`; v1.49.13: stream-choice and refusal `proto*` wrappers; v1.49.14: report text `protoReport*` wrappers, 104 JNI functions; v1.49.41: `historyCsv`, 105 JNI functions) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`)
   Engine.kt                 Engine: native session controller, training, generation
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
@@ -207,8 +207,8 @@ constants from `AutoPrototype`, and `PrototypeReport` calls `PrototypeCard` and
   from the Rust core (`protohistory.rs`); the test-only `historyEntry` wrapper was removed in
   v1.49.9 (the `JSONException` text on a non-finite number stays in `appendHistory`). The internal
   `File` overloads take the directory directly, so the file rules run in host JVM tests
-  (`PrototypeStoreTest`, 10 tests in a temporary directory; `CoreHistoryTest`, 8 tests through the
-  core).
+  (`PrototypeStoreTest`, 10 tests in a temporary directory; `CoreHistoryTest`, 11 tests through the core
+  since v1.49.41).
 * `StreamIdentity` (`StreamIdentity.kt`): identity of a token stream: `name`, `bytes`, `tokens`
   (`bytes / 4`) and `sha256` of the whole stream file. `hash(file)` / `hash(ctx, uri, name)` /
   `hash(InputStream, name)` compute it; `toJson` / `parse` / `read(dir)` /
@@ -790,7 +790,11 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   (history entry of 17 fields since v1.49.25 — 13 in v1.49.8 — with the four probe fields kept via the org.json readers; a non-finite double returns None),
   `append_json(old_json, result_json, now)` (new entry first, then the first 31 old entries
   unchanged; `MAX = 32` since v1.49.26, 12 before), `seed_json(result_json)` (one entry only when `status` is `"ready"`,
-  `time` = `optLong("finishedAt", optLong("time", 0))`). 5 host unit tests. Used by
+  `time` = `optLong("finishedAt", optLong("time", 0))`). Since v1.49.41 `csv(history_json)` turns a history
+  array into the CSV text of the Dashboard `Export history (CSV)` button: `CSV_HEADER` (17 columns),
+  one row per object entry with the same org.json readers and defaults, empty cells for not-measured
+  values, RFC 4180 quoting for text cells with `,`, `"`, CR or LF, non-object entries skipped, header
+  only for no object entry or invalid text. 8 host unit tests. Used by
   `CoreNative.historyEntry` (host tests and the append rule; the `PrototypeStore` wrapper was
   removed in v1.49.9), `CoreNative.historyAppend` (`PrototypeStore.appendHistory`) and
   `CoreNative.historySeed` (`PrototypeStore.loadHistory`).
@@ -879,8 +883,8 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   difference: `spec_summary` skips a non-object `components` element (the old Kotlin
   `getJSONObject(i)` threw). 6 host unit tests. Used by `CoreNative.nativeProtoReport*`
   (`PrototypeCard` and `PrototypeReport` wrappers).
-* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (104 functions since
-  v1.49.14: 8 `nativeProtoReport*` functions for `protoreport.rs` (`nativeProtoReportBoundaryHit`,
+* `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (105 functions since v1.49.41
+  (`nativeHistoryCsv`); 104 functions since v1.49.14: 8 `nativeProtoReport*` functions for `protoreport.rs` (`nativeProtoReportBoundaryHit`,
   `nativeProtoReportStartLine`, `nativeProtoReportSampleSummary`, `nativeProtoReportLongSampleMeta`,
   `nativeProtoReportLongSampleBlock`, `nativeProtoReportManualLine`, `nativeProtoReportSpecSummary`
   and `nativeProtoReportCheckRows`, which returns flat name, "1" / "0", detail triples through
@@ -993,8 +997,8 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (782,712 B) and `x86_64`
-  (879,656 B) since v1.49.25 (`ima_core` 0.22.0; 780,224 / 878,408 B in v1.49.19–v1.49.24), NDK 28.2.13676358, Android 29, 104 JNI exports.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (791,528 B) and `x86_64`
+  (891,816 B) since v1.49.41 (`ima_core` 0.24.0; 782,712 / 879,656 B in v1.49.25–v1.49.40; 780,224 / 878,408 B in v1.49.19–v1.49.24), NDK 28.2.13676358, Android 29, 105 JNI exports.
   Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the

@@ -5,6 +5,88 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.41: run-history CSV export for the automatic prototype (Rust core `protohistory::csv`, Dashboard button)
+
+### 1. What problem or opportunity was identified
+The run history is the experiment record of the automatic prototype: the card shows six runs and the
+report prints up to 32 as text. The data could not leave the app in a form a spreadsheet can read, so
+comparing runs across devices or sessions meant copying text by hand. Experiment tracking is one of the
+listed development areas, and priorities 2 (learning lever) and 3 (declared tensors) were studied again
+this round but judged too deep for one release; the history CSV export is a small, real workflow gain
+built on existing, tested rules.
+
+### 2. What was investigated
+`appcore/src/protohistory.rs` (17 entry fields, `entry_value`, `entry_json`, `append_json`, `seed_json`,
+`MAX = 32`), the shared org.json readers in `jsonfields.rs` (`opt_long` / `opt_int` / `opt_double` accept
+numeric strings, `opt_string` stringifies other JSON values), the JNI pattern in `bridge.rs`, the
+`CoreNative` wrappers, `PrototypeReport.report(ctx)` (history section uses `PrototypeStore.loadHistory`),
+`PrototypeCard.cardState` (history rows and stored count), `DashboardScreen` history block
+(`autoHistoryHolder`, rebuilt on heading/rows change) and the existing `act.textReportDialog`
+(selectable mono text, Copy / Share / Close).
+
+### 3. What changes were implemented
+- Rust `protohistory::csv(history_json) -> String` + `CSV_HEADER`: header, then one row per object entry
+  in stored order; non-object entries skipped; invalid/non-array/entry-less text → header only; the
+  history readers and defaults (`time` 0, `budgetChunks` 0, strings "", `tokensPerSec` 0); empty cells for
+  not-measured values (loss family below 0, `probeTokens` ≤ 0, `probeStartToken` < 0); RFC 4180 quoting;
+  `format!("{}", v)` numbers. 3 new Rust tests (88 total).
+- JNI `nativeHistoryCsv` (105 exports), `CoreNative.historyCsv`, `PrototypeHistoryText.csvText`,
+  `PrototypeReport.historyCsv(ctx)`; `ima_core` 0.24.0; `libima_core.so` rebuilt for both ABIs.
+- Dashboard: `Export history (CSV)` button at the end of the history block → `showHistoryCsv()` →
+  `textReportDialog("Run history (CSV)", …, "IMA Trainer run history (CSV)")`; toast when no row.
+- `CoreHistoryTest` 8 → 11; `app/build.gradle.kts` 127 / 1.49.41; `dist/IMA-Trainer-1.49.41.apk`.
+- Harness (outside the repo): `emu1541.py` (version checks + CSV dialog check before and after one fresh
+  Quick run), corrected pass `emu1541b.py`; `loc1541.py` = `loc1540.py` with the v1.49.41 version text.
+
+### 4. Which files and components were affected
+Rust: `appcore/src/protohistory.rs`, `bridge.rs`, `lib.rs`, `Cargo.toml`, `Cargo.lock`. Kotlin:
+`CoreNative.kt`, `PrototypeHistoryText.kt`, `PrototypeReport.kt`, `DashboardScreen.kt`; test
+`CoreHistoryTest.kt`; `app/build.gradle.kts`; `app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`;
+`dist/IMA-Trainer-1.49.41.apk`; docs. No change to the engine, the tokenizer, the stored formats or the
+history rules.
+
+### 5. Why the chosen implementation was appropriate
+The CSV text belongs with the history rules: `protohistory.rs` already owns the entry fields, readers and
+defaults, so `csv` uses the same `opt_*` readers as `entry_value` and one module defines what an empty
+cell means. The Kotlin side stays a pass-through (`csvText` adds only the empty rule) and reuses the
+report dialog, so Copy and Share work as before with no new UI code. The button sits in the rebuilt
+history holder, so it appears with history and disappears without it. RFC 4180 quoting keeps cells safe
+for checkpoint names with unusual characters.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --offline` → 88 tests passed, 0 failed (3 new CSV tests).
+- Host JVM: 293 tests in 35 classes, 0 failed (`CoreHistoryTest` 11 = 3 new CSV tests).
+- Build 573: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest`; the first attempt failed at
+  Kotlin compile (`nativeHistoryCsv` returns `String?`; fixed with `getOrNull() ?: ""`), then BUILD
+  SUCCESSFUL in 2m 21s, EXIT=0, `grep -c '^w: '` = 0; log `g1541_first.log`.
+- APK: 12,667,953 B (was 12,657,865), SHA-256 `e718ecd0a0a3793541cf8153458b33ae42cdc696336adaade2a0c9b99fc5a87f`, versionCode 127 / 1.49.41, cert unchanged;
+  891 entries; 7 changed: `AndroidManifest.xml`, `META-INF/version-control-info.textproto`,
+  `assets/dexopt/baseline.prof` (2,177 → 2,178 B), `assets/dexopt/baseline.profm`, `classes.dex`
+  (9,047,324 → 9,048,664 B), `lib/arm64-v8a/libima_core.so` (782,712 → 791,528 B), `lib/x86_64/libima_core.so`
+  (879,656 → 891,816 B); the other four `.so` byte-identical. Kotlin 53 files / 10,549 lines (was 10,499);
+  tests 35 / 6,411 (was 6,361); Rust core 18 files / 8,356 lines (was 8,223).
+- Emulator (main AVD `ima_test`, API 37, x86_64): install 1.49.40 → 1.49.41 on v1.49.40 data, versionCode 126 → 127; the AVD held 27 stored runs (`RUN HISTORY — newest 6 of 27 runs`); Dashboard history card → `Export history (CSV)` → dialog `Run history (CSV)` with `SHARE` / `CLOSE` / `COPY` and a CSV text of 27 rows (3,707 chars): header of 17 columns, every row 17 cells, first row `1798488812764,32,checkpoint,proto_1228_111304,…,proto_1228_121023,8.77023,9.19728,128,9474` (time, start, probe fields; checkpoint `proto_1228_121023` = row #1 on the card), dot-decimal numbers; `CLOSE` dismissed the dialog; then one fresh Quick run (`Start: fresh weights`, 32 chunks, 512 tokens, READY at t=165 s; card row `#1  12-28 13:28 · Quick 32 chunks · fresh weights`, `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015`, `3.71 tok/s · proto_1228_132612 · loss masked to 11,262 ids · probe 10.039→9.015`); the heading became `RUN HISTORY — newest 6 of 28 runs` and the export gave 28 rows (3,827 chars), the new row first: `1798493330554,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.71408,9.01485,11262,proto_1228_132612,10.0393,9.01485,128,512` (empty `resumed_from`, `start_weights` fresh), the old first row second; crash buffer 0.
+- Locale check (`loc1541.py`): `loc1541.py` exited 0: under `de-DE` the seven tabs were read (Dashboard 101, Training 98, Hardware 63, Experiments 29, Checkpoints 53, Vocabulary 31, Settings 31; 406 texts, comma-decimal hits `[]`, non-ASCII digit texts 0), the cleared locale showed dot decimals (`0 / ∞ · session 0.0 s`, `0.000 tok/s · 0 ms/token`, `0.00e+00`), and `ar-EG` saved a manual checkpoint named `MANUAL_1228_132104 · VALID LAYOUT` (ASCII, no non-ASCII manual name); `LOCALE_VERDICT dash_de=True vocab_11_262=True train_de=True hw_de=True exp_de=True ckpt_de=True vocab_de=True settings_de=True cleared_dot=True ar_ascii_name=True bad=0 ok=True`
+- Updater: on v1.49.41 the Settings card read `Installed: v1.49.41 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.41 (latest release: v1.49.41).` / `Last check: 2026-12-28 13:08:01` (4.6 s, 0 Settings re-opens) and `Check now` gave `Last check: 2026-12-28 13:09:56` (5.5 s, 0 re-opens); second pass: 13:22:42 in 4.9 s, `Check now` 13:23:37 in 4.7 s.
+- Screenshots: `shot1541b_csv_after.png` (dialog `Run history (CSV)`, header and 28 rows, first row `…fresh,,0,512,15.3133,9.16246,…proto_1228_132612,10.0393,9.01485,128,512`, `SHARE` / `CLOSE` / `COPY`), `shot1541b_csv_before.png` (27 rows), `shot1541b_dash_after.png` (Dashboard after READY); first-pass copies `shot1541_csv_before.png` / `shot1541_csv_after.png` (same 27-row dialog) / `shot1541_dash_after.png`.
+
+### 7. Results
+v1.49.41 released: code commit `6ab8abe`, tag `v1.49.41`, release id `501474341`; dist commit
+`7e27dd4` carries `dist/IMA-Trainer-1.49.41.apk` (12,667,953 B). 88 Rust tests, 293 host JVM tests in
+35 classes, build 573 in 2m 21s with 0 warnings. On the emulator: install 1.49.40 → 1.49.41 on v1.49.40 data, versionCode 126 → 127; the AVD held 27 stored runs (`RUN HISTORY — newest 6 of 27 runs`); Dashboard history card → `Export history (CSV)` → dialog `Run history (CSV)` with `SHARE` / `CLOSE` / `COPY` and a CSV text of 27 rows (3,707 chars): header of 17 columns, every row 17 cells, first row `1798488812764,32,checkpoint,proto_1228_111304,…,proto_1228_121023,8.77023,9.19728,128,9474` (time, start, probe fields; checkpoint `proto_1228_121023` = row #1 on the card), dot-decimal numbers; `CLOSE` dismissed the dialog; then one fresh Quick run (`Start: fresh weights`, 32 chunks, 512 tokens, READY at t=165 s; card row `#1  12-28 13:28 · Quick 32 chunks · fresh weights`, `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015`, `3.71 tok/s · proto_1228_132612 · loss masked to 11,262 ids · probe 10.039→9.015`); the heading became `RUN HISTORY — newest 6 of 28 runs` and the export gave 28 rows (3,827 chars), the new row first: `1798493330554,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.71408,9.01485,11262,proto_1228_132612,10.0393,9.01485,128,512` (empty `resumed_from`, `start_weights` fresh), the old first row second; crash buffer 0.
+
+### 8. What remains unresolved
+- Priority 2 (a learning lever beyond the current 1-bit prototype) and 3 (the declared-tensor list) remain open.
+- `Copy` and `Share` of the CSV dialog were not tapped; the CSV was not imported into another app on the device.
+- RFC 4180 quoting (comma, quote, newline in a checkpoint name) and the 32-entry cap in the export are
+  covered by Rust and host JVM tests only; the device names hold no such characters.
+- KDocs still mention release history in several files, and the same emulator paragraph is repeated across
+  the docs (named by the v1.49.39 audit; not changed this round).
+- TalkBack speech itself was not heard; `Install update` and the system installer screen were not tapped;
+  a physical phone and arm64 were not tested.
+
+---
+
 ## 2026-12-28 — v1.49.40: generated names use ASCII digits (fmtStamp, Fmt.kt); v1.49.39 record corrected
 
 ### 1. What problem or opportunity was identified
