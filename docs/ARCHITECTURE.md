@@ -184,10 +184,11 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   removed in v1.28.1: the Dashboard reads `PrototypeFormat.AUTO_BUDGETS` and the run reads
   `PrototypeFormat.autoLearnScale` directly).
 * `PrototypeStore` (`PrototypeStore.kt`): the only writer of the three saved files in
-  `Engine.logsDir()`: `prototype.json` (`stateFile`, `load`, `persist`), `prototype_history.json`
-  (`historyFile`, `loadHistory`, `saveHistory`, `appendHistory`, `historyEntry`,
-  `historyBeforeRun`, private `HISTORY_MAX = 12`) and `manual_check.json` (`manualCheckFile`,
-  `loadManualCheck`, `saveManualCheck`). `load` caches the result with the directory it came from
+  `Engine.logsDir()`: `prototype.json` (`load`, `persist`), `prototype_history.json`
+  (`loadHistory`, `saveHistory`, `appendHistory`, `historyEntry`,
+  `historyBeforeRun`, private `HISTORY_MAX = 12`) and `manual_check.json`
+  (`loadManualCheck`, `saveManualCheck`). The unused path helpers `stateFile`, `historyFile` and
+  `manualCheckFile` were removed in v1.49.19. `load` caches the result with the directory it came from
   (the cache never crosses directories) and turns a leftover `running` status into `interrupted`
   (status only, no run fields); `loadHistory` seeds a single entry from a saved ready result on
   first use; `historyBeforeRun` also writes those seeded entries on first use; nothing is
@@ -409,7 +410,7 @@ the rate the engine would use; the absent key defaults to 1.0 (no `has` guard ne
 the stored value through `PrototypeFormat.lossMask` (2..256,000, else 0), like the engine. The history entry (`historyEntry`
 in `protohistory.rs`) stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines`
 prints it as `eval` (or `–`). `previousLine` and `historyLines` live in `PrototypeReport`;
-`historyFile` lives in `PrototypeStore` and the entry rule in `protohistory.rs`. A run interrupted by process death is reported as
+the history file is written by `PrototypeStore` and the entry rule lives in `protohistory.rs`. A run interrupted by process death is reported as
 `interrupted` on the next load (`PrototypeStore.load`).
 
 `manualCheck(ctx, prompt, maxTokens=24, stopAtBoundary=true)` runs one masked completion through
@@ -685,7 +686,9 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   since v1.42.1, the same `.` decimal separator as `fmt_bytes`, so UI sizes and core sizes match
   on every locale. Since v1.49.18 both pick the unit from the rounded value, with the same
   whole-byte thresholds (switch at 1_048_525 B and 1_073_689_396 B: 1 MiB − 51 B reads `1.0 MB`,
-  1 GiB − 52,428 B reads `1.00 GB`), so no size text reads `1024.0 KB` or `1024.0 MB`.
+  1 GiB − 52,428 B reads `1.00 GB`), so no size text reads `1024.0 KB` or `1024.0 MB`. The
+  switch points are the named constants `BYTES_KB`, `BYTES_MB_SWITCH` and `BYTES_GB_SWITCH` in
+  `fmt_bytes` and the same private constants in `fmtBytes` (v1.49.19).
 * `appcore/src/configsplit.rs` (v1.43.0, audit fixes v1.43.1): `Pattern { path, config, split }`,
   `patterns_from_fields` (flat triples), `normalize` (non-empty, first position kept),
   `fixed_fields` (`[config count, configs…, split count, splits…]`), `is_data_name`, `label`,
@@ -977,12 +980,15 @@ screen: one immutable `data class State(phase, label, bytes, tokens, cancelReque
 private-set `@Volatile var state` that the `@Synchronized` mutators (`begin`, `progress`,
 `requestCancel`, `end`) replace as a whole; `active` and `cancelRequested` read one snapshot,
 `progress` and `requestCancel` do nothing unless the phase is `RUNNING`, `end(Phase.IDLE)` resets
-to the empty snapshot, and `doneNote(tokens, outName, via)` builds the DONE note and the toast
-text, so a tab switch or activity recreation keeps the job state, the job line and the Cancel
-button; `TrainingScreen.tokenizeRaw()` shows `Cancel tokenization` only while a job runs and
-refuses a second job. Since v1.49.16 the job's progress, result and error text is the Token
-stream card's own `tokenJobText` label below the Cancel button, written only by `refresh()` from
-`TokenizeJob.statusLine()` (formatted from one `state` snapshot): the private `runningLine()` while a job runs (`Tokenizing <file>:
+to the empty snapshot, `doneNote(tokens, outName, via)` builds the DONE note and the toast text,
+and `statusLine(s: State = state)` formats a given snapshot (v1.49.19), so a tab switch or
+activity recreation keeps the job state, the job line and the Cancel button;
+`TrainingScreen.tokenizeRaw()` shows `Cancel tokenization` only while a job runs and refuses a
+second job. Since v1.49.16 the job's progress, result and error text is the Token stream card's
+own `tokenJobText` label below the Cancel button, written only by `refresh()` from
+`TokenizeJob.statusLine()` (formatted from one `state` snapshot; since v1.49.19 `refresh()` takes
+`TokenizeJob.state` once and uses it for the Cancel button and for `statusLine(job)`): the
+private `runningLine()` while a job runs (`Tokenizing <file>:
 <read> → <tokens> text tokens`, plus ` · cancelling…`), then `Tokenized <file>: <note>`,
 `Tokenization cancelled: <file> (<read> read, <tokens> text tokens)` or `Tokenization failed:
 <file>: <error>` (the counts are text tokens; the stream adds the markers); the line stays after
