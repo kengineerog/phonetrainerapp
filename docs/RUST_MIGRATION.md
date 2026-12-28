@@ -1504,12 +1504,6 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   core 8,223 lines. Kotlin 52 files / 10,460 lines (was 52 / 10,424) with 288 tests in 35 classes
   (`ChartTextTest` 9), tests 35 files / 6,310 lines (was 35 / 6,277); the native libraries in the APK
   are byte-identical to v1.49.36; stored data and formats unchanged.
-* v1.49.37 (`ChartText.hasBars` / `allFinite` and the words `NO_DATA` / `NOT_FINITE` drawn by the views,
-  the one name `LOSS_NEXT_TITLE`) changes no Rust file: `ima_core` stays 0.23.0, 104 JNI exports,
-  `libima_core.so` 782,712 / 879,656 B unchanged, 85 Rust tests on Windows (run in v1.49.30), Rust
-  core 8,223 lines. Kotlin 52 files / 10,460 lines (was 52 / 10,424) with 288 tests in 35 classes
-  (`ChartTextTest` 9), tests 35 files / 6,310 lines (was 35 / 6,277); the native libraries in the APK
-  are byte-identical to v1.49.36; stored data and formats unchanged.
 * v1.49.36 (`ChartText.rowLabel` / `rowValue` as the one histogram row rule, `no data yet` for a zero
   total, `not a finite value` for non-finite series values, Experiments title `loss next-token per
   chunk`) changes no Rust file: `ima_core` stays 0.23.0, 104 JNI exports, `libima_core.so` 782,712 /

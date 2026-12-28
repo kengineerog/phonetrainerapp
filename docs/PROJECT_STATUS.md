@@ -98,11 +98,6 @@ Updated: 2026-12-28 (v1.49.37).
   `LineChartView.onDraw` draws `not a finite value` when `ChartText.allFinite` is false (before: ten
   `0 (0%)` rows, NaN axis labels), and the next-token loss series has one name,
   `next-token loss per chunk` (`ChartText.LOSS_NEXT_TITLE`), on the Dashboard, Training and
-  Experiments tabs. Since v1.49.37 the drawing uses the same
-  words and rules: `BarHistView.onDraw` draws `no data yet` when `ChartText.hasBars` is false and
-  `LineChartView.onDraw` draws `not a finite value` when `ChartText.allFinite` is false (before: ten
-  `0 (0%)` rows, NaN axis labels), and the next-token loss series has one name,
-  `next-token loss per chunk` (`ChartText.LOSS_NEXT_TITLE`), on the Dashboard, Training and
   Experiments tabs.
 * **Updates**: in-app GitHub Releases check, background download, size + SHA-256 verification,
   installer intent.
@@ -287,7 +282,6 @@ Updated: 2026-12-28 (v1.49.37).
   v1.49.32: no Rust change (`ima_core` 0.23.0, `libima_core.so` 782,712 / 879,656 B, 104 JNI exports unchanged);
   v1.49.33: no Rust change (`ima_core` 0.23.0, `libima_core.so` 782,712 / 879,656 B, 104 JNI exports unchanged);
   v1.49.34: no Rust change (`ima_core` 0.23.0, `libima_core.so` 782,712 / 879,656 B, 104 JNI exports unchanged);
-  v1.49.37: no Rust change (`ima_core` 0.23.0, `libima_core.so` 782,712 / 879,656 B, 104 JNI exports unchanged);
   v1.49.37: no Rust change (`ima_core` 0.23.0, `libima_core.so` 782,712 / 879,656 B, 104 JNI exports unchanged);
   v1.49.36: no Rust change (`ima_core` 0.23.0, `libima_core.so` 782,712 / 879,656 B, 104 JNI exports unchanged);
   v1.49.35: no Rust change (`ima_core` 0.23.0, `libima_core.so` 782,712 / 879,656 B, 104 JNI exports unchanged);
@@ -745,19 +739,6 @@ card heading `Latest result curves`. `ChartTextTest` 9 tests (was 7). 288 JVM te
 build 569 (fixed run 57 s, 0 warnings), Kotlin 52 files / 10,460 lines, tests 35 files / 6,310
 lines, APK 12,657,289 B `3c722ddb…`, 891 entries, all six `.so` byte-identical to v1.49.36;
 emulator check: `adb install -r` over v1.49.36 gave v1.49.37 (versionCode 123); the app read `Up to date: v1.49.37 (latest release: v1.49.37).`; the chart `content-desc` read `next-token loss per chunk: 32 points, last 8.713, min 8.289, max 10.012` on the restored saved result, `next-token loss per chunk: 12 points, last 9.857, min 8.592, max 9.857` and `next-token loss per chunk: 13 points, last 9.705, min 8.592, max 9.857` while the Quick run was `RUNNING`, and `next-token loss per chunk: 32 points, last 8.894, min 8.592, max 9.857` after `READY` (t=196 s; checkpoint proto_1228_094531); the Training tab read `next-token loss per chunk: no data yet` (was `loss next-token: no data yet`), `loss EMA: no data yet`, `Recurrent depth distribution: no data yet` and `ACL scope distribution: no data yet` before the run and `next-token loss per chunk: 32 points, last 8.894, min 8.592, max 9.857`, `loss EMA: 32 points, last 15.872, min 10.754, max 16.588`, `Recurrent depth distribution: fixed/0: 0 (0%), 1 cycle: 210 (42%), 2 cycles: 87 (18%), 3 cycles: 53 (11%), 4 cycles: 147 (30%)` and `ACL scope distribution: word: 121 (24%), phrase: 189 (38%), sentence: 89 (18%), paragraph: 98 (20%), block: 0 (0%)` after it; the Experiments chart read `next-token loss per chunk: no data yet`; `A11Y_VERDICT dash_after=True dash_mid=True train_before=True train_after_lines=True train_after_hists=True exp=True ok=True`.
-
-Done in v1.49.37: the drawn charts use the same empty and non-finite words as the descriptions, and one name for the loss series.
-`ChartText.hasBars(values)` and `ChartText.allFinite(series)` are the rules; `ChartText.NO_DATA`,
-`ChartText.NOT_FINITE` and `ChartText.LOSS_NEXT_TITLE` (`next-token loss per chunk`) the words.
-`BarHistView.onDraw` draws `no data yet` for a zero total (before: ten `0 (0%)` rows) and
-`LineChartView.onDraw` draws `not a finite value` for a NaN or infinite series (before: NaN axis
-labels). The Training line chart title and description change from `loss next-token` to
-`next-token loss per chunk`; the Experiments chart title is `next-token loss per chunk` and its
-card heading `Latest result curves`. `ChartTextTest` 9 tests (was 7). 288 JVM tests in 35 classes,
-build 569 (fixed run 57 s, 0 warnings), Kotlin 52 files / 10,460 lines, tests 35 files / 6,310
-lines, APK 12,657,289 B `3c722ddb…`, 891 entries, all six `.so` byte-identical to v1.49.36;
-emulator check: `adb install -r` over v1.49.36 gave v1.49.37 (versionCode 123); the app read `Up to date: v1.49.37 (latest release: v1.49.37).`; the chart `content-desc` read `next-token loss per chunk: 32 points, last 8.713, min 8.289, max 10.012` on the restored saved result, `next-token loss per chunk: 12 points, last 9.857, min 8.592, max 9.857` and `next-token loss per chunk: 13 points, last 9.705, min 8.592, max 9.857` while the Quick run was `RUNNING`, and `next-token loss per chunk: 32 points, last 8.894, min 8.592, max 9.857` after `READY` (t=196 s; checkpoint proto_1228_094531); the Training tab read `next-token loss per chunk: no data yet` (was `loss next-token: no data yet`), `loss EMA: no data yet`, `Recurrent depth distribution: no data yet` and `ACL scope distribution: no data yet` before the run and `next-token loss per chunk: 32 points, last 8.894, min 8.592, max 9.857`, `loss EMA: 32 points, last 15.872, min 10.754, max 16.588`, `Recurrent depth distribution: fixed/0: 0 (0%), 1 cycle: 210 (42%), 2 cycles: 87 (18%), 3 cycles: 53 (11%), 4 cycles: 147 (30%)` and `ACL scope distribution: word: 121 (24%), phrase: 189 (38%), sentence: 89 (18%), paragraph: 98 (20%), block: 0 (0%)` after it; the Experiments chart read `next-token loss per chunk: no data yet`; `A11Y_VERDICT dash_after=True dash_mid=True train_before=True train_after_lines=True train_after_hists=True exp=True ok=True`.
-
 Done in v1.49.36: single-owner chart row text, honest empty and non-finite texts, Experiments title.
 `ChartText.rowLabel(labels, i)` (label or index text) and `ChartText.rowValue(count, total)`
 (`%d (%.0f%%)` in `Locale.US`) are the one row rule; `BarHistView.onDraw` draws with them and

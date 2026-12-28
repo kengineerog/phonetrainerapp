@@ -723,10 +723,6 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   when `hasBars` is false, `LineChartView.onDraw` draws `NOT_FINITE` when `allFinite` is false, and
   `LOSS_NEXT_TITLE` (`next-token loss per chunk`) is the title of the loss charts on Dashboard,
   Training and Experiments.
-  Since v1.49.37 both views draw through `ChartText` rules too: `BarHistView.onDraw` draws `NO_DATA`
-  when `hasBars` is false, `LineChartView.onDraw` draws `NOT_FINITE` when `allFinite` is false, and
-  `LOSS_NEXT_TITLE` (`next-token loss per chunk`) is the title of the loss charts on Dashboard,
-  Training and Experiments.
 * `appcore/src/configsplit.rs` (v1.43.0, audit fixes v1.43.1): `Pattern { path, config, split }`,
   `patterns_from_fields` (flat triples), `normalize` (non-empty, first position kept),
   `fixed_fields` (`[config count, configs…, split count, splits…]`), `is_data_name`, `label`,
