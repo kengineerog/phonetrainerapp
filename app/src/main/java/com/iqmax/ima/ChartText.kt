@@ -16,6 +16,12 @@ package com.iqmax.ima
  *   the data values). A NaN or infinite value anywhere in the series reads
  *   `<title>: N points, not a finite value` (since v1.49.36): the text gives no number for it.
  *   An empty title reads `Line chart: …`.
+ *
+ * Since v1.49.37 the drawing uses the same rules: [LineChartView.onDraw] draws [NO_DATA] for an
+ * empty series and [NOT_FINITE] when [allFinite] is false (before, a NaN series got NaN axis
+ * labels); [BarHistView.onDraw] draws [NO_DATA] when [hasBars] is false (before, ten `0 (0%)`
+ * rows). [LOSS_NEXT_TITLE] is the one name of the next-token loss series on the Dashboard, the
+ * Training tab and the Experiments tab.
  * - [bars]: `<title>: fixed/0: 0 (0%), 1 cycle: 512 (100%), …` — each row is [row] (label,
  *   colon, [rowValue]). [BarHistView] draws the same [rowLabel] and [rowValue] text in two
  *   columns (one owner of the row text since v1.49.36). An empty array, or a total of 0 (the
@@ -25,14 +31,29 @@ package com.iqmax.ima
  * Pure functions (no Android types), so `ChartTextTest` runs them on the host JVM.
  */
 object ChartText {
-    private const val NOT_FINITE = "not a finite value"
+    /** Words for a chart with nothing to show: spoken and drawn (v1.49.36 text, v1.49.37 drawing). */
+    const val NO_DATA = "no data yet"
+
+    /** Words for a line series with a NaN or infinite value: spoken and drawn (v1.49.37 drawing). */
+    const val NOT_FINITE = "not a finite value"
+
+    /** The one name of the next-token loss series: Dashboard, Training and Experiments (v1.49.37). */
+    const val LOSS_NEXT_TITLE = "next-token loss per chunk"
+
+    /** True when every value of [series] is finite; true for an empty list (check emptiness first).
+     * [line] and [LineChartView.onDraw] both use this rule. */
+    fun allFinite(series: List<Float>): Boolean = series.all { it.isFinite() }
+
+    /** True when a histogram has rows to draw: values are present and their total is above 0.
+     * [bars] and [BarHistView.onDraw] both use this rule; anything else reads [NO_DATA]. */
+    fun hasBars(values: IntArray): Boolean = values.isNotEmpty() && values.sum() > 0
 
     /** Screen-reader text of a line chart: [name], then the series summary or `no data yet`. */
     fun line(name: String, series: List<Float>): String {
         val title = name.ifEmpty { "Line chart" }
-        if (series.isEmpty()) return "$title: no data yet"
+        if (series.isEmpty()) return "$title: $NO_DATA"
         val n = series.size
-        if (series.any { !it.isFinite() }) return "$title: $n ${if (n == 1) "point" else "points"}, $NOT_FINITE"
+        if (!allFinite(series)) return "$title: $n ${if (n == 1) "point" else "points"}, $NOT_FINITE"
         if (n == 1) return "$title: 1 point, " + fmtUs("%.3f", series[0])
         val mn = series.min()
         val mx = series.max()
@@ -43,8 +64,8 @@ object ChartText {
     /** Screen-reader text of a bar histogram: [name], then `label: count (share%)` per row. */
     fun bars(name: String, labels: List<String>, values: IntArray): String {
         val title = name.ifEmpty { "Histogram" }
+        if (!hasBars(values)) return "$title: $NO_DATA"
         val total = values.sum()
-        if (total <= 0) return "$title: no data yet"
         val rows = (0 until values.size).joinToString(", ") { i -> row(labels, i, values[i], total) }
         return "$title: $rows"
     }

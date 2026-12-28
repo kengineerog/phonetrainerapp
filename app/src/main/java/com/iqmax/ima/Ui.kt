@@ -262,7 +262,10 @@ fun fmtBytes(b: Long): String = when {
 /**
  * Compact line chart for loss curves. Since v1.49.35 the view sets its [contentDescription] to
  * the text summary of [ChartText.line] (title, points, last, min, max): the drawn canvas text
- * is not read by TalkBack, so the chart was silent for screen readers before.
+ * is not read by TalkBack, so the chart was silent for screen readers before. Since v1.49.37 the
+ * drawing uses the same [ChartText] rules: an empty series draws [ChartText.NO_DATA] and a
+ * series with a NaN or infinite value draws [ChartText.NOT_FINITE] ([ChartText.allFinite])
+ * instead of NaN axis labels. [title] is drawn in the corner and is spoken first.
  */
 class LineChartView(private val ctx: Context) : View(ctx) {
     var series: List<Float> = emptyList()
@@ -297,7 +300,11 @@ class LineChartView(private val ctx: Context) : View(ctx) {
             canvas.drawLine(left, gy, right, gy, paint)
         }
         if (series.isEmpty()) {
-            canvas.drawText("no data yet", left + 6, (top + bottom) / 2, textPaint)
+            canvas.drawText(ChartText.NO_DATA, left + 6, (top + bottom) / 2, textPaint)
+            return
+        }
+        if (!ChartText.allFinite(series)) {
+            canvas.drawText(ChartText.NOT_FINITE, left + 6, (top + bottom) / 2, textPaint)
             return
         }
         var mn = series.minOrNull() ?: 0f
@@ -329,7 +336,9 @@ class LineChartView(private val ctx: Context) : View(ctx) {
  * sets its [contentDescription] to the text summary of [ChartText.bars] ([title], row labels,
  * counts and shares): the drawn canvas text is not read by TalkBack. Since v1.49.36 the drawn
  * row text comes from [ChartText.rowLabel] and [ChartText.rowValue] too, the same helpers
- * [ChartText.bars] uses (one owner of the row text).
+ * [ChartText.bars] uses (one owner of the row text). Since v1.49.37 an empty array or a zero
+ * total draws [ChartText.NO_DATA] ([ChartText.hasBars]) instead of the zero rows, the same
+ * words as the description; [title] stays text-only.
  */
 class BarHistView(private val ctx: Context) : View(ctx) {
     var values: IntArray = IntArray(0)
@@ -351,7 +360,10 @@ class BarHistView(private val ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val n = values.size
-        if (n == 0) return
+        if (!ChartText.hasBars(values)) {
+            canvas.drawText(ChartText.NO_DATA, 0f, height / 2f, textPaint)
+            return
+        }
         val total = values.sum().coerceAtLeast(1)
         val rowH = height.toFloat() / n
         for (i in 0 until n) {

@@ -189,7 +189,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         auto.addV(autoChecksHolder)
         autoHistoryHolder = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         auto.addV(autoHistoryHolder)
-        autoChart = LineChartView(act).apply { title = "next-token loss per chunk"; lineColor = Palette.accent }
+        autoChart = LineChartView(act).apply { title = ChartText.LOSS_NEXT_TITLE; lineColor = Palette.accent }
         autoChart.visibility = View.GONE
         auto.addV(autoChart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(96f)).apply {
             topMargin = act.dp(6f)

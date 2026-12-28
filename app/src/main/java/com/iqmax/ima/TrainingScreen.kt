@@ -205,7 +205,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
             val kv = KV(act, key, "–"); kv.addTo(kvBox); kvs[key] = kv
         }
         live.addV(kvBox)
-        chart = LineChartView(act).apply { title = "loss next-token" }
+        // v1.49.37: the same name as the Dashboard and Experiments charts (ChartText.LOSS_NEXT_TITLE).
+        chart = LineChartView(act).apply { title = ChartText.LOSS_NEXT_TITLE }
         live.addV(chart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(110f)))
         live.addV(act.label("Loss EMA (total weighted objective)", 11f, Palette.dim))
         chart2 = LineChartView(act).apply { title = "loss EMA"; lineColor = Palette.purple }

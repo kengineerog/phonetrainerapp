@@ -98,10 +98,12 @@ class ExperimentsScreen(act: MainActivity) : Screen(act) {
         loadingForm = false
         c.addView(setup)
 
-        val res = act.card("Latest result curves (loss next-token per chunk)")
+        // v1.49.37: the card heading no longer repeats the metric; the chart title names it.
+        val res = act.card("Latest result curves")
         // v1.49.36: the title names the metric (the series is the lossNextSeries of the newest
         // run); before it read "arm A", which named no metric and assumed the arm.
-        chart = LineChartView(act).apply { title = "loss next-token per chunk" }
+        // v1.49.37: the one name of the series across Dashboard, Training and Experiments.
+        chart = LineChartView(act).apply { title = ChartText.LOSS_NEXT_TITLE }
         res.addV(chart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, act.dp(120f)))
         c.addView(res)
 
