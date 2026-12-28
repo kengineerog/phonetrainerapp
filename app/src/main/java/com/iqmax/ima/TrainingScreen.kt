@@ -310,25 +310,34 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     private fun confirmDeleteStream() {
         val pick = tokenFiles.getOrNull(tokenSpinner.selectedItemPosition)
         TokenStreams.disabledReason(TokenizeJob.isRunning(), Engine.training, pick != null)?.let { act.toast(it); return }
-        if (pick == null) return
-        val f = pick.file
+        val f = pick?.file
         TokenStreams.notDeletableReason(f != null)?.let { act.toast(it); return }
-        f!!
-        val name = f.name
-        android.app.AlertDialog.Builder(act).setTitle("Delete token stream").setMessage(TokenStreams.deleteMessage(name, fmtBytes(f.length())))
-            .setPositiveButton("Delete") { _, _ -> deleteStream(pick.key, f) }
+        if (f != null) showDeleteDialog(pick.key, f)
+    }
+
+    /** Shows the `Delete token stream` dialog for the internal stream [f] with spinner key [key] (v1.49.23). */
+    private fun showDeleteDialog(key: String, f: File) {
+        android.app.AlertDialog.Builder(act).setTitle("Delete token stream").setMessage(TokenStreams.deleteMessage(f.name, fmtBytes(f.length())))
+            .setPositiveButton("Delete") { _, _ -> deleteStream(key, f) }
             .setNegativeButton("Cancel", null).show()
     }
 
-    /** Deletes the internal stream file and moves the spinner to the next stream (v1.49.22). */
+    /**
+     * Deletes the internal stream file and moves the spinner to the next stream (v1.49.22). Since
+     * v1.49.23 the new selection is saved ([saveExtras] after [refreshTokens]), so a tab switch or a
+     * restart keeps the stream shown after the delete instead of falling back to the newest one.
+     */
     private fun deleteStream(key: String, f: File) {
         // Check again at the Delete tap: a job or a training run may have started while the dialog was open.
         TokenStreams.disabledReason(TokenizeJob.isRunning(), Engine.training, true)?.let { act.toast(it); return }
         if (!f.delete()) { act.toast("Delete failed: ${f.name}"); refreshTokens(); return }
         val keys = tokenFiles.map { it.key }
+        // Index by key at Delete-tap time: a stream added while the dialog was open still gives the right neighbour.
         val next = TokenStreams.nextKeyAfterDelete(keys, keys.indexOf(key))
         act.toast(TokenStreams.deletedNote(f.name))
         refreshTokens(next)
+        // refreshTokens() swaps the adapter with loadingExtras = true, so its select() does not save.
+        saveExtras()
         refresh()
     }
 

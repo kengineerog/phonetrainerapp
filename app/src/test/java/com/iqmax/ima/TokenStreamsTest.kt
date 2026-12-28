@@ -1,7 +1,6 @@
 package com.iqmax.ima
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,7 +43,6 @@ class TokenStreamsTest {
         assertNull(TokenStreams.notDeletableReason(internal = true))
         val r = TokenStreams.notDeletableReason(internal = false)
         assertEquals("Only internal streams can be deleted here: remove microSD and SAF streams in your file manager", r)
-        assertTrue(r!!.startsWith("Only internal streams"))
     }
 
     @Test
@@ -76,7 +74,6 @@ class TokenStreamsTest {
             "This removes the internal token stream file permanently.\n" +
             "A continued run from a checkpoint that recorded this stream is refused with a clear error.", m)
         assertTrue(m.contains("permanently"))
-        assertFalse(m.contains("microSD"))
     }
 
     @Test

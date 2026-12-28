@@ -518,6 +518,75 @@ class PrototypeTextTest {
         assertTrue(PrototypeReport.formatHistory(JSONArray(), 12).isEmpty())
     }
 
+    // ---- v1.49.23: repeat marker on the newest history row ----
+
+    /** A fresh Quick run result with the device numbers (proto_1227_220106, 12-27 22:03). */
+    private fun freshQuickResult(checkpoint: String, tps: Double): JSONObject = JSONObject().put("budgetChunks", 32)
+        .put("startWeights", "fresh").put("trainedTokens", 512).put("loss", 15.313).put("lossNext", 9.162)
+        .put("top1Acc", 0.02).put("evalNll", 9.015).put("tokensPerSec", tps).put("vocabLossMask", 11262)
+        .put("checkpoint", checkpoint)
+
+    @Test fun historyMarksTheNewestRunThatRepeatsAnOlderOne() {
+        val older = historyEntry(freshQuickResult("proto_1227_210851", 3.55), 2000L)
+        val newest = historyEntry(freshQuickResult("proto_1227_220106", 3.35), 3000L)
+        val arr = JSONArray().put(newest).put(older)
+        // time, speed and checkpoint differ; the settings and the four measured numbers are equal.
+        assertEquals(1, PrototypeReport.repeatOfNewest(arr))
+        val lines = PrototypeReport.formatHistory(arr, 12)
+        assertTrue(lines[0].endsWith("loss masked to 11,262 ids · same numbers as #2"))
+        assertFalse(lines[1].contains("same numbers"))
+        // The match is outside the shown range (one row): no marker points at a hidden row.
+        val one = PrototypeReport.formatHistory(arr, 1)
+        assertEquals(1, one.size)
+        assertFalse(one[0].contains("same numbers"))
+        // A different number, or no older run: no marker.
+        val other = historyEntry(freshQuickResult("proto_x", 3.0).put("loss", 15.314), 2500L)
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(newest).put(other)))
+        assertFalse(PrototypeReport.formatHistory(JSONArray().put(newest), 12)[0].contains("same numbers"))
+    }
+
+    @Test fun repeatNeedsTheSameBudgetStartModeAndMask() {
+        val a = historyEntry(freshQuickResult("proto_a", 3.5), 2000L)
+        assertEquals(1, PrototypeReport.repeatOfNewest(JSONArray().put(a).put(historyEntry(freshQuickResult("proto_b", 3.4), 1000L))))
+        // Different budget, different loss range: not the same result.
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(a).put(historyEntry(freshQuickResult("proto_c", 3.4).put("budgetChunks", 128), 900L))))
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(a).put(historyEntry(freshQuickResult("proto_d", 3.4).put("vocabLossMask", 0), 800L))))
+        // A continued run: the same checkpoint and token offset repeats; another offset or checkpoint does not.
+        fun cont(from: String, off: Int) = historyEntry(freshQuickResult("proto_e", 3.4).put("startWeights", "checkpoint")
+            .put("resumedFrom", from).put("resumedTokens", off), 700L)
+        assertEquals(1, PrototypeReport.repeatOfNewest(JSONArray().put(cont("proto_1227_210851", 512)).put(cont("proto_1227_210851", 512))))
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(cont("proto_1227_210851", 512)).put(cont("proto_1227_210851", 1024))))
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(cont("proto_1227_210851", 512)).put(cont("proto_x", 512))))
+        // A fresh run and a continued run are never the same result, even with equal numbers.
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(a).put(cont("", 0))))
+    }
+
+    @Test fun repeatNeedsTheMeasuredNumbersOnBothSides() {
+        val a = historyEntry(freshQuickResult("proto_a", 3.5), 2000L)
+        // evalNll missing on the older entry (-1): no repeat is claimed.
+        val noEval = freshQuickResult("proto_b", 3.4); noEval.remove("evalNll")
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(a).put(historyEntry(noEval, 1000L))))
+        // Nothing trained: two empty entries are not a result.
+        val empty = historyEntry(JSONObject().put("budgetChunks", 32), 1000L)
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(empty).put(empty)))
+        // Top-1 accuracy missing on the newest entry: no repeat is claimed either.
+        val noTop = freshQuickResult("proto_c", 3.4); noTop.remove("top1Acc")
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(historyEntry(noTop, 2000L)).put(a)))
+    }
+
+    @Test fun repeatOfNewestHandlesMissingEntriesAndPicksTheFirstMatch() {
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray()))
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put("x").put(JSONObject())))
+        val a = historyEntry(freshQuickResult("proto_a", 4.0), 3000L)
+        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(JSONObject()).put(a)))
+        // A different run between the newest entry and its repeat: the marker names #3.
+        val other = historyEntry(freshQuickResult("proto_b", 3.9).put("loss", 15.5), 2000L)
+        val again = historyEntry(freshQuickResult("proto_c", 3.8), 1000L)
+        val arr = JSONArray().put(a).put(other).put(again)
+        assertEquals(2, PrototypeReport.repeatOfNewest(arr))
+        assertTrue(PrototypeReport.formatHistory(arr, 12)[0].endsWith("same numbers as #3"))
+    }
+
     // ---- v1.22.0: vocabulary-masked loss and evaluation (vocabLossMask) ----
 
     @Test fun unseenSummaryUsesTheMaskedUniformReference() {

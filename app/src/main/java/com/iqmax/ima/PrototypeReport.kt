@@ -166,7 +166,11 @@ object PrototypeReport {
         return formatHistory(arr, max)
     }
 
-    /** Three lines per saved history entry, newest first, at most [max] entries. Pure JSON-to-text. */
+    /**
+     * Three lines per saved history entry, newest first, at most [max] entries. Pure JSON-to-text.
+     * Since v1.49.23 the newest row ends with ` · same numbers as #N` when it repeats an older run
+     * ([repeatOfNewest]) that is shown in the same list.
+     */
     internal fun formatHistory(arr: JSONArray, max: Int): List<String> {
         val out = ArrayList<String>()
         val date = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.US)
@@ -195,9 +199,52 @@ object PrototypeReport {
             // vocabulary, not the 256,000 output ids (older entries have no field and no marker).
             val hmask = PrototypeFormat.lossMask(h)
             if (hmask > 0) sb.append(" · loss masked to ").append(PrototypeFormat.vocabLabel(hmask)).append(" ids")
+            // v1.49.23: a run that repeats an older run's numbers says so on the newest row, when
+            // that older row is in the shown range (the report shows 12, the card 6).
+            if (i == 0) {
+                val j = repeatOfNewest(arr)
+                if (j in 1 until minOf(arr.length(), max)) sb.append(" · same numbers as #").append(j + 1)
+            }
             out.add(sb.toString())
         }
         return out
+    }
+
+    /**
+     * v1.49.23: 0-based index of the first entry after the newest one (index 0) that holds the same
+     * result as the newest entry, or -1 when none matches or the data is missing. The automatic
+     * prototype is deterministic: every fresh run resets the session to the same weights and the
+     * run reuses the newest stream that fits the budget, so a fresh Quick run on the same data gives
+     * the same numbers every time (the device history held six such runs). Two entries are the same
+     * result when `budgetChunks`, `startWeights`, `resumedFrom`, `resumedTokens`, `trainedTokens`,
+     * `vocabLossMask`, `loss`, `lossNext`, `top1Acc` and `evalNll` are equal and the four measured
+     * numbers exist on both sides; `time`, `tokensPerSec` and `checkpoint` differ between runs and
+     * are left out.
+     */
+    internal fun repeatOfNewest(arr: JSONArray): Int {
+        val a = arr.optJSONObject(0) ?: return -1
+        for (j in 1 until arr.length()) {
+            if (sameResult(a, arr.optJSONObject(j))) return j
+        }
+        return -1
+    }
+
+    /** True when history entries [a] and [b] hold the same result (see [repeatOfNewest]). */
+    internal fun sameResult(a: JSONObject?, b: JSONObject?): Boolean {
+        if (a == null || b == null) return false
+        if (a.optInt("budgetChunks", 0) != b.optInt("budgetChunks", 0)) return false
+        if (a.optString("startWeights") != b.optString("startWeights")) return false
+        if (a.optString("resumedFrom") != b.optString("resumedFrom")) return false
+        if (a.optLong("resumedTokens", 0) != b.optLong("resumedTokens", 0)) return false
+        val trained = a.optLong("trainedTokens", 0)
+        if (trained <= 0 || trained != b.optLong("trainedTokens", 0)) return false
+        if (a.optInt("vocabLossMask", 0) != b.optInt("vocabLossMask", 0)) return false
+        for (k in arrayOf("loss", "lossNext", "top1Acc", "evalNll")) {
+            val x = a.optDouble(k, -1.0); val y = b.optDouble(k, -1.0)
+            // Missing (-1) or not a number on the left, or a different value: not the same result.
+            if (!(x >= 0.0) || x != y) return false
+        }
+        return true
     }
 
     private fun budgetLabel(chunks: Int): String {

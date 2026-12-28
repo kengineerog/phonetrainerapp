@@ -3,10 +3,11 @@ package com.iqmax.ima
 /**
  * Rules of the "Delete stream…" action in the Training tab's Token stream card (v1.49.22).
  *
- * Tokenize 4.0 MB → 1.8 MB streams gave **44 MB → 20 MB** per stream, and they accumulate in the
- * app's internal `tokenized/` folder with no way to remove them before v1.49.22. The screen owns
- * the widgets, the confirmation dialog and the file delete; the decisions that can be wrong live
- * here so the host tests (`TokenStreamsTest`) can check them without a device.
+ * Token streams accumulate in the app's internal `tokenized/` folder: the device held ten, among
+ * them two 44.0 MB streams (11,539,448 ids) made from the 25.5 MB raw file `big_cancel.txt`.
+ * Before v1.49.22 the app had no way to remove them. The screen owns the widgets, the
+ * confirmation dialog and the file delete; the decisions that can be wrong live here so the host
+ * tests (`TokenStreamsTest`) can check them without a device.
  *
  * Only internal streams (regular files under `Engine.tokenizedDir()`) are removed here: a microSD
  * or SAF document is the owner's file and stays in the file manager (the screen says so).
