@@ -31,6 +31,11 @@
 //! `Double`; `optDouble`, `optInt` and `optLong` give the same values). Deliberate difference,
 //! like steps 3a-4e: serde_json is strict (no single quotes, unquoted keys or trailing commas).
 //!
+//! Since v1.49.41 the core also writes the run history as CSV (`csv`, [CSV_HEADER]), and since
+//! v1.49.43 it reads that CSV back ([import_csv]): the exported `.csv` file can be imported as
+//! the run history of another device. The two directions share [CSV_COLUMNS], so a CSV file
+//! exported here imports back to the same 17-field entries.
+//!
 //! There are no Android or JNI types here.
 
 use crate::jsonfields::{opt_double, opt_int, opt_long, opt_string};
@@ -239,6 +244,202 @@ pub fn csv(history_json: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// Error text for one imported run: `Run 3: …` (the run number counts data rows, 1 = the first
+/// row after the header; the header is row 0).
+fn run_error(run: usize, what: String) -> String {
+    format!("Run {}: {}", run, what)
+}
+
+/// A cell text cut to 24 characters for an error message (a long bad cell does not flood it).
+fn short_cell(s: &str) -> String {
+    if s.chars().count() <= 24 {
+        s.to_string()
+    } else {
+        let mut t: String = s.chars().take(24).collect();
+        t.push('\u{2026}');
+        t
+    }
+}
+
+/// CSV text as records of cells (RFC 4180): fields are separated by `,`, records by LF, CRLF or
+/// CR, a field is quoted when it starts with `"` (`""` inside a quoted field is one `"`), and a
+/// quoted field may hold commas and line breaks. A quote inside an unquoted field is a literal, and
+/// text after a closing quote is appended (lenient, like common spreadsheet exports). Blank lines
+/// (a record with one empty cell) are dropped, and a leading UTF-8 byte-order mark is skipped.
+pub(crate) fn csv_records(text: &str) -> Vec<Vec<String>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut out: Vec<Vec<String>> = Vec::new();
+    let mut rec: Vec<String> = Vec::new();
+    let mut cell = String::new();
+    let mut started = false;
+    let mut in_quotes = false;
+    let mut after_quote = false;
+    let mut it = text.chars().peekable();
+    while let Some(c) = it.next() {
+        if in_quotes {
+            if c == '"' {
+                if it.peek() == Some(&'"') {
+                    it.next();
+                    cell.push('"');
+                } else {
+                    in_quotes = false;
+                    after_quote = true;
+                }
+            } else {
+                cell.push(c);
+            }
+            continue;
+        }
+        match c {
+            '"' if cell.is_empty() && !after_quote => {
+                in_quotes = true;
+                started = true;
+            }
+            ',' => {
+                rec.push(std::mem::take(&mut cell));
+                after_quote = false;
+                started = true;
+            }
+            '\r' | '\n' => {
+                if c == '\r' && it.peek() == Some(&'\n') {
+                    it.next();
+                }
+                if started || !cell.is_empty() || !rec.is_empty() {
+                    rec.push(std::mem::take(&mut cell));
+                    if !(rec.len() == 1 && rec[0].is_empty()) {
+                        out.push(std::mem::take(&mut rec));
+                    } else {
+                        rec.clear();
+                    }
+                }
+                started = false;
+                after_quote = false;
+            }
+            _ => {
+                cell.push(c);
+                started = true;
+                after_quote = false;
+            }
+        }
+    }
+    if started || !cell.is_empty() || !rec.is_empty() {
+        rec.push(cell);
+        if !(rec.len() == 1 && rec[0].is_empty()) {
+            out.push(rec);
+        }
+    }
+    out
+}
+
+/// One whole-number cell of an imported run: trimmed; empty, not a whole number or outside
+/// [lo]..=[hi] gives the row error. A negative value below a lower bound of 0 reads `cannot be
+/// negative`; any other bound reads `is out of range`.
+fn import_int(cell: &str, run: usize, col: &str, lo: i64, hi: i64) -> Result<i64, String> {
+    let t = cell.trim();
+    if t.is_empty() {
+        return Err(run_error(run, format!("{} is empty", col)));
+    }
+    let v: i64 = t.parse().map_err(|_| run_error(run, format!("{} \"{}\" is not a whole number", col, short_cell(t))))?;
+    if v < lo {
+        return Err(run_error(run, if lo == 0 { format!("{} cannot be negative", col) } else { format!("{} {} is out of range", col, t) }));
+    }
+    if v > hi {
+        return Err(run_error(run, format!("{} {} is out of range", col, t)));
+    }
+    Ok(v)
+}
+
+/// One decimal cell of an imported run: trimmed; empty gives [empty] (-1.0 for a not-measured
+/// value, 0.0 for a rate). Otherwise a finite number; with [non_negative] a value below 0 gives
+/// the error `cannot be negative` (the export never writes a negative measured value).
+fn import_double(cell: &str, run: usize, col: &str, empty: f64, non_negative: bool) -> Result<f64, String> {
+    let t = cell.trim();
+    if t.is_empty() {
+        return Ok(empty);
+    }
+    let v: f64 = t.parse().map_err(|_| run_error(run, format!("{} \"{}\" is not a number", col, short_cell(t))))?;
+    if !v.is_finite() {
+        return Err(run_error(run, format!("{} \"{}\" is not a finite number", col, short_cell(t))));
+    }
+    if non_negative && v < 0.0 {
+        return Err(run_error(run, format!("{} cannot be negative", col)));
+    }
+    Ok(v)
+}
+
+/// Run-history array JSON text imported from a run-history CSV text ([csv] output, v1.49.43).
+///
+/// The first record must be the [CSV_HEADER] column names in order (spaces around a name are
+/// ignored); then each record is one history entry of the 17 fields of [CSV_COLUMNS], read by
+/// the same kinds the export writes: whole-number cells (`time_ms`, `budget_chunks`,
+/// `resumed_tokens`, `trained_tokens`, `vocab_loss_mask`, `probe_tokens`, `probe_start_token`),
+/// measured cells (`loss`, `loss_next`, `top1_acc`, `eval_nll`, `probe_before_nll`,
+/// `probe_after_nll`: empty = not measured = -1.0, else 0 or more), the rate `tokens_per_sec`
+/// (empty = 0.0, else any finite number), `probe_tokens` (empty = 0, else 0 or more) and
+/// `probe_start_token` (empty = -1, else 0 or more); text cells are kept as they are (RFC 4180
+/// quotes removed). Rows stay in file order (the export writes newest first) and are stored as
+/// JSON objects with the 17 entry keys of [entry_value], so `csv` of the result gives the
+/// imported text back. Blank lines are skipped.
+///
+/// Errors are plain texts for the user and name the problem: `The file is empty`, `The first row
+/// is not the run-history CSV header (17 columns, time_ms first)`, `The file holds no runs`,
+/// `The file holds N runs; the run history keeps at most 32`, or `Run N: …` for a row with the
+/// wrong field count, an empty whole number, a number that is not valid, a negative measured
+/// value or a value out of range.
+pub fn import_csv(text: &str) -> Result<String, String> {
+    let records = csv_records(text);
+    let Some(header) = records.first() else {
+        return Err("The file is empty".to_string());
+    };
+    let want: Vec<&str> = CSV_COLUMNS.iter().map(|c| c.0).collect();
+    let got: Vec<&str> = header.iter().map(|s| s.trim()).collect();
+    if got != want {
+        return Err(format!("The first row is not the run-history CSV header ({} columns, {} first)", CSV_COLUMNS.len(), CSV_COLUMNS[0].0));
+    }
+    let rows = &records[1..];
+    if rows.is_empty() {
+        return Err("The file holds no runs".to_string());
+    }
+    if rows.len() > MAX {
+        return Err(format!("The file holds {} runs; the run history keeps at most {}", rows.len(), MAX));
+    }
+    let mut entries = Vec::with_capacity(rows.len());
+    for (ri, row) in rows.iter().enumerate() {
+        let run = ri + 1;
+        if row.len() != CSV_COLUMNS.len() {
+            return Err(run_error(run, format!("{} fields found, {} are needed", row.len(), CSV_COLUMNS.len())));
+        }
+        let mut m = Map::new();
+        for (ci, &(col, key, kind)) in CSV_COLUMNS.iter().enumerate() {
+            let cell = row[ci].as_str();
+            let v: Value = match kind {
+                CsvKind::Long(_) => Value::Number(import_int(cell, run, col, i64::MIN, i64::MAX)?.into()),
+                CsvKind::Int(_) => Value::Number((import_int(cell, run, col, i32::MIN as i64, i32::MAX as i64)? as i32).into()),
+                CsvKind::Text => Value::String(cell.to_string()),
+                CsvKind::Measured => {
+                    let v = import_double(cell, run, col, -1.0, true)?;
+                    Value::Number(Number::from_f64(v).ok_or_else(|| run_error(run, format!("{} is not a finite number", col)))?)
+                }
+                CsvKind::Rate => {
+                    let v = import_double(cell, run, col, 0.0, false)?;
+                    Value::Number(Number::from_f64(v).ok_or_else(|| run_error(run, format!("{} is not a finite number", col)))?)
+                }
+                CsvKind::Positive => {
+                    let v = if cell.trim().is_empty() { 0 } else { import_int(cell, run, col, 0, i32::MAX as i64)? };
+                    Value::Number((v as i32).into())
+                }
+                CsvKind::Index => {
+                    let v = if cell.trim().is_empty() { -1 } else { import_int(cell, run, col, 0, i64::MAX)? };
+                    Value::Number(v.into())
+                }
+            };
+            m.insert(key.to_string(), v);
+        }
+        entries.push(Value::Object(m));
+    }
+    Ok(Value::Array(entries).to_string())
 }
 
 #[cfg(test)]
@@ -496,5 +697,133 @@ mod tests {
         let cols: std::collections::BTreeSet<&str> = CSV_COLUMNS.iter().map(|c| c.1).collect();
         assert_eq!(keys, cols);
         assert_eq!(keys.len(), 17);
+    }
+
+    #[test]
+    fn import_csv_round_trips_the_exported_history() {
+        // Two full runs, a minimal run and a run with commas, quotes and a line break in its text
+        // cells: export, import and export again give the same entries and the same CSV text.
+        let full = r#"{"status":"ready","finishedAt":1404,"budgetChunks":32,"startWeights":"checkpoint","resumedFrom":"proto_1225_110754","resumedTokens":512,"trainedTokens":512,"loss":18.719,"lossNext":12.041,"top1Acc":0.021,"tokensPerSec":2.39,"evalNll":12.344,"vocabLossMask":11262,"checkpoint":"proto_1225_140008","probeBeforeNll":9.282,"probeAfterNll":9.191,"probeTokens":128,"probeStartToken":1024}"#;
+        let tricky = r#"{"status":"ready","finishedAt":1700000000123,"budgetChunks":128,"startWeights":"checkpoint","resumedFrom":"a,b","resumedTokens":9223372036854775807,"trainedTokens":2048,"loss":0,"lossNext":0,"top1Acc":0,"tokensPerSec":1e-7,"evalNll":0,"vocabLossMask":11262,"checkpoint":"my \"run\", 1\nline two","probeBeforeNll":0,"probeAfterNll":0,"probeTokens":1,"probeStartToken":0}"#;
+        let zeros = r#"{"status":"ready","finishedAt":5,"budgetChunks":4096,"startWeights":"fresh","loss":-1,"lossNext":-1,"top1Acc":-1,"tokensPerSec":1e20,"evalNll":-1,"probeBeforeNll":-1,"probeAfterNll":-1,"probeTokens":0,"probeStartToken":-1}"#;
+        let mut h = append_json("[]", full, 0).unwrap();
+        h = append_json(&h, tricky, 0).unwrap();
+        h = append_json(&h, zeros, 0).unwrap();
+        h = append_json(&h, "{}", 7000).unwrap();
+        let csv_out = csv(&h);
+        let back = import_csv(&csv_out).unwrap();
+        assert_eq!(list(&back), list(&h));
+        assert_eq!(csv(&back), csv_out);
+        let rows = list(&back);
+        assert_eq!(rows.len(), 4);
+        // Rows stay in file order: the newest entry first ("{}" with time 7000), then zeros, tricky, full.
+        let r0 = rows[2].as_object().unwrap();
+        assert_eq!(num(r0, "loss"), 0.0);
+        assert_eq!(num(r0, "tokensPerSec"), 1e-7);
+        assert_eq!(int(r0, "resumedTokens"), i64::MAX);
+        assert_eq!(text(r0, "resumedFrom"), "a,b");
+        assert_eq!(text(r0, "checkpoint"), "my \"run\", 1\nline two");
+        let r1 = rows[1].as_object().unwrap();
+        assert_eq!(num(r1, "loss"), -1.0);
+        assert_eq!(int(r1, "probeTokens"), 0);
+        assert_eq!(int(r1, "probeStartToken"), -1);
+        assert_eq!(num(r1, "tokensPerSec"), 1e20);
+        let r3 = rows[0].as_object().unwrap();
+        assert_eq!(int(r3, "time"), 7000);
+        assert_eq!(num(r3, "loss"), -1.0);
+        assert_eq!(text(r3, "checkpoint"), "");
+    }
+
+    #[test]
+    fn import_csv_accepts_crlf_bom_spaces_and_quoted_cells() {
+        // CRLF line ends, a byte-order mark, no final newline, spaces around number cells and a
+        // quoted cell with an embedded comma, quotes and CRLF inside the quotes.
+        let row1 = "1, 32 ,fresh,, 0 ,512,15.3133,9.16246,0.0195312,3.71408,9.01485,11262,\"ck, \"\"x\"\"\r\nline\",10.0393,9.01485,128,512";
+        let row2 = "2,32,checkpoint,proto_a,512,512,,,,,,0,proto_b,,,,";
+        let csv_in = format!("\u{feff}{}\r\n{}\r\n\r\n{}\r\n\r\n", CSV_HEADER, row1, row2);
+        let rows = list(&import_csv(&csv_in).unwrap());
+        assert_eq!(rows.len(), 2);
+        let r0 = rows[0].as_object().unwrap();
+        assert_eq!(int(r0, "time"), 1);
+        assert_eq!(int(r0, "budgetChunks"), 32);
+        assert_eq!(int(r0, "trainedTokens"), 512);
+        assert_eq!(text(r0, "checkpoint"), "ck, \"x\"\r\nline");
+        assert_eq!(num(r0, "tokensPerSec"), 3.71408);
+        assert_eq!(int(r0, "probeTokens"), 128);
+        let r1 = rows[1].as_object().unwrap();
+        assert_eq!(text(r1, "startWeights"), "checkpoint");
+        assert_eq!(text(r1, "resumedFrom"), "proto_a");
+        assert_eq!(num(r1, "loss"), -1.0);
+        assert_eq!(num(r1, "lossNext"), -1.0);
+        assert_eq!(num(r1, "tokensPerSec"), 0.0);
+        assert_eq!(text(r1, "checkpoint"), "proto_b");
+        assert_eq!(int(r1, "probeTokens"), 0);
+        assert_eq!(int(r1, "probeStartToken"), -1);
+        // Exporting the imported rows again gives the header and rows that import back the same.
+        let again = csv(&import_csv(&csv_in).unwrap());
+        assert!(again.starts_with(&format!("{}\n", CSV_HEADER)));
+        assert!(again.ends_with('\n'));
+        assert_eq!(list(&import_csv(&again).unwrap()), rows);
+        // The low-level reader: blank lines dropped, CR alone ends a record, a quoted field at EOF.
+        assert_eq!(csv_records("\n\na,b\r\n\r\nc,\"d\ne\""), vec![vec!["a".to_string(), "b".to_string()], vec!["c".to_string(), "d\ne".to_string()]]);
+        assert_eq!(csv_records("x\ry"), vec![vec!["x".to_string()], vec!["y".to_string()]]);
+        assert_eq!(csv_records("\"a\"\"b\"").len(), 1);
+        assert_eq!(csv_records("\"a\"\"b\"")[0][0], "a\"b");
+    }
+
+    #[test]
+    fn import_csv_explains_what_is_wrong() {
+        let header = CSV_HEADER;
+        let base: [&str; 17] = ["1", "32", "fresh", "", "0", "512", "15.3133", "9.16246", "0.0195312", "3.71408", "9.01485", "11262", "proto_a", "10.0393", "9.01485", "128", "512"];
+        let err = |t: &str| import_csv(t).unwrap_err();
+        let with = |i: usize, v: &str| -> String {
+            let mut c = base;
+            c[i] = v;
+            format!("{}\n{}\n", header, c.join(","))
+        };
+        assert_eq!(err(""), "The file is empty");
+        assert_eq!(err("\u{feff}\n\n\r\n"), "The file is empty");
+        assert_eq!(err("time_ms,loss\n1,2\n"), "The first row is not the run-history CSV header (17 columns, time_ms first)");
+        let short_hdr = header.rsplit_once(',').unwrap().0;
+        assert_eq!(err(&format!("{}\n{}\n", short_hdr, base.join(","))), "The first row is not the run-history CSV header (17 columns, time_ms first)");
+        assert_eq!(err(&format!("{}\n", header)), "The file holds no runs");
+        // Spaces around a header name are ignored.
+        let spaced = header.split(',').map(|s| format!(" {} ", s)).collect::<Vec<_>>().join(",");
+        assert_eq!(list(&import_csv(&format!("{}\n{}\n", spaced, base.join(","))).unwrap()).len(), 1);
+        // Whole-number cells: empty, not a whole number, negative where 0 is the floor, out of range.
+        assert_eq!(err(&with(0, "")), "Run 1: time_ms is empty");
+        assert_eq!(err(&with(0, "1.5")), "Run 1: time_ms \"1.5\" is not a whole number");
+        assert_eq!(err(&with(1, "x")), "Run 1: budget_chunks \"x\" is not a whole number");
+        assert_eq!(err(&with(1, "3000000000")), "Run 1: budget_chunks 3000000000 is out of range");
+        assert_eq!(err(&with(5, "9223372036854775808")), "Run 1: trained_tokens \"9223372036854775808\" is not a whole number");
+        // Measured cells: not a number, not finite, negative.
+        assert_eq!(err(&with(6, "abc")), "Run 1: loss \"abc\" is not a number");
+        assert_eq!(err(&with(6, "-0.5")), "Run 1: loss cannot be negative");
+        assert_eq!(err(&with(6, "1e400")), "Run 1: loss \"1e400\" is not a finite number");
+        assert_eq!(err(&with(6, "NaN")), "Run 1: loss \"NaN\" is not a finite number");
+        assert_eq!(err(&with(13, "-")), "Run 1: probe_before_nll \"-\" is not a number");
+        // The rate takes any finite number; probe_tokens and probe_start_token start at 0.
+        assert!(import_csv(&with(9, "-1")).is_ok());
+        assert_eq!(err(&with(9, "fast")), "Run 1: tokens_per_sec \"fast\" is not a number");
+        assert_eq!(err(&with(15, "-1")), "Run 1: probe_tokens cannot be negative");
+        assert_eq!(err(&with(15, "1.5")), "Run 1: probe_tokens \"1.5\" is not a whole number");
+        assert_eq!(err(&with(16, "-2")), "Run 1: probe_start_token cannot be negative");
+        // A row with the wrong field count names its run; the run number counts data rows.
+        let bad = format!("{}\n{}\n1,2,3\n{}\n", header, base.join(","), base.join(","));
+        assert_eq!(err(&bad), "Run 2: 3 fields found, 17 are needed");
+        let mut c = base;
+        c[6] = "x";
+        let three = format!("{}\n{}\n{}\n{}\n", header, base.join(","), base.join(","), c.join(","));
+        assert_eq!(err(&three), "Run 3: loss \"x\" is not a number");
+        // A long bad cell is cut to 24 characters in the message.
+        let mut c = base;
+        c[6] = "abcdefghijklmnopqrstuvwxyz0123456789";
+        assert_eq!(err(&format!("{}\n{}\n", header, c.join(","))), "Run 1: loss \"abcdefghijklmnopqrstuvwx\u{2026}\" is not a number");
+        // 32 runs import; 33 are refused with the limit.
+        let row = base.join(",");
+        let rows32 = vec![row.as_str(); MAX].join("\n");
+        assert_eq!(list(&import_csv(&format!("{}\n{}\n", header, rows32)).unwrap()).len(), MAX);
+        let rows33 = vec![row.as_str(); MAX + 1].join("\n");
+        assert_eq!(err(&format!("{}\n{}\n", header, rows33)), "The file holds 33 runs; the run history keeps at most 32");
     }
 }

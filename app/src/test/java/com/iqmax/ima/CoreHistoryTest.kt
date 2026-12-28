@@ -320,4 +320,103 @@ class CoreHistoryTest {
         val multi = PrototypeHistoryText.csvText(JSONArray("""[{"time":2,"checkpoint":"a\nb"}]"""))
         assertTrue(multi.contains("\"a\nb\""))
     }
+
+    /**
+     * v1.49.43: CSV import of the run history (`CoreNative.historyImportCsv`, Rust
+     * `protohistory::import_csv`; `PrototypeHistoryText.importCsv`). An exported CSV text
+     * imports back to the same 17-field entries, exports to the same CSV text again, and a bad
+     * file gives the core's reason text.
+     */
+    @Test
+    fun importCsvRoundTripsTheExportedText() {
+        val full = JSONObject("""{"status":"ready","finishedAt":1404,"budgetChunks":32,"startWeights":"checkpoint","resumedFrom":"proto_1225_110754","resumedTokens":512,"trainedTokens":512,"loss":18.719,"lossNext":12.041,"top1Acc":0.021,"tokensPerSec":2.39,"evalNll":12.344,"vocabLossMask":11262,"checkpoint":"proto_1225_140008","probeBeforeNll":9.282,"probeAfterNll":9.191,"probeTokens":128,"probeStartToken":1024}""")
+        val tricky = JSONObject("""{"status":"ready","finishedAt":1700000000123,"budgetChunks":128,"startWeights":"checkpoint","resumedFrom":"a,b","resumedTokens":1024,"trainedTokens":2048,"loss":0,"lossNext":0,"top1Acc":0,"tokensPerSec":1e-7,"evalNll":0,"vocabLossMask":11262,"checkpoint":"my \"run\", 1\nline two","probeBeforeNll":0,"probeAfterNll":0,"probeTokens":1,"probeStartToken":0}""")
+        var h = CoreNative.historyAppend("[]", full.toString(), 0L)!!
+        h = CoreNative.historyAppend(h, tricky.toString(), 0L)!!
+        h = CoreNative.historyAppend(h, """{"status":"ready","budgetChunks":128}""", 7000L)!!
+        val arr = JSONArray(h)
+        val csv = PrototypeHistoryText.csvText(arr)
+        val imp = PrototypeHistoryText.importCsv(csv)
+        assertEquals("", imp.error)
+        val back = imp.history!!
+        assertEquals(arr.length(), back.length())
+        for (i in 0 until arr.length()) assertSameEntry(arr.getJSONObject(i), back.getJSONObject(i), "row $i")
+        // The imported history exports to the same CSV text again.
+        assertEquals(csv, PrototypeHistoryText.csvText(back))
+        // Rows keep the stored order: the minimal run (time 7000) first, then the tricky run, then the full one.
+        assertEquals(7000L, back.getJSONObject(0).getLong("time"))
+        assertEquals(-1.0, back.getJSONObject(0).getDouble("loss"), 0.0)
+        assertEquals("my \"run\", 1\nline two", back.getJSONObject(1).getString("checkpoint"))
+        assertEquals(0.0, back.getJSONObject(1).getDouble("loss"), 0.0)
+        assertEquals(128, back.getJSONObject(1).getInt("budgetChunks"))
+        assertEquals(1404L, back.getJSONObject(2).getLong("time"))
+        assertEquals(18.719, back.getJSONObject(2).getDouble("loss"), 0.0)
+        // The raw core result: a 2-element array, "ok" and the history array JSON text.
+        val raw = CoreNative.historyImportCsv(csv)!!
+        assertEquals(2, raw.size)
+        assertEquals("ok", raw[0])
+        assertEquals(3, JSONArray(raw[1]).length())
+    }
+
+    @Test
+    fun importCsvRejectsBadFilesWithTheReason() {
+        val header = "time_ms,budget_chunks,start_weights,resumed_from,resumed_tokens,trained_tokens,loss,loss_next,top1_acc,tokens_per_sec,eval_nll,vocab_loss_mask,checkpoint,probe_before_nll,probe_after_nll,probe_tokens,probe_start_token"
+        val row = "1,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.71408,9.01485,11262,proto_a,10.0393,9.01485,128,512"
+        fun bad(t: String): String {
+            val imp = PrototypeHistoryText.importCsv(t)
+            assertNull("no history for a bad file", imp.history)
+            return imp.error
+        }
+        assertEquals("The file is empty", bad(""))
+        assertEquals("The first row is not the run-history CSV header (17 columns, time_ms first)", bad("time_ms,loss\n1,2\n"))
+        assertEquals("The file holds no runs", bad("$header\n"))
+        assertEquals("Run 1: 3 fields found, 17 are needed", bad("$header\n1,2,3\n"))
+        assertEquals("Run 2: loss \"x\" is not a number", bad("$header\n$row\n" + row.replace("15.3133", "x") + "\n"))
+        assertEquals("Run 1: loss cannot be negative", bad("$header\n" + row.replaceFirst(",15.3133,", ",-1,") + "\n"))
+        assertEquals("The file holds 33 runs; the run history keeps at most 32", bad("$header\n" + (1..33).joinToString("\n") { row } + "\n"))
+        // The error through the raw core call is an array of 2 strings: "error" and the reason.
+        val raw = CoreNative.historyImportCsv("nope")!!
+        assertEquals("error", raw[0])
+        assertEquals("The first row is not the run-history CSV header (17 columns, time_ms first)", raw[1])
+        // CRLF line ends, a byte-order mark and spaces around numbers are accepted.
+        val crlf = "\uFEFF" + header + "\r\n" + row.replace(",32,", ", 32 ,") + "\r\n"
+        val ok = PrototypeHistoryText.importCsv(crlf)
+        assertEquals("", ok.error)
+        assertEquals(32, ok.history!!.getJSONObject(0).getInt("budgetChunks"))
+    }
+
+    /**
+     * v1.49.43: `PrototypeStore.replaceHistory` writes the imported array over the stored history
+     * (the import's confirm step) and the history file then exports the imported rows again.
+     */
+    @Test
+    fun replaceHistoryWritesTheImportedArray() {
+        val dir: File = Files.createTempDirectory("ima_hist_imp_").toFile()
+        try {
+            val r1 = JSONObject("""{"status":"ready","finishedAt":555,"budgetChunks":32,"trainedTokens":512,"loss":18.7,"checkpoint":"proto_x"}""")
+            val r2 = JSONObject("""{"status":"ready","finishedAt":999,"budgetChunks":32,"trainedTokens":512,"loss":17.5,"checkpoint":"proto_y"}""")
+            var h = CoreNative.historyAppend("[]", r1.toString(), 0L)!!
+            h = CoreNative.historyAppend(h, r2.toString(), 0L)!!
+            // No saved result and no history file yet: nothing is stored, nothing is seeded.
+            val before = PrototypeStore.loadHistory(dir)
+            assertEquals(0, before.length())
+            assertFalse(File(dir, "prototype_history.json").exists())
+            val imported = PrototypeHistoryText.importCsv(PrototypeHistoryText.csvText(JSONArray(h))).history!!
+            assertTrue(PrototypeStore.replaceHistory(dir, imported))
+            val after = PrototypeStore.loadHistory(dir)
+            assertEquals(2, after.length())
+            assertEquals("proto_y", after.getJSONObject(0).getString("checkpoint"))
+            assertEquals(999L, after.getJSONObject(0).getLong("time"))
+            assertEquals("proto_x", after.getJSONObject(1).getString("checkpoint"))
+            assertEquals(PrototypeHistoryText.csvText(JSONArray(h)), PrototypeHistoryText.csvText(after))
+            // A new run appends on top of the imported rows (newest first, the imported rows stay).
+            PrototypeStore.appendHistory(dir, after, JSONObject("""{"status":"ready","finishedAt":1500,"budgetChunks":32,"loss":16.25,"checkpoint":"proto_z"}"""))
+            val three = PrototypeStore.loadHistory(dir)
+            assertEquals(3, three.length())
+            assertEquals("proto_z", three.getJSONObject(0).getString("checkpoint"))
+            assertEquals("proto_y", three.getJSONObject(1).getString("checkpoint"))
+        } finally {
+            dir.walkBottomUp().forEach { it.delete() }
+        }
+    }
 }

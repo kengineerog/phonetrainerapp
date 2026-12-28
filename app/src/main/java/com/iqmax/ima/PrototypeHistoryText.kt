@@ -55,6 +55,31 @@ internal object PrototypeHistoryText {
     }
 
     /**
+     * Result of [importCsv] (v1.49.43): [history] is the imported run-history array (newest
+     * first, 1..32 entries, 17 keys each) and [error] is ""; on a bad file [history] is null and
+     * [error] is the reason text from the core. Never both and never neither.
+     */
+    internal class ImportedHistory(val history: JSONArray?, val error: String)
+
+    /**
+     * Import a run-history CSV text (v1.49.43): the core `protohistory::import_csv` rules via
+     * `CoreNative.historyImportCsv`. Accepts the text of the "Export history (CSV)" dialog or
+     * the saved `.csv` file; entries keep the file order (newest first). A bad file gives the
+     * core's reason text (`Run 2: loss "x" is not a number`, `The first row is not the
+     * run-history CSV header (17 columns, time_ms first)`, `The file holds 33 runs; the run
+     * history keeps at most 32`, ...); a failed native call gives "the core did not answer".
+     * Pure text in, JSON array out.
+     */
+    internal fun importCsv(text: String): ImportedHistory {
+        val r = CoreNative.historyImportCsv(text)
+        if (r == null || r.size != 2) return ImportedHistory(null, "the core did not answer")
+        if (r[0] != "ok") return ImportedHistory(null, r[1].ifEmpty { "the file is not a run-history CSV" })
+        val arr = runCatching { JSONArray(r[1]) }.getOrNull()
+        if (arr == null || arr.length() == 0) return ImportedHistory(null, "the core did not answer")
+        return ImportedHistory(arr, "")
+    }
+
+    /**
      * Redraw key of the Dashboard run-history block (v1.49.27): the heading and the shown rows,
      * so the block is rebuilt when the heading changes alone (a stored-count change with the same
      * rows), not only when a row changes. Pure text.

@@ -13,6 +13,9 @@ import android.widget.TextView
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
+/** Largest run-history CSV file the import reads (32 runs are about 5 KB). */
+private const val MAX_CSV_BYTES = 256 * 1024
+
 class DashboardScreen(act: MainActivity) : Screen(act) {
     override val title = "Dashboard"
     private lateinit var kParams: KV
@@ -384,25 +387,27 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 }
             }
         }
+        // Run-history block: the heading, the newest rows and the CSV buttons. Since v1.49.43 the
+        // holder is shown even without a stored run, holding only `Import history (CSV)…`, so an
+        // exported history can be restored on a device with no runs yet.
         val hh = PrototypeHistoryText.historyHeading(cs.history.size, cs.historyTotal)
-        val hSig = PrototypeHistoryText.historyViewKey(hh, cs.history)
-        if (cs.history.isEmpty()) {
-            autoHistoryHolder.visibility = View.GONE
-            historySig = ""
-        } else {
+        val hSig = (if (cs.history.isEmpty()) "empty" else "rows") + "|" + PrototypeHistoryText.historyViewKey(hh, cs.history)
+        if (hSig != historySig) {
+            historySig = hSig
             autoHistoryHolder.visibility = View.VISIBLE
-            if (hSig != historySig) {
-                historySig = hSig
-                autoHistoryHolder.removeAllViews()
+            autoHistoryHolder.removeAllViews()
+            if (cs.history.isNotEmpty()) {
                 autoHistoryHolder.addView(act.label(hh, 10f, Palette.accent, bold = true).apply {
                     letterSpacing = 0.08f; setPadding(0, act.dp(6f), 0, act.dp(2f))
                 })
                 for (hline in cs.history) {
                     autoHistoryHolder.addView(act.label(hline, 10f, Palette.text, mono = true).apply { setPadding(0, act.dp(2f), 0, 0) })
                 }
-                // v1.49.41: CSV export of every stored run (not only the shown rows); the
-                // dialog offers Copy and Share like the report.
-                autoHistoryHolder.addRow(act.button("Export history (CSV)") { showHistoryCsv() })
+                // v1.49.41: CSV export of every stored run (not only the shown rows); v1.49.42 the
+                // CSV dialog with Copy / Save file… / Close. v1.49.43 adds the CSV import beside it.
+                autoHistoryHolder.addRow(act.button("Export history (CSV)") { showHistoryCsv() }, importHistoryButton())
+            } else {
+                autoHistoryHolder.addRow(importHistoryButton())
             }
         }
         // The hint and the Continue checkpoint selector only change when a run changes state, a checkpoint
@@ -538,12 +543,26 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         act.createDoc(name, this, PickAction.EXPORT_HISTORY_CSV, name, mime = "text/csv")
     }
 
+    /** The `Import history (CSV)…` button of the run-history block: opens the system picker. */
+    private fun importHistoryButton(): android.widget.Button =
+        act.button("Import history (CSV)…") { act.pickOpenFile(this, PickAction.IMPORT_HISTORY_CSV) }
+
     /**
-     * Picker result of the CSV save (v1.49.42): writes the current run-history CSV text to the
-     * chosen document as UTF-8 and reports the result; a cancelled picker only toasts.
+     * Picker results of the run-history block: the CSV save (v1.49.42) and the CSV import
+     * (v1.49.43). A cancelled picker only toasts and changes nothing.
      */
     override fun onPick(action: String, uri: Uri?, arg: String) {
-        if (action != PickAction.EXPORT_HISTORY_CSV) return
+        when (action) {
+            PickAction.EXPORT_HISTORY_CSV -> saveHistoryCsvFile(uri, arg)
+            PickAction.IMPORT_HISTORY_CSV -> if (uri == null) act.toast("Import cancelled") else importHistory(uri)
+        }
+    }
+
+    /**
+     * Picker result of the CSV save (v1.49.42): writes the current run-history CSV text to the
+     * chosen document as UTF-8 and reports the result ([arg] = the file name shown in the picker).
+     */
+    private fun saveHistoryCsvFile(uri: Uri?, arg: String) {
         val name = arg.ifEmpty { "history CSV" }
         if (uri == null) { act.toast("CSV not saved"); return }
         val csv = PrototypeReport.historyCsv(act)
@@ -554,6 +573,58 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         }.isSuccess
         act.toast(if (ok) "Saved $name (" + fmtBytes(bytes.size.toLong()) + ")" else "CSV not saved")
     }
+
+    /**
+     * CSV import (v1.49.43): reads the picked file (at most [MAX_CSV_BYTES]), decodes UTF-8
+     * strictly, validates it with the core ([PrototypeHistoryText.importCsv]) and asks before
+     * the stored run history is replaced. A running run would append to the history when it
+     * finishes, so an import waits until it ends.
+     */
+    private fun importHistory(uri: Uri) {
+        if (AutoPrototype.running || Engine.training) { act.toast("A run is active. Import the history after it ends."); return }
+        val bytes = readCsvBytes(uri)
+        if (bytes == null) { act.toast("Could not read the CSV file, or it is larger than 256 KB"); return }
+        val text = runCatching {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        }.getOrNull()
+        if (text == null) { act.toast("CSV not imported: the file is not UTF-8 text"); return }
+        val imp = PrototypeHistoryText.importCsv(text)
+        val arr = imp.history
+        if (arr == null) { act.toast("CSV not imported: " + imp.error); return }
+        val stored = runCatching { PrototypeStore.loadHistory(act).length() }.getOrDefault(0)
+        val n = arr.length()
+        val runs = if (n == 1) "run" else "runs"
+        val msg = if (stored > 0) "Replace the stored run history ($stored " + (if (stored == 1) "run" else "runs") + ") with the $n $runs in this CSV file?"
+        else "Load the $n $runs from this CSV file into the run history?"
+        android.app.AlertDialog.Builder(act)
+            .setTitle("Import run history")
+            .setMessage(msg)
+            .setPositiveButton(if (stored > 0) "Replace" else "Import") { _, _ ->
+                val ok = PrototypeStore.replaceHistory(act, arr)
+                act.toast(if (ok) "Imported $n $runs" else "Could not save the run history")
+                refreshAuto()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Reads the picked CSV file; null on a read error or when it holds more than [MAX_CSV_BYTES]. */
+    private fun readCsvBytes(uri: Uri): ByteArray? = runCatching {
+        act.applicationContext.contentResolver.openInputStream(uri)?.use { ins ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            while (true) {
+                val r = ins.read(buf)
+                if (r < 0) break
+                out.write(buf, 0, r)
+                if (out.size() > MAX_CSV_BYTES) return null
+            }
+            out.toByteArray()
+        }
+    }.getOrNull()
 
     private fun startAuto() {
         if (AutoPrototype.running) { act.toast("Automatic run already active"); return }

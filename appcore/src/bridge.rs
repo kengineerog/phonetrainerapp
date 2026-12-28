@@ -40,6 +40,9 @@
 //! return null when the entry cannot be written (a non-finite number). Since v1.49.41
 //! `nativeHistoryCsv` takes a history array text and returns its CSV text (header line plus
 //! one row per object entry, 17 columns; header only for no object entry or invalid text).
+//! Since v1.49.43 `nativeHistoryImportCsv` takes a run-history CSV text and returns `String[2]`
+//! = `ok` and the imported history array JSON text, or `error` and the reason text (bad header,
+//! wrong field count, a number that is not valid, more than 32 runs, no runs).
 //! Mask and evaluation rules of the automatic prototype (`protoeval.rs`; v1.49.10, step 4i,
 //! audit follow-up v1.49.11): `nativeEvalNormalizeMask`, `nativeEvalVocabMask`,
 //! `nativeEvalVocabLabel` and `nativeEvalIdsFromLabel` are the mask and uniform-reference label
@@ -786,6 +789,19 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeHistoryCsv(
 ) -> jstring {
     let h = jstr(&mut env, &history);
     new_jstr(&mut env, &protohistory::csv(&h))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeHistoryImportCsv(
+    mut env: JNIEnv,
+    _this: JObject,
+    history_csv: JString,
+) -> jobjectArray {
+    let c = jstr(&mut env, &history_csv);
+    match protohistory::import_csv(&c) {
+        Ok(json) => str_array(&mut env, &[String::from("ok"), json]),
+        Err(msg) => str_array(&mut env, &[String::from("error"), msg]),
+    }
 }
 
 // ---- Step 4i (v1.49.10; audit follow-up v1.49.11): mask and evaluation rules of the automatic prototype (appcore/src/protoeval.rs) ----

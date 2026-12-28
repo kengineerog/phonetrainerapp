@@ -41,7 +41,8 @@ package com.iqmax.ima
  * (step 4k) the stream choice and refusal texts too (`protostream.rs`); since v1.49.14
  * (step 4l) the report text helpers of `PrototypeReport`, `PrototypeCard` and
  * `PrototypeHistoryText` too (`protoreport.rs`; 104 functions); since v1.49.41 the run-history
- * CSV text (`protohistory.rs`; 105 functions).
+ * CSV text (`protohistory.rs`; 105 functions); since v1.49.43 the run-history CSV import
+ * (`protohistory.rs`; 106 functions).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the
@@ -388,6 +389,17 @@ object CoreNative {
     fun historyCsv(historyJson: String): String =
         runCatching { nativeHistoryCsv(historyJson) }.getOrNull() ?: ""
 
+    /**
+     * Run-history CSV import (v1.49.43): [csv] is a run-history CSV text (the text of the "Export
+     * history (CSV)" dialog or the `.csv` file `Save file…` wrote). The result is the 2-element
+     * array of the core `protohistory::import_csv`: "ok" and the imported history array JSON
+     * text (the rows in file order, newest first, at most 32, each with the 17 entry keys), or
+     * "error" and the reason text (bad header, wrong field count, a number that is not valid,
+     * more than 32 runs, no runs). null only when the native call fails.
+     */
+    fun historyImportCsv(csv: String): Array<String>? =
+        runCatching { nativeHistoryImportCsv(csv) }.getOrNull()
+
     // ---- Step 4i (v1.49.10): mask and evaluation rules of the automatic prototype (appcore/src/protoeval.rs) ----
 
     /**
@@ -652,6 +664,7 @@ object CoreNative {
     private external fun nativeHistoryAppend(oldJson: String, resultJson: String, now: Long): String?
     private external fun nativeHistorySeed(resultJson: String): String?
     private external fun nativeHistoryCsv(historyJson: String): String?
+    private external fun nativeHistoryImportCsv(historyCsv: String): Array<String>?
     private external fun nativeEvalNormalizeMask(mask: Int): Int
     private external fun nativeEvalVocabMask(vocabSize: Int, minVocab: Int): Int
     private external fun nativeEvalVocabLabel(mask: Int): String?

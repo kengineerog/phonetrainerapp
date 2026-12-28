@@ -37,6 +37,7 @@ object PickAction {
     const val IMPORT_CHECKPOINT = "import_checkpoint"
     const val EXPORT_CHECKPOINT = "export_checkpoint"
     const val EXPORT_HISTORY_CSV = "export_history_csv"
+    const val IMPORT_HISTORY_CSV = "import_history_csv"
 }
 
 class MainActivity : AppCompatActivity() {
