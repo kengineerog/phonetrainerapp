@@ -7,6 +7,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -361,17 +362,20 @@ class PrototypeTextTest {
     // ---- v1.49.28: the card cache keys on the history-file stamp ----
 
     @Test fun cardFreshNeedsTheSameResultAndTheSameHistoryStamp() {
-        // The card cache is reused only while the saved result object and the history-file stamp
-        // are both unchanged; a new stamp (an external history write) rebuilds the card.
+        // The card cache is reused only while the directory, the saved result object and the
+        // history-file stamp are all unchanged (directory since v1.49.30); a new stamp (an external
+        // history write) or another directory rebuilds the card.
         val a = JSONObject().put("status", "ready")
         val b = JSONObject().put("status", "ready")
-        assertTrue(PrototypeReport.cardFresh(a, "100:5", a, "100:5"))
-        assertTrue(PrototypeReport.cardFresh(a, "none", a, "none"))
-        assertFalse(PrototypeReport.cardFresh(a, "100:5", a, "100:4"))
-        assertFalse(PrototypeReport.cardFresh(a, "100:5", a, "none"))
-        assertFalse(PrototypeReport.cardFresh(a, "none", a, "100:5"))
-        assertFalse(PrototypeReport.cardFresh(a, "100:5", b, "100:5"))
-        assertFalse(PrototypeReport.cardFresh(null, "", a, "100:5"))
+        assertTrue(PrototypeReport.cardFresh(a, "/d1", "100:5", a, "/d1", "100:5"))
+        assertTrue(PrototypeReport.cardFresh(a, "/d1", "none", a, "/d1", "none"))
+        assertFalse(PrototypeReport.cardFresh(a, "/d1", "100:5", a, "/d1", "100:4"))
+        assertFalse(PrototypeReport.cardFresh(a, "/d1", "100:5", a, "/d1", "none"))
+        assertFalse(PrototypeReport.cardFresh(a, "/d1", "none", a, "/d1", "100:5"))
+        assertFalse(PrototypeReport.cardFresh(a, "/d1", "100:5", b, "/d1", "100:5"))
+        assertFalse(PrototypeReport.cardFresh(a, "/d1", "100:5", a, "/d2", "100:5"))
+        assertFalse(PrototypeReport.cardFresh(a, "/d1", "none", a, "/d2", "none"))
+        assertFalse(PrototypeReport.cardFresh(null, "", "", a, "/d1", "100:5"))
     }
 
     @Test fun cardStateRebuildsWhenOnlyTheHistoryFileChanges() {
@@ -440,8 +444,52 @@ class PrototypeTextTest {
                 PrototypeReport.historyViewKey(PrototypeReport.historyHeading(b.history.size, b.historyTotal), b.history))
             // A second call with no file change hits the cache: the same card instance.
             assertSame(b, PrototypeReport.cardState(dir))
+            // Removing prototype.json clears the result cache: the card is NOT RUN YET again (the
+            // no-result card carries no history rows; the history file itself is not touched).
+            File(dir, "prototype.json").delete()
+            assertNull(PrototypeStore.load(dir))
+            val c = PrototypeReport.cardState(dir)
+            assertEquals("none", c.state)
+            assertEquals("NOT RUN YET", c.badge)
+            assertEquals("No prototype run yet.\nPick a budget, then press Start.", c.detail)
+            assertTrue(c.history.isEmpty())
+            assertEquals(0, c.historyTotal)
+            assertEquals(3, PrototypeStore.loadHistory(dir).length())
         } finally {
             dir.walkBottomUp().forEach { it.delete() }
+        }
+    }
+
+    @Test fun cardStateDoesNotCrossDirectories() {
+        // v1.49.30: CardEntry carries the directory. The same saved result object in two
+        // directories with the same (empty) history stamp must not reuse the other directory's card.
+        val a = Files.createTempDirectory("ima_card_").toFile()
+        val b = Files.createTempDirectory("ima_card_").toFile()
+        try {
+            val r = freshQuickResult("proto_1228_041500", 3.8).put("status", "ready").put("finishedAt", t1404)
+            PrototypeStore.persist(a, r)
+            val cardA = PrototypeReport.cardState(a)
+            assertEquals("ready", cardA.state)
+            assertEquals(1, cardA.historyTotal)
+            assertSame(cardA, PrototypeReport.cardState(a))
+            // The same object is saved in the second directory; both history stamps are `none`.
+            PrototypeStore.persist(b, r)
+            assertEquals("none", PrototypeStore.historyStamp(a))
+            assertEquals("none", PrototypeStore.historyStamp(b))
+            assertSame(r, PrototypeStore.load(b))
+            // Without the directory key this returned the cached card of `a`.
+            val cardB = PrototypeReport.cardState(b)
+            assertNotSame(cardA, cardB)
+            assertEquals(cardA.state, cardB.state)
+            assertEquals(cardA.history, cardB.history)
+            assertSame(cardB, PrototypeReport.cardState(b))
+            // Switching back: the single entry holds b's card, so a's card is built again.
+            val cardA2 = PrototypeReport.cardState(a)
+            assertNotSame(cardB, cardA2)
+            assertEquals(cardA, cardA2)
+        } finally {
+            a.walkBottomUp().forEach { it.delete() }
+            b.walkBottomUp().forEach { it.delete() }
         }
     }
 

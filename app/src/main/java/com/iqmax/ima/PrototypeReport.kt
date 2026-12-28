@@ -43,18 +43,19 @@ object PrototypeReport {
         val historyTotal: Int = 0
     )
 
-    /** Cached Dashboard card with the inputs it was built from (v1.49.29), published as one immutable entry. */
-    private class CardEntry(val forResult: JSONObject, val stamp: String, val value: CardState)
+    /** Cached Dashboard card with the inputs it was built from (v1.49.29; directory-aware since v1.49.30), published as one immutable entry. */
+    private class CardEntry(val dir: String, val forResult: JSONObject, val stamp: String, val value: CardState)
     @Volatile private var cardCache: CardEntry? = null
 
     /**
-     * True when the cached card can be reused (v1.49.28): the saved result is the same object
-     * and the history-file stamp is unchanged. A different stamp rebuilds the card, so an
-     * external change of the history file (rows or stored count) reaches the card even when the
-     * saved result stays the same object. Pure.
+     * True when the cached card can be reused (v1.49.28): the directory is the same, the saved
+     * result is the same object and the history-file stamp is unchanged. A different stamp
+     * rebuilds the card, so an external change of the history file (rows or stored count)
+     * reaches the card even when the saved result stays the same object; a card built for
+     * another directory is never reused (v1.49.30). Pure.
      */
-    internal fun cardFresh(cachedFor: JSONObject?, cachedStamp: String, r: JSONObject, stamp: String): Boolean =
-        cachedFor === r && cachedStamp == stamp
+    internal fun cardFresh(cachedFor: JSONObject?, cachedDir: String, cachedStamp: String, r: JSONObject, dir: String, stamp: String): Boolean =
+        cachedFor === r && cachedDir == dir && cachedStamp == stamp
 
     /** Drops the cached Dashboard card; host tests call it in teardown, so no temporary directory stays cached (v1.49.29). */
     internal fun clearCardCache() { cardCache = null }
@@ -71,11 +72,12 @@ object PrototypeReport {
         }
         val r = PrototypeStore.load(dir) ?: return CardState("none", "NOT RUN YET", 0, emptyList(),
             "No prototype run yet.\nPick a budget, then press Start.")
-        // The ticker calls this every 1.5 s; build the card once per saved result object and
-        // history-file stamp (v1.49.28), so a history file change alone rebuilds the card. The
-        // cache is one immutable entry (v1.49.29): a reader never sees a torn result/stamp pair.
+        // The ticker calls this every 1.5 s; build the card once per directory, saved result
+        // object and history-file stamp (v1.49.28), so a history file change alone rebuilds the
+        // card. The cache is one immutable entry (v1.49.29), never reused across directories
+        // (v1.49.30): a reader never sees a torn result/stamp pair.
         val stamp = runCatching { PrototypeStore.historyStamp(dir) }.getOrDefault("")
-        cardCache?.let { if (cardFresh(it.forResult, it.stamp, r, stamp)) return it.value }
+        cardCache?.let { if (cardFresh(it.forResult, it.dir, it.stamp, r, dir.path, stamp)) return it.value }
         val series = PrototypeFormat.floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
         val history = runCatching { PrototypeStore.loadHistory(dir) }.getOrNull()
         val rows = if (history == null) emptyList() else formatHistory(history, HISTORY_SHOWN)
@@ -89,7 +91,7 @@ object PrototypeReport {
             "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(), otherDetail(r), history = rows, historyTotal = histTotal)
             else -> CardState("none", "NOT RUN YET", 0, emptyList(), otherDetail(r), history = rows, historyTotal = histTotal)
         }
-        cardCache = CardEntry(r, stamp, cs)
+        cardCache = CardEntry(dir.path, r, stamp, cs)
         return cs
     }
 

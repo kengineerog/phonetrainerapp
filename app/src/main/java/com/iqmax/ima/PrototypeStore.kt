@@ -23,17 +23,17 @@ import java.io.File
  * with the org.json readers of the result, the newest-first append (at most
  * 32 entries since v1.49.26) and the first-use seed of a saved ready result. This object keeps the files, the
  * `prototype.json` cache keyed on its file stamp, the shared file stamp (`fileStamp`, v1.49.29; `historyStamp`
- * for the history file since v1.49.28) and the `running` → `interrupted` fix.
+ * for the history file since v1.49.28) and the `running` → `interrupted` fix. Since v1.49.30 the cache is
+ * one immutable `ResultEntry` behind one `@Volatile` field, like the card cache in [PrototypeReport].
  */
 object PrototypeStore {
     private const val RESULT_NAME = "prototype.json"
     private const val HISTORY_NAME = "prototype_history.json"
     private const val MANUAL_CHECK_NAME = "manual_check.json"
 
-    /** Cached result, the directory it came from and the stamp it was read at (the cache never crosses directories). */
-    @Volatile private var cachedDir: String? = null
-    @Volatile private var cachedStamp: String = ""
-    @Volatile private var cachedResult: JSONObject? = null
+    /** Cached result with the directory it came from and the stamp it was read at (the cache never crosses directories; v1.49.30 one immutable entry). */
+    private class ResultEntry(val dir: String, val stamp: String, val value: JSONObject)
+    @Volatile private var cache: ResultEntry? = null
 
     /** Last finished run (ready / error / stopped / interrupted), or null when none exists. */
     fun load(ctx: Context): JSONObject? = load(Engine.logsDir())
@@ -43,17 +43,15 @@ object PrototypeStore {
         // Since v1.49.29 the cache also keys on the stamp of prototype.json, so an external change
         // of the saved result (new size or time) is read again, like the history file (v1.49.28).
         val stamp = fileStamp(dir, RESULT_NAME)
-        if (cachedDir == dir.path && cachedStamp == stamp) cachedResult?.let { return it }
+        cache?.let { if (it.dir == dir.path && it.stamp == stamp) return it.value }
         val r = readObject(File(dir, RESULT_NAME))
         if (r == null) {
-            if (cachedDir == dir.path) clearCache()
+            if (cache?.dir == dir.path) clearCache()
             return null
         }
         // A run marked "running" can only be left over from a process that was closed (or cut off).
         val fixed = if (r.optString("status") == "running") JSONObject().put("status", "interrupted") else r
-        cachedDir = dir.path
-        cachedStamp = stamp
-        cachedResult = fixed
+        cache = ResultEntry(dir.path, stamp, fixed)
         return fixed
     }
 
@@ -63,18 +61,12 @@ object PrototypeStore {
     @Synchronized
     internal fun persist(dir: File, jo: JSONObject) {
         runCatching { File(dir, RESULT_NAME).writeText(jo.toString(1)) }
-        cachedDir = dir.path
-        cachedResult = jo
-        cachedStamp = fileStamp(dir, RESULT_NAME)
+        cache = ResultEntry(dir.path, fileStamp(dir, RESULT_NAME), jo)
     }
 
     /** Drops the in-memory result cache; host tests call it in teardown, so no temporary directory stays cached (v1.49.29). */
     @Synchronized
-    internal fun clearCache() {
-        cachedDir = null
-        cachedStamp = ""
-        cachedResult = null
-    }
+    internal fun clearCache() { cache = null }
 
     /**
      * Saved run history, newest first. On first use (no history file yet) it holds the saved finished
