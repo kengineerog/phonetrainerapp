@@ -255,14 +255,16 @@ Kotlin object `CoreNative.kt`):
 * **Probe gain in the history rows and the vs-previous line (v1.49.25)** — history entries now
   keep the held-out probe (four new fields, 17 in the Rust core `ima_core` 0.22.0; both
   `libima_core.so` files rebuilt, 104 JNI exports unchanged). Rows of a run that measured a
-  probe end with ` · probe 10.039→9.015` (before → after NLL on the same tokens), and the
+  probe add ` · probe 10.039→9.015` after the loss-range note (before ` · same numbers as #N`
+  when the row has one) — before → after NLL on the same tokens — and the
   `vs previous …` line adds `probe gain ±0.000` (this run's gain, before − after, minus the
   previous run's) when both runs have a valid probe; rows saved before v1.49.25 keep their old
   text. One validity rule (`Probe` / `probe(r)`) drives the line, the note and the gain;
   `probeWindowStart` and `probeReuseWindow` name the start and reuse rules, the three window
   evaluations share one `scoreWindow` helper, and a rejected `Engine.setConfig` records
   `probe: not measured: the engine did not accept the run config`. `PrototypeTextTest` 76
-  tests (+4), 268 JVM tests in 34 classes, Rust core 85 tests (+3); `libima_engine.so` and
+  tests (+4), 268 JVM tests in 34 classes, Rust core 85 tests (unchanged; probe cases added
+  inside three existing tests); `libima_engine.so` and
   `libima_tokenizer.so` are byte-identical to v1.49.24. Device (both runs continued from a
   checkpoint): probe `9.071 → 9.125 (0.054 higher)`, history `· probe 9.071→9.125`, vs previous
   `probe gain −0.145`; then probe `9.266 → 9.096 (0.170 lower)`, history `· probe 9.266→9.096`,
@@ -413,7 +415,7 @@ Kotlin object `CoreNative.kt`):
   Emulator: v1.49.9 (versionCode 95) installed with its data; with v1.49.10 published, the v1.49.9 app's launch check at 11:29:27 found v1.49.10 and auto-downloaded the APK (`Installed: v1.49.9 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.10 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`); Check now at 11:31:18 and 11:31:24 showed `Update v1.49.10 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.` in 2.7 s and 2.6 s with no download: the cached-APK branch of the v1.49.9 app (`cachedApkDecision` with `{ cachedSha256(cached) }` and core `sha256File`; the first device run of `cachedApkDecision`); `adb install -r` of the v1.49.10 release APK over v1.49.9 (versionCode 96); the v1.49.10 launch check at 11:31:38 and Check now at 11:32:57: `Installed: v1.49.10 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.10 (latest release: v1.49.10).`; Hardware card: `Computed by the Rust core: ima_core 0.16.0 (Rust).`; the saved v1.49.9 result card, shown by the v1.49.10 app through the core rules: `loss masked to 11,262 of 256,000 ids` and `✓ unseen: NLL 9.015 (13.01 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)` (the same unseen line in the report); fresh Quick 32-chunk run on the existing AVD data (stream auto_1227_094921.tokens 480,812 tokens, vocabulary 11,262 tokens reused): READY in 150 s → checkpoint `proto_1227_113436` (512 tokens, 3.76 tok/s, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015); Dashboard card `RUN HISTORY — newest first (3 runs)` and report `RUN HISTORY (newest first, 3 runs)` with the new `#1  12-27 11:37 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.76 tok/s · proto_1227_113436 · loss masked to 11,262 ids` first and the earlier `#2` and `#3` entries after it; crash buffer 0 lines (no am_anr or am_crash entry for com.iqmax.ima). No engine, model, tokenizer or storage change.
 * **Run-history JSON in the Rust core, org.json `optDouble` reader (v1.49.8, migration step 4h)** —
   `appcore/src/protohistory.rs` holds the rules of `PrototypeStore.historyEntry` (13 fields read
-  with the shared org.json readers: `time` = `optLong("finishedAt", fallback)`,
+  with the shared org.json readers; 17 since v1.49.25 with the four probe fields: `time` = `optLong("finishedAt", fallback)`,
   `budgetChunks`/`vocabLossMask` = `optInt(..., 0)`, `resumedTokens`/`trainedTokens` =
   `optLong(..., 0)`, `loss`/`lossNext`/`top1Acc`/`evalNll` = `optDouble(..., -1.0)`,
   `tokensPerSec` = `optDouble(..., 0.0)`, `startWeights`/`resumedFrom`/`checkpoint` =
@@ -1532,9 +1534,9 @@ loader availability; the app repeats the same discovery at runtime.
   ends with ` · same numbers as #N`
   when it repeats an older shown run. Since v1.49.24 each automatic run also scores the 128
   tokens at the end of the planned budget before and after training (the `probe:` line).
-  Since v1.49.25 the history entry keeps the probe fields (17 fields), history rows end with
-  ` · probe <before>→<after>`, and the `vs previous` line adds `probe gain ±0.000` when both
-  runs have a probe.
+  Since v1.49.25 the history entry keeps the probe fields (17 fields), history rows add
+  ` · probe <before>→<after>` after the loss-range note (before ` · same numbers as #N` when the
+  row has one), and the `vs previous` line adds `probe gain ±0.000` when both runs have a probe.
 * The dataset manifest records repository id, revision, path, real size, expected and actual
   SHA-256, category, license, config and split, storage target and status; an unknown config or
   split part stays empty and shows as `?` or `config/split unknown`.

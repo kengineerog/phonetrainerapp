@@ -1498,7 +1498,8 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
 * v1.49.25 (probe gain in the history rows and the vs-previous line) changes the Rust core:
   `protohistory.rs` (303 lines, was 275) keeps the four held-out probe fields in every history
   entry (17 fields), `ima_core` 0.21.1 → 0.22.0, 104 JNI exports unchanged, 85 Rust tests on
-  Windows (+3 probe cases), Rust core 8,221 lines; `libima_core.so` rebuilt: 782,712 /
+  Windows, 86 on Unix hosts (unchanged; probe cases added inside three existing tests), Rust
+  core 8,221 lines; `libima_core.so` rebuilt: 782,712 /
   879,656 B. Kotlin 49 files / 10,159 lines with 268 tests in 34 classes (`PrototypeTextTest`
   76, `CoreHistoryTest` 8), Rust tokenizer 1,364 lines with 3 host tests, APK 12,648,425 B
   `3ec47cc6…`, versionCode 111; the history entry gains four fields (old entries read with the

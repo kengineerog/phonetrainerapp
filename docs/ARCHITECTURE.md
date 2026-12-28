@@ -742,7 +742,7 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   kept) and `parse_part` parses dot parts like Kotlin `toIntOrNull()` (optional sign, decimal
   digits of the 36 BMP Unicode `Nd` blocks, Int range); 6 host unit tests.
 * `appcore/src/protohistory.rs` (v1.49.8, step 4h): `entry_json(result_json, fallback_time)`
-  (history entry of 13 fields via the org.json readers; a non-finite double returns None),
+  (history entry of 17 fields since v1.49.25 — 13 in v1.49.8 — with the four probe fields kept via the org.json readers; a non-finite double returns None),
   `append_json(old_json, result_json, now)` (new entry first, then the first 11 old entries
   unchanged; `MAX = 12`), `seed_json(result_json)` (one entry only when `status` is `"ready"`,
   `time` = `optLong("finishedAt", optLong("time", 0))`). 5 host unit tests. Used by
@@ -1038,7 +1038,7 @@ and `evalNll`, each present on both sides (`time`, `tokensPerSec` and `checkpoin
 between runs and are left out). `formatHistory(arr, max)` appends ` · same numbers as #N` to
 the newest row only when the first matching older index lies inside `1 until minOf(len, max)`.
 The marker is plain text in the existing history rows (card and report); the stored history
-JSON keeps its 13 fields and no extra key. `TrainingScreen.deleteStream()` now calls
+JSON keeps its fields and no extra marker key (13 in v1.49.23; 17 since v1.49.25 with the four probe fields). `TrainingScreen.deleteStream()` now calls
 `saveExtras()` after `refreshTokens(next)`: `refreshTokens()` swaps the adapter with
 `loadingExtras = true`, so its `select()` does not save; the explicit save persists the
 post-delete selection for the next tab switch or restart, and the dialog body lives in

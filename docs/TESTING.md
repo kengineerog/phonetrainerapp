@@ -923,7 +923,8 @@ verified build): 11,625,772 bytes, SHA-256
 * Host JVM: 268 tests in 34 classes, 0 failed; `PrototypeTextTest` 76 tests (+4);
   `CoreHistoryTest` 8 tests (probe fields added to the existing tests).
 * Rust: `cargo test --release --offline --locked` in `appcore/`: 85 passed, 0 failed
-  (`protohistory.rs` +3 probe cases); `libima_core.so` rebuilt: arm64-v8a 782,712 B sha256
+  (`protohistory.rs`: probe cases added inside three existing tests; 85 on Windows, 86 on Unix
+  hosts); `libima_core.so` rebuilt: arm64-v8a 782,712 B sha256
   `eb98a4e4…`, x86_64 879,656 B sha256 `d870ad98…`; 104 JNI exports each; `tokenizer/` unchanged
   (3 host tests, last run in v1.49.15).
 * Build 557: `./gradlew --no-daemon testDebugUnitTest assembleRelease`: run 1 (10m 41s) and

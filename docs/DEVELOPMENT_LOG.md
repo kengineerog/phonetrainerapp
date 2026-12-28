@@ -31,7 +31,8 @@ history tests in `CoreHistoryTest.kt` and `PrototypeTextTest.kt`.
   `probeBeforeNll` (`optDouble(..., -1.0)`, non-finite refuses the entry), `probeStartToken`
   (`optLong(..., -1)`) and `probeTokens` (`optInt(..., 0)`); the entry has 17 fields. Tests:
   length 17, probe values kept, defaults for old results, coercion of numeric strings and
-  odd types, non-finite refusal. `ima_core` 0.21.1 → 0.22.0 (`Cargo.toml`, `Cargo.lock`,
+  odd types, non-finite refusal (the new assertions went into three existing test functions; the
+  Rust test count stays 85 on Windows, 86 on Unix hosts). `ima_core` 0.21.1 → 0.22.0 (`Cargo.toml`, `Cargo.lock`,
   `lib.rs` test). `libima_core.so` rebuilt: arm64-v8a 782,712 B `eb98a4e4…`, x86_64
   879,656 B `d870ad98…`; 104 JNI exports each.
 - `PrototypeFormat.kt` (502 lines, was 441): `internal class Probe(start, tokens, before,
