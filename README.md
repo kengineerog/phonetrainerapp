@@ -260,11 +260,15 @@ Kotlin object `CoreNative.kt`):
   `historyLines` wrapper is removed and the report calls `formatHistory` directly. New pure
   `historyViewKey(heading, rows)` = `heading|row|row…` is the redraw key of the history block:
   `DashboardScreen.refreshAuto` builds `hh = historyHeading(cs.history.size, cs.historyTotal)`
-  and `hSig = historyViewKey(hh, cs.history)`, so a stored-count change with identical rows
-  (an external trim) rebuilds the heading instead of leaving the old text on screen.
-  `PrototypeTextTest` 78 tests (+1: `historyViewKeyIncludesTheHeading`), 270 JVM tests in 34
+  and `hSig = historyViewKey(hh, cs.history)`, so the heading and the rows together form the
+  block's redraw key (in v1.49.26 only the rows did). The key is computed from `CardState`,
+  which is cached on the saved result object, so an external history-file change with an
+  unchanged result is not seen until `cardState()` rebuilds; a history-file stamp in that cache
+  key is queued for the next code pass.
+  `PrototypeTextTest` 78 tests (+1: `historyViewKeyIncludesTheHeading`, for the key helper),
+  270 JVM tests in 34
   classes, Rust core 85 tests (no Rust change; `libima_core.so`, `libima_engine.so` and
-  `libima_tokenizer.so` are byte-identical to v1.49.26). Device: the Dashboard history heading read `RUN HISTORY — newest 6 of 13 runs` before the run and `RUN HISTORY — newest 6 of 14 runs` after it (rows and heading changed together; a heading-only redraw is host-tested by `historyViewKeyIncludesTheHeading`); the report listed `RUN HISTORY (newest first, 14 runs)` with all 14 rows
+  `libima_tokenizer.so` are byte-identical to v1.49.26). Device: the Dashboard history heading read `RUN HISTORY — newest 6 of 13 runs` before the run and `RUN HISTORY — newest 6 of 14 runs` after it (rows and heading changed together; the key helper is covered by `historyViewKeyIncludesTheHeading`, while the Dashboard's use of it is code-reviewed only); the report listed `RUN HISTORY (newest first, 14 runs)` with all 14 rows
 
 * **Run history keeps 32 runs, stored count in the Dashboard heading (v1.49.26)** — the history
   file and the append rule keep the newest 32 runs instead of 12 (`MAX = 32` in the Rust core

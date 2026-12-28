@@ -10,9 +10,8 @@ files, why, checks, results, and what remains open.
 ### 1. What problem or opportunity was identified
 The v1.49.26 audit left two code notes on the Dashboard run-history block. First, the
 redraw key `hSig` in `DashboardScreen.refreshAuto` was `cs.history.joinToString("|")` and did
-not include the heading, so a history file change that left the six formatted rows identical
-(for example an external trim from 13 to 7 entries) would keep the old `RUN HISTORY — newest
-6 of 13 runs` heading on screen. Second, `CardState.history` and the preformatted
+not include the heading, so a rebuild with the same six rows and a different heading would
+not refresh the heading label. Second, `CardState.history` and the preformatted
 `CardState.historyHeading` string were filled separately in `cardState()`, which also read
 the history file a second time (`historyLines` loaded it, then `loadHistory` was called again
 for the stored count). This round puts the heading into the redraw key, makes `historyTotal`
@@ -53,8 +52,8 @@ storage or format change (all native libraries byte-identical to v1.49.26).
 ### 5. Why the chosen implementation was appropriate
 `historyHeading(shown, total)` and `formatHistory(arr, max)` are already pure and tested; the
 only missing piece was a pure key that includes both. `historyViewKey` puts the heading in
-front of the rows, so the Dashboard keeps one string compare per tick and the rule is covered
-by a host test (it stays green only while the key includes the heading). Replacing the
+front of the rows, so the Dashboard keeps one string compare per tick, and the helper is
+covered by a host test (`historyViewKeyIncludesTheHeading`). Replacing the
 preformatted heading with `historyTotal` removes the second, hand-kept field and the second
 `loadHistory` read: `cardState` loads the array once and passes the count; the Dashboard
 derives the heading at the render site. Removing the one-line `historyLines` wrapper lets the
@@ -83,9 +82,13 @@ and is part of the history block's redraw key (`historyViewKey`); `cardState` re
 history file once; the report uses `formatHistory` directly; `PrototypeTextTest` has 78 tests.
 
 ### 8. What remains unresolved
-- The redraw-key rule is host-tested through `historyViewKey`; the device run shows the
-  heading before and after a normal run (rows and heading change together), not a
-  heading-only change (external trim with identical rows) — no in-app flow does that.
+- The v1.49.27 audit found the heading-only case is not reachable today: `cardState()` caches
+  its `CardState` on the saved result object and `PrototypeStore.load` caches the result, so a
+  history file change without a new saved result does not rebuild the card state (an external
+  trim keeps the old rows and total). The key helper is host-tested
+  (`historyViewKeyIncludesTheHeading`); the device run shows the heading before and after a
+  normal run (rows and heading change together). Queued for the next code pass: add a
+  history-file stamp (`lastModified` + length) to the card cache key.
 - Priority 1 (physical phone), 2 (a learning lever beyond the current 1-bit prototype) and 3
   (the declared-tensor list) remain open; the Android emulator runs x86_64 under translation,
   and arm64 and a physical phone were not tested.
