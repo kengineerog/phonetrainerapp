@@ -190,8 +190,10 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   (`loadManualCheck`, `saveManualCheck`). The unused path helpers `stateFile`, `historyFile` and
   `manualCheckFile` were removed in v1.49.19. `load` caches the result with the directory it came from
   and the file stamp of `prototype.json` (v1.49.29, `fileStamp`: `none`, or `lastModified:length`;
-  the cache never crosses directories, an external rewrite or a deleted file is seen,
-  `clearCache()` drops it in tests) and turns a leftover `running` status into `interrupted`
+  one immutable `ResultEntry(dir, stamp, value)` behind one `@Volatile` field since v1.49.30, the
+  same publication pattern as the card cache; the cache never crosses directories, an external
+  rewrite or a deleted file is seen, `clearCache()` drops it in tests) and turns a leftover
+  `running` status into `interrupted`
   (status only, no run fields); `loadHistory` seeds a single entry from a saved ready result on
   first use; `historyBeforeRun` also writes those seeded entries on first use; nothing is
   invented. Since v1.49.8 `loadHistory` and `appendHistory` get the seed and the appended array
@@ -432,7 +434,7 @@ while `AutoPrototype.running` or `Engine.training` is true, and never changes `p
 
 `PrototypeReport.cardState(ctx, live)` converts the saved result (or live status while running)
 into a `CardState`: state, badge, progress, loss series, detail text, sample rows, sample summary,
-check rows and the longer sample row (`longSample`, since v1.20.0). The built state is cached against the saved result object and the history-file stamp (`PrototypeStore.historyStamp`: `none`, or `lastModified:length` of `prototype_history.json`; v1.49.28, `cardFresh`; an equal-length rewrite inside one timestamp tick is not detected) in one immutable `CardEntry` behind one `@Volatile` field (v1.49.29), so a concurrent reader never sees a torn result/stamp pair and the 1.5 s Dashboard ticker does not
+check rows and the longer sample row (`longSample`, since v1.20.0). The built state is cached against the directory (v1.49.30), the saved result object and the history-file stamp (`PrototypeStore.historyStamp`: `none`, or `lastModified:length` of `prototype_history.json`; v1.49.28, `cardFresh`; an equal-length rewrite inside one timestamp tick is not detected) in one immutable `CardEntry` behind one `@Volatile` field (v1.49.29) that also carries its directory (v1.49.30), so a concurrent reader never sees a torn result/stamp pair and the 1.5 s Dashboard ticker does not
 rebuild strings every tick. Saved results from v1.1.0 (no `inMask`/`readable` candidate fields, no
 `checks`) are shown with the v1.1.0 ranking rule (longest text first) and a note that the mask was
 not re-checked.
@@ -440,7 +442,7 @@ not re-checked.
 `PrototypeReport.specSummary(spec)` formats the `Native.specJson()` component lines and the
 `vocab · hidden · heads` line for the Dashboard spec card and the report. `otherDetail(r)` is the
 detail text for a saved non-ready result (`error`, `stopped`, `interrupted`, fallback `none`),
-shared by `cardState` and `report`. `cardState()` loads the history once (`PrototypeStore.loadHistory(ctx)`), formats the newest `HISTORY_SHOWN` (6) rows with the pure `formatHistory(entries, 6)` (three lines per entry) and stores the stored count in `CardState.historyTotal` (0 when none; v1.49.27; the preformatted `CardState.historyHeading` and the private `historyLines` wrapper were removed). `report` calls `formatHistory(hist, hist.length())` and prints every stored run (up to 32 since v1.49.26, 12 before). `historyHeading(shown, total)` (v1.49.26) builds the Dashboard history label from `history.size` and `historyTotal`: `RUN HISTORY — newest 6 of 13 runs` when more stored runs exist than the 6 shown, `RUN HISTORY — newest first (N run(s))` when every stored run is shown, `""` for none. `historyViewKey(heading, rows)` (v1.49.27) = `heading|row|row…` is the redraw key of the history block in `DashboardScreen.refreshAuto` (heading and rows together). The key is computed from `CardState`, whose cache keys on the saved result object and the history-file stamp (v1.49.28, `cardFresh`), so a history-file change alone — or a rewritten saved result (v1.49.29, `fileStamp`) — rebuilds the card on the next tick: the same six rows, the new `historyTotal`, the new heading and the new key.
+shared by `cardState` and `report`. `cardState()` loads the history once (`PrototypeStore.loadHistory(ctx)`), formats the newest `HISTORY_SHOWN` (6) rows with the pure `formatHistory(entries, 6)` (three lines per entry) and stores the stored count in `CardState.historyTotal` (0 when none; v1.49.27; the preformatted `CardState.historyHeading` and the private `historyLines` wrapper were removed). `report` calls `formatHistory(hist, hist.length())` and prints every stored run (up to 32 since v1.49.26, 12 before). `historyHeading(shown, total)` (v1.49.26) builds the Dashboard history label from `history.size` and `historyTotal`: `RUN HISTORY — newest 6 of 13 runs` when more stored runs exist than the 6 shown, `RUN HISTORY — newest first (N run(s))` when every stored run is shown, `""` for none. `historyViewKey(heading, rows)` (v1.49.27) = `heading|row|row…` is the redraw key of the history block in `DashboardScreen.refreshAuto` (heading and rows together). The key is computed from `CardState`, whose cache keys on the directory (v1.49.30), the saved result object and the history-file stamp (v1.49.28, `cardFresh`), so a history-file change alone — or a rewritten saved result (v1.49.29, `fileStamp`) — rebuilds the card on the next tick: the same six rows, the new `historyTotal`, the new heading and the new key.
 
 `PrototypeReport.report(ctx)` builds the plain-text report from saved files and native spec data
 only: app and device header (`ReportEnv.app(ctx)` / `ReportEnv.device()` since v1.46.1: `PackageManager`, `Build`, `SUPPORTED_ABIS`; plus time),
