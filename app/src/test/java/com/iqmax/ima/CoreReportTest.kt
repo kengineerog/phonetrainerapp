@@ -9,9 +9,9 @@ import java.util.Locale
 
 /**
  * Host JNI tests of the v1.49.14 report text helpers in the Rust core
- * (`appcore/src/protoreport.rs`) through [CoreNative] and [PrototypeReport]. The oracle is the
- * replaced Kotlin code of `PrototypeReport`; the 64 `PrototypeTextTest` cases test the same
- * helpers through `PrototypeReport`.
+ * (`appcore/src/protoreport.rs`) through [CoreNative] and the text objects [PrototypeCard],
+ * [PrototypeHistoryText] and [PrototypeReport]. The oracle is the replaced Kotlin code of
+ * `PrototypeReport`; the `PrototypeTextTest` cases test the same helpers through those objects.
  */
 class CoreReportTest {
     // ---- the replaced Kotlin code (oracle) ----
@@ -84,19 +84,19 @@ class CoreReportTest {
         return sb.toString()
     }
 
-    private fun oldCheckRows(r: JSONObject): List<PrototypeReport.CheckRow> {
+    private fun oldCheckRows(r: JSONObject): List<PrototypeCard.CheckRow> {
         val arr = r.optJSONArray("checks") ?: return emptyList()
-        val out = ArrayList<PrototypeReport.CheckRow>()
+        val out = ArrayList<PrototypeCard.CheckRow>()
         for (i in 0 until arr.length()) {
             val c = arr.optJSONObject(i) ?: continue
-            out.add(PrototypeReport.CheckRow(c.optString("name"), c.optBoolean("ok", false), c.optString("detail")))
+            out.add(PrototypeCard.CheckRow(c.optString("name"), c.optBoolean("ok", false), c.optString("detail")))
         }
         return out
     }
 
     @Test fun boundaryHitAndStartLineMatchTheReplacedKotlinRules() {
         for (step in listOf(Int.MIN_VALUE, -7, -1, 0, 1, 6, 4096, Int.MAX_VALUE))
-            assertEquals("step $step", oldBoundaryHit(step), PrototypeReport.boundaryHit(step))
+            assertEquals("step $step", oldBoundaryHit(step), PrototypeCard.boundaryHit(step))
         val results = listOf(
             JSONObject().put("startWeights", "fresh"),
             JSONObject().put("startWeights", "checkpoint").put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512),
@@ -117,7 +117,7 @@ class CoreReportTest {
             JSONObject().put("startWeights", JSONObject.NULL),
             JSONObject().put("startWeights", 5),
             JSONObject().put("status", "ready"))
-        for (r in results) assertEquals("start $r", oldStartLine(r), PrototypeReport.startLine(r))
+        for (r in results) assertEquals("start $r", oldStartLine(r), PrototypeCard.startLine(r))
         assertEquals("", CoreNative.protoReportStartLine("not json"))
         assertEquals("", CoreNative.protoReportStartLine("{\"startWeights\":\"fresh"))
     }
@@ -145,7 +145,7 @@ class CoreReportTest {
             JSONObject().put("sampleCandidates", JSONArray().put(JSONObject().put("inMask", true)).put(JSONObject().put("tokens", 1))),
             JSONObject().put("sampleCandidates", JSONArray().put(JSONObject().put("inMask", true)).put(7).put(JSONObject().put("tokens", 1))),
             JSONObject().put("sampleCandidates", JSONArray().put(JSONObject().put("inMask", JSONObject.NULL).put("readable", 3))))
-        for (r in results) assertEquals("summary $r", oldSampleSummary(r), PrototypeReport.sampleSummary(r))
+        for (r in results) assertEquals("summary $r", oldSampleSummary(r), PrototypeCard.sampleSummary(r))
         assertEquals("", CoreNative.protoReportSampleSummary("not json"))
     }
 
@@ -160,7 +160,7 @@ class CoreReportTest {
             JSONObject().put("tokens", "64").put("maskMin", "04").put("maskMax", 2.9).put("inMask", JSONObject.NULL)
                 .put("stoppedByBoundary", "TRUE").put("firstBoundaryStep", "-1"),
             JSONObject().put("tokens", 1).put("maskMin", -5).put("maskMax", Int.MAX_VALUE).put("firstBoundaryStep", Int.MIN_VALUE))
-        for (c in samples) assertEquals("meta $c", oldLongSampleMeta(c), PrototypeReport.longSampleMeta(c))
+        for (c in samples) assertEquals("meta $c", oldLongSampleMeta(c), PrototypeCard.longSampleMeta(c))
         val results = listOf(
             JSONObject().put("longSample", JSONObject(long.toString())).put("longSampleMax", 64),
             JSONObject().put("longSample", JSONObject(long.toString())),
@@ -176,7 +176,7 @@ class CoreReportTest {
             JSONObject().put("longSample", JSONObject.NULL),
             JSONObject().put("longSample", JSONArray().put(JSONObject().put("tokens", 1))),
             JSONObject())
-        for (r in results) assertEquals("block $r", oldLongSampleBlock(r), PrototypeReport.longSampleBlock(r))
+        for (r in results) assertEquals("block $r", oldLongSampleBlock(r), PrototypeCard.longSampleBlock(r))
         assertEquals("", CoreNative.protoReportLongSampleBlock("not json"))
         assertEquals(oldLongSampleMeta(JSONObject()), CoreNative.protoReportLongSampleMeta("not json"))
     }
@@ -196,7 +196,7 @@ class CoreReportTest {
                 .put("readable", "5").put("inMask", "TRUE").put("stoppedByBoundary", 1),
             JSONObject().put("tokens", -4).put("readable", 2.9).put("firstBoundaryStep", "12"),
             JSONObject())
-        for (m in manuals) assertEquals("manual $m", oldManualLine(m), PrototypeReport.manualLine(m))
+        for (m in manuals) assertEquals("manual $m", oldManualLine(m), PrototypeCard.manualLine(m))
         assertEquals(oldManualLine(JSONObject()), CoreNative.protoReportManualLine("not json"))
     }
 
@@ -236,7 +236,7 @@ class CoreReportTest {
             JSONObject().put("checks", JSONObject()),
             JSONObject().put("checks", JSONArray().put(1).put("x").put(JSONObject.NULL).put(JSONArray())),
             JSONObject().put("checks", JSONArray()))
-        for (r in results) assertEquals("checks $r", oldCheckRows(r), PrototypeReport.checkRows(r))
+        for (r in results) assertEquals("checks $r", oldCheckRows(r), PrototypeCard.checkRows(r))
         assertEquals(0, CoreNative.protoReportCheckRows("not json").size)
         assertEquals(listOf("a", "1", "d", "b", "0", "e"), CoreNative.protoReportCheckRows(
             JSONObject().put("checks", JSONArray()

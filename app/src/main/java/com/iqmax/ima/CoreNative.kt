@@ -39,7 +39,8 @@ package com.iqmax.ima
  * Since v1.49.12 (step 4j) the rate, budget and label texts of the automatic prototype are
  * built in the core too (`proto*`, `evalArmMaskNote`; `protoformat.rs`); since v1.49.13
  * (step 4k) the stream choice and refusal texts too (`protostream.rs`); since v1.49.14
- * (step 4l) the report text helpers of `PrototypeReport` too (`protoreport.rs`; 104 functions).
+ * (step 4l) the report text helpers of `PrototypeReport`, `PrototypeCard` and
+ * `PrototypeHistoryText` too (`protoreport.rs`; 104 functions).
  *
  * On Android the library is loaded from the APK (`System.loadLibrary`). Host JVM unit tests
  * load the host build of the same library through the `ima.core.dir` system property that the

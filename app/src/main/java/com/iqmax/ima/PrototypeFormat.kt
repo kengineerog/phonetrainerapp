@@ -6,7 +6,7 @@ import java.util.Locale
 
 /**
  * Pure text helpers of the automatic prototype, shared by the pipeline ([AutoPrototype]), the
- * Dashboard and the result text ([PrototypeReport]): the uniform reference NLL, the `unseen:`
+ * Dashboard and the result text ([PrototypeCard], [PrototypeHistoryText], [PrototypeReport]): the uniform reference NLL, the `unseen:`
  * summary, the number formatters, the continued-run offset rules and the Continue hint. They take
  * JSON values or plain fields and return strings; no files, no state, no Android calls, so host
  * JVM tests can call them.

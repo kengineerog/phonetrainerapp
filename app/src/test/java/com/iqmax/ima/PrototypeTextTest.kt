@@ -19,8 +19,10 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Host JVM tests for the prototype text layer: [PrototypeFormat] helpers, the JSON-to-text
- * formatters of [PrototypeReport] and the history entry from the core (`CoreNative.historyEntry`).
+ * Host JVM tests for the prototype text layer: [PrototypeFormat] helpers, the card state and
+ * detail formatters of [PrototypeCard], the pure history and comparison text of
+ * [PrototypeHistoryText], the report of [PrototypeReport] and the history entry from the core
+ * (`CoreNative.historyEntry`).
  * Uses the real org.json classes (`testImplementation("org.json:json")`) and no Android classes:
  * `gradle --no-daemon testDebugUnitTest`.
  */
@@ -43,7 +45,7 @@ class PrototypeTextTest {
 
     @After fun restoreDefaults() {
         // v1.49.29: no temporary directory or cached card stays between tests.
-        PrototypeReport.clearCardCache()
+        PrototypeCard.clearCardCache()
         PrototypeStore.clearCache()
         TimeZone.setDefault(zone)
         Locale.setDefault(locale)
@@ -89,21 +91,21 @@ class PrototypeTextTest {
         assertEquals("12.344", PrototypeFormat.f3(12.344))
         assertEquals("2.1%", PrototypeFormat.pct(0.021))
         assertEquals("continued from p (4,096 tokens trained before this run)",
-            PrototypeReport.startLine(JSONObject().put("startWeights", "checkpoint").put("resumedFrom", "p").put("resumedTokens", 4096)))
+            PrototypeCard.startLine(JSONObject().put("startWeights", "checkpoint").put("resumedFrom", "p").put("resumedTokens", 4096)))
     }
 
     // ---- PrototypeReport: start line ----
 
     @Test fun startLine() {
         assertEquals("fresh weights (same deterministic start every run)",
-            PrototypeReport.startLine(JSONObject().put("startWeights", "fresh")))
+            PrototypeCard.startLine(JSONObject().put("startWeights", "fresh")))
         assertEquals("continued from proto_1225_110754 (512 tokens trained before this run)",
-            PrototypeReport.startLine(JSONObject().put("startWeights", "checkpoint")
+            PrototypeCard.startLine(JSONObject().put("startWeights", "checkpoint")
                 .put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512)))
         assertEquals("continued from p (4,096 tokens trained before this run)",
-            PrototypeReport.startLine(JSONObject().put("startWeights", "checkpoint")
+            PrototypeCard.startLine(JSONObject().put("startWeights", "checkpoint")
                 .put("resumedFrom", "p").put("resumedTokens", 4096)))
-        assertEquals("", PrototypeReport.startLine(JSONObject()))
+        assertEquals("", PrototypeCard.startLine(JSONObject()))
     }
 
     // ---- PrototypeReport: vs previous run ----
@@ -116,40 +118,40 @@ class PrototypeTextTest {
                 .put("lossNext", 12.012).put("loss", 18.528).put("top1Acc", 0.015)
                 .put("evalNll", 11.953).put("tokensPerSec", 2.32))
         assertEquals("vs previous Quick run (32 chunks): next-token loss +0.029 · loss EMA +0.191 · " +
-            "top-1 accuracy +0.6% · unseen NLL +0.391 · speed +0.07 tok/s", PrototypeReport.previousLine(r))
+            "top-1 accuracy +0.6% · unseen NLL +0.391 · speed +0.07 tok/s", PrototypeHistoryText.previousLine(r))
     }
 
     @Test fun previousLineUsesMinusSignForNegativeDelta() {
         val r = JSONObject().put("lossNext", 12.0)
             .put("previous", JSONObject().put("budgetChunks", 32).put("lossNext", 12.3))
-        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.300", PrototypeReport.previousLine(r))
+        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.300", PrototypeHistoryText.previousLine(r))
     }
 
     @Test fun previousLineLeavesOutValuesMissingInEitherRun() {
         val r = JSONObject().put("evalNll", 12.344).put("tokensPerSec", 2.39)
             .put("previous", JSONObject().put("budgetChunks", 128).put("evalNll", -1.0).put("tokensPerSec", 2.32))
-        assertEquals("vs previous Standard run (128 chunks): speed +0.07 tok/s", PrototypeReport.previousLine(r))
+        assertEquals("vs previous Standard run (128 chunks): speed +0.07 tok/s", PrototypeHistoryText.previousLine(r))
     }
 
     @Test fun previousLineWithUnknownBudgetAndNoPrevious() {
         val r = JSONObject().put("lossNext", 12.5).put("previous", JSONObject().put("budgetChunks", 64).put("lossNext", 12.0))
-        assertEquals("vs previous run (64 chunks): next-token loss +0.500", PrototypeReport.previousLine(r))
-        assertEquals("", PrototypeReport.previousLine(JSONObject().put("lossNext", 12.0)))
+        assertEquals("vs previous run (64 chunks): next-token loss +0.500", PrototypeHistoryText.previousLine(r))
+        assertEquals("", PrototypeHistoryText.previousLine(JSONObject().put("lossNext", 12.0)))
     }
 
     // ---- PrototypeReport: non-ready detail ----
 
     @Test fun otherDetailForEachNonReadyState() {
         assertEquals("Last automatic run failed: boom\nPress Start to try again.",
-            PrototypeReport.otherDetail(JSONObject().put("status", "error").put("error", "boom")))
+            PrototypeCard.otherDetail(JSONObject().put("status", "error").put("error", "boom")))
         assertEquals("Last automatic run stopped: stopped by user\nPress Start to run again.",
-            PrototypeReport.otherDetail(JSONObject().put("status", "stopped")))
+            PrototypeCard.otherDetail(JSONObject().put("status", "stopped")))
         assertEquals("Last automatic run stopped: Training ended with state 'stopped'\nPress Start to run again.",
-            PrototypeReport.otherDetail(JSONObject().put("status", "stopped").put("note", "Training ended with state 'stopped'")))
+            PrototypeCard.otherDetail(JSONObject().put("status", "stopped").put("note", "Training ended with state 'stopped'")))
         assertEquals("The last automatic run was interrupted (the app closed during the run).\nPress Start to run again.",
-            PrototypeReport.otherDetail(JSONObject().put("status", "interrupted")))
+            PrototypeCard.otherDetail(JSONObject().put("status", "interrupted")))
         assertEquals("No prototype run yet.\nPick a budget, then press Start.",
-            PrototypeReport.otherDetail(JSONObject().put("status", "running")))
+            PrototypeCard.otherDetail(JSONObject().put("status", "running")))
     }
 
     @Test fun stoppedRunShowsStartModeAndPartialProgress() {
@@ -160,7 +162,7 @@ class PrototypeTextTest {
         assertEquals("Last automatic run stopped: Training ended with state 'stopped'\nPress Start to run again.\n" +
             "start: fresh weights (same deterministic start every run)\n" +
             "progress: 3 chunks · 48 tokens · loss EMA 18.265 · next-token 12.200\n" +
-            "      MTP 8.400 · ACL scope 6.300 · boundary 5.400", PrototypeReport.otherDetail(s))
+            "      MTP 8.400 · ACL scope 6.300 · boundary 5.400", PrototypeCard.otherDetail(s))
     }
 
     // ---- PrototypeReport: ready detail ----
@@ -196,13 +198,13 @@ class PrototypeTextTest {
             "checkpoint: proto_1225_140008 (see Checkpoints)",
             "unseen: NLL 12.344 (17.81 bits/token) on 128 tokens after the trained part · uniform reference 12.453 (ln 256,000)"
         ).joinToString("\n")
-        assertEquals(expected, PrototypeReport.readyDetail(readyResult()))
+        assertEquals(expected, PrototypeCard.readyDetail(readyResult()))
     }
 
     @Test fun readyDetailShowsWhyUnseenWasNotMeasured() {
         val r = JSONObject().put("budgetChunks", 32)
             .put("evalError", "the token stream has no tokens after the trained part")
-        val d = PrototypeReport.readyDetail(r)
+        val d = PrototypeCard.readyDetail(r)
         assertTrue(d.endsWith("\nunseen: not measured: the token stream has no tokens after the trained part"))
         assertFalse(d.contains("NLL"))
     }
@@ -255,14 +257,14 @@ class PrototypeTextTest {
     @Test fun readyDetailShowsTheProbeLineAfterTheUnseenLine() {
         val r = readyResult().put("probeStartToken", 512L).put("probeTokens", 128)
             .put("probeBeforeNll", 9.318).put("probeAfterNll", 9.015)
-        val lines = PrototypeReport.readyDetail(r).split("\n")
+        val lines = PrototypeCard.readyDetail(r).split("\n")
         val ui = lines.indexOfFirst { it.startsWith("unseen: ") }
         assertTrue(ui >= 0)
         assertEquals("probe: same 128 tokens at token 512: NLL 9.318 before training → 9.015 after (0.303 lower)", lines[ui + 1])
         // Results without probe fields keep the old text exactly (no probe line).
-        assertFalse(PrototypeReport.readyDetail(readyResult()).contains("probe"))
+        assertFalse(PrototypeCard.readyDetail(readyResult()).contains("probe"))
         // A failed probe says why, in the same place after the unseen line.
-        val f = PrototypeReport.readyDetail(readyResult().put("probeError", "the evaluator returned no result")).split("\n")
+        val f = PrototypeCard.readyDetail(readyResult().put("probeError", "the evaluator returned no result")).split("\n")
         assertEquals("probe: not measured: the evaluator returned no result", f[f.indexOfFirst { it.startsWith("unseen: ") } + 1])
     }
 
@@ -316,47 +318,47 @@ class PrototypeTextTest {
             .put("loss", 15.204).put("lossNext", 9.064).put("top1Acc", 0.018).put("evalNll", 9.272)
             .put("probeStartToken", 1024L).put("probeTokens", 128).put("probeBeforeNll", 9.282).put("probeAfterNll", 9.191)
         val arr = JSONArray().put(historyEntry(more, 3000L)).put(historyEntry(fresh, 2000L))
-        val lines = PrototypeReport.formatHistory(arr, 12)
+        val lines = PrototypeHistoryText.formatHistory(arr, 12)
         assertTrue(lines[0], lines[0].endsWith("loss masked to 11,262 ids · probe 9.282→9.191"))
         assertTrue(lines[1], lines[1].endsWith("loss masked to 11,262 ids · probe 10.039→9.015"))
         // An entry saved before v1.49.25 (no probe fields in the result) shows no probe note.
         val old = historyEntry(freshQuickResult("proto_old", 3.3), 1000L)
         assertEquals("", PrototypeFormat.probeHistoryNote(old))
-        val probeNewest = PrototypeReport.formatHistory(JSONArray().put(historyEntry(fresh, 2000L)).put(old), 12)
+        val probeNewest = PrototypeHistoryText.formatHistory(JSONArray().put(historyEntry(fresh, 2000L)).put(old), 12)
         assertTrue(probeNewest[0], probeNewest[0].endsWith("loss masked to 11,262 ids · probe 10.039→9.015 · same numbers as #2"))
         assertFalse(probeNewest[1].contains("probe "))
-        val oldNewest = PrototypeReport.formatHistory(JSONArray().put(old).put(historyEntry(fresh, 2000L)), 12)
+        val oldNewest = PrototypeHistoryText.formatHistory(JSONArray().put(old).put(historyEntry(fresh, 2000L)), 12)
         assertTrue(oldNewest[0], oldNewest[0].endsWith("loss masked to 11,262 ids · same numbers as #2"))
         assertTrue(oldNewest[1], oldNewest[1].endsWith("loss masked to 11,262 ids · probe 10.039→9.015"))
     }
 
     @Test fun historyHeadingNamesTheShownAndStoredRuns() {
         // The card shows the newest 6 runs; the heading names how many the history file keeps since v1.49.26.
-        assertEquals("RUN HISTORY — newest 6 of 13 runs", PrototypeReport.historyHeading(6, 13))
-        assertEquals("RUN HISTORY — newest 6 of 32 runs", PrototypeReport.historyHeading(6, 32))
-        assertEquals("RUN HISTORY — newest 6 of 7 runs", PrototypeReport.historyHeading(6, 7))
-        assertEquals("RUN HISTORY — newest 3 of 9 runs", PrototypeReport.historyHeading(3, 9))
+        assertEquals("RUN HISTORY — newest 6 of 13 runs", PrototypeHistoryText.historyHeading(6, 13))
+        assertEquals("RUN HISTORY — newest 6 of 32 runs", PrototypeHistoryText.historyHeading(6, 32))
+        assertEquals("RUN HISTORY — newest 6 of 7 runs", PrototypeHistoryText.historyHeading(6, 7))
+        assertEquals("RUN HISTORY — newest 3 of 9 runs", PrototypeHistoryText.historyHeading(3, 9))
         // Every stored run is shown: the old heading text (v1.12.0–v1.49.25).
-        assertEquals("RUN HISTORY — newest first (4 runs)", PrototypeReport.historyHeading(4, 4))
-        assertEquals("RUN HISTORY — newest first (6 runs)", PrototypeReport.historyHeading(6, 6))
-        assertEquals("RUN HISTORY — newest first (1 run)", PrototypeReport.historyHeading(1, 1))
-        assertEquals("", PrototypeReport.historyHeading(0, 0))
+        assertEquals("RUN HISTORY — newest first (4 runs)", PrototypeHistoryText.historyHeading(4, 4))
+        assertEquals("RUN HISTORY — newest first (6 runs)", PrototypeHistoryText.historyHeading(6, 6))
+        assertEquals("RUN HISTORY — newest first (1 run)", PrototypeHistoryText.historyHeading(1, 1))
+        assertEquals("", PrototypeHistoryText.historyHeading(0, 0))
     }
 
     @Test fun historyViewKeyIncludesTheHeading() {
         // v1.49.27: the Dashboard rebuilds the history block from historyViewKey(heading, rows), so a
         // stored-count change alone (same 6 rows, different total) gives a different redraw key.
         val rows = listOf("#1  12-28 01:45 · Quick 32 chunks", "#2  12-28 00:51 · Quick 32 chunks")
-        val a = PrototypeReport.historyViewKey(PrototypeReport.historyHeading(6, 13), rows)
-        val b = PrototypeReport.historyViewKey(PrototypeReport.historyHeading(6, 7), rows)
+        val a = PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(6, 13), rows)
+        val b = PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(6, 7), rows)
         assertNotEquals(a, b)
-        assertEquals(a, PrototypeReport.historyViewKey(PrototypeReport.historyHeading(6, 13), rows.toList()))
+        assertEquals(a, PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(6, 13), rows.toList()))
         // The key text is the heading, then the rows (v1.49.26 row key with the heading in front).
         assertEquals("RUN HISTORY — newest first (2 runs)|#1  x|#2  y",
-            PrototypeReport.historyViewKey("RUN HISTORY — newest first (2 runs)", listOf("#1  x", "#2  y")))
+            PrototypeHistoryText.historyViewKey("RUN HISTORY — newest first (2 runs)", listOf("#1  x", "#2  y")))
         // When every stored run is shown the heading names the count, so adding a stored run changes the key.
-        assertNotEquals(PrototypeReport.historyViewKey(PrototypeReport.historyHeading(3, 3), rows.take(3)),
-            PrototypeReport.historyViewKey(PrototypeReport.historyHeading(3, 4), rows.take(3)))
+        assertNotEquals(PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(3, 3), rows.take(3)),
+            PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(3, 4), rows.take(3)))
     }
 
     // ---- v1.49.28: the card cache keys on the history-file stamp ----
@@ -368,27 +370,27 @@ class PrototypeTextTest {
         // rebuilds the card. Since v1.49.32 the result object may be null (the no-result card).
         val a = JSONObject().put("status", "ready")
         val b = JSONObject().put("status", "ready")
-        val cs = PrototypeReport.CardState("ready", "READY", 1000, emptyList(), "d")
-        val none = PrototypeReport.CardState("none", "NOT RUN YET", 0, emptyList(), "d")
-        val e1 = PrototypeReport.CardEntry("/d1", a, "100:5", cs)
-        val eNone = PrototypeReport.CardEntry("/d1", a, "none", cs)
-        val eNoResult = PrototypeReport.CardEntry("/d1", null, "none", none)
-        assertTrue(PrototypeReport.cardFresh(e1, a, "/d1", "100:5"))
-        assertTrue(PrototypeReport.cardFresh(eNone, a, "/d1", "none"))
-        assertTrue(PrototypeReport.cardFresh(eNoResult, null, "/d1", "none"))
-        assertFalse(PrototypeReport.cardFresh(e1, a, "/d1", "100:4"))
-        assertFalse(PrototypeReport.cardFresh(e1, a, "/d1", "none"))
-        assertFalse(PrototypeReport.cardFresh(eNone, a, "/d1", "100:5"))
-        assertFalse(PrototypeReport.cardFresh(e1, b, "/d1", "100:5"))
-        assertFalse(PrototypeReport.cardFresh(e1, a, "/d2", "100:5"))
-        assertFalse(PrototypeReport.cardFresh(eNone, a, "/d2", "none"))
-        assertFalse(PrototypeReport.cardFresh(e1, null, "/d1", "100:5"))
-        assertFalse(PrototypeReport.cardFresh(eNoResult, null, "/d1", "none:1"))
-        assertFalse(PrototypeReport.cardFresh(eNoResult, null, "/d2", "none"))
-        assertFalse(PrototypeReport.cardFresh(eNoResult, a, "/d1", "none"))
-        assertFalse(PrototypeReport.cardFresh(eNone, null, "/d1", "none"))
-        assertFalse(PrototypeReport.cardFresh(null, a, "/d1", "100:5"))
-        assertFalse(PrototypeReport.cardFresh(null, null, "/d1", "none"))
+        val cs = PrototypeCard.CardState("ready", "READY", 1000, emptyList(), "d")
+        val none = PrototypeCard.CardState("none", "NOT RUN YET", 0, emptyList(), "d")
+        val e1 = PrototypeCard.CardEntry("/d1", a, "100:5", cs)
+        val eNone = PrototypeCard.CardEntry("/d1", a, "none", cs)
+        val eNoResult = PrototypeCard.CardEntry("/d1", null, "none", none)
+        assertTrue(PrototypeCard.cardFresh(e1, a, "/d1", "100:5"))
+        assertTrue(PrototypeCard.cardFresh(eNone, a, "/d1", "none"))
+        assertTrue(PrototypeCard.cardFresh(eNoResult, null, "/d1", "none"))
+        assertFalse(PrototypeCard.cardFresh(e1, a, "/d1", "100:4"))
+        assertFalse(PrototypeCard.cardFresh(e1, a, "/d1", "none"))
+        assertFalse(PrototypeCard.cardFresh(eNone, a, "/d1", "100:5"))
+        assertFalse(PrototypeCard.cardFresh(e1, b, "/d1", "100:5"))
+        assertFalse(PrototypeCard.cardFresh(e1, a, "/d2", "100:5"))
+        assertFalse(PrototypeCard.cardFresh(eNone, a, "/d2", "none"))
+        assertFalse(PrototypeCard.cardFresh(e1, null, "/d1", "100:5"))
+        assertFalse(PrototypeCard.cardFresh(eNoResult, null, "/d1", "none:1"))
+        assertFalse(PrototypeCard.cardFresh(eNoResult, null, "/d2", "none"))
+        assertFalse(PrototypeCard.cardFresh(eNoResult, a, "/d1", "none"))
+        assertFalse(PrototypeCard.cardFresh(eNone, null, "/d1", "none"))
+        assertFalse(PrototypeCard.cardFresh(null, a, "/d1", "100:5"))
+        assertFalse(PrototypeCard.cardFresh(null, null, "/d1", "none"))
     }
 
     @Test fun cardStateRebuildsWhenOnlyTheHistoryFileChanges() {
@@ -402,29 +404,29 @@ class PrototypeTextTest {
             for (i in 0 until 13) hist.put(historyEntry(freshQuickResult("proto_1228_03%02d".format(i), 3.5)
                 .put("finishedAt", t1404 - i * 60_000L), t1404))
             File(dir, "prototype_history.json").writeText(hist.toString())
-            val a = PrototypeReport.cardState(dir)
+            val a = PrototypeCard.cardState(dir)
             assertEquals(13, a.historyTotal)
             assertEquals(6, a.history.size)
-            val ha = PrototypeReport.historyHeading(a.history.size, a.historyTotal)
+            val ha = PrototypeHistoryText.historyHeading(a.history.size, a.historyTotal)
             assertEquals("RUN HISTORY — newest 6 of 13 runs", ha)
             // A second call with no file change hits the cache: the same card instance.
-            assertSame(a, PrototypeReport.cardState(dir))
+            assertSame(a, PrototypeCard.cardState(dir))
             // External trim to 7 entries: the six shown rows stay the same, the stored count changes.
             val trimmed = JSONArray()
             for (i in 0 until 7) trimmed.put(hist.get(i))
             File(dir, "prototype_history.json").writeText(trimmed.toString())
-            val b = PrototypeReport.cardState(dir)
+            val b = PrototypeCard.cardState(dir)
             assertEquals(7, b.historyTotal)
             assertEquals(a.history, b.history)
-            val hb = PrototypeReport.historyHeading(b.history.size, b.historyTotal)
+            val hb = PrototypeHistoryText.historyHeading(b.history.size, b.historyTotal)
             assertEquals("RUN HISTORY — newest 6 of 7 runs", hb)
-            assertNotEquals(PrototypeReport.historyViewKey(ha, a.history), PrototypeReport.historyViewKey(hb, b.history))
+            assertNotEquals(PrototypeHistoryText.historyViewKey(ha, a.history), PrototypeHistoryText.historyViewKey(hb, b.history))
             // Removing the file (stamp `none`) rebuilds again: the history is seeded from the saved result.
             File(dir, "prototype_history.json").delete()
-            val c = PrototypeReport.cardState(dir)
+            val c = PrototypeCard.cardState(dir)
             assertEquals(1, c.historyTotal)
             assertEquals(1, c.history.size)
-            assertEquals("RUN HISTORY — newest first (1 run)", PrototypeReport.historyHeading(c.history.size, c.historyTotal))
+            assertEquals("RUN HISTORY — newest first (1 run)", PrototypeHistoryText.historyHeading(c.history.size, c.historyTotal))
         } finally {
             dir.walkBottomUp().forEach { it.delete() }
         }
@@ -440,30 +442,30 @@ class PrototypeTextTest {
             for (i in 0 until 3) hist.put(historyEntry(freshQuickResult("proto_1228_04%02d".format(i), 3.5)
                 .put("finishedAt", t1404 - i * 60_000L), t1404))
             File(dir, "prototype_history.json").writeText(hist.toString())
-            val a = PrototypeReport.cardState(dir)
+            val a = PrototypeCard.cardState(dir)
             assertEquals("ready", a.state)
             assertEquals(3, a.historyTotal)
             assertEquals(3, a.history.size)
             // External rewrite of prototype.json: the card is rebuilt for the new result, the history stays.
             File(dir, "prototype.json").writeText(JSONObject().put("status", "stopped")
                 .put("note", "stopped in a test").put("finishedAt", t1404).toString())
-            val b = PrototypeReport.cardState(dir)
+            val b = PrototypeCard.cardState(dir)
             assertEquals("stopped", b.state)
             assertEquals("STOPPED", b.badge)
             assertEquals(3, b.historyTotal)
             assertEquals(a.history, b.history)
             assertEquals(
-                PrototypeReport.historyViewKey(PrototypeReport.historyHeading(a.history.size, a.historyTotal), a.history),
-                PrototypeReport.historyViewKey(PrototypeReport.historyHeading(b.history.size, b.historyTotal), b.history))
+                PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(a.history.size, a.historyTotal), a.history),
+                PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(b.history.size, b.historyTotal), b.history))
             // A second call with no file change hits the cache: the same card instance.
-            assertSame(b, PrototypeReport.cardState(dir))
+            assertSame(b, PrototypeCard.cardState(dir))
             // Removing prototype.json clears the result cache and the card is NOT RUN YET again.
             // The stored history stays visible (v1.49.31): the card lists the same rows and count
             // as the report, not an empty block, and the history file is not touched. The card is
             // cached on the same path (v1.49.32) and gives the same redraw key as before the delete.
             File(dir, "prototype.json").delete()
             assertNull(PrototypeStore.load(dir))
-            val c = PrototypeReport.cardState(dir)
+            val c = PrototypeCard.cardState(dir)
             assertEquals("none", c.state)
             assertEquals("NOT RUN YET", c.badge)
             assertEquals("No prototype run yet.\nPick a budget, then press Start.", c.detail)
@@ -471,9 +473,9 @@ class PrototypeTextTest {
             assertEquals(3, c.history.size)
             assertEquals(a.history, c.history)
             assertEquals(
-                PrototypeReport.historyViewKey(PrototypeReport.historyHeading(a.history.size, a.historyTotal), a.history),
-                PrototypeReport.historyViewKey(PrototypeReport.historyHeading(c.history.size, c.historyTotal), c.history))
-            assertSame(c, PrototypeReport.cardState(dir))
+                PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(a.history.size, a.historyTotal), a.history),
+                PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(c.history.size, c.historyTotal), c.history))
+            assertSame(c, PrototypeCard.cardState(dir))
             assertEquals(3, PrototypeStore.loadHistory(dir).length())
         } finally {
             dir.walkBottomUp().forEach { it.delete() }
@@ -505,26 +507,26 @@ class PrototypeTextTest {
             assertTrue(fb.setLastModified(1798207500000L))
             assertEquals(PrototypeStore.historyStamp(a), PrototypeStore.historyStamp(b))
             assertNotEquals("none", PrototypeStore.historyStamp(a))
-            val cardA = PrototypeReport.cardState(a)
+            val cardA = PrototypeCard.cardState(a)
             assertEquals("ready", cardA.state)
             assertEquals(2, cardA.historyTotal)
             assertTrue(cardA.history.joinToString("\n").contains("proto_1228_0400"))
-            assertSame(cardA, PrototypeReport.cardState(a))
+            assertSame(cardA, PrototypeCard.cardState(a))
             // Same result object and the same history stamp, other directory: a new card with b's rows.
             // The store cache holds r for b (persist last touched b), so cardState(b) sees the very
             // object cardA was built from, with an equal history stamp; only the directory differs.
             PrototypeStore.persist(b, r)
             assertSame(r, PrototypeStore.load(b))
-            val cardB = PrototypeReport.cardState(b)
+            val cardB = PrototypeCard.cardState(b)
             assertNotSame(cardA, cardB)
             assertEquals(cardA.state, cardB.state)
             assertEquals(2, cardB.historyTotal)
             assertNotEquals(cardA.history, cardB.history)
             assertTrue(cardB.history.joinToString("\n").contains("proto_1228_0405"))
             assertFalse(cardB.history.joinToString("\n").contains("proto_1228_0400"))
-            assertSame(cardB, PrototypeReport.cardState(b))
+            assertSame(cardB, PrototypeCard.cardState(b))
             // Switching back: the single entry holds b's card, so a's card is built again.
-            val cardA2 = PrototypeReport.cardState(a)
+            val cardA2 = PrototypeCard.cardState(a)
             assertNotSame(cardB, cardA2)
             assertEquals(cardA, cardA2)
         } finally {
@@ -536,43 +538,61 @@ class PrototypeTextTest {
     @Test fun noResultCardIsCachedAndRebuildsWhenTheHistoryChanges() {
         // v1.49.32: the NOT RUN YET card is cached on the same CardEntry path with a null result
         // object: a second call returns the same instance, a new history stamp rebuilds it with
-        // the stored rows, and saving a result replaces the entry.
+        // the stored rows, and saving a result replaces the entry. Since v1.49.33 a stamp change
+        // while the no-result card is cached (none → file, and a 4th stored run → 4 rows) is
+        // checked too.
         val dir = Files.createTempDirectory("ima_card_").toFile()
         try {
-            val a = PrototypeReport.cardState(dir)
+            val a = PrototypeCard.cardState(dir)
             assertEquals("none", a.state)
             assertEquals("NOT RUN YET", a.badge)
             assertEquals("No prototype run yet.\nPick a budget, then press Start.", a.detail)
             assertTrue(a.history.isEmpty())
             assertEquals(0, a.historyTotal)
-            assertSame(a, PrototypeReport.cardState(dir))
+            assertSame(a, PrototypeCard.cardState(dir))
             val hist = JSONArray()
             for (i in 0 until 3) hist.put(historyEntry(freshQuickResult("proto_1228_04%02d".format(i), 3.5)
                 .put("finishedAt", t1404 - i * 60_000L), t1404))
             File(dir, "prototype_history.json").writeText(hist.toString())
-            val b = PrototypeReport.cardState(dir)
+            val b = PrototypeCard.cardState(dir)
             assertNotSame(a, b)
             assertEquals("none", b.state)
             assertEquals(3, b.historyTotal)
             assertEquals(3, b.history.size)
             assertTrue(b.history.joinToString("\n").contains("proto_1228_0400"))
-            val keyB = PrototypeReport.historyViewKey(PrototypeReport.historyHeading(b.history.size, b.historyTotal), b.history)
+            val keyB = PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(b.history.size, b.historyTotal), b.history)
             assertTrue(keyB.startsWith("RUN HISTORY — newest first (3 runs)|"))
-            assertSame(b, PrototypeReport.cardState(dir))
+            assertSame(b, PrototypeCard.cardState(dir))
+            // v1.49.33: a new history stamp while the no-result card is cached (here a 4th stored
+            // run: a non-none stamp to another non-none stamp) rebuilds the card on the same path.
+            val hist4 = JSONArray()
+            for (i in 0 until 4) hist4.put(historyEntry(freshQuickResult("proto_1228_04%02d".format(i), 3.5)
+                .put("finishedAt", t1404 - i * 60_000L), t1404))
+            File(dir, "prototype_history.json").writeText(hist4.toString())
+            val e = PrototypeCard.cardState(dir)
+            assertNotSame(b, e)
+            assertEquals("none", e.state)
+            assertEquals("NOT RUN YET", e.badge)
+            assertEquals(4, e.historyTotal)
+            assertEquals(4, e.history.size)
+            val keyE = PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(e.history.size, e.historyTotal), e.history)
+            assertTrue(keyE.startsWith("RUN HISTORY — newest first (4 runs)|"))
+            assertNotEquals(keyB, keyE)
+            assertSame(e, PrototypeCard.cardState(dir))
             // Saving a result replaces the no-result entry; deleting the result returns to the
             // cached no-result path with the same stored rows and the same redraw key.
             PrototypeStore.persist(dir, freshQuickResult("proto_1228_040000", 3.8).put("status", "ready").put("finishedAt", t1404))
-            val c = PrototypeReport.cardState(dir)
+            val c = PrototypeCard.cardState(dir)
             assertEquals("ready", c.state)
-            assertEquals(3, c.historyTotal)
-            assertNotSame(b, c)
+            assertEquals(4, c.historyTotal)
+            assertNotSame(e, c)
             File(dir, "prototype.json").delete()
-            val d = PrototypeReport.cardState(dir)
+            val d = PrototypeCard.cardState(dir)
             assertEquals("none", d.state)
-            assertEquals(3, d.historyTotal)
-            assertEquals(b, d)
-            assertEquals(keyB, PrototypeReport.historyViewKey(PrototypeReport.historyHeading(d.history.size, d.historyTotal), d.history))
-            assertSame(d, PrototypeReport.cardState(dir))
+            assertEquals(4, d.historyTotal)
+            assertEquals(e, d)
+            assertEquals(keyE, PrototypeHistoryText.historyViewKey(PrototypeHistoryText.historyHeading(d.history.size, d.historyTotal), d.history))
+            assertSame(d, PrototypeCard.cardState(dir))
         } finally {
             dir.walkBottomUp().forEach { it.delete() }
         }
@@ -585,20 +605,20 @@ class PrototypeTextTest {
         val more = JSONObject().put("budgetChunks", 32).put("vocabLossMask", 11262).put("lossNext", 9.064)
             .put("probeStartToken", 1024L).put("probeTokens", 128).put("probeBeforeNll", 9.282).put("probeAfterNll", 9.191)
         assertEquals("vs previous Quick run (32 chunks): next-token loss −0.098 · probe gain −0.933",
-            PrototypeReport.previousLine(JSONObject(more.toString()).put("previous", fresh)))
+            PrototypeHistoryText.previousLine(JSONObject(more.toString()).put("previous", fresh)))
         // A fresh run after the Train more pass: probe gain +0.933.
         assertEquals("vs previous Quick run (32 chunks): next-token loss +0.098 · probe gain +0.933",
-            PrototypeReport.previousLine(JSONObject(fresh.toString()).put("previous", more)))
+            PrototypeHistoryText.previousLine(JSONObject(fresh.toString()).put("previous", more)))
         // No probe on the previous run (result saved before v1.49.24): no probe gain.
-        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.098", PrototypeReport.previousLine(
+        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.098", PrototypeHistoryText.previousLine(
             JSONObject(more.toString()).put("previous", JSONObject().put("budgetChunks", 32).put("vocabLossMask", 11262).put("lossNext", 9.162))))
         // A probe that was not measured (no numbers): no probe gain either.
-        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.098", PrototypeReport.previousLine(
+        assertEquals("vs previous Quick run (32 chunks): next-token loss −0.098", PrototypeHistoryText.previousLine(
             JSONObject().put("vocabLossMask", 11262).put("lossNext", 9.064).put("probeError", "the evaluator returned no result")
                 .put("previous", fresh)))
         // A different loss range: the loss deltas and the probe gain are left out.
         assertEquals("vs previous Quick run (32 chunks): loss not compared (previous run scored all 256,000 ids, this run scored 11,262 vocabulary ids)",
-            PrototypeReport.previousLine(JSONObject(more.toString()).put("previous", JSONObject(fresh.toString()).put("vocabLossMask", 0))))
+            PrototypeHistoryText.previousLine(JSONObject(more.toString()).put("previous", JSONObject(fresh.toString()).put("vocabLossMask", 0))))
     }
 
     @Test fun readyDetailOfResultBeforeUnseenEvaluationHasNoUnseenLine() {
@@ -606,7 +626,7 @@ class PrototypeTextTest {
             .put("tokenStream", "auto_x.tokens").put("streamTokens", 1000).put("tokenStreamStorage", "saf")
             .put("chunksDone", 128).put("trainedTokens", 2004).put("tokensPerSec", 2.5)
             .put("loss", 18.5).put("checkpoint", "proto_x")
-        val d = PrototypeReport.readyDetail(r)
+        val d = PrototypeCard.readyDetail(r)
         val lines = d.split("\n")
         assertEquals("budget: Standard (128 chunks)", lines[0])
         assertFalse(d.contains("start:"))
@@ -619,7 +639,7 @@ class PrototypeTextTest {
         assertFalse(d.contains("unseen:"))
         assertEquals("checkpoint: proto_x (see Checkpoints)", lines[lines.size - 1])
         // A SAF folder on non-removable storage is named "SAF folder", not "microSD" (v1.19.1).
-        val folder = PrototypeReport.readyDetail(JSONObject(r.toString()).put("tokenStreamStorage", "saf_folder")).split("\n")
+        val folder = PrototypeCard.readyDetail(JSONObject(r.toString()).put("tokenStreamStorage", "saf_folder")).split("\n")
         assertEquals("token stream: auto_x.tokens (1,000 tokens, SAF folder)", folder[3])
     }
 
@@ -627,7 +647,7 @@ class PrototypeTextTest {
         val r = JSONObject().put("budgetChunks", 32).put("startWeights", "checkpoint")
             .put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512)
             .put("checkpoint", "proto_1225_140008")
-        val lines = PrototypeReport.readyDetail(r).split("\n")
+        val lines = PrototypeCard.readyDetail(r).split("\n")
         assertEquals("budget: Quick (32 chunks)", lines[0])
         assertEquals("start: continued from proto_1225_110754 (512 tokens trained before this run)", lines[1])
     }
@@ -636,12 +656,12 @@ class PrototypeTextTest {
         val r = readyResult()
             .put("startWeights", "checkpoint").put("resumedFrom", "proto_1225_110754").put("resumedTokens", 512)
             .put("streamOffset", 512).put("tokensPerSec", 2.13).put("sessionMs", 243200.0)
-        val lines = PrototypeReport.readyDetail(r).split("\n")
+        val lines = PrototypeCard.readyDetail(r).split("\n")
         assertEquals("start: continued from proto_1225_110754 (512 tokens trained before this run)", lines[1])
         assertEquals("training: 32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.13 tok/s · 7600 ms/chunk · starts at token 512", lines[5])
         // A fresh run (offset 0) and results saved before v1.17.0 (no streamOffset field) show no offset.
-        assertFalse(PrototypeReport.readyDetail(readyResult()).contains("starts at token"))
-        assertFalse(PrototypeReport.readyDetail(readyResult().put("streamOffset", 0)).contains("starts at token"))
+        assertFalse(PrototypeCard.readyDetail(readyResult()).contains("starts at token"))
+        assertFalse(PrototypeCard.readyDetail(readyResult().put("streamOffset", 0)).contains("starts at token"))
     }
 
     @Test fun offsetErrorOnlyWhenTheStreamEndsAtOrBeforeTheProcessedTokens() {
@@ -747,13 +767,13 @@ class PrototypeTextTest {
     // ---- PrototypeReport: checks and samples ----
 
     @Test fun checkRowsKeepNameOkAndDetail() {
-        val rows = PrototypeReport.checkRows(JSONObject().put("checks", JSONArray()
+        val rows = PrototypeCard.checkRows(JSONObject().put("checks", JSONArray()
             .put(JSONObject().put("name", "data").put("ok", true).put("detail", "token stream x · 10 tokens"))
             .put(JSONObject().put("name", "mask").put("ok", false).put("detail", "0 / 3 prompts"))))
         assertEquals(listOf(
-            PrototypeReport.CheckRow("data", true, "token stream x · 10 tokens"),
-            PrototypeReport.CheckRow("mask", false, "0 / 3 prompts")), rows)
-        assertTrue(PrototypeReport.checkRows(JSONObject()).isEmpty())
+            PrototypeCard.CheckRow("data", true, "token stream x · 10 tokens"),
+            PrototypeCard.CheckRow("mask", false, "0 / 3 prompts")), rows)
+        assertTrue(PrototypeCard.checkRows(JSONObject()).isEmpty())
     }
 
     @Test fun sampleRowsUseVerifiedFieldsWhenPresent() {
@@ -765,11 +785,11 @@ class PrototypeTextTest {
                 .put("maskMin", 16).put("maskMax", 11262).put("inMask", true).put("readable", 4)
                 .put("stoppedByBoundary", true)))
         assertEquals(listOf(
-            PrototypeReport.SampleRow("The ", "MIRANavofast",
+            PrototypeCard.SampleRow("The ", "MIRANavofast",
                 "3 tokens · mask [16, 11262): all ids inside · readable chars: 12 · stopped by boundary: true", true),
-            PrototypeReport.SampleRow("All:\n", "gest",
+            PrototypeCard.SampleRow("All:\n", "gest",
                 "1 tokens · mask [16, 11262): all ids inside · readable chars: 4 · stopped by boundary: true", false)),
-            PrototypeReport.sampleRows(r))
+            PrototypeCard.sampleRows(r))
     }
 
     @Test fun sampleRowsRankV110ResultsByLengthAndNoteTheMask() {
@@ -778,7 +798,7 @@ class PrototypeTextTest {
                 .put("maskMin", 16).put("maskMax", 11262).put("stoppedByBoundary", false))
             .put(JSONObject().put("prompt", "All:\n").put("text", "longer!").put("tokens", 2)
                 .put("maskMin", 16).put("maskMax", 11262).put("stoppedByBoundary", true)))
-        val rows = PrototypeReport.sampleRows(r)
+        val rows = PrototypeCard.sampleRows(r)
         assertEquals(2, rows.size)
         assertEquals("longer!", rows[0].text)
         assertTrue(rows[0].best)
@@ -790,9 +810,9 @@ class PrototypeTextTest {
     @Test fun sampleRowsForOldSingleSampleResult() {
         val r = JSONObject().put("prompt", "The ").put("sample", "MIRAN").put("sampleTokens", 3)
             .put("sampleVocabMin", 16).put("sampleVocabMax", 11262).put("sampleStoppedByBoundary", true)
-        assertEquals(listOf(PrototypeReport.SampleRow("The ", "MIRAN",
-            "3 tokens · mask [16, 11262) · stopped by boundary: true", true)), PrototypeReport.sampleRows(r))
-        val none = PrototypeReport.sampleRows(JSONObject())
+        assertEquals(listOf(PrototypeCard.SampleRow("The ", "MIRAN",
+            "3 tokens · mask [16, 11262) · stopped by boundary: true", true)), PrototypeCard.sampleRows(r))
+        val none = PrototypeCard.sampleRows(JSONObject())
         assertEquals(1, none.size)
         assertTrue(none[0].meta.startsWith("no printable text: tokens generated: 0, ids [], stopped by boundary: false"))
     }
@@ -803,16 +823,16 @@ class PrototypeTextTest {
                 .put(JSONObject().put("inMask", true).put("readable", 12))
                 .put(JSONObject().put("inMask", true).put("readable", 0)))
         assertEquals("2 prompts · all ids inside mask [16, 11262): 2/2 · with readable text: 1/2",
-            PrototypeReport.sampleSummary(r))
-        assertEquals("", PrototypeReport.sampleSummary(JSONObject()))
-        assertEquals("", PrototypeReport.sampleSummary(JSONObject().put("sampleCandidates",
+            PrototypeCard.sampleSummary(r))
+        assertEquals("", PrototypeCard.sampleSummary(JSONObject()))
+        assertEquals("", PrototypeCard.sampleSummary(JSONObject().put("sampleCandidates",
             JSONArray().put(JSONObject().put("tokens", 1)))))
     }
 
     @Test fun boundaryHitNamesTheStepOrNone() {
-        assertEquals("ACL boundary hit after 6 tokens", PrototypeReport.boundaryHit(6))
-        assertEquals("ACL boundary hit after 0 tokens", PrototypeReport.boundaryHit(0))
-        assertEquals("ACL boundary hit: none", PrototypeReport.boundaryHit(-1))
+        assertEquals("ACL boundary hit after 6 tokens", PrototypeCard.boundaryHit(6))
+        assertEquals("ACL boundary hit after 0 tokens", PrototypeCard.boundaryHit(0))
+        assertEquals("ACL boundary hit: none", PrototypeCard.boundaryHit(-1))
     }
 
     @Test fun longSampleRowAndBlockUseTheVerifiedFields() {
@@ -820,7 +840,7 @@ class PrototypeTextTest {
             .put("tokens", 64).put("maskMin", 16).put("maskMax", 11262).put("inMask", true)
             .put("readable", 33).put("stoppedByBoundary", false).put("firstBoundaryStep", 4).put("ms", 2100.0)
         val r = JSONObject().put("longSample", long).put("longSampleMax", 64)
-        val row = PrototypeReport.longSampleRow(r)!!
+        val row = PrototypeCard.longSampleRow(r)!!
         assertEquals("The ", row.prompt)
         assertEquals("First Citizen:\nBefore we proceed", row.text)
         assertFalse(row.best)
@@ -829,17 +849,17 @@ class PrototypeTextTest {
             "prompt: \"The \"\n" +
             "text: \"First Citizen:\\nBefore we proceed\"\n" +
             "64 tokens · mask [16, 11262): all ids inside · readable chars: 33 · stopped by boundary: false · ACL boundary hit after 4 tokens\n",
-            PrototypeReport.longSampleBlock(r))
+            PrototypeCard.longSampleBlock(r))
         val none = JSONObject().put("longSample", JSONObject(long.toString()).put("firstBoundaryStep", -1))
-        assertTrue(PrototypeReport.longSampleMeta(none.getJSONObject("longSample")).endsWith(" · ACL boundary hit: none"))
+        assertTrue(PrototypeCard.longSampleMeta(none.getJSONObject("longSample")).endsWith(" · ACL boundary hit: none"))
     }
 
     @Test fun resultsWithoutALongSampleHaveNoLongRowOrBlock() {
-        assertNull(PrototypeReport.longSampleRow(JSONObject()))
-        assertNull(PrototypeReport.longSampleRow(JSONObject().put("longSample", JSONObject())))
-        assertNull(PrototypeReport.longSampleRow(JSONObject().put("longSample", JSONObject().put("tokens", 0).put("text", ""))))
-        assertEquals("", PrototypeReport.longSampleBlock(JSONObject()))
-        assertEquals("", PrototypeReport.longSampleBlock(JSONObject().put("longSample", JSONObject())))
+        assertNull(PrototypeCard.longSampleRow(JSONObject()))
+        assertNull(PrototypeCard.longSampleRow(JSONObject().put("longSample", JSONObject())))
+        assertNull(PrototypeCard.longSampleRow(JSONObject().put("longSample", JSONObject().put("tokens", 0).put("text", ""))))
+        assertEquals("", PrototypeCard.longSampleBlock(JSONObject()))
+        assertEquals("", PrototypeCard.longSampleBlock(JSONObject().put("longSample", JSONObject())))
     }
 
     @Test fun manualLineKeepsOldFormatAndAddsBoundaryStopFields() {
@@ -847,14 +867,14 @@ class PrototypeTextTest {
             .put("text", "MIRAN").put("tokens", 3).put("readable", 5).put("inMask", true).put("stoppedByBoundary", true)
         assertEquals("prompt: \"The \" · session: loaded checkpoint proto_x\n" +
             "text: \"MIRAN\" · 3 tokens · readable 5 · all ids inside true · stopped by boundary true",
-            PrototypeReport.manualLine(old))
+            PrototypeCard.manualLine(old))
         val off = JSONObject(old.toString()).put("stoppedByBoundary", false).put("tokens", 64)
             .put("stopAtBoundary", false).put("firstBoundaryStep", 6)
         assertEquals("prompt: \"The \" · session: loaded checkpoint proto_x\n" +
             "text: \"MIRAN\" · 64 tokens · readable 5 · all ids inside true · stopped by boundary false · boundary stop off · ACL boundary hit after 6 tokens",
-            PrototypeReport.manualLine(off))
+            PrototypeCard.manualLine(off))
         val on = JSONObject(old.toString()).put("stoppedByBoundary", true).put("stopAtBoundary", true).put("firstBoundaryStep", 3)
-        assertTrue(PrototypeReport.manualLine(on).endsWith("stopped by boundary true · boundary stop on · ACL boundary hit after 3 tokens"))
+        assertTrue(PrototypeCard.manualLine(on).endsWith("stopped by boundary true · boundary stop on · ACL boundary hit after 3 tokens"))
     }
 
     // ---- PrototypeReport: spec and history ----
@@ -919,7 +939,7 @@ class PrototypeTextTest {
                 .put("loss", 18.719).put("lossNext", 12.041).put("top1Acc", 0.021)
                 .put("tokensPerSec", 2.39).put("evalNll", 12.344).put("checkpoint", "proto_1225_140008"))
             .put(JSONObject().put("time", t1404).put("budgetChunks", 64).put("trainedTokens", 0))
-        val lines = PrototypeReport.formatHistory(arr, 12)
+        val lines = PrototypeHistoryText.formatHistory(arr, 12)
         assertEquals(2, lines.size)
         assertEquals("#1  12-25 14:04 · Quick 32 chunks · from proto_1225_110754 (512 tokens before)\n" +
             "    512 tokens · EMA 18.719 · next 12.041 · top-1 2.1% · eval 12.344\n" +
@@ -927,8 +947,8 @@ class PrototypeTextTest {
         assertEquals("#2  12-25 14:04 · 64 chunks · start not recorded\n" +
             "    0 tokens · EMA – · next – · top-1 – · eval –\n" +
             "    0.00 tok/s · no checkpoint", lines[1])
-        assertEquals(1, PrototypeReport.formatHistory(arr, 1).size)
-        assertTrue(PrototypeReport.formatHistory(JSONArray(), 12).isEmpty())
+        assertEquals(1, PrototypeHistoryText.formatHistory(arr, 1).size)
+        assertTrue(PrototypeHistoryText.formatHistory(JSONArray(), 12).isEmpty())
     }
 
     // ---- v1.49.23: repeat marker on the newest history row ----
@@ -944,60 +964,60 @@ class PrototypeTextTest {
         val newest = historyEntry(freshQuickResult("proto_1227_220106", 3.35), 3000L)
         val arr = JSONArray().put(newest).put(older)
         // time, speed and checkpoint differ; the settings and the four measured numbers are equal.
-        assertEquals(1, PrototypeReport.repeatOfNewest(arr))
-        val lines = PrototypeReport.formatHistory(arr, 12)
+        assertEquals(1, PrototypeHistoryText.repeatOfNewest(arr))
+        val lines = PrototypeHistoryText.formatHistory(arr, 12)
         assertTrue(lines[0].endsWith("loss masked to 11,262 ids · same numbers as #2"))
         assertFalse(lines[1].contains("same numbers"))
         // The match is outside the shown range (one row): no marker points at a hidden row.
-        val one = PrototypeReport.formatHistory(arr, 1)
+        val one = PrototypeHistoryText.formatHistory(arr, 1)
         assertEquals(1, one.size)
         assertFalse(one[0].contains("same numbers"))
         // A different number, or no older run: no marker.
         val other = historyEntry(freshQuickResult("proto_x", 3.0).put("loss", 15.314), 2500L)
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(newest).put(other)))
-        assertFalse(PrototypeReport.formatHistory(JSONArray().put(newest), 12)[0].contains("same numbers"))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(newest).put(other)))
+        assertFalse(PrototypeHistoryText.formatHistory(JSONArray().put(newest), 12)[0].contains("same numbers"))
     }
 
     @Test fun repeatNeedsTheSameBudgetStartModeAndMask() {
         val a = historyEntry(freshQuickResult("proto_a", 3.5), 2000L)
-        assertEquals(1, PrototypeReport.repeatOfNewest(JSONArray().put(a).put(historyEntry(freshQuickResult("proto_b", 3.4), 1000L))))
+        assertEquals(1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(a).put(historyEntry(freshQuickResult("proto_b", 3.4), 1000L))))
         // Different budget, different loss range: not the same result.
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(a).put(historyEntry(freshQuickResult("proto_c", 3.4).put("budgetChunks", 128), 900L))))
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(a).put(historyEntry(freshQuickResult("proto_d", 3.4).put("vocabLossMask", 0), 800L))))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(a).put(historyEntry(freshQuickResult("proto_c", 3.4).put("budgetChunks", 128), 900L))))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(a).put(historyEntry(freshQuickResult("proto_d", 3.4).put("vocabLossMask", 0), 800L))))
         // A continued run: the same checkpoint and token offset repeats; another offset or checkpoint does not.
         fun cont(from: String, off: Int) = historyEntry(freshQuickResult("proto_e", 3.4).put("startWeights", "checkpoint")
             .put("resumedFrom", from).put("resumedTokens", off), 700L)
-        assertEquals(1, PrototypeReport.repeatOfNewest(JSONArray().put(cont("proto_1227_210851", 512)).put(cont("proto_1227_210851", 512))))
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(cont("proto_1227_210851", 512)).put(cont("proto_1227_210851", 1024))))
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(cont("proto_1227_210851", 512)).put(cont("proto_x", 512))))
+        assertEquals(1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(cont("proto_1227_210851", 512)).put(cont("proto_1227_210851", 512))))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(cont("proto_1227_210851", 512)).put(cont("proto_1227_210851", 1024))))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(cont("proto_1227_210851", 512)).put(cont("proto_x", 512))))
         // A fresh run and a continued run are never the same result, even with equal numbers.
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(a).put(cont("", 0))))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(a).put(cont("", 0))))
     }
 
     @Test fun repeatNeedsTheMeasuredNumbersOnBothSides() {
         val a = historyEntry(freshQuickResult("proto_a", 3.5), 2000L)
         // evalNll missing on the older entry (-1): no repeat is claimed.
         val noEval = freshQuickResult("proto_b", 3.4); noEval.remove("evalNll")
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(a).put(historyEntry(noEval, 1000L))))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(a).put(historyEntry(noEval, 1000L))))
         // Nothing trained: two empty entries are not a result.
         val empty = historyEntry(JSONObject().put("budgetChunks", 32), 1000L)
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(empty).put(empty)))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(empty).put(empty)))
         // Top-1 accuracy missing on the newest entry: no repeat is claimed either.
         val noTop = freshQuickResult("proto_c", 3.4); noTop.remove("top1Acc")
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(historyEntry(noTop, 2000L)).put(a)))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(historyEntry(noTop, 2000L)).put(a)))
     }
 
     @Test fun repeatOfNewestHandlesMissingEntriesAndPicksTheFirstMatch() {
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray()))
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put("x").put(JSONObject())))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray()))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray().put("x").put(JSONObject())))
         val a = historyEntry(freshQuickResult("proto_a", 4.0), 3000L)
-        assertEquals(-1, PrototypeReport.repeatOfNewest(JSONArray().put(JSONObject()).put(a)))
+        assertEquals(-1, PrototypeHistoryText.repeatOfNewest(JSONArray().put(JSONObject()).put(a)))
         // A different run between the newest entry and its repeat: the marker names #3.
         val other = historyEntry(freshQuickResult("proto_b", 3.9).put("loss", 15.5), 2000L)
         val again = historyEntry(freshQuickResult("proto_c", 3.8), 1000L)
         val arr = JSONArray().put(a).put(other).put(again)
-        assertEquals(2, PrototypeReport.repeatOfNewest(arr))
-        assertTrue(PrototypeReport.formatHistory(arr, 12)[0].endsWith("same numbers as #3"))
+        assertEquals(2, PrototypeHistoryText.repeatOfNewest(arr))
+        assertTrue(PrototypeHistoryText.formatHistory(arr, 12)[0].endsWith("same numbers as #3"))
     }
 
     // ---- v1.22.0: vocabulary-masked loss and evaluation (vocabLossMask) ----
@@ -1015,7 +1035,7 @@ class PrototypeTextTest {
             .put("previous", JSONObject().put("budgetChunks", 32).put("vocabLossMask", 0)
                 .put("lossNext", 12.041).put("loss", 18.719).put("top1Acc", 0.021).put("evalNll", 12.344).put("tokensPerSec", 2.32))
         assertEquals("vs previous Quick run (32 chunks): loss not compared (previous run scored all 256,000 ids, " +
-            "this run scored 11,262 vocabulary ids) · speed +0.07 tok/s", PrototypeReport.previousLine(r))
+            "this run scored 11,262 vocabulary ids) · speed +0.07 tok/s", PrototypeHistoryText.previousLine(r))
     }
 
     @Test fun previousLineComparesLossValuesWithTheSameMask() {
@@ -1023,11 +1043,11 @@ class PrototypeTextTest {
             .put("previous", JSONObject().put("budgetChunks", 32).put("vocabLossMask", 11262)
                 .put("lossNext", 9.60).put("tokensPerSec", 2.4))
         assertEquals("vs previous Quick run (32 chunks): next-token loss −0.100 · speed +0.00 tok/s",
-            PrototypeReport.previousLine(r))
+            PrototypeHistoryText.previousLine(r))
     }
 
     @Test fun readyDetailNotesTheMaskedLossRange() {
-        val d = PrototypeReport.readyDetail(readyResult().put("vocabLossMask", 11262))
+        val d = PrototypeCard.readyDetail(readyResult().put("vocabLossMask", 11262))
         assertTrue(d.contains("training: 32 chunks · 512 tokens of max 512 (chunks stop at EOS) · 2.30 tok/s · " +
             "7028 ms/chunk · loss masked to 11,262 of 256,000 ids"))
     }
@@ -1039,7 +1059,7 @@ class PrototypeTextTest {
         val arr = JSONArray().put(JSONObject().put("time", t1404).put("budgetChunks", 32).put("startWeights", "fresh")
             .put("trainedTokens", 512).put("loss", 18.0).put("lossNext", 9.5).put("top1Acc", 0.02)
             .put("tokensPerSec", 2.39).put("evalNll", 9.4).put("checkpoint", "proto_x").put("vocabLossMask", 11262))
-        val lines = PrototypeReport.formatHistory(arr, 12)
+        val lines = PrototypeHistoryText.formatHistory(arr, 12)
         assertEquals("#1  12-25 14:04 · Quick 32 chunks · fresh weights\n" +
             "    512 tokens · EMA 18.000 · next 9.500 · top-1 2.0% · eval 9.400\n" +
             "    2.39 tok/s · proto_x · loss masked to 11,262 ids", lines[0])
@@ -1108,15 +1128,15 @@ class PrototypeTextTest {
         val r = JSONObject().put("budgetChunks", 32).put("vocabLossMask", 1).put("lossNext", 11.90).put("tokensPerSec", 2.4)
             .put("previous", JSONObject().put("budgetChunks", 32).put("lossNext", 12.00).put("tokensPerSec", 2.4))
         assertEquals("vs previous Quick run (32 chunks): next-token loss −0.100 · speed +0.00 tok/s",
-            PrototypeReport.previousLine(r))
-        assertTrue(!PrototypeReport.readyDetail(readyResult().put("vocabLossMask", 1)).contains("loss masked"))
+            PrototypeHistoryText.previousLine(r))
+        assertTrue(!PrototypeCard.readyDetail(readyResult().put("vocabLossMask", 1)).contains("loss masked"))
     }
 
     @Test fun readyDetailShowsTheLearningRateOnlyWhenItIsNotOne() {
-        val d = PrototypeReport.readyDetail(readyResult().put("vocabLossMask", 11262).put("flipScale", 0.5))
+        val d = PrototypeCard.readyDetail(readyResult().put("vocabLossMask", 11262).put("flipScale", 0.5))
         assertTrue(d.contains("loss masked to 11,262 of 256,000 ids · learning rate ×0.5"))
-        assertTrue(!PrototypeReport.readyDetail(readyResult().put("flipScale", 1.0)).contains("learning rate"))
-        assertTrue(!PrototypeReport.readyDetail(readyResult()).contains("learning rate"))
+        assertTrue(!PrototypeCard.readyDetail(readyResult().put("flipScale", 1.0)).contains("learning rate"))
+        assertTrue(!PrototypeCard.readyDetail(readyResult()).contains("learning rate"))
         assertEquals("0.5", PrototypeFormat.rateLabel(0.5))
         assertEquals("0.25", PrototypeFormat.rateLabel(0.25))
         assertEquals("0.125", PrototypeFormat.rateLabel(0.125))
@@ -1136,8 +1156,8 @@ class PrototypeTextTest {
         assertEquals("1", PrototypeFormat.rateLabel(Double.NaN))
         assertEquals("0.0625", PrototypeFormat.rateLabel(0.0625))
         assertEquals("16", PrototypeFormat.rateLabel(16.0))
-        assertTrue(PrototypeReport.readyDetail(readyResult().put("flipScale", 0.01)).contains("learning rate ×0.0625"))
-        assertTrue(PrototypeReport.readyDetail(readyResult().put("flipScale", 100.0)).contains("learning rate ×16"))
+        assertTrue(PrototypeCard.readyDetail(readyResult().put("flipScale", 0.01)).contains("learning rate ×0.0625"))
+        assertTrue(PrototypeCard.readyDetail(readyResult().put("flipScale", 100.0)).contains("learning rate ×16"))
     }
 
     @Test fun unseenSummaryStoredMaskedNllWithoutAValidLabelPrintsNoFalseLn() {

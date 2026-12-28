@@ -12,7 +12,8 @@ import java.io.File
  * `MAX` in `appcore/src/protohistory.rs`; 12 before v1.49.26) and the last manual check (`manual_check.json`). It is
  * the only writer of
  * these three files; a missing or unreadable file reads as null / empty and nothing is invented.
- * The pipeline is in [AutoPrototype], the card and report text in [PrototypeReport].
+ * The pipeline is in [AutoPrototype], the card text in [PrototypeCard], the history and
+ * comparison text in [PrototypeHistoryText], the report in [PrototypeReport].
  *
  * The `Context` functions use `Engine.logsDir()`; the internal `File` overloads take the
  * directory directly, so the file rules run in host JVM tests (`PrototypeStoreTest`).
@@ -26,7 +27,7 @@ import java.io.File
  * for the history file since v1.49.28) and the `running` → `interrupted` fix. Since v1.49.30 the cache is
  * one immutable `ResultEntry` behind one field; every read and write runs under the `@Synchronized`
  * monitor (the `@Volatile` was dropped in v1.49.31), so the monitor alone gives visibility and
- * atomicity. The card cache in [PrototypeReport] keeps its `@Volatile` entry.
+ * atomicity. The card cache in [PrototypeCard.CardCache] keeps its `@Volatile` entry.
  */
 object PrototypeStore {
     private const val RESULT_NAME = "prototype.json"

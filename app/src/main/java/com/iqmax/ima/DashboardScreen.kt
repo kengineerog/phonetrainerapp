@@ -354,7 +354,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
 
     private fun refreshAuto(live: JSONObject? = null) {
         if (!::autoDetail.isInitialized) return
-        val cs = PrototypeReport.cardState(act, live)
+        val cs = PrototypeCard.cardState(act, live)
         setChip(autoBadge, cs.badge, chipFg(cs.state), chipBg(cs.state))
         autoDetail.text = cs.detail
         if (cs.state == "running") {
@@ -383,8 +383,8 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 }
             }
         }
-        val hh = PrototypeReport.historyHeading(cs.history.size, cs.historyTotal)
-        val hSig = PrototypeReport.historyViewKey(hh, cs.history)
+        val hh = PrototypeHistoryText.historyHeading(cs.history.size, cs.historyTotal)
+        val hSig = PrototypeHistoryText.historyViewKey(hh, cs.history)
         if (cs.history.isEmpty()) {
             autoHistoryHolder.visibility = View.GONE
             historySig = ""
@@ -490,7 +490,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             "stopped by boundary: ${jo.optBoolean("stoppedByBoundary")} · ${String.format("%.0f", jo.optDouble("ms", 0.0))} ms" +
             " · draft checks: ${jo.optInt("draftChecks")} · accepted: ${jo.optInt("acceptedDrafts")}" +
             (if (jo.has("stopAtBoundary")) "\nboundary stop: " + (if (jo.optBoolean("stopAtBoundary", true)) "on" else "off") +
-                " · " + PrototypeReport.boundaryHit(jo.optInt("firstBoundaryStep", -1)) else "")
+                " · " + PrototypeCard.boundaryHit(jo.optInt("firstBoundaryStep", -1)) else "")
     }
 
     private fun runManualCheck() {

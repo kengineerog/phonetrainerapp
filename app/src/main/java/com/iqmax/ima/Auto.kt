@@ -25,7 +25,8 @@ import java.util.concurrent.atomic.AtomicReference
  * recorded in the result (startWeights, resumedFrom).
  * Every step acts on real files and reports real counts and measurements; nothing is pre-filled.
  * Saved files live in [PrototypeStore], shared text helpers in [PrototypeFormat], card state
- * and report text in [PrototypeReport].
+ * and detail text in [PrototypeCard], history and comparison text in [PrototypeHistoryText], the
+ * report in [PrototypeReport].
  */
 object AutoPrototype {
     const val DATASET_ID = "Trelis/tiny-shakespeare"
