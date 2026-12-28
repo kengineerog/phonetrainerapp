@@ -12,9 +12,10 @@ import org.junit.Test
  * Host tests of the Training-tab tokenization job state [TokenizeJob] (v1.49.15; status line text
  * since v1.49.16; typed phases, text-token unit and the file name in the failure line since
  * v1.49.17; one [TokenizeJob.State] snapshot, ignores progress/cancel after the end and the
- * [TokenizeJob.doneNote] helper since v1.49.18): one job at a time, progress values, the cancel
- * request, the outcome stored on `end` and the text of the job status line in the Token stream
- * card. No native code is loaded.
+ * [TokenizeJob.doneNote] helper since v1.49.18; `statusLine(state)` since v1.49.19): one job at
+ * a time, progress values, the cancel request, the outcome stored on `end`, the text of the job
+ * status line in the Token stream card and the text of a captured snapshot. No native code is
+ * loaded.
  * The encoder side of cancel (progress callback returns false, `.tmp` removed, `Err("cancelled")`)
  * is tested in `tokenizer/src/lib.rs` `stream_tests::cancelled_encode_stops_and_removes_partial_tmp`.
  */
@@ -132,6 +133,18 @@ class TokenizeJobTest {
         assertEquals(2048L, s.bytes)
         assertEquals(40L, s.tokens)
         assertEquals("Tokenization cancelled: x.txt (2.0 KB read, 40 text tokens)", TokenizeJob.statusLine())
+    }
+
+    @Test
+    fun statusLineFormatsTheGivenSnapshot() {
+        beginJob("x.txt")
+        TokenizeJob.progress(1024L, 10L)
+        val snap = TokenizeJob.state
+        TokenizeJob.progress(2048L, 20L)
+        // A captured snapshot keeps its own text after the job moved on (the screen fills the
+        // Cancel button and the job line from one snapshot, v1.49.19).
+        assertEquals("Tokenizing x.txt: 1.0 KB → 10 text tokens", TokenizeJob.statusLine(snap))
+        assertEquals("Tokenizing x.txt: 2.0 KB → 20 text tokens", TokenizeJob.statusLine())
     }
 
     @Test

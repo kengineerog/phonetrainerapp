@@ -549,16 +549,20 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
     override fun refresh() {
         if (!::stateText.isInitialized) return
         if (tokenFiles.isEmpty() && (lastTokenScan == 0L || android.os.SystemClock.elapsedRealtime() - lastTokenScan > 5000)) refreshTokens()
+        // v1.49.19: one TokenizeJob.state snapshot for the Cancel button and the job line, so both
+        // describe the same job.
+        val job = TokenizeJob.state
         if (::cancelTokBtn.isInitialized) {
-            cancelTokBtn.visibility = if (TokenizeJob.active) View.VISIBLE else View.GONE
-            cancelTokBtn.isEnabled = TokenizeJob.active && !TokenizeJob.cancelRequested
-            cancelTokBtn.text = if (TokenizeJob.cancelRequested) "Cancelling…" else "Cancel tokenization"
+            val running = job.phase == TokenizeJob.Phase.RUNNING
+            cancelTokBtn.visibility = if (running) View.VISIBLE else View.GONE
+            cancelTokBtn.isEnabled = running && !job.cancelRequested
+            cancelTokBtn.text = if (job.cancelRequested) "Cancelling…" else "Cancel tokenization"
         }
         // v1.49.16: the tokenization job has its own status line in the Token stream card (progress
         // while it runs, then the result); written only here from TokenizeJob. stateText below shows
         // the training state only.
         if (::tokenJobText.isInitialized) {
-            val jobLine = TokenizeJob.statusLine()
+            val jobLine = TokenizeJob.statusLine(job)
             tokenJobText.text = jobLine
             tokenJobText.visibility = if (jobLine.isEmpty()) View.GONE else View.VISIBLE
         }

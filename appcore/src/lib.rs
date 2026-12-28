@@ -149,18 +149,26 @@ fn fmt_fixed(v: f64, digits: usize) -> String {
     }
 }
 
+/// Binary byte unit of `fmt_bytes` and the two switch points where one decimal would round to
+/// 1024.0: `ceil(1023.95 × 1024) = 1_048_525` and `ceil(1023.95 × 1 MiB) = 1_073_689_396`
+/// (behaviour in v1.49.18, named constants since v1.49.19; `Ui.kt` has the same three values).
+const BYTES_KB: i64 = 1024;
+const BYTES_MB_SWITCH: i64 = 1_048_525;
+const BYTES_GB_SWITCH: i64 = 1_073_689_396;
+
 /// Byte sizes as the UI shows them: `B`, `KB` (1 decimal), `MB` (1 decimal), `GB` (2 decimals),
 /// binary units (1024), same thresholds and texts as `fmtBytes` in Ui.kt. Since v1.49.18 the unit
 /// follows the rounded value, so the text never reads `1024.0 KB` or `1024.0 MB`: the switch is
 /// where one decimal would round to 1024.0 (1023.95 × 1024 = 1_048_524.8 and
 /// 1023.95 × 1 MiB = 1_073_689_395.2, rounded up to whole bytes), i.e. 1 MiB − 51 B reads
-/// `1.0 MB` and 1 GiB − 52,428 B reads `1.00 GB`.
+/// `1.0 MB` and 1 GiB − 52,428 B reads `1.00 GB`. The switch points are the named constants
+/// `BYTES_MB_SWITCH` and `BYTES_GB_SWITCH`.
 pub fn fmt_bytes(b: i64) -> String {
-    if b >= 1_073_689_396 {
+    if b >= BYTES_GB_SWITCH {
         format!("{} GB", fmt_fixed(b as f64 / 1_073_741_824.0, 2))
-    } else if b >= 1_048_525 {
+    } else if b >= BYTES_MB_SWITCH {
         format!("{} MB", fmt_fixed(b as f64 / 1_048_576.0, 1))
-    } else if b >= 1024 {
+    } else if b >= BYTES_KB {
         format!("{} KB", fmt_fixed(b as f64 / 1024.0, 1))
     } else {
         format!("{} B", b)
@@ -508,7 +516,7 @@ mod tests {
         assert_eq!(fmt_bytes(1_073_741_823), "1.00 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.21.0 (Rust)");
+        assert_eq!(version(), "ima_core 0.21.1 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }
@@ -797,6 +805,14 @@ mod tests {
         assert_eq!(fmt_bytes(1_073_689_395), "1023.9 MB");
         assert_eq!(fmt_bytes(1_073_689_396), "1.00 GB");
         assert_eq!(fmt_bytes(1_073_741_824), "1.00 GB");
+        // v1.49.19: the named switch points are the values the function switches at.
+        assert_eq!(BYTES_KB, 1024);
+        assert_eq!(fmt_bytes(BYTES_KB - 1), "1023 B");
+        assert_eq!(fmt_bytes(BYTES_KB), "1.0 KB");
+        assert_eq!(fmt_bytes(BYTES_MB_SWITCH - 1), "1023.9 KB");
+        assert_eq!(fmt_bytes(BYTES_MB_SWITCH), "1.0 MB");
+        assert_eq!(fmt_bytes(BYTES_GB_SWITCH - 1), "1023.9 MB");
+        assert_eq!(fmt_bytes(BYTES_GB_SWITCH), "1.00 GB");
         for b in 1_044_480..=1_052_672i64 {
             assert!(!fmt_bytes(b).starts_with("1024."), "{} -> {}", b, fmt_bytes(b));
         }

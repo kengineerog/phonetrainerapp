@@ -220,13 +220,15 @@ fun Context.screenScroll(content: LinearLayout): ScrollView =
         addView(content)
     }
 
-fun fmtNum(v: Double, digits: Int = 3): String = when {
-    v.isNaN() -> "–"
-    kotlin.math.abs(v) >= 1e9 -> String.format("%.2fB", v / 1e9)
-    kotlin.math.abs(v) >= 1e6 -> String.format("%.2fM", v / 1e6)
-    kotlin.math.abs(v) >= 1e4 -> String.format("%.1fK", v / 1e3)
-    else -> String.format("%.${digits}f", v)
-}
+/**
+ * Binary byte unit and the two switch points of [fmtBytes] where one decimal would round to
+ * 1024.0: `ceil(1023.95 × 1024) = 1_048_525` and `ceil(1023.95 × 1 MiB) = 1_073_689_396`. Named
+ * constants since v1.49.19; `appcore/src/lib.rs` (`BYTES_KB`, `BYTES_MB_SWITCH`,
+ * `BYTES_GB_SWITCH`) has the same three values.
+ */
+private const val BYTES_KB = 1024L
+private const val BYTES_MB_SWITCH = 1_048_525L
+private const val BYTES_GB_SWITCH = 1_073_689_396L
 
 /**
  * Byte sizes as the UI shows them: `B`, `KB` (1 decimal), `MB` (1 decimal), `GB` (2 decimals),
@@ -235,12 +237,12 @@ fun fmtNum(v: Double, digits: Int = 3): String = when {
  * Since v1.49.18 the unit follows the rounded value, with the same thresholds as the Rust
  * `fmt_bytes`, so the text never reads `1024.0 KB` or `1024.0 MB`: a value that would round to
  * 1024.0 in one unit shows in the next unit (1 MiB − 51 B reads `1.0 MB`, 1 GiB − 52,428 B
- * reads `1.00 GB`).
+ * reads `1.00 GB`). The switch points are [BYTES_MB_SWITCH] and [BYTES_GB_SWITCH].
  */
 fun fmtBytes(b: Long): String = when {
-    b >= 1_073_689_396L -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
-    b >= 1_048_525L -> String.format(Locale.US, "%.1f MB", b / 1048576.0)
-    b >= 1024L -> String.format(Locale.US, "%.1f KB", b / 1024.0)
+    b >= BYTES_GB_SWITCH -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
+    b >= BYTES_MB_SWITCH -> String.format(Locale.US, "%.1f MB", b / 1048576.0)
+    b >= BYTES_KB -> String.format(Locale.US, "%.1f KB", b / 1024.0)
     else -> "$b B"
 }
 

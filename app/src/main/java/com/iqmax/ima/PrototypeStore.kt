@@ -31,8 +31,6 @@ object PrototypeStore {
     @Volatile private var cachedDir: String? = null
     @Volatile private var cachedResult: JSONObject? = null
 
-    fun stateFile(ctx: Context): File = File(Engine.logsDir(), RESULT_NAME)
-
     /** Last finished run (ready / error / stopped / interrupted), or null when none exists. */
     fun load(ctx: Context): JSONObject? = load(Engine.logsDir())
 
@@ -56,9 +54,6 @@ object PrototypeStore {
         cachedResult = jo
         runCatching { File(dir, RESULT_NAME).writeText(jo.toString(1)) }
     }
-
-    /** File with finished automatic runs, newest first (a JSON array of summaries). */
-    fun historyFile(ctx: Context): File = File(Engine.logsDir(), HISTORY_NAME)
 
     /**
      * Saved run history, newest first. On first use (no history file yet) it holds the saved finished
@@ -109,9 +104,6 @@ object PrototypeStore {
         if (!File(dir, HISTORY_NAME).exists() && arr.length() > 0) saveHistory(dir, arr)
         return arr
     }
-
-    /** File with the last manual check result. */
-    fun manualCheckFile(ctx: Context): File = File(Engine.logsDir(), MANUAL_CHECK_NAME)
 
     /** Last saved manual check result, or null when none exists. */
     fun loadManualCheck(ctx: Context): JSONObject? = loadManualCheck(Engine.logsDir())

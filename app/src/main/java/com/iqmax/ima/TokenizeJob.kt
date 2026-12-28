@@ -94,24 +94,22 @@ object TokenizeJob {
         "Tokenizing ${s.label}: ${fmtBytes(s.bytes)} → ${s.tokens} text tokens" + (if (s.cancelRequested) " · cancelling…" else "")
 
     /**
-     * Text of the Token stream card's job status line, built from one snapshot: the progress line
-     * while a job runs, else the outcome of the last job, or "" when no job ran since the screen
-     * was built:
+     * Text of the Token stream card's job status line, built from [s] (default: the current
+     * [state] snapshot): the progress line while a job runs, else the outcome of the last job, or
+     * "" when no job ran since the screen was built:
      * `Tokenized input.txt: 480812 text tokens → input.txt_86849.tokens · parallel, 4 threads, 4364 ms`,
      * `Tokenization cancelled: big_cancel.txt (4.0 MB read, 900000 text tokens)`,
      * `Tokenization failed: big_cancel.txt: open failed: EACCES` (or `Tokenization failed: big_cancel.txt`
      * when there is no error text). The counts are text tokens: the stream adds the markers (an
      * <eos> every 512 text tokens, <bos>, <|code|> / <|/code|>), so the spinner above shows a
-     * slightly larger id count (v1.49.17).
+     * slightly larger id count (v1.49.17). Since v1.49.19 the screen passes the same snapshot to
+     * the Cancel button and to this line, so both describe one job.
      */
-    fun statusLine(): String {
-        val s = state
-        return when (s.phase) {
-            Phase.RUNNING -> runningLine(s)
-            Phase.DONE -> "Tokenized ${s.label}: ${s.note}"
-            Phase.CANCELLED -> "Tokenization cancelled: ${s.label}" + (if (s.bytes > 0L || s.tokens > 0L) " (${fmtBytes(s.bytes)} read, ${s.tokens} text tokens)" else "")
-            Phase.FAILED -> "Tokenization failed: ${s.label}" + (if (s.note.isEmpty()) "" else ": ${s.note}")
-            Phase.IDLE -> ""
-        }
+    fun statusLine(s: State = state): String = when (s.phase) {
+        Phase.RUNNING -> runningLine(s)
+        Phase.DONE -> "Tokenized ${s.label}: ${s.note}"
+        Phase.CANCELLED -> "Tokenization cancelled: ${s.label}" + (if (s.bytes > 0L || s.tokens > 0L) " (${fmtBytes(s.bytes)} read, ${s.tokens} text tokens)" else "")
+        Phase.FAILED -> "Tokenization failed: ${s.label}" + (if (s.note.isEmpty()) "" else ": ${s.note}")
+        Phase.IDLE -> ""
     }
 }
