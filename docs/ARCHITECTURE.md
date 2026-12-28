@@ -430,7 +430,7 @@ while `AutoPrototype.running` or `Engine.training` is true, and never changes `p
 
 `PrototypeReport.cardState(ctx, live)` converts the saved result (or live status while running)
 into a `CardState`: state, badge, progress, loss series, detail text, sample rows, sample summary,
-check rows and the longer sample row (`longSample`, since v1.20.0). The built state is cached against the saved result object and the history-file stamp (`PrototypeStore.historyStamp`: `none`, or `lastModified:length` of `prototype_history.json`; v1.49.28, `cardFresh`), so the 1.5 s Dashboard ticker does not
+check rows and the longer sample row (`longSample`, since v1.20.0). The built state is cached against the saved result object and the history-file stamp (`PrototypeStore.historyStamp`: `none`, or `lastModified:length` of `prototype_history.json`; v1.49.28, `cardFresh`; an equal-length rewrite inside one timestamp tick is not detected), so the 1.5 s Dashboard ticker does not
 rebuild strings every tick. Saved results from v1.1.0 (no `inMask`/`readable` candidate fields, no
 `checks`) are shown with the v1.1.0 ranking rule (longest text first) and a note that the mask was
 not re-checked.
