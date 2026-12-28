@@ -1,18 +1,18 @@
 # Rust-first migration: evaluation, plan and step record (steps 1–4l, audit fixes)
 
-Updated: 2026-12-27 (v1.49.16: no core change — `ima_core` 0.20.0, 104 JNI functions; libraries and tokenizer crate unchanged; Kotlin 47 files / 9724 lines, 234 tests in 32 classes).
+Updated: 2026-12-27 (v1.49.17: no core change — `ima_core` 0.20.0, 104 JNI functions; libraries and tokenizer crate unchanged; Kotlin 48 files / 9737 lines, 236 tests in 32 classes).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.49.16)
+## Where the code is (v1.49.17)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 47 files, 9724 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 32 files, 5293 lines, 234 tests | Desktop JVM (Gradle) | Gradle |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 48 files, 9737 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 32 files, 5321 lines, 236 tests | Desktop JVM (Gradle) | Gradle |
 | Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `src/protoformat.rs`, `src/protostream.rs`, `src/protoreport.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 8,143 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,364 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
@@ -1492,6 +1492,10 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Windows (57 on Unix hosts), Kotlin 47 files / 9332 lines with 196 tests in 26 classes
   (`UpdateCacheTest` 6 tests, `UpdateVersionTest` 5 tests); libraries 692,328 / 774,336 B; APK
   12,548,397 B; stored data and formats unchanged.
+* v1.49.17 (tokenize job cleanup) is an application release: core unchanged (`ima_core`
+  0.20.0, 104 JNI exports), libraries unchanged, Kotlin 48 files / 9737 lines with 236 tests in
+  32 classes (`TokenizeJobTest` 9), Rust tokenizer 1,364 lines with 3 host tests, APK 12,634,261 B
+  `71415f8a…`, versionCode 103; stored data and formats unchanged.
 * v1.49.16 (tokenize job status line) is an application release: core unchanged (`ima_core`
   0.20.0, 104 JNI exports), libraries unchanged, Kotlin 47 files / 9724 lines with 234 tests in
   32 classes (`TokenizeJobTest` 7), Rust tokenizer 1,364 lines with 3 host tests, APK 12,632,657 B
@@ -1635,6 +1639,9 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   stored formats and the engine interface are unchanged.
   v1.49.16 (tokenize job line) rollback: revert the commit; nothing native changed; the job text
   returns to the Run control card's state line and `Native.kt` regains the two unused bindings.
+  v1.49.17 (tokenize job cleanup) rollback: revert the commit; nothing native changed;
+  `TokenizeJob` returns into `Tokenizer.kt`, the failure line loses the file name and the counts
+  say `tokens` again.
 
 ## Build and test commands (steps 1–4l)
 

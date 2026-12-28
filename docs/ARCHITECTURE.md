@@ -968,17 +968,19 @@ layout and calls `EncodeProgressCancel.onProgress(read, written)` on the calling
 encoded piece (pieces are returned in batches of up to the thread count); `false` stops the encode
 (`{ok:false, error:"cancelled"}`, `.tmp` removed). It returns `{ok, bytes, tokens, ms, threads,
 file}` and removes the `.tmp` file on failure. SAF documents cannot be passed as paths, so those
-streams use `tokenizeStreamTo`. `TokenizeJob` (v1.49.15) holds the state of the single
-Training-tab tokenization job outside the screen (`active`, `phase`, `label`, `bytes`, `tokens`,
-`cancelRequested`, `note`), so a tab switch or activity recreation keeps the job state, the job
-line and the Cancel button; `TrainingScreen.tokenizeRaw()` shows `Cancel tokenization` only while
-a job runs and refuses a second job. Since v1.49.16 the job's progress, result and error text is
-the Token stream card's own `tokenJobText` label below the Cancel button, written only by
-`refresh()` from `TokenizeJob.statusLine()`: `runningLine()` while a job runs (`Tokenizing <file>:
-<read> → <tokens> tokens`, plus ` · cancelling…`), then `Tokenized <file>: <note>`,
-`Tokenization cancelled: <file> (<read> read, <tokens> tokens)` or `Tokenization failed: <error>`;
-the line stays after the job ends until the next job starts or the app process restarts. The Run
-control card's `stateText` is the training state only. `AutoPrototype` passes the run's `cancelRequested` flag as
+streams use `tokenizeStreamTo`. `TokenizeJob` (`TokenizeJob.kt`, typed `Phase` since v1.49.17; v1.49.15) holds the state of the
+single Training-tab tokenization job outside the screen (`phase`: `IDLE`/`RUNNING`/`DONE`/
+`CANCELLED`/`FAILED`, `active` derived from it, `label`, `bytes`, `tokens`, `cancelRequested`,
+`note`), so a tab switch or activity recreation keeps the job state, the job line and the Cancel
+button; `TrainingScreen.tokenizeRaw()` shows `Cancel tokenization` only while a job runs and
+refuses a second job. Since v1.49.16 the job's progress, result and error text is the Token
+stream card's own `tokenJobText` label below the Cancel button, written only by `refresh()` from
+`TokenizeJob.statusLine()`: the private `runningLine()` while a job runs (`Tokenizing <file>:
+<read> → <tokens> text tokens`, plus ` · cancelling…`), then `Tokenized <file>: <note>`,
+`Tokenization cancelled: <file> (<read> read, <tokens> text tokens)` or `Tokenization failed:
+<file>: <error>` (the counts are text tokens; the stream adds the markers); the line stays after
+the job ends until the next job starts or the app process restarts. The Run control card's
+`stateText` is the training state only. `AutoPrototype` passes the run's `cancelRequested` flag as
 `cancelled` in its tokenize step, so Stop ends a run in that step as `stopped` with the note
 `Stopped by user at step: tokenize`.
 

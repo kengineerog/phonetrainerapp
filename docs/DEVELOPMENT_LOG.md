@@ -5,6 +5,92 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.17: tokenize job cleanup (typed Phase, file name in the failure line, text-token unit)
+
+### 1. What problem or opportunity was identified
+The v1.49.16 audit queued these items for the next code release: `TokenizeJob` kept `active`
+beside `phase` (two fields for one fact) and `end(outcome: String)` accepted any string;
+`begin()` set `active` before it cleared the last job's text, so a concurrent reader could see
+the old label; `Tokenization failed: <error>` dropped the file name when the error text was
+present; the done line said `479873 tokens` while the spinner above said `~480812 tokens` for
+the same file (text ids vs stream ids incl. markers); `TokenizeJob` lived in `Tokenizer.kt`;
+the KDoc of `EncodeProgressCancel` in `Native.kt` was merged into one garbled sentence; and
+`TokenizeJobTest` repeated the setup in each test.
+
+### 2. What was investigated
+`Tokenizer.kt` (`TokenizeJob`, `encodeFileParallel`), `TrainingScreen.kt` (`tokenizeRaw()`, the
+Token stream card, `refresh()`), `Native.kt` (`EncodeProgressCancel`), `TokenizeJobTest.kt`,
+`Ui.kt` (`fmtBytes`), the Rust file encoder result (`tokens` = text tokens; the stream adds the
+markers) and the `TokenizeJob` paragraphs of the docs.
+
+### 3. What changes were implemented
+- `TokenizeJob.kt` (new): `object TokenizeJob` with `enum class Phase { IDLE, RUNNING, DONE,
+  CANCELLED, FAILED }`, `phase`, `label`, `bytes`, `tokens`, `cancelRequested`, `note`, `active`
+  derived from the phase, `begin(label)` (`require(label.isNotEmpty())`; clears label, bytes,
+  tokens, cancel flag and note before `phase = RUNNING`), `progress`, `requestCancel`,
+  `end(phase, note)` (`require(phase != Phase.RUNNING)`; `IDLE` clears label, bytes, tokens and
+  note), the private `runningLine()` and `statusLine()`.
+- Texts: the running, done and cancelled lines count `text tokens` (the spinner's `~N tokens`
+  counts stream ids incl. markers); the failure line is `Tokenization failed: <file>: <error>`,
+  or `Tokenization failed: <file>` without error text.
+- `Tokenizer.kt`: the `TokenizeJob` object is removed (253 → 189 lines).
+- `TrainingScreen.kt`: `tokenizeRaw()` uses `TokenizeJob.Phase.*`; the done note and the toast
+  say `text tokens`.
+- `Native.kt`: the `EncodeProgressCancel` KDoc is rewritten; no code change.
+- `TokenizeJobTest.kt`: rewritten for `Phase`; `@Before` reset and `beginJob()` helper; new
+  `beginNeedsAFileName` and `endRefusesTheRunningPhase`; 7 → 9 tests.
+- `app/build.gradle.kts`: versionCode 103, versionName 1.49.17; `dist/IMA-Trainer-1.49.17.apk`.
+
+### 4. Which files and components were affected
+Kotlin: `TokenizeJob.kt` (new), `Tokenizer.kt`, `TrainingScreen.kt`, `Native.kt`; test:
+`TokenizeJobTest.kt`; `app/build.gradle.kts`; `dist/IMA-Trainer-1.49.17.apk`; docs (README,
+CHANGELOG, DEVELOPMENT_LOG, PROJECT_STATUS, FEATURES, ARCHITECTURE, TESTING, RUST_MIGRATION).
+No Rust, native library, engine or storage change.
+
+### 5. Why the chosen implementation was appropriate
+The job has one lifecycle, so a typed phase removes the second `active` field and makes a
+misspelled outcome a compile error. The line texts stay pure Kotlin functions of the state and
+so stay host-tested. The failure line already knows the source file, so the user sees which
+file failed even when the error text is generic. `text tokens` is the encoder's own unit
+(`tokens` counts text token ids; the `<bos>` / `<eos>` / code markers are extra ids): the label
+explains why the job line number is smaller than the spinner's stream-id estimate above it.
+
+### 6. What tests or checks were performed
+- Host JVM: 236 tests in 32 classes, 0 failed (`TokenizeJobTest` 9 tests:
+  `beginClaimsTheJobOnceAndClearsTheLastResult`, `beginNeedsAFileName`,
+  `cancelRequestNeedsAnActiveJob`, `endRefusesTheRunningPhase`,
+  `runningLineShowsProgressAndTheCancelRequest`, `statusLineIsEmptyWhenIdleOrCleared`,
+  `statusLineShowsTheDoneResult`, `statusLineShowsCancelledWithTheProgressReached`,
+  `statusLineShowsTheFailureTextWithTheFileName`).
+- Build 549: `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease` → BUILD
+  SUCCESSFUL in 2m 50s, EXIT=0, 0 warning lines. The first run failed one new test
+  (`beginNeedsAFileName`: `end()` without an outcome kept the last label); `end(Phase.IDLE)` now
+  clears label, bytes and tokens, and the rerun passed.
+- Libraries: unchanged; `libima_engine.so`, `libima_core.so` and `libima_tokenizer.so` inside the
+  new APK are byte-identical to v1.49.16; the packaged core and tokenizer libraries match
+  `jniLibs`.
+- APK: 12,634,261 B, SHA-256 `71415f8a52094eb6267964ba6a44bfb2d46f580a9e1316f5f7da96a90dd36333`, versionCode 103 / 1.49.17, cert unchanged; only
+  `classes.dex`, `AndroidManifest.xml`, `baseline.prof`, `baseline.profm` and
+  `META-INF/version-control-info.textproto` differ from the v1.49.16 APK.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.16 with its data): the v1.49.17 release APK (versionCode 103, 12,634,261 B) was installed with `adb install -r` over the v1.49.16 app (versionCode 102) on its data (checkpoint proto_1227_170825, 5 token streams: input.txt_10648.tokens, big_cancel.txt_26549.tokens and big_cancel.txt_2317.tokens 44.0 MB, input.txt_86849.tokens and auto_1227_094921.tokens 480,812 ids, vocabulary 11,262 tokens); the v1.49.16 launch check at 17:50:51 downloaded v1.49.17 (`Update v1.49.17 downloaded (12.0 MB, SHA-256 verified). Tap Install update.`), Check now at 17:52:58 served the cached APK (`Update v1.49.17 is downloaded (12.0 MB, SHA-256 verified). Tap Install update.`, no new download); the v1.49.17 launch check at 17:53:16 and Check now at 17:55:00 showed `Installed: v1.49.17 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.17 (latest release: v1.49.17).`; Hardware card: `Computed by the Rust core: ima_core 0.20.0 (Rust).`; the script tapped two `Close app` dialog buttons during the first launch after boot (as on the earlier boots; no `FATAL EXCEPTION` in the log and the crash buffer was empty at the end); Training tab, Token stream card before any job (fresh app process): no `Cancel tokenization` button and no job line; a 26,769,456-byte raw file `big_cancel.txt` was pushed to the app's raw folder and `Tokenize raw file…` listed `[internal] input.txt (1.1 MB)` and `[internal] big_cancel.txt (25.5 MB)`; picking big_cancel.txt showed the job line `Tokenizing big_cancel.txt: 0 B → 0 text tokens` (script t=5.0 s); `Cancel tokenization` was tapped: the job stopped, the job line became `Tokenization cancelled: big_cancel.txt (5.0 MB read, 2254277 text tokens)`, the Cancel button was gone 4.8 s after the tap, the spinner still listed its 5 entries with the selected stream unchanged (`[internal] input.txt_10648.tokens`) and no new `big_cancel` stream was added; the Run control card's state line read `State: idle` (the training state only); two follow-up probes (output saved in `/tmp/imatest/probe1517.out` and `/tmp/imatest/probe1517b.out`) showed the running line with a non-zero progress value: `Tokenizing big_cancel.txt: 0 B → 0 text tokens` at 3.6 s, `Tokenizing big_cancel.txt: 12.0 MB → 5412105 text tokens` at 7.9 s, Cancel tapped at 8.1 s → `Tokenization cancelled: big_cancel.txt (21.0 MB read, 9472514 text tokens)` at 13.8 s with the Cancel button gone (the first probe tapped Cancel at 4.0 s: `Tokenization cancelled: big_cancel.txt (1024.0 KB read, 450796 text tokens)`); a normal tokenize of `[internal] input.txt (1.1 MB)` added `[internal] input.txt_8635.tokens (1.8 MB · ~480812 tokens)` and selected it (t=3.5 s; spinner then 6 entries) with the job line `Tokenized input.txt: 479873 text tokens → input.txt_8635.tokens · parallel, 4 threads, 915 ms`; the `Cancel tokenization` button was gone after the jobs; a fresh Quick 32-chunk run started from the Dashboard trained on the new stream (`data: input.txt_8635.tokens`, `token stream: input.txt_8635.tokens (480,812 tokens, internal)`, `vocabulary: 11,262 tokens (reused existing)`): READY in 153 s → checkpoint `proto_1227_180004` (512 tokens, 3.73 tok/s, 4331 ms/chunk, EMA 15.313, next 9.162, top-1 2.0%, eval 9.015, `✓ checkpoint: proto_1227_180004 · 64.1 MB · weights 32,000,000 B + manifest ok`); the report (5,455 characters, 93 lines) showed `AUTOMATIC CHECKS (7 / 7 passed)` and `RUN HISTORY (newest first, 10 runs)` with `#1  12-27 18:02 · Quick 32 chunks · fresh weights` / `512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015` / `3.73 tok/s · proto_1227_180004 · loss masked to 11,262 ids` first; the Dashboard card label read `RUN HISTORY — newest first (6 runs)` and `Latest valid: proto_1227_180004`; the crash buffer was cleared at the start of the device session and was empty at the end (0 lines); the `Cancelling…` button text, the ` · cancelling…` job-line suffix and the toasts were not captured in the dumps, no tokenize failure was provoked (the failure line with the file name is host-tested), the pushed raw file was removed from the AVD's raw folder, tapping `Install update` through the Android system installer was not exercised, the state line with a non-idle training state after a job was not captured (`State: idle` only), arm64 and a physical phone were not tested.
+
+### 7. Results
+v1.49.17 released: commit `9beb4c6`, tag `v1.49.17`, release id `500226800`. The
+tokenization job state lives in `TokenizeJob.kt` with a typed phase, the failure line names the
+file, and the job line counts text tokens.
+
+### 8. What remains unresolved
+- The failure line (`Tokenization failed: <file>: <error>`) was not exercised on the device (no
+  tokenize failure was provoked); its text is host-tested.
+- The automatic run's Stop during its tokenize step and the SAF (microSD) streaming cancel path
+  remain code-reviewed only (unchanged since v1.49.15).
+- `libima_tokenizer.so` still contains the old `nativeEncodeFile` export without a Kotlin caller
+  (kept for the old `(JJ)V` callback signature and rollback).
+- Tapping `Install update` through the Android system installer was not exercised.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.16: tokenize job status line in the Token stream card
 
 ### 1. What problem or opportunity was identified
