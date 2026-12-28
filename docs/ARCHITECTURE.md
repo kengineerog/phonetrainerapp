@@ -1001,6 +1001,19 @@ the job ends until the next job starts or the app process restarts. The Run cont
 `cancelled` in its tokenize step, so Stop ends a run in that step as `stopped` with the note
 `Stopped by user at step: tokenize`.
 
+Held-out probe (v1.49.24): before the training step `AutoPrototype.run()` sets the run's
+engine config (`autoConfig(vocabMaskHi, flipScale)`, the same JSON `train()` sends) so the
+evaluator's mask is the training vocabulary mask, then scores the probe window
+`probeStart = streamOffset + budget × CHUNK_TOKENS` with `evaluateUnseen(tk, probeStart)`
+(`Engine.evaluateFile`/`evaluateUri` → `Native.evaluateFile`: a forward pass over
+`EVAL_CHUNKS × CHUNK_TOKENS` = 128 tokens, no weight change). After the run the same window
+is scored again on the trained session: the unseen evaluation result is reused when its
+`startToken` equals `probeStart` (no chunk ended early at EOS), else a second forward pass
+runs. The result stores `probeStartToken`, `probeTokens`, `probeBeforeNll`, `probeAfterNll`,
+or `probeError`; `PrototypeFormat.probeLine()` turns them into the `probe:` line appended
+after the `unseen:` line by `PrototypeReport.readyDetail()` (card and report). The running
+card shows the step name `probe` while the before score runs.
+
 Repeat marker (v1.49.23): `PrototypeReport.repeatOfNewest(arr)` and `sameResult(a, b)`
 (`PrototypeReport.kt`, host-tested in `PrototypeTextTest`) compare the newest history entry
 with the older ones: equal `budgetChunks`, `startWeights`, `resumedFrom`, `resumedTokens`,

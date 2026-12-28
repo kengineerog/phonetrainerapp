@@ -5,6 +5,124 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-27 — v1.49.24: held-out probe — the same 128 tokens scored before and after training
+
+### 1. What problem or opportunity was identified
+The project notes record a measurement gap that blocks priority 2 (the learning lever): the
+unseen evaluation always scores the 128 tokens right after the trained part, so a continued
+run scores a different window than the run before it and small unseen NLL changes are not a
+like-for-like comparison (PROJECT_STATUS known limitations since v1.21.0; the device history
+of v1.49.23 shows six fresh Quick runs with identical numbers and Train more passes whose
+unseen NLL moves between windows). Inside one run the card could not answer `did this pass
+learn on held-out tokens?`. This round adds a per-run held-out probe: the same window is
+scored on the starting weights before any training step and on the trained session at the
+end, and the card and report print the two numbers and their difference.
+
+### 2. What was investigated
+`Auto.kt` `run()` (the starting-weight step: `Engine.resetSession()` for fresh weights or
+`Engine.loadCheckpoint` for a continued run; the `maskHi` and `flipScale` computation; the
+`train()` helper's inline `Engine.setConfig` JSON and `Engine.startTraining` call; the
+held-out evaluation `evaluateUnseen(tk, evalStart)` with `evalStart = streamOffset +
+trainedTokens`), `Engine.evaluateFile` / `evaluateSource` (start token in `Os.lseek`,
+`Native.evaluateFile` closes the descriptor), `engine/src/jni.cpp`
+`Native_evaluateFile` (a forward pass with `evaluateChunk`; it reports the session config's
+`vocabMaskHi` and changes no weight), `PrototypeReport.readyDetail` (Kotlin; `unseen:` line
+calls `PrototypeFormat.unseenSummary`), `PrototypeFormat.rateNote`/`f3`, and the existing
+`readyResult()` helper and exact-text `readyDetail` tests in `PrototypeTextTest`.
+
+### 3. What changes were implemented
+- `Auto.kt` (876 lines, was 829): new `autoConfig(vocabMaskHi, flipScale)` holds the engine
+  config (optimizer diode, recurrent, adaptive depth, Engram flags, MTP, ACL, binary KV,
+  mask, rate) that `train()` built inline. `run()` computes `probeStart = streamOffset +
+  maxChunks × CHUNK_TOKENS` (the planned trained end), records `probeStartToken`, calls
+  `Engine.setConfig(autoConfig(maskHi, flipScale))` so the pre-training score uses the same
+  vocabulary mask and rate as the run, sets the new step `probe` (`Scoring 128 probe tokens
+  at token N before training…`; the running card detail shows `step: probe`), calls `checkCancel()` and scores `evaluateUnseen(tk,
+  probeStart)`. A failed or empty evaluation becomes `probeError` (`the evaluator returned
+  no result` / `the token stream has no tokens at the probe window`). After training and the
+  existing unseen evaluation, the probe's after score reuses that evaluation when it scored
+  the same window (`startToken == probeStart` and tokens > 0; true whenever no chunk ended
+  early at EOS), else one more `checkCancel()` + `evaluateUnseen(tk, probeStart)` runs. The
+  result records `probeTokens`, `probeBeforeNll`, `probeAfterNll`; a mismatched token count
+  between the two scores becomes `probeError` (`the probe window changed between the two
+  scores`). `train()` now calls `Engine.setConfig(autoConfig(...))`.
+- `PrototypeFormat.kt` (441 lines, was 411): `internal fun probeLine(r)`: `probe: not
+  measured: <why>` for `probeError` (empty text becomes `no probe result`); empty when
+  `probeBeforeNll` or `probeAfterNll` is missing, negative or not a number, or when
+  `probeStartToken` < 0 or `probeTokens` <= 0; else `probe: same <n> tokens at token <s>:
+  NLL <before> before training → <after> after (<change>)` with `lower` / `higher` /
+  `no change` (|difference| < 0.0005), `f3` for the two numbers and comma-grouped counts.
+- `PrototypeReport.kt` (461 lines, was 458): `readyDetail()` appends the probe line after
+  the unseen block when `probeLine()` is not empty (so the card detail and the report RESULT
+  section show it).
+- `DashboardScreen.kt` (624 lines, was 623): the Automatic prototype card description adds
+  one sentence: each run scores 128 tokens at the end of the planned budget once on the
+  starting weights and once after training (the probe line).
+- `PrototypeTextTest.kt` (1,077 lines, was 1,018): helper `probeResult(before, after, tokens,
+  start)` and four tests: `probeLineTellsLowerHigherAndNoChange`,
+  `probeLineNeedsBothNumbersAndAPosition`, `probeLineShowsWhyTheProbeWasNotScored`,
+  `readyDetailShowsTheProbeLineAfterTheUnseenLine` (68 → 72 tests).
+- `app/build.gradle.kts`: versionCode 110, versionName 1.49.24; `dist/IMA-Trainer-1.49.24.apk`.
+
+### 4. Which files and components were affected
+Kotlin: `Auto.kt`, `PrototypeFormat.kt`, `PrototypeReport.kt`, `DashboardScreen.kt`; tests:
+`PrototypeTextTest.kt`; `app/build.gradle.kts`; `dist/IMA-Trainer-1.49.24.apk`; docs. No Rust,
+engine, tokenizer, storage or data-format change; the history entry keeps its 13 fields.
+
+### 5. Why the chosen implementation was appropriate
+The probe needs no engine change: the existing evaluator is a forward pass over a token
+window with the session's mask, and `Engine.setConfig` lets the pre-training score use the
+same mask and rate as the run. Putting the window at the planned trained end (`streamOffset
++ budget × 16`) makes it known before training, so the before score is taken on the real
+starting weights (fresh or loaded checkpoint) without reloading anything; when the run
+trains the full planned count the after score is exactly the existing unseen evaluation, so
+the probe costs one extra forward pass in the common case and never repeats the unseen
+evaluation's work. Both scores must cover the same token count before two numbers are
+printed, and any failure is reported as `not measured` with the reason instead of a number.
+The text lives in one pure Kotlin helper next to `unseenSummary`, so the wording, rounding
+and the corrupt-value rules are host-tested; `readyDetail` adds the line only when the
+helper returns text, so older results and their exact-text tests are unchanged. The docs
+say plainly what the probe does and does not do: it measures the run's own gain on one
+fixed window; it is not a comparison between runs on different windows.
+
+### 6. What tests or checks were performed
+- Host JVM: 264 tests in 34 classes, 0 failed (`PrototypeTextTest` 72, `TokenizeJobTest` 15,
+  `TokenStreamsTest` 10, `FmtBytesTest` 4, `DownloadTextTest` 4).
+- Build 556: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  2m 42s, EXIT=0, `grep -c 'warning'` = 0, `grep -c '^w: '` = 0 (first run passed).
+- Rust: not re-run (no Rust file changed since v1.49.19); `appcore/` stays at 85 host tests,
+  `ima_core` 0.21.1; `tokenizer/` unchanged.
+- APK: 12,643,945 B, SHA-256 `35ba48e40e6bc90389566412740a3eba84fdecef87441d7f7c59f725254cacc9`, versionCode 110 / 1.49.24, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.23; `AndroidManifest.xml`,
+  `classes.dex` (9,035,232 B, was 9,033,084), `baseline.prof` (2,446 B, was 2,451) and
+  `META-INF/version-control-info.textproto` differ; `baseline.profm` and all six library files
+  in the APK are byte-identical to v1.49.23.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.23 with its data): the AVD held v1.49.23 (versionCode 109) and its data (latest valid checkpoint proto_1227_224816, data stream input.txt_72666.tokens 480,812 tokens, vocabulary 11,262 tokens); boot 64 s, then the script's launch dialog loop tapped `Close app` on an ANR dialog twice at cold start (the log does not record the process name), the next launch opened the app and the Settings tab opened on attempt 1 (the system Settings safety screen of v1.49.23 did not appear); update flow from v1.49.23: the v1.49.23 launch check at 23:26:45 downloaded the v1.49.24 APK (`Installed: v1.49.23 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.24 downloaded (12.1 MB, SHA-256 verified). Tap Install update.`; a relaunch 2.5 s later read the same ready text, no `Downloading` state seen), Check now at 23:29:18 read `Update v1.49.24 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.` (cached, no new download); the runner then installed the released APK with `adb install -r` (`Performing Streamed Install` / `Success`; the `Install update` button itself was not tapped); afterwards `versionCode=110 minSdk=29 targetSdk=36`, `versionName=1.49.24`; the v1.49.24 launch check at 23:29:31 read `Installed: v1.49.24 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.24 (latest release: v1.49.24).` and Check now at 23:30:47 the same text; Hardware card: `Computed by the Rust core: ima_core 0.21.1 (Rust).`; fresh Quick run (17th history entry): 32 chunks · 512 tokens, READY at 174 s, 3.38 tok/s, 4760 ms/chunk, checkpoint `proto_1227_233203`, unseen NLL 9.015, checks data / vocabulary / training / checkpoint / unseen all ✓; card lines after the unseen line: `probe: same 128 tokens at token 512: NLL 10.039 before training → 9.015 after (1.024 lower)` (the after score is the unseen evaluation itself — same window); history `#1  12-27 23:34 · Quick 32 chunks · fresh weights / 512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015 / 3.38 tok/s · proto_1227_233203 · loss masked to 11,262 ids · same numbers as #2`; report (5,939 characters, `RUN HISTORY (newest first, 12 runs)`): `probe:` line directly after the `unseen:` line and before `vs previous Quick run (32 chunks): next-token loss +0.000 · loss EMA +0.000 · top-1 accuracy +0.0% …`; Train more (continue from proto_1227_233203): READY at 152 s, 32 chunks · 498 tokens of max 512 (a chunk ended early at EOS), starts at token 512, 3.93 tok/s, 3987 ms/chunk, checkpoint `proto_1227_234107` (1,010 tokens trained); unseen NLL 9.272 on 128 tokens after the trained part (token 1,010); probe line on the card and in the report: `probe: same 128 tokens at token 1,024: NLL 9.282 before training → 9.191 after (0.091 lower)` — the probe window (token 1,024) differed from the unseen window (token 1,010), so this pass took the second forward pass; report `vs previous Quick run (32 chunks): next-token loss −0.098 · loss EMA −0.110 · top-1 accuracy −0.1% …`; history `#1` is the continued run (498 tokens, EMA 15.204, next 9.064, top-1 1.8%, eval 9.272, 3.93 tok/s, proto_1227_234107, no repeat marker) and `#2` the fresh run (proto_1227_233203, no marker now); the emulator run script stopped on a reporting-helper script bug (`TypeError` in `emu1524.py`, `EMU1524_EXIT=1`) after the fresh Quick result card was on screen, so the probe lines on the card and in the report and the Train more pass were read by a follow-up script (`probe1524.py`, `PROBE1524_DONE`) on the same live emulator; crash buffer 0 lines; emulator killed (`qemu` 0).
+
+### 7. Results
+v1.49.24 released: commit `7a518a6`, tag `v1.49.24`, release id `500496548`. Each
+automatic run now prints its held-out probe line, the same tokens scored before and after
+training; the rule is host-tested (4 new tests) and the line was read on the emulator after a
+fresh Quick run and a Train more pass (see §6). No change to the engine, tokenizer or core.
+
+### 8. What remains unresolved
+- The probe is one fixed window per run (the 128 tokens after the planned trained end); it is
+  not a validation set, and runs with different budgets or start positions still probe
+  different windows. The history entry keeps its 13 fields, so history rows do not show the
+  probe; the line is in the result card and the report.
+- The probe window is scored chunk by chunk without cutting chunks at EOS, like the unseen
+  evaluation; the fresh-weights before score is a real measurement of the deterministic
+  starting weights, not a theoretical uniform value.
+- When the unseen window and the probe window differ (a chunk ended early at EOS) the probe
+  costs one more forward pass; that path and a probe error (`probe: not measured`) are
+  host-tested only unless the device check shows them.
+- As before: the ` · cancelling…` job-line suffix, the automatic run's Stop during its
+  tokenize step, the SAF streaming cancel path, the delete-flow toasts and tapping `Install
+  update` through the system installer are host-tested or code-reviewed only.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.23: post-delete stream selection saved, repeat marker on the newest history row
 
 ### 1. What problem or opportunity was identified
