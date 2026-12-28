@@ -562,7 +562,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.15.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.21.1, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -949,7 +949,7 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
 * Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (780,224 B) and `x86_64`
-  (878,408 B) since v1.49.18 (`ima_core` 0.21.0), NDK 28.2.13676358, Android 29, 104 JNI exports.
+  (878,408 B) since v1.49.19 (`ima_core` 0.21.1), NDK 28.2.13676358, Android 29, 104 JNI exports.
   Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the

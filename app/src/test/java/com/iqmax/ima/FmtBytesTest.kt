@@ -12,13 +12,14 @@ import org.junit.Test
  * (1023.95 × 1024 = 1_048_524.8 and 1023.95 × 1 MiB = 1_073_689_395.2, rounded up to whole
  * bytes), so 1 MiB − 51 B reads `1.0 MB` and 1 GiB − 52,428 B reads `1.00 GB`. The Rust core
  * `fmt_bytes` uses the same thresholds; `DownloadTextTest` checks the same values against it
- * (manifest and download status lines come from the core). Values covered by
- * `DownloadTextTest.byteSizesIgnoreTheDefaultLocale` (200.0 KB, 1.1 MB, 1.50 GB) are not
- * repeated here.
+ * (manifest and download status lines come from the core). Four tests since v1.49.19 (the
+ * away-from-the-boundary values sit in the two switch tests): 0/1/1023 B and the last KB
+ * value; the KB/MB switch with 200.0 KB and 1.1 MB; the MB/GB switch with 1.50 GB, 12.0 MB
+ * and 2.50 GB; and scans around both boundaries.
  */
 class FmtBytesTest {
     @Test
-    fun belowOneKibShowsBytes() {
+    fun bytesAndLastKbValue() {
         assertEquals("0 B", fmtBytes(0))
         assertEquals("1 B", fmtBytes(1))
         assertEquals("1023 B", fmtBytes(1023))
@@ -29,9 +30,11 @@ class FmtBytesTest {
     fun kibDoesNotRoundTo1024() {
         assertEquals("1.0 KB", fmtBytes(1024))
         assertEquals("1.5 KB", fmtBytes(1536))
+        assertEquals("200.0 KB", fmtBytes(204_800))
         assertEquals("1.0 MB", fmtBytes(1_048_525))     // first MB value: 0.999951 MiB
         assertEquals("1.0 MB", fmtBytes(1_048_575))     // 1 MiB − 1 B: was "1024.0 KB"
         assertEquals("1.0 MB", fmtBytes(1_048_576))
+        assertEquals("1.1 MB", fmtBytes(1_200_000))
     }
 
     @Test
@@ -41,6 +44,8 @@ class FmtBytesTest {
         assertEquals("1.00 GB", fmtBytes(1_073_741_823))   // 1 GiB − 1 B: was "1024.0 MB"
         assertEquals("1.00 GB", fmtBytes(1_073_741_824))
         assertEquals("1.50 GB", fmtBytes(1_610_612_736))
+        assertEquals("12.0 MB", fmtBytes(12_600_000))
+        assertEquals("2.50 GB", fmtBytes(2_684_354_560))
     }
 
     @Test

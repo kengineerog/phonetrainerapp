@@ -21,7 +21,7 @@ The Android app module has thirty-three JVM unit-test classes since v1.49.18 (th
 bodies, newest-first order, run blocks with question/error/setup/arms/note and defaults, arm summary
 with metrics, mask notes and error arms; since v1.46.1: saved arm config line, non-object arm
 entries skipped, non-object run entries not counted),
-`TokenizeJobTest` (13 tests since v1.49.19, added in v1.49.15, line texts since v1.49.16, typed `Phase` and text-token unit since v1.49.17, one `State` snapshot and `doneNote()` since v1.49.18, `statusLine(state)` since v1.49.19: the Training-tab tokenization job state — one job at a time, reset on a new job, progress values, cancel request ignored when idle, progress and cancel ignored after the end, `begin("")` refused, `end(Phase.RUNNING)` refused, `end(phase, note)`, `doneNote()` with and without the parallel part; and the job line texts: running progress with and without the cancel tap, the byte boundary (`1_048_575` B → `1.0 MB`), done notes (parallel and streaming), cancelled with and without progress, failed with the file name and with or without error text, idle/cleared, a captured snapshot keeps its own text; no native code loaded), `FmtBytesTest` (4 tests since v1.49.19, added in v1.49.18: the UI byte-size text at the unit boundaries — 0/1/1023 B, `1_048_524` → `1023.9 KB`, `1_048_525` and `1_048_575` → `1.0 MB`, `1_073_689_395` → `1023.9 MB`, `1_073_689_396` and `1_073_741_823` → `1.00 GB`, and scans around both boundaries in which no text starts with `1024.`; pure Kotlin; values already pinned in `DownloadTextTest` are not repeated), `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
+`TokenizeJobTest` (13 tests since v1.49.19, added in v1.49.15, line texts since v1.49.16, typed `Phase` and text-token unit since v1.49.17, one `State` snapshot and `doneNote()` since v1.49.18, `statusLine(state)` since v1.49.19: the Training-tab tokenization job state — one job at a time, reset on a new job, progress values, cancel request ignored when idle, progress and cancel ignored after the end, `begin("")` refused, `end(Phase.RUNNING)` refused, `end(phase, note)`, `doneNote()` with and without the parallel part; and the job line texts: running progress with and without the cancel tap, the byte boundary (`1_048_575` B → `1.0 MB`), done notes (parallel and streaming), cancelled with and without progress, failed with the file name and with or without error text, idle/cleared, a captured snapshot keeps its own text; no native code loaded), `FmtBytesTest` (4 tests since v1.49.19, added in v1.49.18: the UI byte-size text at the unit boundaries — 0/1/1023 B, `1_048_524` → `1023.9 KB`, `1_048_525` and `1_048_575` → `1.0 MB`, `1_073_689_395` → `1023.9 MB`, `1_073_689_396` and `1_073_741_823` → `1.00 GB`, and scans around both boundaries in which no text starts with `1024.`; pure Kotlin; the away-from-the-boundary values 200.0 KB, 1.1 MB, 1.50 GB, 12.0 MB and 2.50 GB sit in the two switch tests), `PrototypeStoreTest` (10 tests, added in v1.16.1, temporary directories through the internal
 `File` overloads of `PrototypeStore`), `CoreHistoryTest` (8 tests since v1.49.8: the history entry,
 62 string forms of org.json `optDouble`, the hex float difference, the non-finite refusal, the append
 rule, the seed rule and `PrototypeStore` history through the core), `CoreEvalTest` (7 tests since
@@ -934,6 +934,14 @@ verified build): 11,625,772 bytes, SHA-256
   streaming cancel path (code-reviewed only); the `Cancelling…` button text, the ` · cancelling…`
   job-line suffix and the toasts in the UI dumps; the second-start refusal; tapping
   `Install update` through the Android system installer; arm64; a physical phone.
+- Audit follow-up (v1.49.19, test file and docs — APK unchanged): the audit found that the
+  build-551 `FmtBytesTest` trim had dropped the 12.0 MB and 2.50 GB assertions; both are
+  restored inside the existing tests (`FmtBytesTest` stays 4 tests; `12.0 MB` and `2.50 GB` in
+  `mibDoesNotRoundTo1024`, `200.0 KB` and `1.1 MB` in `kibDoesNotRoundTo1024`, the sub-KiB test
+  renamed `bytesAndLastKbValue`), the KDoc corrected, and `./gradlew --no-daemon
+  :app:testDebugUnitTest` was re-run: BUILD SUCCESSFUL in 53s, 244 tests in 33 classes, 0
+  failed, 0 warnings. The APK and the tag `v1.49.19` (code commit `55334eb`) are unchanged; the
+  test file on `main` is newer than the tag.
 
 ### v1.49.18 Byte-size 1024 boundary fix (core + UI), single-snapshot TokenizeJob, build 550
 

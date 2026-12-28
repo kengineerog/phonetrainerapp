@@ -12,9 +12,11 @@ The v1.49.18 audit queued three minor items and found no code defect: (a) the tw
 switch thresholds were unnamed literals in two files (`Ui.kt` and `appcore/src/lib.rs`), with
 the derivation only in comments; (b) `TrainingScreen.refresh()` read `TokenizeJob.active` twice
 and `TokenizeJob.cancelRequested` twice as separate getter calls instead of one snapshot — the
-pattern the refactor had removed from `statusLine()`; (c) two `FmtBytesTest` cases repeated
-values that `DownloadTextTest` already pins. A call-graph scan in the same pass found four dead
-helpers: `fmtNum` in `Ui.kt` (no callers; it also still rounded `999,960` to `1000.0K`) and the
+pattern the refactor had removed from `statusLine()`; (c) the `FmtBytesTest` case
+`valuesAwayFromTheBoundariesKeepTheirUnit` partly repeated values that `DownloadTextTest`
+already pins (200.0 KB, 1.1 MB, 1.50 GB) and partly held the only assertion for 12.0 MB and
+2.50 GB. A call-graph scan in the same pass found four dead helpers: `fmtNum` in `Ui.kt` (no
+callers; it also still rounded `999,960` to `1000.0K`) and the
 path helpers `stateFile`, `historyFile` and `manualCheckFile` in `PrototypeStore.kt` (no
 callers; the store uses `Engine.logsDir()` directly).
 
@@ -37,10 +39,10 @@ callers; the store uses `Engine.logsDir()` directly).
 - `TrainingScreen.kt`: `refresh()` takes `val job = TokenizeJob.state` once and uses it for the
   Cancel button and `TokenizeJob.statusLine(job)`.
 - `PrototypeStore.kt`: removed `stateFile`, `historyFile`, `manualCheckFile`.
-- Tests: `FmtBytesTest` 5 → 4 tests (dropped `valuesAwayFromTheBoundariesKeepTheirUnit`, which
-  duplicated `DownloadTextTest`; merged `1_073_741_824` into the MiB boundary test);
-  `TokenizeJobTest` 12 → 13 tests (new `statusLineFormatsTheGivenSnapshot`); 244 tests in 33
-  classes (unchanged total).
+- Tests: `FmtBytesTest` 5 → 4 tests: the away-from-the-boundary test was dropped and the
+  sub-KiB test got the last KB value (`1_048_524` → `1023.9 KB`); in build 551 the dropped
+  test's 12.0 MB and 2.50 GB assertions were not moved (see §9); `TokenizeJobTest` 12 → 13 tests
+  (new `statusLineFormatsTheGivenSnapshot`); 244 tests in 33 classes (unchanged total).
 - `app/build.gradle.kts`: versionCode 105, versionName 1.49.19; `dist/IMA-Trainer-1.49.19.apk`.
 
 ### 4. Which files and components were affected
@@ -83,8 +85,8 @@ store was rewritten around `Engine.logsDir()`. Removing them changes no file, ke
 ### 7. Results
 v1.49.19 released: commit `55334eb`, tag `v1.49.19`, release id `500294424`. Four dead
 helpers are gone, the byte-size switch points are named constants in both languages (`ima_core`
-0.21.1), the Training tab reads one job snapshot, and the test suite has the same size with no
-redundant `FmtBytesTest` case. No behaviour change in the app.
+0.21.1), the Training tab reads one job snapshot, and the test suite has the same size (four
+`FmtBytesTest` cases; see §9 for the audit follow-up). No behaviour change in the app.
 
 ### 8. What remains unresolved
 - The failure line (`Tokenization failed: <file>: <error>`) and the failure toast remain
@@ -95,6 +97,74 @@ redundant `FmtBytesTest` case. No behaviour change in the app.
   (kept for the old `(JJ)V` callback signature and rollback).
 - Tapping `Install update` through the Android system installer was not exercised.
 - arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+### 9. Audit follow-up
+The v1.49.19 audit found no defect in the app code (the removal of `fmtNum` and the three
+`PrototypeStore` path helpers, the `BYTES_*` constants, `statusLine(s = state)` and the
+one-snapshot `refresh()` held; the audit re-ran `cargo test` — 85 passed — and checked the test
+XMLs, the APK, the library hashes and every quoted device value). It found that the
+`FmtBytesTest` trim was recorded wrongly and lost coverage: the dropped
+`valuesAwayFromTheBoundariesKeepTheirUnit` held four assertions (200.0 KB, 1.1 MB, 12.0 MB,
+2.50 GB); only 200.0 KB, 1.1 MB and 1.50 GB were also asserted in
+`DownloadTextTest.byteSizesIgnoreTheDefaultLocale`, so 12.0 MB and 2.50 GB had no assertion
+left in build 551. The text also said `1_073_741_824` → `1.00 GB` moved into
+`mibDoesNotRoundTo1024`; that line was already there. What moved was `1_048_524` →
+`1023.9 KB` into the sub-KiB test. Fixed here:
+- `FmtBytesTest.kt` (61 lines, still 4 tests): `12.0 MB` and `2.50 GB` restored in
+  `mibDoesNotRoundTo1024`; `200.0 KB` and `1.1 MB` added to `kibDoesNotRoundTo1024`; the
+  sub-KiB test renamed `bytesAndLastKbValue` (it holds 0/1/1023 B and the last KB value); the
+  KDoc corrected (the four tests and their values are listed, no duplicate-coverage claim).
+  Test file only: the APK and the tag `v1.49.19` (code commit `55334eb`) are unchanged; the
+  test file on `main` is newer than the tag.
+- `docs/ARCHITECTURE.md`: the core crate line `ima_core` 0.15.0 → 0.21.1; the
+  prebuilt-libraries line "since v1.49.18 (`ima_core` 0.21.0)" → "since v1.49.19 (`ima_core`
+  0.21.1)" (sizes unchanged).
+- Wording corrected in CHANGELOG, DEVELOPMENT_LOG (§1, §3, §7), PROJECT_STATUS, TESTING,
+  RUST_MIGRATION (test sources 5438 → 5443 lines) and the release body; `AUDIT_PENDING` is
+  replaced in the release body.
+- Considered and not done: renaming the Rust test `fmt_bytes_promotes_before_1024` (it now also
+  checks the three constants) and dropping its `BYTES_KB == 1024` self-check — naming only, and
+  it would change the released core source.
+Checks after the fix: `./gradlew --no-daemon :app:testDebugUnitTest` → BUILD SUCCESSFUL in 53s,
+EXIT=0, 244 tests in 33 classes, 0 failed (`FmtBytesTest` 4, `TokenizeJobTest` 13), 0 warnings;
+`cargo test` was not re-run (no Rust file changed since build 551). The audit advised no further
+no-behaviour-change cleanup rounds; the next code pass should turn an unexercised path into
+emulator evidence (the second-start refusal `Tokenization is already running`, or a provoked
+tokenize failure line `Tokenization failed: <file>: <error>`).
+
+### 9. Audit follow-up
+The v1.49.19 audit found no defect in the app code (the removal of `fmtNum` and the three
+`PrototypeStore` path helpers, the `BYTES_*` constants, `statusLine(s = state)` and the
+one-snapshot `refresh()` held; the audit re-ran `cargo test` — 85 passed — and checked the test
+XMLs, the APK, the library hashes and every quoted device value). It found that the
+`FmtBytesTest` trim was recorded wrongly and lost coverage: the dropped
+`valuesAwayFromTheBoundariesKeepTheirUnit` held four assertions (200.0 KB, 1.1 MB, 12.0 MB,
+2.50 GB); only 200.0 KB, 1.1 MB and 1.50 GB were also asserted in
+`DownloadTextTest.byteSizesIgnoreTheDefaultLocale`, so 12.0 MB and 2.50 GB had no assertion
+left in build 551. The text also said `1_073_741_824` → `1.00 GB` moved into
+`mibDoesNotRoundTo1024`; that line was already there. What moved was `1_048_524` →
+`1023.9 KB` into the sub-KiB test. Fixed here:
+- `FmtBytesTest.kt` (61 lines, still 4 tests): `12.0 MB` and `2.50 GB` restored in
+  `mibDoesNotRoundTo1024`; `200.0 KB` and `1.1 MB` added to `kibDoesNotRoundTo1024`; the
+  sub-KiB test renamed `bytesAndLastKbValue` (it holds 0/1/1023 B and the last KB value); the
+  KDoc corrected (the four tests and their values are listed, no duplicate-coverage claim).
+  Test file only: the APK and the tag `v1.49.19` (code commit `55334eb`) are unchanged; the
+  test file on `main` is newer than the tag.
+- `docs/ARCHITECTURE.md`: the core crate line `ima_core` 0.15.0 → 0.21.1; the
+  prebuilt-libraries line "since v1.49.18 (`ima_core` 0.21.0)" → "since v1.49.19 (`ima_core`
+  0.21.1)" (sizes unchanged).
+- Wording corrected in CHANGELOG, DEVELOPMENT_LOG (§1, §3, §7), PROJECT_STATUS, TESTING,
+  RUST_MIGRATION (test sources 5438 → 5443 lines) and the release body; `AUDIT_PENDING` is
+  replaced in the release body.
+- Considered and not done: renaming the Rust test `fmt_bytes_promotes_before_1024` (it now also
+  checks the three constants) and dropping its `BYTES_KB == 1024` self-check — naming only, and
+  it would change the released core source.
+Checks after the fix: `./gradlew --no-daemon :app:testDebugUnitTest` → BUILD SUCCESSFUL in 53s,
+EXIT=0, 244 tests in 33 classes, 0 failed (`FmtBytesTest` 4, `TokenizeJobTest` 13), 0 warnings;
+`cargo test` was not re-run (no Rust file changed since build 551). The audit advised no further
+no-behaviour-change cleanup rounds; the next code pass should turn an unexercised path into
+emulator evidence (the second-start refusal `Tokenization is already running`, or a provoked
+tokenize failure line `Tokenization failed: <file>: <error>`).
 
 ---
 
