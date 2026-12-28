@@ -5,6 +5,102 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.43: run-history CSV import (Rust `protohistory::import_csv`, JNI `nativeHistoryImportCsv`, Dashboard `Import history (CSV)…`)
+
+### 1. What problem or opportunity was identified
+v1.49.41 and v1.49.42 gave the automatic prototype a run-history CSV export (text and a real
+`.csv` file through the system picker), but the data could only leave the app. A user could not
+load an exported history back: not after a reinstall, not on a second device, and not for a
+history the user wants to compare or archive. The v1.49.41 audit also noted that no CSV was ever
+imported. Run-history import closes the export loop and makes the history file restorable.
+
+### 2. What was investigated
+`protohistory.rs` (`CSV_HEADER`, `CSV_COLUMNS`, `csv`, the 9 tests), `bridge.rs` history JNI
+functions and the `str_array` helper, `CoreNative.kt` history wrappers, `PrototypeStore.kt`
+(`loadHistory`, `saveHistory`, `appendHistory`, `historyStamp`), `PrototypeReport.historyCsv`,
+`DashboardScreen` refreshAuto history block and `onPick`, `MainActivity.pickOpenFile` /
+`PickAction` and the `PrototypeCard` cache keys (history file stamp).
+
+### 3. What changes were implemented
+- Rust `protohistory::import_csv`: `csv_records` (RFC 4180 parser: comma, LF / CRLF / CR, quotes with
+  `""` and line breaks, BOM skipped, blank lines dropped), header check against `CSV_COLUMNS`,
+  17 fields per row, `Long` / `Int` / `Text` / `Measured` / `Rate` / `Positive` / `Index` cells read
+  with the export kinds, file order kept, at most `MAX` = 32 rows, `Run N: …` error texts; 3 tests
+  (round trip `csv(import_csv(csv(h))) == csv(h)`, CRLF / BOM / quoted cells, every error).
+  `ima_core` 0.24.2 (`Cargo.toml`, `Cargo.lock`, `lib.rs` version test).
+- JNI `nativeHistoryImportCsv(csv)` → `String[2]` (`ok` + history array JSON, or `error` + reason);
+  `CoreNative.historyImportCsv` wrapper; 106 JNI exports.
+- `PrototypeHistoryText.ImportedHistory` + `importCsv(text)`; `PrototypeStore.replaceHistory`.
+- `DashboardScreen`: `Import history (CSV)…` button (always shown in the run-history block, alone
+  when no run is stored), `onPick` split into `saveHistoryCsvFile` and `importHistory`, `readCsvBytes`
+  (256 KiB cap), strict UTF-8 decode, confirmation dialog (`Import run history`, `Replace` / `Cancel`,
+  message names the stored count and the file count), `Imported N runs` toast, `refreshAuto()`;
+  `MainActivity`: `PickAction.IMPORT_HISTORY_CSV`.
+- `libima_core.so` rebuilt for both ABIs; `app/build.gradle.kts` 128 / 1.49.42 → 129 / 1.49.43.
+- Harness (outside the repo): `emu1543.py` (v1.49.43 checks: history block, picker import of a
+  2-run CSV with Cancel then Replace, restore of the saved 28-run file from the SD card, fresh Quick
+  run, export row counts) and `loc1543.py` (= `loc1542.py` with the new version text).
+
+### 4. Which files and components were affected
+Rust: `appcore/src/protohistory.rs`, `bridge.rs`, `lib.rs`, `Cargo.toml`, `Cargo.lock`. Kotlin:
+`CoreNative.kt`, `PrototypeHistoryText.kt`, `PrototypeStore.kt`, `DashboardScreen.kt`,
+`MainActivity.kt`; tests `CoreHistoryTest.kt`; `app/build.gradle.kts`;
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`; `dist/IMA-Trainer-1.49.43.apk`; docs. No
+change to the history entry format, the history cap, the CSV text format, checkpoints, token
+streams, preferences, the engine or the other native libraries.
+
+### 5. Why the chosen implementation was appropriate
+The CSV parser belongs in the Rust core next to `csv` and shares `CSV_COLUMNS` with it, so the
+export and the import cannot drift: the round-trip test fails if a column changes on one side
+only. `import_csv` returns plain user-facing error texts (`Run 2: loss "x" is not a number`) so
+the app shows the reason without a second rule set; the JNI result is a `String[2]` array like
+the other field arrays of the bridge. The import reuses the existing SAF picker (`pickOpenFile`)
+and the stored history file (`replaceHistory` writes `prototype_history.json`, the stamp change
+rebuilds the card), asks before it replaces the stored history, and refuses while a run is
+active so a finishing run cannot append to a half-replaced history.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --offline` → 92 tests passed (was 89), 0 failed: `import_csv_round_trips_the_exported_history`,
+  `import_csv_accepts_crlf_bom_spaces_and_quoted_cells`, `import_csv_explains_what_is_wrong`.
+- Host JVM: 296 tests in 35 classes, 0 failed (`CoreHistoryTest` 14: `importCsvRoundTripsTheExportedText`,
+  `importCsvRejectsBadFilesWithTheReason`, `replaceHistoryWritesTheImportedArray`).
+- Build 575: first run (`g1543_first.log`) compiled the release code, then failed at 2 of the 3 new
+  host tests: the round-trip test asserted the wrong row order (the newest entry is first) and the
+  replace test expected a seeded history that exists only after `persist`; both test expectations
+  were corrected (no app code changed). Second run (`g1543_second.log`): BUILD SUCCESSFUL in 1m 2s
+  (incremental), EXIT=0, `grep -c '^w: '` = 0 on both logs.
+- APK: 12,685,509 B (was 12,668,777), SHA-256 `04b592ae44e65f375f6a4f9f77c5492ecaeb27964e0672d52d70db038548bd9a`, versionCode 129 / 1.49.43, minSdk 29,
+  targetSdk 36, cert unchanged; 891 entries; 7 changed: `AndroidManifest.xml`,
+  `META-INF/version-control-info.textproto`, `assets/dexopt/baseline.prof` (2,441 → 2,178 B),
+  `assets/dexopt/baseline.profm` (229 → 228 B), `classes.dex` (9,051,336 → 9,056,180 B),
+  `lib/arm64-v8a/libima_core.so` (788,920 → 799,792 B), `lib/x86_64/libima_core.so` (887,560 →
+  900,992 B); the other four `.so` byte-identical; 106 JNI exports in both `libima_core.so`.
+  Kotlin 53 files / 10,720 lines (was 10,599); tests 35 / 6,510 (was 6,411); Rust core 18 files /
+  8,776 lines (was 8,431).
+- Emulator (main AVD `ima_test`, API 37, x86_64): On the API 37 x86_64 AVD with the 29 stored runs of v1.49.42 (install over v1.49.42: versionCode 128 → 129, versionName 1.49.42 → 1.49.43): (A) Dashboard run-history block `RUN HISTORY — newest 6 of 29 runs`, rows #1 `12-28 14:23 … proto_1228_142025` to #6 `12-28 09:48 … proto_1228_094531`, with the `Import history (CSV)…` and `Export history (CSV)` buttons. (B) `Import history (CSV)…` opened the system document picker, which opened in its last folder `ima_sd` on the SD card and listed `imp_two.csv` (468 B: two crafted runs, `imp_1228_one` fresh 15.3133 and `imp_1228_two` checkpoint 15.0574) and `ima_run_history_1228_141902.csv`; a tap on `imp_two.csv` returned to the app with the dialog `Import run history` / `Replace the stored run history (29 runs) with the 2 runs in this CSV file?` and buttons `REPLACE` / `CANCEL`; `CANCEL` closed the dialog and the history still held the 29 stored runs (rows `#2 … proto_1228_132612 …` to `#6 …`, and the next dialog still named 29 stored runs). (C) The same import with `REPLACE`: the block read `RUN HISTORY — newest first (2 runs)` with `#1 12-28 14:23 · Quick 32 chunks · fresh weights / 512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015 / 3.71 tok/s · imp_1228_one · loss masked to 11,262 ids · probe 10.039→9.015` and `#2 12-28 13:28 · Quick 32 chunks · from imp_1228_one (512 tokens before) / 497 tokens · EMA 15.057 · next 8.836 · top-1 7.0% · eval 9.427 / 2.96 tok/s · imp_1228_two · loss masked to 11,262 ids · probe 8.770→9.197`; the `Export history (CSV)` dialog text had 468 characters (2 rows, 17 columns, first row `1798496585508,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.71053,9.01485,11262,imp_1228_one,10.0393,9.01485,128,512`), and `CLOSE` closed it. (D) Import of the saved `ima_run_history_1228_141902.csv` (3,827 B from v1.49.42) from the same folder: dialog `Replace the stored run history (2 runs) with the 28 runs in this CSV file?` → `REPLACE` → rows `#1 12-28 13:28 … proto_1228_132612` to `#6 12-28 09:05 … proto_1228_090231`; the CSV dialog text had 3,827 characters — the same length as the saved file — and the first row `1798493330554,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.71408,9.01485,11262,proto_1228_132612,10.0393,9.01485,128,512`, the same first row as the v1.49.42 export. (E) A fresh Quick run (`Start: fresh weights`, 512 tokens) reached `READY` with checkpoint `proto_1228_153618`; the rows were `#1 12-28 15:38 · Quick 32 chunks · fresh weights / 512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015 · 3.81 tok/s · proto_1228_153618 · loss masked to 11,262 ids · probe 10.039→9.015 · same numbers as #2` and `#2 12-28 13:28 … proto_1228_132612`, so the new run was appended on top of the 28 imported runs; the CSV dialog text had 3,947 characters (header + 29 rows, first row `1798501133860,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.80648,9.01485,11262,pr…`), the same length as the 29-run export of v1.49.42. The crash buffer held 0 lines after the harness cleared it. Harness checks: `a_ok=True b_ok=False c_ok=False d_ok=False e_ok=False`, `ok=False`; the four false values come from the harness, not from the app: after `Cancel` / `Replace` the dump started below the heading (`heading=''`, so `stored=-1`; the rows and the next dialog message show the stored count), the run rows show `EMA 15.313` where a text check looked for `15.3133`, and the export row counter counted `\n` in a dialog text that ends with a newline, so it read 3, 29 and 30 for 2, 28 and 29 rows (the character counts 468, 3,827 and 3,947 and the first rows confirm 2, 28 and 29 rows)..
+- Locale check (`loc1543.py`): `loc1543.py` exited 0 (`LOCALE_VERDICT ... ok=True`): under `de-DE` 408 texts over seven tabs (Dashboard 102, Training 98, Hardware 64, Experiments 29, Checkpoints 53, Vocabulary 31, Settings 31) with no decimal comma and no non-ASCII digit; locale cleared → rows `0 / ∞ · session 0.0 s`, `0.000 tok/s · 0 ms/token`, `0.00e+00`; under `ar-EG` the manual save name was `MANUAL_1228_154704` (ASCII) and the Checkpoints list read `MANUAL_1228_154704`, `PROTO_1228_153618`, `MANUAL_1228_143037`, `PROTO_1228_142025`, `PROTO_1228_132612`, `MANUAL_1228_132104` (all `VALID LAYOUT`); the Settings tab under `de-DE` held `Up to date: v1.49.43`; locale cleared again.
+- Updater: v1.49.43 Settings card read `Installed: v1.49.43 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.49.43 (latest release: v1.49.43).`, `Last check: 2026-12-28 15:49:35`; the de-DE pass of `loc1543.py` also held `Up to date: v1.49.43` (`settings_de=True`), and after a tap on `Check now` the card still showed `Up to date: v1.49.43 (latest release: v1.49.43).`.
+- Screenshots: `shot1543_a_history.png` (373,727 B): the Dashboard history block `RUN HISTORY — newest 6 of 29 runs` with the `Export history (CSV)` and `Import history (CSV)…` buttons; `shot1543_b_confirm.png` (301,118 B): the dialog `Import run history` / `Replace the stored run history (29 runs) with the 2 runs in this CSV file?` with `CANCEL` and `REPLACE`; `shot1543_c_two_runs.png` (341,942 B): `RUN HISTORY — newest first (2 runs)` with rows `imp_1228_one` and `imp_1228_two`; `shot1543_d_restored_28.png` (373,159 B): the 28 restored rows, first `proto_1228_132612`; `shot1543_e_after_run.png` (386,650 B): the Dashboard after the fresh Quick run `proto_1228_153618`..
+
+### 7. Results
+v1.49.43 released: code commit `c7b2994`, tag `v1.49.43`, release id `501590786`; dist commit
+`6aa0659` carries `dist/IMA-Trainer-1.49.43.apk` (12,685,509 B). 92 Rust tests, 296 host JVM tests in
+35 classes, build 575 (clean second run after the test fix) with 0 warnings. On the emulator: On the API 37 x86_64 AVD with the 29 stored runs of v1.49.42 (install over v1.49.42: versionCode 128 → 129, versionName 1.49.42 → 1.49.43): (A) Dashboard run-history block `RUN HISTORY — newest 6 of 29 runs`, rows #1 `12-28 14:23 … proto_1228_142025` to #6 `12-28 09:48 … proto_1228_094531`, with the `Import history (CSV)…` and `Export history (CSV)` buttons. (B) `Import history (CSV)…` opened the system document picker, which opened in its last folder `ima_sd` on the SD card and listed `imp_two.csv` (468 B: two crafted runs, `imp_1228_one` fresh 15.3133 and `imp_1228_two` checkpoint 15.0574) and `ima_run_history_1228_141902.csv`; a tap on `imp_two.csv` returned to the app with the dialog `Import run history` / `Replace the stored run history (29 runs) with the 2 runs in this CSV file?` and buttons `REPLACE` / `CANCEL`; `CANCEL` closed the dialog and the history still held the 29 stored runs (rows `#2 … proto_1228_132612 …` to `#6 …`, and the next dialog still named 29 stored runs). (C) The same import with `REPLACE`: the block read `RUN HISTORY — newest first (2 runs)` with `#1 12-28 14:23 · Quick 32 chunks · fresh weights / 512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015 / 3.71 tok/s · imp_1228_one · loss masked to 11,262 ids · probe 10.039→9.015` and `#2 12-28 13:28 · Quick 32 chunks · from imp_1228_one (512 tokens before) / 497 tokens · EMA 15.057 · next 8.836 · top-1 7.0% · eval 9.427 / 2.96 tok/s · imp_1228_two · loss masked to 11,262 ids · probe 8.770→9.197`; the `Export history (CSV)` dialog text had 468 characters (2 rows, 17 columns, first row `1798496585508,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.71053,9.01485,11262,imp_1228_one,10.0393,9.01485,128,512`), and `CLOSE` closed it. (D) Import of the saved `ima_run_history_1228_141902.csv` (3,827 B from v1.49.42) from the same folder: dialog `Replace the stored run history (2 runs) with the 28 runs in this CSV file?` → `REPLACE` → rows `#1 12-28 13:28 … proto_1228_132612` to `#6 12-28 09:05 … proto_1228_090231`; the CSV dialog text had 3,827 characters — the same length as the saved file — and the first row `1798493330554,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.71408,9.01485,11262,proto_1228_132612,10.0393,9.01485,128,512`, the same first row as the v1.49.42 export. (E) A fresh Quick run (`Start: fresh weights`, 512 tokens) reached `READY` with checkpoint `proto_1228_153618`; the rows were `#1 12-28 15:38 · Quick 32 chunks · fresh weights / 512 tokens · EMA 15.313 · next 9.162 · top-1 2.0% · eval 9.015 · 3.81 tok/s · proto_1228_153618 · loss masked to 11,262 ids · probe 10.039→9.015 · same numbers as #2` and `#2 12-28 13:28 … proto_1228_132612`, so the new run was appended on top of the 28 imported runs; the CSV dialog text had 3,947 characters (header + 29 rows, first row `1798501133860,32,fresh,,0,512,15.3133,9.16246,0.0195312,3.80648,9.01485,11262,pr…`), the same length as the 29-run export of v1.49.42. The crash buffer held 0 lines after the harness cleared it. Harness checks: `a_ok=True b_ok=False c_ok=False d_ok=False e_ok=False`, `ok=False`; the four false values come from the harness, not from the app: after `Cancel` / `Replace` the dump started below the heading (`heading=''`, so `stored=-1`; the rows and the next dialog message show the stored count), the run rows show `EMA 15.313` where a text check looked for `15.3133`, and the export row counter counted `\n` in a dialog text that ends with a newline, so it read 3, 29 and 30 for 2, 28 and 29 rows (the character counts 468, 3,827 and 3,947 and the first rows confirm 2, 28 and 29 rows)..
+
+### 8. What remains unresolved
+- Priority 2 (a learning lever beyond the current 1-bit prototype) and 3 (the declared-tensor list) remain open.
+- Import replaces the stored history; there is no merge mode (duplicate runs would need a merge rule).
+- RFC 4180 quoting (a checkpoint name with a comma, quote or newline), CRLF / BOM files, files above
+  256 KiB, non-UTF-8 files, 33-run files and the exact error toasts are covered by Rust and host JVM
+  tests only; toasts are not in the UI tree, so the device run checked the dialogs and the history
+  rows, not the toast texts.
+- KDocs still mention release history in several files, and the same emulator paragraph is repeated across
+  the docs (named by the v1.49.39 audit; not changed this round).
+- TalkBack speech itself was not heard; `Install update` and the system installer screen were not tapped;
+  a physical phone and arm64 were not tested.
+
+---
+
 ## 2026-12-28 — v1.49.42: audit follow-up — one CSV schema table, real .csv save (SAF), CSV dialog with its own buttons and toast
 
 ### 1. What problem or opportunity was identified
