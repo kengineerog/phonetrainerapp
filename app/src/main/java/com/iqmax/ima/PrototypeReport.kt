@@ -43,19 +43,20 @@ object PrototypeReport {
         val historyTotal: Int = 0
     )
 
-    /** Cached Dashboard card with the inputs it was built from (v1.49.29; directory-aware since v1.49.30), published as one immutable entry; internal since v1.49.31 so [cardFresh] takes the entry itself. */
-    internal class CardEntry(val dir: String, val forResult: JSONObject, val stamp: String, val value: CardState)
+    /** Cached Dashboard card with the inputs it was built from (v1.49.29; directory-aware since v1.49.30); [forResult] is null for the no-result card (v1.49.32); published as one immutable entry; internal since v1.49.31 so [cardFresh] takes the entry itself. */
+    internal class CardEntry(val dir: String, val forResult: JSONObject?, val stamp: String, val value: CardState)
     @Volatile private var cardCache: CardEntry? = null
 
     /**
      * True when the cached card can be reused (v1.49.28): the entry is from the same directory,
-     * the saved result is the same object and the history-file stamp is unchanged. A different
-     * stamp rebuilds the card, so an external change of the history file (rows or stored count)
-     * reaches the card even when the saved result stays the same object; an entry built for
-     * another directory is never reused (v1.49.30). Takes the entry itself (v1.49.31), so the
-     * compared fields cannot be swapped at the call site. Pure.
+     * the saved result is the same object ([r] is null for the no-result card since v1.49.32) and
+     * the history-file stamp is unchanged. A different stamp rebuilds the card, so an external
+     * change of the history file (rows or stored count) reaches the card even when the saved
+     * result stays the same object; an entry built for another directory is never reused
+     * (v1.49.30). Takes the entry itself (v1.49.31), so the compared fields cannot be swapped at
+     * the call site. Pure.
      */
-    internal fun cardFresh(entry: CardEntry?, r: JSONObject, dir: String, stamp: String): Boolean =
+    internal fun cardFresh(entry: CardEntry?, r: JSONObject?, dir: String, stamp: String): Boolean =
         entry != null && entry.forResult === r && entry.dir == dir && entry.stamp == stamp
 
     /** Drops the cached Dashboard card; host tests call it in teardown, so no temporary directory stays cached (v1.49.29). */
@@ -72,34 +73,35 @@ object PrototypeReport {
             return CardState("running", "RUNNING", AutoPrototype.progressPm, series, "step: ${AutoPrototype.step}\n${AutoPrototype.progress}")
         }
         val r = PrototypeStore.load(dir)
-        if (r == null) {
-            // No saved result. Stored history rows, if any (a deleted prototype.json with the
-            // history file still present), stay visible on the card (v1.49.31), so the card lists
-            // the same stored runs as the report. Not cached: there is no result object to key on.
-            val hist = runCatching { PrototypeStore.loadHistory(dir) }.getOrNull()
-            val histRows = if (hist == null) emptyList() else formatHistory(hist, HISTORY_SHOWN)
-            return CardState("none", "NOT RUN YET", 0, emptyList(),
-                "No prototype run yet.\nPick a budget, then press Start.", history = histRows, historyTotal = hist?.length() ?: 0)
-        }
         // The ticker calls this every 1.5 s; build the card once per directory, saved result
-        // object and history-file stamp (v1.49.28), so a history file change alone rebuilds the
-        // card. The cache is one immutable entry (v1.49.29), never reused across directories
-        // (v1.49.30): a reader never sees a torn result/stamp pair. cardFresh takes the entry
-        // itself (v1.49.31).
+        // object (null when none is saved) and history-file stamp (v1.49.28), so a history file
+        // change alone rebuilds the card. The cache is one immutable entry (v1.49.29), never
+        // reused across directories (v1.49.30): a reader never sees a torn result/stamp pair.
+        // cardFresh takes the entry itself (v1.49.31); the no-result card is cached on the same
+        // path since v1.49.32, so the NOT RUN YET state does not re-read the history file on
+        // every tick.
         val stamp = runCatching { PrototypeStore.historyStamp(dir) }.getOrDefault("")
         cardCache?.let { if (cardFresh(it, r, dir.path, stamp)) return it.value }
-        val series = PrototypeFormat.floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
         val history = runCatching { PrototypeStore.loadHistory(dir) }.getOrNull()
         val rows = if (history == null) emptyList() else formatHistory(history, HISTORY_SHOWN)
         val histTotal = history?.length() ?: 0
-        val st = r.optString("status")
-        val cs = if (st == "ready") {
-            CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r), rows, longSampleRow(r), histTotal)
-        } else when (st) {
-            "error" -> CardState("error", "ERROR", 0, series, otherDetail(r), history = rows, historyTotal = histTotal)
-            "stopped" -> CardState("stopped", "STOPPED", 0, series, otherDetail(r), history = rows, historyTotal = histTotal)
-            "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(), otherDetail(r), history = rows, historyTotal = histTotal)
-            else -> CardState("none", "NOT RUN YET", 0, emptyList(), otherDetail(r), history = rows, historyTotal = histTotal)
+        val cs = if (r == null) {
+            // No saved result. Stored history rows, if any (a deleted prototype.json with the
+            // history file still present), stay visible on the card (v1.49.31), so the card lists
+            // the same stored runs as the report.
+            CardState("none", "NOT RUN YET", 0, emptyList(),
+                "No prototype run yet.\nPick a budget, then press Start.", history = rows, historyTotal = histTotal)
+        } else {
+            val series = PrototypeFormat.floats(r.optJSONArray("lossNextSeries") ?: r.optJSONArray("lossSeries"))
+            val st = r.optString("status")
+            if (st == "ready") {
+                CardState("ready", "READY", 1000, series, readyDetail(r), sampleRows(r), sampleSummary(r), checkRows(r), rows, longSampleRow(r), histTotal)
+            } else when (st) {
+                "error" -> CardState("error", "ERROR", 0, series, otherDetail(r), history = rows, historyTotal = histTotal)
+                "stopped" -> CardState("stopped", "STOPPED", 0, series, otherDetail(r), history = rows, historyTotal = histTotal)
+                "interrupted" -> CardState("interrupted", "INTERRUPTED", 0, emptyList(), otherDetail(r), history = rows, historyTotal = histTotal)
+                else -> CardState("none", "NOT RUN YET", 0, emptyList(), otherDetail(r), history = rows, historyTotal = histTotal)
+            }
         }
         cardCache = CardEntry(dir.path, r, stamp, cs)
         return cs

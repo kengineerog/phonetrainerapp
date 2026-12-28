@@ -365,21 +365,30 @@ class PrototypeTextTest {
         // The card cache is reused only while the entry's directory, the saved result object and
         // the history-file stamp all match (the entry itself is passed since v1.49.31); a new
         // stamp (an external history write), another result object or another directory
-        // rebuilds the card.
+        // rebuilds the card. Since v1.49.32 the result object may be null (the no-result card).
         val a = JSONObject().put("status", "ready")
         val b = JSONObject().put("status", "ready")
         val cs = PrototypeReport.CardState("ready", "READY", 1000, emptyList(), "d")
+        val none = PrototypeReport.CardState("none", "NOT RUN YET", 0, emptyList(), "d")
         val e1 = PrototypeReport.CardEntry("/d1", a, "100:5", cs)
         val eNone = PrototypeReport.CardEntry("/d1", a, "none", cs)
+        val eNoResult = PrototypeReport.CardEntry("/d1", null, "none", none)
         assertTrue(PrototypeReport.cardFresh(e1, a, "/d1", "100:5"))
         assertTrue(PrototypeReport.cardFresh(eNone, a, "/d1", "none"))
+        assertTrue(PrototypeReport.cardFresh(eNoResult, null, "/d1", "none"))
         assertFalse(PrototypeReport.cardFresh(e1, a, "/d1", "100:4"))
         assertFalse(PrototypeReport.cardFresh(e1, a, "/d1", "none"))
         assertFalse(PrototypeReport.cardFresh(eNone, a, "/d1", "100:5"))
         assertFalse(PrototypeReport.cardFresh(e1, b, "/d1", "100:5"))
         assertFalse(PrototypeReport.cardFresh(e1, a, "/d2", "100:5"))
         assertFalse(PrototypeReport.cardFresh(eNone, a, "/d2", "none"))
+        assertFalse(PrototypeReport.cardFresh(e1, null, "/d1", "100:5"))
+        assertFalse(PrototypeReport.cardFresh(eNoResult, null, "/d1", "none:1"))
+        assertFalse(PrototypeReport.cardFresh(eNoResult, null, "/d2", "none"))
+        assertFalse(PrototypeReport.cardFresh(eNoResult, a, "/d1", "none"))
+        assertFalse(PrototypeReport.cardFresh(eNone, null, "/d1", "none"))
         assertFalse(PrototypeReport.cardFresh(null, a, "/d1", "100:5"))
+        assertFalse(PrototypeReport.cardFresh(null, null, "/d1", "none"))
     }
 
     @Test fun cardStateRebuildsWhenOnlyTheHistoryFileChanges() {
@@ -450,7 +459,8 @@ class PrototypeTextTest {
             assertSame(b, PrototypeReport.cardState(dir))
             // Removing prototype.json clears the result cache and the card is NOT RUN YET again.
             // The stored history stays visible (v1.49.31): the card lists the same rows and count
-            // as the report, not an empty block, and the history file is not touched.
+            // as the report, not an empty block, and the history file is not touched. The card is
+            // cached on the same path (v1.49.32) and gives the same redraw key as before the delete.
             File(dir, "prototype.json").delete()
             assertNull(PrototypeStore.load(dir))
             val c = PrototypeReport.cardState(dir)
@@ -460,6 +470,10 @@ class PrototypeTextTest {
             assertEquals(3, c.historyTotal)
             assertEquals(3, c.history.size)
             assertEquals(a.history, c.history)
+            assertEquals(
+                PrototypeReport.historyViewKey(PrototypeReport.historyHeading(a.history.size, a.historyTotal), a.history),
+                PrototypeReport.historyViewKey(PrototypeReport.historyHeading(c.history.size, c.historyTotal), c.history))
+            assertSame(c, PrototypeReport.cardState(dir))
             assertEquals(3, PrototypeStore.loadHistory(dir).length())
         } finally {
             dir.walkBottomUp().forEach { it.delete() }
@@ -516,6 +530,51 @@ class PrototypeTextTest {
         } finally {
             a.walkBottomUp().forEach { it.delete() }
             b.walkBottomUp().forEach { it.delete() }
+        }
+    }
+
+    @Test fun noResultCardIsCachedAndRebuildsWhenTheHistoryChanges() {
+        // v1.49.32: the NOT RUN YET card is cached on the same CardEntry path with a null result
+        // object: a second call returns the same instance, a new history stamp rebuilds it with
+        // the stored rows, and saving a result replaces the entry.
+        val dir = Files.createTempDirectory("ima_card_").toFile()
+        try {
+            val a = PrototypeReport.cardState(dir)
+            assertEquals("none", a.state)
+            assertEquals("NOT RUN YET", a.badge)
+            assertEquals("No prototype run yet.\nPick a budget, then press Start.", a.detail)
+            assertTrue(a.history.isEmpty())
+            assertEquals(0, a.historyTotal)
+            assertSame(a, PrototypeReport.cardState(dir))
+            val hist = JSONArray()
+            for (i in 0 until 3) hist.put(historyEntry(freshQuickResult("proto_1228_04%02d".format(i), 3.5)
+                .put("finishedAt", t1404 - i * 60_000L), t1404))
+            File(dir, "prototype_history.json").writeText(hist.toString())
+            val b = PrototypeReport.cardState(dir)
+            assertNotSame(a, b)
+            assertEquals("none", b.state)
+            assertEquals(3, b.historyTotal)
+            assertEquals(3, b.history.size)
+            assertTrue(b.history.joinToString("\n").contains("proto_1228_0400"))
+            val keyB = PrototypeReport.historyViewKey(PrototypeReport.historyHeading(b.history.size, b.historyTotal), b.history)
+            assertTrue(keyB.startsWith("RUN HISTORY — newest first (3 runs)|"))
+            assertSame(b, PrototypeReport.cardState(dir))
+            // Saving a result replaces the no-result entry; deleting the result returns to the
+            // cached no-result path with the same stored rows and the same redraw key.
+            PrototypeStore.persist(dir, freshQuickResult("proto_1228_040000", 3.8).put("status", "ready").put("finishedAt", t1404))
+            val c = PrototypeReport.cardState(dir)
+            assertEquals("ready", c.state)
+            assertEquals(3, c.historyTotal)
+            assertNotSame(b, c)
+            File(dir, "prototype.json").delete()
+            val d = PrototypeReport.cardState(dir)
+            assertEquals("none", d.state)
+            assertEquals(3, d.historyTotal)
+            assertEquals(b, d)
+            assertEquals(keyB, PrototypeReport.historyViewKey(PrototypeReport.historyHeading(d.history.size, d.historyTotal), d.history))
+            assertSame(d, PrototypeReport.cardState(dir))
+        } finally {
+            dir.walkBottomUp().forEach { it.delete() }
         }
     }
 
