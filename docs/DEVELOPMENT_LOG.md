@@ -5,6 +5,107 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.33: PrototypeCard and PrototypeHistoryText split out of PrototypeReport
+
+### 1. What problem or opportunity was identified
+The v1.49.32 audit closed with the structural split of `PrototypeReport.kt` as the main open
+code item: one 533-line object held the Dashboard card state with its cache, the report
+assembly, the detail and sample formatters and the pure history lines. The same audit queue
+named a test step (a non-`none` → non-`none` stamp change while the no-result card is cached),
+one owner for the stamp blind-spot caveat (the `fileStamp` KDoc, with pointers elsewhere), a
+wrapped KDoc on `CardEntry`, a `CardCache` holder and one owner for the no-result detail text,
+and a runner change (re-open Settings when the update card is not on screen).
+
+### 2. What was investigated
+`PrototypeReport.kt` after v1.49.32 (card state, cache and formatters, report, history text),
+its callers in `DashboardScreen.kt`, the `PrototypeReport.` references in
+`PrototypeTextTest.kt` (176) and `CoreReportTest.kt` (10), the KDoc mentions in `Auto.kt`,
+`PrototypeStore.kt`, `PrototypeFormat.kt` and `CoreNative.kt`, and the runner's `wait_status`
+in `emu1532.py`.
+
+### 3. What changes were implemented
+- `PrototypeCard.kt` (new, 314 lines, `object PrototypeCard`): `CardState`, `SampleRow`,
+  `CheckRow`, `CardEntry` (KDoc wrapped), nested `internal object CardCache { @Volatile var
+  entry: CardEntry?; fun clear() }`, `cardFresh`, `clearCardCache`, `cardState(ctx, live)` /
+  `cardState(dir, live)`, `NO_RESULT_DETAIL` and private `noneCard(detail, rows, total)`,
+  and the builders `readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `sampleRows`,
+  `sampleMeta`, `sampleSummary`, `checkRows`, `longSampleRow`, `longSampleMeta`,
+  `longSampleBlock`, `manualLine`, `boundaryHit`. The no-result text has one owner: the
+  no-saved-result branch and the fallback status branch both use `NO_RESULT_DETAIL`.
+- `PrototypeHistoryText.kt` (new, 179 lines, `internal object`): `historyHeading`,
+  `historyViewKey`, `formatHistory`, `repeatOfNewest`, `sameResult`, `previousLine`,
+  `budgetLabel` (plus private `budgetName`, `lossRange`), moved without logic change.
+- `PrototypeReport.kt` (533 → 100 lines): only `report(ctx)` and `specSummary(spec)`.
+- Callers: `DashboardScreen.kt` uses `PrototypeCard.cardState`, `PrototypeCard.boundaryHit`,
+  `PrototypeHistoryText.historyHeading`, `PrototypeHistoryText.historyViewKey`; the KDoc
+  pointers and the test headers name the new owners.
+- Tests: no new method. `PrototypeTextTest.kt` (1,431 → 1,451 lines) and `CoreReportTest.kt`
+  call the new owners; `noResultCardIsCachedAndRebuildsWhenTheHistoryChanges` adds a 4th
+  stored run while the no-result card is cached (new instance, not same as the 3-run card,
+  state `none`, total 4, rows 4, key starting `RUN HISTORY — newest first (4 runs)|`, cached
+  again), then saves a ready result (`c`, not same as `e`), deletes `prototype.json` (`d`, equal
+  to the 4-run card, same key, cached), closing the non-`none` → non-`none` step.
+- `app/build.gradle.kts`: versionCode 119, versionName 1.49.33; `dist/IMA-Trainer-1.49.33.apk`.
+- Emulator harness (outside the repo): `wait_status` logs the first screen-text change and, when
+  no status line is visible, re-opens Settings (at most 8 times, not in the last 12 s of a wait).
+
+### 4. Which files and components were affected
+Kotlin: `PrototypeCard.kt` (new), `PrototypeHistoryText.kt` (new), `PrototypeReport.kt`,
+`DashboardScreen.kt` (call sites), KDoc in `Auto.kt`, `PrototypeStore.kt`, `PrototypeFormat.kt`,
+`CoreNative.kt`; tests `PrototypeTextTest.kt`, `CoreReportTest.kt`; `app/build.gradle.kts`;
+`dist/IMA-Trainer-1.49.33.apk`; docs. No change in the Rust core, the engine, the tokenizer, the
+UI layout or any stored format (all native libraries byte-identical to v1.49.32).
+
+### 5. Why the chosen implementation was appropriate
+The three new owners follow the dependency direction: `PrototypeHistoryText` is pure JSON-to-text
+with no Android types; `PrototypeCard` owns the card state, its one-entry cache and the shared
+detail builders; `PrototypeReport` keeps only the report assembly and `specSummary`. Moves are
+mechanical, so screen texts and stored data are unchanged; the existing 278 tests and the
+extended no-result stamp test pin the behavior across the move. The `CardCache` holder makes the
+volatile entry and its reset a named part of the card layer, and `NO_RESULT_DETAIL`/`noneCard`
+give the no-result text one owner. The runner re-open logic targets the case that lost the
+update-card evidence in v1.49.32 without adding delay to the normal path (it runs only when no
+status line is on screen).
+
+### 6. What tests or checks were performed
+- Host JVM: 278 tests in 34 classes, 0 failed (`PrototypeTextTest` 83, `TokenizeJobTest` 15,
+  `ExperimentReportTest` 12, `ConfigSplitIndexTest` 12, `PrototypeStoreTest` 13,
+  `TokenStreamsTest` 10, `CoreHistoryTest` 8, `FmtBytesTest` 4, `DownloadTextTest` 4).
+- Build 565: `./gradlew --no-daemon testDebugUnitTest assembleRelease` → BUILD SUCCESSFUL in
+  2m 50s on the first run, EXIT=0, `grep -c 'warning:'` = 0, `grep -c '^w: '` = 0; the first-run
+  log is kept as `g1533_first.log`.
+- APK: 12,654,545 B (was 12,652,325), SHA-256 `3375fa2154efb11ea5c0ee7410088b42832725694bbd50b14a5994548bc0de0c`, versionCode 119 / 1.49.33,
+  minSdk 29, targetSdk 36, cert unchanged; 891 entries; changed vs v1.49.32:
+  `AndroidManifest.xml`, `classes.dex` (9,043,736 B, was 9,041,516), `assets/dexopt/baseline.prof`
+  (2,445 B, was 2,446), `assets/dexopt/baseline.profm` (228 B, was 229),
+  `META-INF/version-control-info.textproto`; all six `.so` files byte-identical.
+- Rust: no Rust file changed (85 tests, last run in v1.49.30); Rust core 8,223 lines.
+- Emulator (main AVD `ima_test`, API 37, x86_64; the AVD had v1.49.32 with its data): the AVD held v1.49.32 (versionCode 118) and its data (latest valid checkpoint proto_1228_054726, 5,483 tokens trained; 19 stored runs; data stream input.txt_72666.tokens 480,812 tokens and vocabulary 11,262 tokens, hash 69afe6f26e40, unchanged); boot 60 s; at cold start the script's launch dialog loop tapped `Close app` three times (no `system ui isn't responding` this time); the v1.49.32 Settings tab opened on attempt 1 and its update card already read `Installed: v1.49.32 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.33 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.` / `Last check: 2026-12-28 06:17:34` — the old app's own launch check after boot had found release v1.49.33 and downloaded it before the runner looked (the polls saw `Downloading=False`, Settings re-opened 0 times); Check now re-verified the cached APK (`cachedApkDecision` + core `sha256File`, 5.2 s) and read the same downloaded line with `Last check: 2026-12-28 06:20:05`; `adb install -r` printed `Performing Streamed Install` / `Success` and the installed app read `versionCode=119` / `versionName=1.49.33`; the v1.49.33 launch check (5.3 s) read `Installed: v1.49.33 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.33 (latest release: v1.49.33).` / `Last check: 2026-12-28 06:20:24`, and Check now (4.7 s) read the same with `Last check: 2026-12-28 06:21:42`; the Hardware tab read `ima_core 0.23.0 (Rust)`; on the Dashboard the history heading was `RUN HISTORY — newest 6 of 19 runs` with `Latest valid: proto_1228_054726`, mode `Start: continue from a checkpoint`, budget `Quick: 32 chunks × 16 tokens (512 tokens)`; Start ran to READY in 164 s: checkpoint `proto_1228_062421` (5,980 tokens trained = 5,483 + 497), card `unseen: NLL 8.824 (12.73 bits/token) on 128 tokens after the trained part · uniform reference 9.329 (ln 11,262)`, `probe: same 128 tokens at token 5,995: NLL 8.868 before training → 8.794 after (0.074 lower)`, `vs previous Quick run (32 chunks): next-token loss −0.088 · loss EMA −0.314 · top-1 accuracy +0.8% · unseen NLL +0.164 · probe gain +0.123 · speed +0.26 tok/s`; the heading then read `RUN HISTORY — newest 6 of 20 runs`, #1 `12-28 06:26 · Quick 32 chunks · from proto_1228_054726 (5,483 tokens before)` and #2–#6 the earlier six; Report opened after 7 swipes (7,889 chars, 124 lines): `RUN HISTORY (newest first, 20 runs)` with 20 rows — #1 `497 tokens · EMA 15.331 · next 8.856 · top-1 4.4% · eval 8.824` / `3.94 tok/s · proto_1228_062421 · loss masked to 11,262 ids · probe 8.868→8.794`, #20 `12-27 17:10 · Quick 32 chunks · fresh weights` (`proto_1227_170825`); the Dashboard reopened on attempt 1; crash buffer 0, app entries 0, uiautomator crash lines 0, FATAL []; the AVD now holds v1.49.33 (versionCode 119) with 20 history entries and latest valid checkpoint proto_1228_062421; emulator killed, qemu 0.
+
+### 7. Results
+v1.49.33 released: commit `abb93f9`, tag `v1.49.33`, release id `500976186`.
+`PrototypeReport.kt` went from 533 to 100 lines; `PrototypeCard.kt` (314) and
+`PrototypeHistoryText.kt` (179) hold the card state, its cache, the formatters and the history
+text. 278 JVM tests in 34 classes pass; build 565 passed on the first run with 0 warnings. On
+the AVD the v1.49.32 update card read `Update v1.49.33 is downloaded (12.1 MB, SHA-256
+verified). Tap Install update.`; after `adb install -r` the v1.49.33 app read `Up to date:
+v1.49.33 (latest release: v1.49.33).` and one Quick run moved the heading from `newest 6 of 19
+runs` to `newest 6 of 20 runs` (report: 20 rows).
+
+### 8. What remains unresolved
+- Priority 1 (physical phone), 2 (a learning lever beyond the current 1-bit prototype) and 3
+  (the declared-tensor list) remain open; the Android emulator runs x86_64 under translation,
+  and arm64 and a physical phone were not tested.
+- The no-result card with history cannot be produced on the device (private directory, no
+  `adb root`, `run-as` refused); host tests with real files cover it.
+- The stamp blind spot (an equal-length rewrite of a saved file inside one filesystem timestamp
+  tick) stays a KDoc caveat in `PrototypeStore.fileStamp` with pointers from ARCHITECTURE and
+  TESTING.
+- As before: the `Install update` button and the system installer screen (installed with
+  `adb install -r`), the `Downloading` state, and the remaining not-exercised paths in TESTING.
+
+---
+
 ## 2026-12-28 — v1.49.32: the no-result card cached on the CardEntry path
 
 ### 1. What problem or opportunity was identified

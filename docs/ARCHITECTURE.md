@@ -51,7 +51,9 @@ app/src/main/java/com/iqmax/ima/
   Auto.kt                   AutoPrototype: one-tap pipeline, unseen evaluation, checks, samples, manual check
   PrototypeStore.kt         PrototypeStore: only writer of prototype.json, prototype_history.json, manual_check.json; internal File overloads for host tests; since v1.49.8 history seed and append JSON through the Rust core (the test-only `historyEntry` wrapper removed in v1.49.9)
   PrototypeFormat.kt        PrototypeFormat: pure helpers shared by pipeline, Dashboard and report (UNIFORM_NLL, unseenSummary, f3, pct, fmtEta, floats, offsetError, shortStreamError, streamMismatchError, continueHint; custom budget: clampCustomChunks, autoCustomLabel, CUSTOM_CHUNKS_MIN/MAX/DEFAULT; stream choice: minStreamTokens, pickStream, isCheckpointStream; v1.47.2: Long math in minStreamTokens, explicit tie key in findTokenStream; v1.48.0: isCheckpointStream, pickStream −1 when no stream fits, tokenStreams/StreamFile, newestTokenStream, continueCheckpoint; v1.49.0: budgetPrefKey/budgetPrefIndex, customChunksFromTyped, trainMoreLabel; since v1.49.10 normalizeMask, lossMask, vocabMask, evalMask, vocabLabel and idsFromLabel run in the Rust core, unseenSummary gets its reference pair from the core; number text stays Kotlin `String.format`; since v1.49.11 the reference value crosses as a JNI `double`; since v1.49.12 the rate, budget, label and ETA rules and texts, `armMaskNote` and `groupInt` run in the core (`protoformat.rs`, `protoeval.rs`); since v1.49.13 the stream-choice rules and refusal texts run in the core (`protostream.rs`), while `f3`, `pct` and `floats` stay Kotlin)
-  PrototypeReport.kt        PrototypeReport: card state, plain-text report, detail formatters and history lines (JSON to text; since v1.49.14 `specSummary`, `startLine`, `sampleSummary`, `longSampleMeta`, `longSampleBlock`, `manualLine`, `boundaryHit` and `checkRows` call the core `protoreport.rs`)
+  PrototypeReport.kt        PrototypeReport: plain-text report and specSummary (JSON to text; since v1.49.14 `specSummary` calls the core `protoreport.rs`; since v1.49.33 card state and history text moved to PrototypeCard.kt and PrototypeHistoryText.kt)
+  PrototypeCard.kt          PrototypeCard: Dashboard card state and cache (CardState, SampleRow, CheckRow, CardEntry, nested CardCache, cardFresh, clearCardCache, cardState), detail and sample builders, and the no-result card (NO_RESULT_DETAIL, noneCard) (v1.49.33; since v1.49.14 `startLine`, `sampleSummary`, `longSampleMeta`, `longSampleBlock`, `manualLine`, `boundaryHit` and `checkRows` call the core `protoreport.rs`)
+  PrototypeHistoryText.kt   PrototypeHistoryText (internal, pure JSON-to-text): historyHeading, historyViewKey, formatHistory, repeatOfNewest, sameResult, previousLine, budgetLabel (v1.49.33)
   PrototypePrefs.kt         saved Dashboard choices (budget index 0..3 with 3 = Custom, custom budget chunks, start mode, Continue checkpoint, manual-check length and boundary switch)
   TrainingForm.kt           saved Training-tab Configuration form: Form (domain values), option lists, clamped, index helpers, toJson/fromJson, configJson (engine keys + flipScale), load/save in prefs key train_form_json (v1.28.0; domain values and configJson since v1.28.1)
   TrainingExtras.kt         saved Training-tab inputs outside the Configuration form: Form (tokenKey, prompt, scope, domain, maxTokens), clamped, toJson/fromJson, load/save in prefs key train_extras_json (v1.30.0)
@@ -169,12 +171,14 @@ swap is in progress it returns the last saved status instead of waiting.
 
 `Engine.init(ctx)` applies the saved scheduler profile and excluded core.
 
-### AutoPrototype (Auto.kt), PrototypeStore, PrototypeFormat, StreamIdentity and PrototypeReport
+### AutoPrototype (Auto.kt), PrototypeStore, PrototypeFormat, StreamIdentity, PrototypeCard, PrototypeHistoryText and PrototypeReport
 
-The automatic prototype is split into four objects with one-way dependencies: `AutoPrototype`
-(pipeline) and `PrototypeReport` (card and report text) both use `PrototypeStore` (saved files)
-and `PrototypeFormat` (pure text helpers); `PrototypeReport` also reads the live run state and two
-constants from `AutoPrototype`. No object calls back into the pipeline layer.
+The automatic prototype is split into six objects with one-way dependencies (since v1.49.33):
+`AutoPrototype` (pipeline), `PrototypeCard` (card state and cache), `PrototypeHistoryText` (pure
+history text) and `PrototypeReport` (report and spec summary) use `PrototypeStore` (saved files)
+and `PrototypeFormat` (pure text helpers); `PrototypeCard` also reads the live run state and two
+constants from `AutoPrototype`, and `PrototypeReport` calls `PrototypeCard` and
+`PrototypeHistoryText`. No object calls back into the pipeline layer.
 
 * `AutoPrototype` (`Auto.kt`): the one-tap pipeline, the automatic checks, sampling,
   `evaluateUnseen`, `maskedCompletion`, the checkpoint choice labels, `manualCheck`, the shared run
@@ -256,23 +260,30 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   `CoreNative.proto*` (core `protostream.rs`); the three nullable refusal functions turn an
   empty core text into null; the list rules convert to `LongArray` / `BooleanArray` /
   `Array<String>` at the call.
-* `PrototypeReport` (`PrototypeReport.kt`): the Dashboard card state (`cardState` with its cache,
-  `CardState`, `SampleRow`, `CheckRow`), the plain-text report (`report`), `specSummary`, the
-  detail formatters (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `previousLine`,
-  with the v1.22.0 loss-mask rules below,
-  `sampleRows`, `sampleMeta`, `sampleSummary`, `longSampleRow`, `longSampleMeta`, `longSampleBlock`,
-  `manualLine`, `boundaryHit`, `checkRows`, `budgetName`, `budgetLabel`) and the
-  history lines (`formatHistory`, `historyHeading`, `historyViewKey`, private `HISTORY_SHOWN = 6`). The report's
-  `token stream:` line prints the storage as `microSD` (`saf`), `SAF folder` (`saf_folder`) or
-  `internal` (any other value). Inputs: saved data
-  from `PrototypeStore`, the live run state (`AutoPrototype.running`, `step`, `progress`,
-  `progressPm`), `Engine.refreshStatus()` during a run and runtime info (`Native.specJson()`,
-  package and device data). Since v1.49.14 `specSummary`, `startLine`, `sampleSummary`,
+* `PrototypeCard` (`PrototypeCard.kt`, v1.49.33, 314 lines): the Dashboard card state (`cardState(ctx,
+  live)` / `cardState(dir, live)` with its cache, `CardState`, `SampleRow`, `CheckRow`, `CardEntry`
+  with a wrapped KDoc, the `CardCache` holder, `cardFresh`, `clearCardCache`) and the detail and
+  sample builders (`readyDetail`, `otherDetail`, `stoppedDetail`, `startLine`, `sampleRows`,
+  `sampleMeta`, `sampleSummary`, `longSampleRow`, `longSampleMeta`, `longSampleBlock`, `manualLine`,
+  `boundaryHit`, `checkRows`). The no-result text has one owner: `NO_RESULT_DETAIL` and private
+  `noneCard(detail, rows, total)`. Inputs: saved data from `PrototypeStore`, the live run state
+  (`AutoPrototype.running`, `step`, `progress`, `progressPm`), `Engine.refreshStatus()` during a
+  run and runtime info (package and device data). Since v1.49.14 `startLine`, `sampleSummary`,
   `longSampleMeta`, `longSampleBlock`, `manualLine`, `boundaryHit` and `checkRows` call
-  `CoreNative.protoReport*` (core `protoreport.rs`), where `specSummary` skips a non-object
-  `components` element; `cardState`, `report`, `readyDetail`, `otherDetail`, `stoppedDetail`,
-  `previousLine`, `formatHistory`, `sampleRows`, `longSampleRow` and `sampleMeta` stay Kotlin by
-  decision (float formats, dates, `isLetterOrDigit` parity).
+  `CoreNative.protoReport*` (core `protoreport.rs`); `cardState`, `readyDetail`, `otherDetail`,
+  `stoppedDetail`, `sampleRows`, `longSampleRow` and `sampleMeta` stay Kotlin by decision (float
+  formats, dates, `isLetterOrDigit` parity).
+* `PrototypeHistoryText` (`PrototypeHistoryText.kt`, v1.49.33, 179 lines, `internal object`, pure):
+  the history lines (`formatHistory`, `historyHeading`, `historyViewKey`, private `HISTORY_SHOWN =
+  6`), `repeatOfNewest`, `sameResult`, `previousLine` (with the v1.22.0 loss-mask rules below) and
+  `budgetLabel` (plus private `budgetName`, `lossRange`).
+* `PrototypeReport` (`PrototypeReport.kt`, v1.49.33, 100 lines): the plain-text report (`report`)
+  and `specSummary`, calling `PrototypeCard` and `PrototypeHistoryText`. The report's
+  `token stream:` line prints the storage as `microSD` (`saf`), `SAF folder` (`saf_folder`) or
+  `internal` (any other value). Inputs: saved data from `PrototypeStore`, the live run state and
+  runtime info (`Native.specJson()`, package and device data). Since v1.49.14 `specSummary` calls
+  `CoreNative.protoReport*` (core `protoreport.rs`), where it skips a non-object `components`
+  element; the report's own text stays Kotlin by decision (float formats, dates).
 
 The pipeline steps of `AutoPrototype.run` (user-facing behaviour, result text and measured
 values are described in the README; this is the call structure):
@@ -414,7 +425,7 @@ through `PrototypeFormat.normalizeScale` (since v1.24.0), so an out-of-range sto
 the rate the engine would use; the absent key defaults to 1.0 (no `has` guard needed). Since v1.22.1 all of these normalize
 the stored value through `PrototypeFormat.lossMask` (2..256,000, else 0), like the engine. The history entry (`historyEntry`
 in `protohistory.rs`) stores the same unseen NLL as `evalNll` (−1 when not measured); `formatHistory`
-prints it as `eval` (or `–`). `previousLine` and `formatHistory` live in `PrototypeReport`;
+prints it as `eval` (or `–`). `previousLine` and `formatHistory` live in `PrototypeHistoryText` (moved from `PrototypeReport` in v1.49.33);
 the history file is written by `PrototypeStore` and the entry rule lives in `protohistory.rs`. A run interrupted by process death is reported as
 `interrupted` on the next load (`PrototypeStore.load`).
 
@@ -433,15 +444,15 @@ checkpoint (`CheckpointStore.list`, `Engine.loadCheckpoint`) first and records t
 used (`loaded checkpoint <name>`, else `current session (untrained: ...)`). It refuses to run
 while `AutoPrototype.running` or `Engine.training` is true, and never changes `prototype.json`.
 
-`PrototypeReport.cardState(ctx, live)` converts the saved result (or live status while running)
+`PrototypeCard.cardState(ctx, live)` converts the saved result (or live status while running)
 into a `CardState`: state, badge, progress, loss series, detail text, sample rows, sample summary,
-check rows and the longer sample row (`longSample`, since v1.20.0). The built state is cached against the directory (v1.49.30), the saved result object and the history-file stamp (`PrototypeStore.historyStamp`: `none`, or `lastModified:length` of `prototype_history.json`; v1.49.28, `cardFresh`; an equal-length rewrite inside one timestamp tick is not detected) in one immutable `CardEntry` behind one `@Volatile` field (v1.49.29) that also carries its directory (v1.49.30); `cardFresh(entry, r, dir, stamp)` compares the entry's own fields since v1.49.31 and takes a nullable result since v1.49.32 (the no-result card caches on the same entry), so a concurrent reader never sees a torn result/stamp pair and the 1.5 s Dashboard ticker does not
+check rows and the longer sample row (`longSample`, since v1.20.0). The built state is cached against the directory (v1.49.30), the saved result object and the history-file stamp (`PrototypeStore.historyStamp`: `none`, or `lastModified:length` of `prototype_history.json`; v1.49.28, `cardFresh`; the stamp blind spot is named in `PrototypeStore.fileStamp`) in one immutable `CardEntry` behind one `@Volatile` field (v1.49.29) that also carries its directory (v1.49.30); `cardFresh(entry, r, dir, stamp)` compares the entry's own fields since v1.49.31 and takes a nullable result since v1.49.32 (the no-result card caches on the same entry), so a concurrent reader never sees a torn result/stamp pair and the 1.5 s Dashboard ticker does not
 rebuild strings every tick. Saved results from v1.1.0 (no `inMask`/`readable` candidate fields, no
 `checks`) are shown with the v1.1.0 ranking rule (longest text first) and a note that the mask was
 not re-checked.
 
 `PrototypeReport.specSummary(spec)` formats the `Native.specJson()` component lines and the
-`vocab · hidden · heads` line for the Dashboard spec card and the report. `otherDetail(r)` is the
+`vocab · hidden · heads` line for the Dashboard spec card and the report. `PrototypeCard.otherDetail(r)` is the
 detail text for a saved non-ready result (`error`, `stopped`, `interrupted`, fallback `none`),
 shared by `cardState` and `report`. Since v1.49.31 a `NOT RUN YET` card (no saved result) lists the stored rows and count like the report; since v1.49.32 the history is read once on the cache path and the no-result card is cached like every other state (null result object). `cardState()` loads the history once (`PrototypeStore.loadHistory(ctx)`), formats the newest `HISTORY_SHOWN` (6) rows with the pure `formatHistory(entries, 6)` (three lines per entry) and stores the stored count in `CardState.historyTotal` (0 when none; v1.49.27; the preformatted `CardState.historyHeading` and the private `historyLines` wrapper were removed). `report` calls `formatHistory(hist, hist.length())` and prints every stored run (up to 32 since v1.49.26, 12 before). `historyHeading(shown, total)` (v1.49.26) builds the Dashboard history label from `history.size` and `historyTotal`: `RUN HISTORY — newest 6 of 13 runs` when more stored runs exist than the 6 shown, `RUN HISTORY — newest first (N run(s))` when every stored run is shown, `""` for none. `historyViewKey(heading, rows)` (v1.49.27) = `heading|row|row…` is the redraw key of the history block in `DashboardScreen.refreshAuto` (heading and rows together). The key is computed from `CardState`, whose cache keys on the directory (v1.49.30), the saved result object and the history-file stamp (v1.49.28, `cardFresh`), so a history-file change alone — or a rewritten saved result (v1.49.29, `fileStamp`) — rebuilds the card on the next tick: the same six rows, the new `historyTotal`, the new heading and the new key. A card without a saved result is cached the same way, keyed on a null result object (v1.49.32).
 
@@ -821,7 +832,7 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   unit tests. Used by `CoreNative.nativeProto*` (`PrototypeFormat` wrappers); counts grouped with
   `protoformat::group_long`; fingerprint cut with `hf::take_utf16`.
 * `appcore/src/protoreport.rs` (v1.49.14, step 4l, 445 lines): the pure text helpers of
-  `PrototypeReport` that need no float formatting or dates. `boundary_hit(step)` ("ACL boundary
+  `PrototypeCard` and `PrototypeReport` that need no float formatting or dates. `boundary_hit(step)` ("ACL boundary
   hit after N tokens" / "ACL boundary hit: none"); `start_line(text)` (fresh weights or
   continued checkpoint with the resumed count grouped by `protoformat::group_long`; "" for
   older results); `sample_summary(text)` (counts `inMask` and `readable > 0` candidates, "" when
@@ -836,7 +847,7 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   elements are skipped; an invalid input text counts as an empty object. One deliberate
   difference: `spec_summary` skips a non-object `components` element (the old Kotlin
   `getJSONObject(i)` threw). 6 host unit tests. Used by `CoreNative.nativeProtoReport*`
-  (`PrototypeReport` wrappers).
+  (`PrototypeCard` and `PrototypeReport` wrappers).
 * `appcore/src/bridge.rs`: JNI exports for `com.iqmax.ima.CoreNative` (104 functions since
   v1.49.14: 8 `nativeProtoReport*` functions for `protoreport.rs` (`nativeProtoReportBoundaryHit`,
   `nativeProtoReportStartLine`, `nativeProtoReportSampleSummary`, `nativeProtoReportLongSampleMeta`,
@@ -1014,14 +1025,14 @@ is scored again on the trained session: the unseen evaluation result is reused w
 `startToken` equals `probeStart` (no chunk ended early at EOS), else a second forward pass
 runs. The result stores `probeStartToken`, `probeTokens`, `probeBeforeNll`, `probeAfterNll`,
 or `probeError`; `PrototypeFormat.probeLine()` turns them into the `probe:` line appended
-after the `unseen:` line by `PrototypeReport.readyDetail()` (card and report). The running
+after the `unseen:` line by `PrototypeCard.readyDetail()` (card and report). The running
 card shows the step name `probe` while the before score runs.
 
 Probe in the history entry and the comparison line (v1.49.25): every history entry now keeps
 the four probe fields (`entry_json` in `appcore/src/protohistory.rs`, 17 fields, `ima_core`
-0.22.0); `PrototypeReport.formatHistory()` appends `PrototypeFormat.probeHistoryNote(h)`
+0.22.0); `PrototypeHistoryText.formatHistory()` appends `PrototypeFormat.probeHistoryNote(h)`
 (` · probe <before>→<after>`) after the loss-range note and before the repeat marker, and
-`PrototypeReport.previousLine()` adds `probe gain ±0.000` (this run's gain minus the previous
+`PrototypeHistoryText.previousLine()` adds `probe gain ±0.000` (this run's gain minus the previous
 run's, `PrototypeFormat.probeGain`) inside the same-loss-range branch when both gains are
 finite. `PrototypeFormat.probe(r)` is the one validity rule (`Probe`: no `probeError`, both
 NLLs ≥ 0, `probeStartToken` ≥ 0, `probeTokens` > 0), shared by `probeLine`, `probeHistoryNote`
@@ -1033,8 +1044,8 @@ unseen and after evaluations all call `scoreWindow(tk, start, emptyText)` (`ok`,
 unseen evaluation, and `prevSummary` carries the four probe fields of the older result into
 `previous`. `sameResult` does not compare probe fields.
 
-Repeat marker (v1.49.23): `PrototypeReport.repeatOfNewest(arr)` and `sameResult(a, b)`
-(`PrototypeReport.kt`, host-tested in `PrototypeTextTest`) compare the newest history entry
+Repeat marker (v1.49.23): `PrototypeHistoryText.repeatOfNewest(arr)` and `sameResult(a, b)`
+(`PrototypeHistoryText.kt`, host-tested in `PrototypeTextTest`) compare the newest history entry
 with the older ones: equal `budgetChunks`, `startWeights`, `resumedFrom`, `resumedTokens`,
 `trainedTokens` (> 0), `vocabLossMask`, and exact equality of `loss`, `lossNext`, `top1Acc`
 and `evalNll`, each present on both sides (`time`, `tokensPerSec` and `checkpoint` differ
@@ -1353,7 +1364,7 @@ raw file ──► streaming (SAF) or parallel (internal) encoder ──► .tok
 model session ──► generate with mask [16, vocabSize) ──► 3 samples (best first, boundary stop on)
 model session ──► generate, boundary stop off (up to 64 tokens) ──► 1 longer sample (best prompt)
 result + checks + per-chunk loss curves ──► filesDir/experiments/prototype.json
-Dashboard ──► PrototypeReport.cardState() ──► auto card, checks, samples, manual check
+Dashboard ──► PrototypeCard.cardState() ──► auto card, checks, samples, manual check
 ```
 
 ## Design decisions
@@ -1379,7 +1390,8 @@ Dashboard ──► PrototypeReport.cardState() ──► auto card, checks, sam
 * **Persistent prototype state**: `prototype.json` keeps the last result across restarts; old
   results render with a compatibility path instead of invented fields.
 * **One-way prototype result layer**: `PrototypeStore` (saved files), `PrototypeFormat` (pure
-  helpers), `PrototypeReport` (card and report text) and `AutoPrototype` (pipeline) depend in one
+  helpers), `PrototypeCard` and `PrototypeHistoryText` (card and history text), `PrototypeReport` (report
+text) and `AutoPrototype` (pipeline) depend in one
   direction only; no layer calls back into the pipeline. `PrototypeTextTest`
   (`app/src/test/.../PrototypeTextTest.kt`, real `org.json` test dependency) covers the
   JSON-to-text strings and `PrototypeStoreTest` (temporary directories through the internal `File`
