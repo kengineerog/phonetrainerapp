@@ -18,11 +18,11 @@ import org.junit.Test
  * draws with, and that `bars()` is the joined `row()` texts; the zero total reads `no data yet`
  * (the five zeros before a run); `lineWithNonFiniteValueSaysSo` checks the `not a finite value`
  * text for NaN and infinite values. Since v1.49.37 (8th and 9th tests):
- * `nonFiniteSeriesFailsTheDrawableCheck` and `zeroTotalHistogramHasNoBarsToDraw` pin the
- * [ChartText.allFinite] / [ChartText.hasBars] rules the views now draw with, and the shared
- * words and title ([ChartText.NO_DATA], [ChartText.NOT_FINITE], [ChartText.LOSS_NEXT_TITLE]).
- * (The views themselves need the Android canvas, so the host test pins the text and rules they
- * call, not their drawing calls.)
+ * `lineStateTellsEmptyNonFiniteAndData` and `zeroTotalHistogramHasNoBarsToDraw` pin the rules
+ * the views draw with ([ChartText.lineState] since v1.49.38, [ChartText.total] /
+ * [ChartText.hasBars]) and the shared words and title ([ChartText.NO_DATA],
+ * [ChartText.NOT_FINITE], [ChartText.LOSS_NEXT_TITLE]). (The views themselves need the Android
+ * canvas, so the host test pins the text and rules they call, not their drawing calls.)
  */
 class ChartTextTest {
     @Test
@@ -83,23 +83,27 @@ class ChartTextTest {
     }
 
     @Test
-    fun nonFiniteSeriesFailsTheDrawableCheck() {
-        assertTrue(ChartText.allFinite(listOf(9.0f, 9.2f)))
-        assertTrue(ChartText.allFinite(listOf(9.0f)))
-        assertTrue(ChartText.allFinite(emptyList()))
-        assertFalse(ChartText.allFinite(listOf(9.0f, Float.NaN)))
-        assertFalse(ChartText.allFinite(listOf(Float.NaN)))
-        assertFalse(ChartText.allFinite(listOf(9.0f, Float.POSITIVE_INFINITY)))
-        assertFalse(ChartText.allFinite(listOf(Float.NEGATIVE_INFINITY, 9.0f)))
+    fun lineStateTellsEmptyNonFiniteAndData() {
+        assertEquals(ChartText.LineState.EMPTY, ChartText.lineState(emptyList()))
+        assertEquals(ChartText.LineState.DATA, ChartText.lineState(listOf(9.0f, 9.2f)))
+        assertEquals(ChartText.LineState.DATA, ChartText.lineState(listOf(9.0f)))
+        assertEquals(ChartText.LineState.NOT_FINITE, ChartText.lineState(listOf(9.0f, Float.NaN)))
+        assertEquals(ChartText.LineState.NOT_FINITE, ChartText.lineState(listOf(Float.NaN)))
+        assertEquals(ChartText.LineState.NOT_FINITE, ChartText.lineState(listOf(9.0f, Float.POSITIVE_INFINITY)))
+        assertEquals(ChartText.LineState.NOT_FINITE, ChartText.lineState(listOf(Float.NEGATIVE_INFINITY, 9.0f)))
+        assertEquals(3, ChartText.LineState.values().size)
     }
 
     @Test
     fun zeroTotalHistogramHasNoBarsToDraw() {
-        assertFalse(ChartText.hasBars(IntArray(5)))
-        assertFalse(ChartText.hasBars(IntArray(0)))
-        assertFalse(ChartText.hasBars(intArrayOf(0, 0, 0, 0, 0)))
-        assertTrue(ChartText.hasBars(intArrayOf(0, 1, 0)))
-        assertFalse(ChartText.hasBars(intArrayOf(0)))
+        assertEquals(0, ChartText.total(IntArray(5)))
+        assertEquals(0, ChartText.total(IntArray(0)))
+        assertEquals(1, ChartText.total(intArrayOf(0, 1, 0)))
+        assertFalse(ChartText.hasBars(ChartText.total(IntArray(5))))
+        assertFalse(ChartText.hasBars(ChartText.total(IntArray(0))))
+        assertFalse(ChartText.hasBars(0))
+        assertTrue(ChartText.hasBars(ChartText.total(intArrayOf(0, 1, 0))))
+        assertTrue(ChartText.hasBars(1))
         assertEquals("no data yet", ChartText.NO_DATA)
         assertEquals("not a finite value", ChartText.NOT_FINITE)
         assertEquals("next-token loss per chunk", ChartText.LOSS_NEXT_TITLE)

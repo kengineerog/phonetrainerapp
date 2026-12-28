@@ -264,8 +264,10 @@ fun fmtBytes(b: Long): String = when {
  * the text summary of [ChartText.line] (title, points, last, min, max): the drawn canvas text
  * is not read by TalkBack, so the chart was silent for screen readers before. Since v1.49.37 the
  * drawing uses the same [ChartText] rules: an empty series draws [ChartText.NO_DATA] and a
- * series with a NaN or infinite value draws [ChartText.NOT_FINITE] ([ChartText.allFinite])
- * instead of NaN axis labels. [title] is drawn in the corner and is spoken first.
+ * series with a NaN or infinite value draws [ChartText.NOT_FINITE] instead of NaN axis labels.
+ * Since v1.49.38 [ChartText.lineState] is the one state rule for the drawing and [ChartText.line],
+ * and [title] is drawn in the corner in every state (before: only with a plot, so an empty chart
+ * showed no series name); [title] is also spoken first.
  */
 class LineChartView(private val ctx: Context) : View(ctx) {
     var series: List<Float> = emptyList()
@@ -299,13 +301,20 @@ class LineChartView(private val ctx: Context) : View(ctx) {
             val gy = top + (bottom - top) * i / 4f
             canvas.drawLine(left, gy, right, gy, paint)
         }
-        if (series.isEmpty()) {
-            canvas.drawText(ChartText.NO_DATA, left + 6, (top + bottom) / 2, textPaint)
-            return
-        }
-        if (!ChartText.allFinite(series)) {
-            canvas.drawText(ChartText.NOT_FINITE, left + 6, (top + bottom) / 2, textPaint)
-            return
+        // v1.49.38: the title is drawn in every state, and ChartText.lineState is the one state
+        // rule (the same one ChartText.line uses): empty -> NO_DATA, non-finite -> NOT_FINITE.
+        textPaint.color = Palette.dim
+        if (title.isNotEmpty()) canvas.drawText(title, w - textPaint.measureText(title) - 2, top - 2, textPaint)
+        when (ChartText.lineState(series)) {
+            ChartText.LineState.EMPTY -> {
+                canvas.drawText(ChartText.NO_DATA, left + 6, (top + bottom) / 2, textPaint)
+                return
+            }
+            ChartText.LineState.NOT_FINITE -> {
+                canvas.drawText(ChartText.NOT_FINITE, left + 6, (top + bottom) / 2, textPaint)
+                return
+            }
+            ChartText.LineState.DATA -> {}
         }
         var mn = series.minOrNull() ?: 0f
         var mx = series.maxOrNull() ?: 1f
@@ -327,7 +336,6 @@ class LineChartView(private val ctx: Context) : View(ctx) {
         textPaint.color = Palette.dim
         canvas.drawText(fmtUs("%.3f", mx), left + 2, top - 2, textPaint)
         canvas.drawText(fmtUs("%.3f", mn), left + 2, h - 2, textPaint)
-        if (title.isNotEmpty()) canvas.drawText(title, w - textPaint.measureText(title) - 2, top - 2, textPaint)
     }
 }
 
@@ -337,8 +345,9 @@ class LineChartView(private val ctx: Context) : View(ctx) {
  * counts and shares): the drawn canvas text is not read by TalkBack. Since v1.49.36 the drawn
  * row text comes from [ChartText.rowLabel] and [ChartText.rowValue] too, the same helpers
  * [ChartText.bars] uses (one owner of the row text). Since v1.49.37 an empty array or a zero
- * total draws [ChartText.NO_DATA] ([ChartText.hasBars]) instead of the zero rows, the same
- * words as the description; [title] stays text-only.
+ * total draws [ChartText.NO_DATA] instead of the zero rows, the same words as the description;
+ * since v1.49.38 the total and the empty rule come from [ChartText.total] / [ChartText.hasBars]
+ * (the same ones [ChartText.bars] uses); [title] stays text-only.
  */
 class BarHistView(private val ctx: Context) : View(ctx) {
     var values: IntArray = IntArray(0)
@@ -360,11 +369,11 @@ class BarHistView(private val ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val n = values.size
-        if (!ChartText.hasBars(values)) {
+        val total = ChartText.total(values)
+        if (!ChartText.hasBars(total)) {
             canvas.drawText(ChartText.NO_DATA, 0f, height / 2f, textPaint)
             return
         }
-        val total = values.sum().coerceAtLeast(1)
         val rowH = height.toFloat() / n
         for (i in 0 until n) {
             val y = i * rowH + rowH * 0.2f
