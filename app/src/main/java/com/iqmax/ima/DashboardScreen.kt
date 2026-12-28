@@ -1,6 +1,7 @@
 package com.iqmax.ima
 
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -524,11 +525,34 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     /** Plain-text report dialog: selectable text with Copy (clipboard) and Share (text intent). */
     private fun showReport() = act.textReportDialog("Automatic prototype report", PrototypeReport.report(act), "IMA Trainer report")
 
-    /** Run-history CSV dialog (v1.49.41): selectable text with Copy (clipboard) and Share. */
+    /** Run-history CSV dialog (v1.49.41): selectable text with Copy, Save file… and Close (v1.49.42). */
     private fun showHistoryCsv() {
         val csv = PrototypeReport.historyCsv(act)
-        if (csv.isEmpty()) { act.toast("No run history saved yet"); return }
-        act.textReportDialog("Run history (CSV)", csv, "IMA Trainer run history (CSV)")
+        if (csv.isEmpty()) { act.toast("Could not build the run history CSV"); return }
+        act.historyCsvDialog(csv) { saveHistoryCsv() }
+    }
+
+    /** Asks the system document picker for a `.csv` file (`text/csv`); [onPick] writes the CSV. */
+    private fun saveHistoryCsv() {
+        val name = "ima_run_history_" + fmtStamp("MMdd_HHmmss", System.currentTimeMillis()) + ".csv"
+        act.createDoc(name, this, PickAction.EXPORT_HISTORY_CSV, name, mime = "text/csv")
+    }
+
+    /**
+     * Picker result of the CSV save (v1.49.42): writes the current run-history CSV text to the
+     * chosen document as UTF-8 and reports the result; a cancelled picker only toasts.
+     */
+    override fun onPick(action: String, uri: Uri?, arg: String) {
+        if (action != PickAction.EXPORT_HISTORY_CSV) return
+        val name = arg.ifEmpty { "history CSV" }
+        if (uri == null) { act.toast("CSV not saved"); return }
+        val csv = PrototypeReport.historyCsv(act)
+        if (csv.isEmpty()) { act.toast("Could not build the run history CSV"); return }
+        val bytes = csv.toByteArray(Charsets.UTF_8)
+        val ok = runCatching {
+            act.applicationContext.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("no output stream")
+        }.isSuccess
+        act.toast(if (ok) "Saved $name (" + fmtBytes(bytes.size.toLong()) + ")" else "CSV not saved")
     }
 
     private fun startAuto() {

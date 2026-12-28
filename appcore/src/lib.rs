@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(fmt_bytes(1_073_741_823), "1.00 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.24.0 (Rust)");
+        assert_eq!(version(), "ima_core 0.24.1 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }

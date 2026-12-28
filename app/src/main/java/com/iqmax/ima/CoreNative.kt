@@ -380,9 +380,7 @@ object CoreNative {
 
     /**
      * CSV text of a run-history array ([historyJson] = `JSONArray.toString()`, v1.49.41): the
-     * header line `time_ms,budget_chunks,start_weights,resumed_from,resumed_tokens,
-     * trained_tokens,loss,loss_next,top1_acc,tokens_per_sec,eval_nll,vocab_loss_mask,checkpoint,
-     * probe_before_nll,probe_after_nll,probe_tokens,probe_start_token`, then one row per object
+     * header line `CSV_HEADER` (17 columns, listed in `protohistory.rs`), then one row per object
      * entry in stored order (newest first); a not-measured value is an empty cell, text cells
      * are RFC 4180 quoted when needed, non-object entries are skipped and an invalid, non-array
      * or entry-less text gives the header line only (`protohistory::csv`). "" on failure.

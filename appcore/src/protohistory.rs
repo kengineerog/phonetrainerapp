@@ -115,10 +115,55 @@ pub fn seed_json(result_json: &str) -> Option<String> {
 }
 
 
-/// CSV header of [csv] (v1.49.41): the 17 history entry fields, one column each.
+/// CSV header of [csv]: the 17 history entry fields, one column each (the column names of
+/// [CSV_COLUMNS], checked by a unit test).
 pub const CSV_HEADER: &str = "time_ms,budget_chunks,start_weights,resumed_from,resumed_tokens,trained_tokens,loss,loss_next,top1_acc,tokens_per_sec,eval_nll,vocab_loss_mask,checkpoint,probe_before_nll,probe_after_nll,probe_tokens,probe_start_token";
 
-/// One CSV text cell: wrapped in `"` with inner quotes doubled when it holds `,`, `"`, CR or LF.
+/// How [csv] reads and writes one column of a history entry.
+#[derive(Clone, Copy)]
+enum CsvKind {
+    /// Integer field through `opt_long` with the stored default.
+    Long(i64),
+    /// Integer field through `opt_int` with the stored default.
+    Int(i32),
+    /// Text field through `opt_string`; RFC 4180 quoted when needed ([csv_field]).
+    Text,
+    /// Measured double through `opt_double(key, -1.0)`; empty cell below 0 ([csv_measured]).
+    Measured,
+    /// Rate double through `opt_double(key, 0.0)`; always printed ([csv_rate]).
+    Rate,
+    /// Positive count through `opt_int(key, 0)`; empty cell at 0 or less.
+    Positive,
+    /// Non-negative index through `opt_long(key, -1)`; empty cell below 0.
+    Index,
+}
+
+/// One CSV column of [csv] (v1.49.42): (column name, history entry key, kind with its reader
+/// default). The one list of the CSV schema: every row cell comes from it ([csv_cell]), and a unit
+/// test checks the column names against [CSV_HEADER] and the keys against the 17 fields of
+/// [entry_value].
+const CSV_COLUMNS: [(&str, &str, CsvKind); 17] = [
+    ("time_ms", "time", CsvKind::Long(0)),
+    ("budget_chunks", "budgetChunks", CsvKind::Int(0)),
+    ("start_weights", "startWeights", CsvKind::Text),
+    ("resumed_from", "resumedFrom", CsvKind::Text),
+    ("resumed_tokens", "resumedTokens", CsvKind::Long(0)),
+    ("trained_tokens", "trainedTokens", CsvKind::Long(0)),
+    ("loss", "loss", CsvKind::Measured),
+    ("loss_next", "lossNext", CsvKind::Measured),
+    ("top1_acc", "top1Acc", CsvKind::Measured),
+    ("tokens_per_sec", "tokensPerSec", CsvKind::Rate),
+    ("eval_nll", "evalNll", CsvKind::Measured),
+    ("vocab_loss_mask", "vocabLossMask", CsvKind::Int(0)),
+    ("checkpoint", "checkpoint", CsvKind::Text),
+    ("probe_before_nll", "probeBeforeNll", CsvKind::Measured),
+    ("probe_after_nll", "probeAfterNll", CsvKind::Measured),
+    ("probe_tokens", "probeTokens", CsvKind::Positive),
+    ("probe_start_token", "probeStartToken", CsvKind::Index),
+];
+
+/// One CSV text cell: wrapped in `"` with inner quotes doubled when the text holds `,`, `"`, CR or
+/// LF.
 fn csv_field(s: &str) -> String {
     if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r') {
         format!("\"{}\"", s.replace('"', "\"\""))
@@ -127,23 +172,55 @@ fn csv_field(s: &str) -> String {
     }
 }
 
-/// A number as CSV text: `format!("{}", v)` (dot decimal, `1.0` reads `1`); empty when the value is
-/// below zero (loss, top1, eval and the two probe NLLs use -1 for "not recorded") or not finite.
-fn csv_number(v: f64, missing_below_zero: bool) -> String {
-    if !v.is_finite() || (missing_below_zero && v < 0.0) {
-        return String::new();
+/// A measured value as CSV text: `format!("{}", v)` (dot decimal, `1.0` reads `1`); empty when the
+/// value is below zero (loss, top1, eval and the two probe NLLs use -1 for "not recorded") or not
+/// finite.
+fn csv_measured(v: f64) -> String {
+    if !v.is_finite() || v < 0.0 {
+        String::new()
+    } else {
+        format!("{}", v)
     }
-    format!("{}", v)
+}
+
+/// A rate as CSV text: `format!("{}", v)`; empty only when not finite.
+fn csv_rate(v: f64) -> String {
+    if !v.is_finite() {
+        String::new()
+    } else {
+        format!("{}", v)
+    }
+}
+
+/// One CSV cell of the entry field [key] in [o], read as [kind] (`opt_long`, `opt_int`, `opt_string`,
+/// `opt_double` with the history defaults of [entry_value]).
+fn csv_cell(o: &Map<String, Value>, key: &str, kind: CsvKind) -> String {
+    match kind {
+        CsvKind::Long(d) => opt_long(o, key, d).to_string(),
+        CsvKind::Int(d) => opt_int(o, key, d).to_string(),
+        CsvKind::Text => csv_field(&opt_string(o.get(key), "")),
+        CsvKind::Measured => csv_measured(opt_double(o, key, -1.0)),
+        CsvKind::Rate => csv_rate(opt_double(o, key, 0.0)),
+        CsvKind::Positive => {
+            let v = opt_int(o, key, 0);
+            if v <= 0 { String::new() } else { v.to_string() }
+        }
+        CsvKind::Index => {
+            let v = opt_long(o, key, -1);
+            if v < 0 { String::new() } else { v.to_string() }
+        }
+    }
 }
 
 /// CSV text of a run-history array ([history_json] = `JSONArray.toString()`): [CSV_HEADER], then
-/// one row per object entry in stored order (newest first), 17 columns read by the same org.json
-/// readers and defaults as [entry_value] (`opt_long`, `opt_int`, `opt_double`, `opt_string`).
-/// A not-measured value is an empty cell: `loss`, `lossNext`, `top1Acc`, `evalNll`,
-/// `probeBeforeNll` and `probeAfterNll` below 0, `probeTokens` 0 or less, `probeStartToken` below
-/// 0. Text cells are quoted per RFC 4180 when needed ([csv_field]). Non-object entries are skipped
-/// (like the report rows); an invalid or non-array text, or an array with no object entry, gives
-/// the header line only. The text ends with a newline.
+/// one row per object entry in stored order (newest first). Each row is the 17 columns of
+/// [CSV_COLUMNS] in header order, read by the same org.json readers and defaults as [entry_value]
+/// (`opt_long`, `opt_int`, `opt_double`, `opt_string`). A not-measured value is an empty cell:
+/// `loss`, `lossNext`, `top1Acc`, `evalNll`, `probeBeforeNll` and `probeAfterNll` below 0,
+/// `probeTokens` 0 or less, `probeStartToken` below 0. Text cells are quoted per RFC 4180 when
+/// needed ([csv_field]). Non-object entries are skipped (like the report rows); an invalid or
+/// non-array text, or an array with no object entry, gives the header line only. The text ends
+/// with a newline.
 pub fn csv(history_json: &str) -> String {
     let mut out = String::from(CSV_HEADER);
     out.push('\n');
@@ -153,28 +230,12 @@ pub fn csv(history_json: &str) -> String {
     };
     for v in &entries {
         let Value::Object(o) = v else { continue };
-        let probe_tokens = opt_int(o, "probeTokens", 0);
-        let probe_start = opt_long(o, "probeStartToken", -1);
-        let cols: [String; 17] = [
-            opt_long(o, "time", 0).to_string(),
-            opt_int(o, "budgetChunks", 0).to_string(),
-            csv_field(&opt_string(o.get("startWeights"), "")),
-            csv_field(&opt_string(o.get("resumedFrom"), "")),
-            opt_long(o, "resumedTokens", 0).to_string(),
-            opt_long(o, "trainedTokens", 0).to_string(),
-            csv_number(opt_double(o, "loss", -1.0), true),
-            csv_number(opt_double(o, "lossNext", -1.0), true),
-            csv_number(opt_double(o, "top1Acc", -1.0), true),
-            csv_number(opt_double(o, "tokensPerSec", 0.0), false),
-            csv_number(opt_double(o, "evalNll", -1.0), true),
-            opt_int(o, "vocabLossMask", 0).to_string(),
-            csv_field(&opt_string(o.get("checkpoint"), "")),
-            csv_number(opt_double(o, "probeBeforeNll", -1.0), true),
-            csv_number(opt_double(o, "probeAfterNll", -1.0), true),
-            if probe_tokens <= 0 { String::new() } else { probe_tokens.to_string() },
-            if probe_start < 0 { String::new() } else { probe_start.to_string() },
-        ];
-        out.push_str(&cols.join(","));
+        for (i, &(_, key, kind)) in CSV_COLUMNS.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&csv_cell(o, key, kind));
+        }
         out.push('\n');
     }
     out
@@ -421,5 +482,19 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[1], csv_row(&["55", "0", "", "", "0", "0", "12.5", "", "", "0", "0", "0", "5", "", "", "64", "8"]));
+    }
+
+    #[test]
+    fn csv_columns_match_the_header_and_the_entry_fields() {
+        // One schema list: the column names equal the header, and the keys are exactly the 17
+        // fields of a history entry (no field left out, none extra).
+        let names: Vec<&str> = CSV_COLUMNS.iter().map(|c| c.0).collect();
+        assert_eq!(CSV_HEADER, names.join(","));
+        assert_eq!(CSV_COLUMNS.len(), 17);
+        let e = entry(r#"{"status":"ready","finishedAt":1404}"#, 0);
+        let keys: std::collections::BTreeSet<&str> = e.keys().map(|s| s.as_str()).collect();
+        let cols: std::collections::BTreeSet<&str> = CSV_COLUMNS.iter().map(|c| c.1).collect();
+        assert_eq!(keys, cols);
+        assert_eq!(keys.len(), 17);
     }
 }

@@ -392,24 +392,30 @@ fun Spinner.select(pos: Int) {
     setSelection(pos.coerceIn(0, (adapter?.count ?: 1) - 1))
 }
 
-/**
- * Plain-text report dialog shared by the dashboard and experiment reports: selectable mono text
- * with Copy (clipboard, labelled [subject]), Share (text intent, subject [subject]) and Close.
- */
-fun MainActivity.textReportDialog(title: String, text: String, subject: String) {
+/** Selectable mono text inside a padded scroll view, shared by the text dialogs. */
+private fun MainActivity.reportTextScroll(text: String): ScrollView {
     val tv = label(text, 10.5f, Palette.text, mono = true)
     tv.setTextIsSelectable(true)
-    val scroll = ScrollView(this).apply {
+    return ScrollView(this).apply {
         setPadding(dp(14f), dp(10f), dp(14f), dp(4f))
         addView(tv)
     }
+}
+
+/**
+ * Plain-text report dialog shared by the dashboard and experiment reports: selectable mono text
+ * with Copy (clipboard, labelled [subject], toast [copiedToast]), Share (text intent, subject
+ * [subject]) and Close.
+ */
+fun MainActivity.textReportDialog(title: String, text: String, subject: String, copiedToast: String = "Report copied to clipboard") {
+    val scroll = reportTextScroll(text)
     android.app.AlertDialog.Builder(this)
         .setTitle(title)
         .setView(scroll)
         .setPositiveButton("Copy") { _, _ ->
             val cm = getSystemService(ClipboardManager::class.java)
             cm?.setPrimaryClip(ClipData.newPlainText(subject, text))
-            toast("Report copied to clipboard")
+            toast(copiedToast)
         }
         .setNeutralButton("Share") { _, _ ->
             val send = Intent(Intent.ACTION_SEND).apply {
@@ -420,6 +426,27 @@ fun MainActivity.textReportDialog(title: String, text: String, subject: String) 
             runCatching { startActivity(Intent.createChooser(send, "Share $subject")) }
                 .onFailure { toast("No app available to share the report") }
         }
+        .setNegativeButton("Close", null)
+        .show()
+}
+
+/**
+ * Run-history CSV dialog (v1.49.42): selectable mono CSV text with Copy (toast "CSV copied to
+ * clipboard"), Save file… (calls [onSave]; the dashboard opens the system document picker with
+ * mime `text/csv`) and Close. Replaces the shared report dialog for the CSV export, so the Copy
+ * toast names the CSV and the export can write a real `.csv` file.
+ */
+fun MainActivity.historyCsvDialog(csv: String, onSave: () -> Unit) {
+    val scroll = reportTextScroll(csv)
+    android.app.AlertDialog.Builder(this)
+        .setTitle("Run history (CSV)")
+        .setView(scroll)
+        .setPositiveButton("Copy") { _, _ ->
+            val cm = getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText("IMA Trainer run history (CSV)", csv))
+            toast("CSV copied to clipboard")
+        }
+        .setNeutralButton("Save file…") { _, _ -> onSave() }
         .setNegativeButton("Close", null)
         .show()
 }
