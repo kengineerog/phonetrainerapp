@@ -61,7 +61,8 @@ app/src/main/java/com/iqmax/ima/
   PrefsJson.kt              shared prefs JSON helper for the saved forms: load(ctx, key), save(ctx, key, json), str(obj, key, maxLen) (v1.30.1)
   StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json; since v1.36.0 `hash(File)` uses the Rust core file hash; since v1.45.0 `parse` / `toJson` of the sidecar use the Rust core
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver, thin wrapper over the Rust core (v1.43.0)
-  Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers; fmtUs / fmtBytes (Locale.US number text, v1.49.34; fmtUs the only String.format call, v1.49.39)
+  Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers; fmtBytes (Locale.US byte sizes)
+  Fmt.kt                    pure text helpers (no Android types): fmtUs (Locale.US number text; the only String.format call in app/src/main) and fmtStamp (Locale.US MMdd_HHmmss names, v1.49.40)
   ChartText.kt              chart rules and text: line(name, series), bars(name, labels, values), rowLabel, rowValue, row, lineState, total, hasBars, NO_DATA, NOT_FINITE, LOSS_NEXT_TITLE (v1.49.35; shared row text v1.49.36; drawn edge states and one loss title v1.49.37; one state rule and a title drawn in every state v1.49.38)
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
   DashboardScreen.kt        Dashboard screen
@@ -714,7 +715,13 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   (`Auto.kt` 8, `PrototypeCard.kt` 11, `PrototypeFormat.kt` 10, `PrototypeHistoryText.kt` 10,
   `ExperimentReport.kt` 1) and the two hex `"%02x".format(it)` fingerprints (`StreamIdentity.kt`,
   `Update.kt`) call it; `FmtBytesTest.usLocaleFormattingKeepsAsciiDigitsAndHexOnALocalizedPhone`
-  checks ASCII digits, grouping and hex under `ar-EG` and `hi-IN-u-nu-deva`.
+  checks ASCII digits, grouping and hex under `ar-EG` and `hi-IN-u-nu-deva`. Since v1.49.40 `Fmt.kt`
+  (plain Java types, no Android imports) holds both helpers: `fmtUs(pattern, vararg args)` (moved
+  from `Ui.kt`) and `fmtStamp(pattern, ms)` = `SimpleDateFormat(pattern, Locale.US).format(Date(ms))`
+  for the six generated names (`Auto.kt` `proto_` / `auto_….tokens`, `CheckpointsScreen.kt`,
+  `DashboardScreen.kt` and `TrainingScreen.kt` `manual_` / `run_`); `DateFormat.format` no longer
+  appears in `app/src/main`, and `FmtBytesTest.generatedNamesStayAsciiUnderNonAsciiDigitLocales`
+  checks the ASCII name under `ar-EG`, `fa-IR` and `hi-IN-u-nu-deva`.
   Since v1.49.35 `ChartText.kt` gives the six chart views their `contentDescription` (`LineChartView` /
   `BarHistView` setters and `init`, `BarHistView.title` text only); the numbers come from `fmtUs`.
   Since v1.49.36 `BarHistView.onDraw` calls `ChartText.rowLabel` / `rowValue` (one row rule), a zero
