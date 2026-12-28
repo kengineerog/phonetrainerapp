@@ -1,13 +1,13 @@
 # Rust-first migration: evaluation, plan and step record (steps 1–4l, audit fixes)
 
-Updated: 2026-12-28 (v1.49.31: no Rust file changed; `ima_core` stays 0.23.0, 104 JNI functions; `libima_core.so` 782,712 / 879,656 B unchanged (hashes unchanged); tokenizer crate unchanged; Rust core 8,223 lines, 85 tests on Windows (run in v1.49.30); Kotlin 49 files / 10,253 lines, 277 tests in 34 classes).
+Updated: 2026-12-28 (v1.49.32: no Rust file changed; `ima_core` stays 0.23.0, 104 JNI functions; `libima_core.so` 782,712 / 879,656 B unchanged (hashes unchanged); tokenizer crate unchanged; Rust core 8,223 lines, 85 tests on Windows (run in v1.49.30); Kotlin 49 files / 10,255 lines, 278 tests in 34 classes).
 
 The goal is a Rust-dominant application with a thin Kotlin Android interface — not a risky
 rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permissions, SAF and
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.49.31)
+## Where the code is (v1.49.32)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
@@ -1497,6 +1497,11 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Windows (57 on Unix hosts), Kotlin 47 files / 9332 lines with 196 tests in 26 classes
   (`UpdateCacheTest` 6 tests, `UpdateVersionTest` 5 tests); libraries 692,328 / 774,336 B; APK
   12,548,397 B; stored data and formats unchanged.
+* v1.49.32 (no-result card cached on the `CardEntry` path) changes no Rust file: as in v1.49.31,
+  `ima_core` stays 0.23.0, 104 JNI exports, `libima_core.so` 782,712 / 879,656 B unchanged,
+  85 Rust tests on Windows (run in v1.49.30), Rust core 8,223 lines. Kotlin 49 files / 10,255
+  lines with 278 tests in 34 classes (`PrototypeTextTest` 83, `PrototypeStoreTest` 13); the
+  native libraries in the APK are byte-identical to v1.49.31; stored data and formats unchanged.
 * v1.49.31 (history on a no-result card, publish after write, entry-based card cache check) changes
   no Rust file: `ima_core` stays 0.23.0, 104 JNI exports, `libima_core.so` unchanged (782,712 /
   879,656 B, `39cf78a7…` / `97842837…`), 85 Rust tests on Windows (run in v1.49.30), Rust core
