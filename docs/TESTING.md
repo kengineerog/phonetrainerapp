@@ -935,6 +935,14 @@ verified build): 11,625,772 bytes, SHA-256
   internal, so the parallel native encoder was used); the second-start refusal toast and the
   `Cancelling…` button state; tapping `Install update` through the Android system installer;
   arm64; a physical phone.
+- Audit follow-up (v1.49.15, docs only): the progress and result text is the Run control card's
+  state line, below the Token stream card (not beside the Cancel button), and the stored training
+  state returns on the next 1.5 s refresh unless that state is `idle`; the automatic tokenize
+  step's Stop check (`Auto.kt`) and the Kotlin streaming cancel (`Tokenizer.encodeTo`,
+  `tokenizeStreamTo`) have no host test (code-reviewed only); `TokenizeJobTest` covers the job
+  state and `begin`'s refusal; `TokNative.nativeEncodeFile` / `EncodeProgress` stay in `Native.kt`
+  without an app caller; `TokenizeJobTest.cancelledErrorTextIsSharedWithTheRustEncoder` checks
+  the Kotlin constant only.
 
 ### v1.49.14 Rust core migration step 4l: report text helpers of the automatic prototype, build 546
 

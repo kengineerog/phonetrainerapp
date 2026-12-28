@@ -970,9 +970,12 @@ encoded piece (pieces are returned in batches of up to the thread count); `false
 file}` and removes the `.tmp` file on failure. SAF documents cannot be passed as paths, so those
 streams use `tokenizeStreamTo`. `TokenizeJob` (v1.49.15) holds the state of the single
 Training-tab tokenization job outside the screen (`active`, `label`, `bytes`, `tokens`,
-`cancelRequested`, `lastNote`), so a tab switch or activity recreation keeps the progress line and
+`cancelRequested`, `lastNote`), so a tab switch or activity recreation keeps the job state and
 the Cancel button; `TrainingScreen.tokenizeRaw()` shows `Cancel tokenization` only while a job
-runs and refuses a second job. `AutoPrototype` passes the run's `cancelRequested` flag as
+runs and refuses a second job. The job's progress and result text is the Run control card's
+`stateText` (below the Token stream card, not beside the Cancel button): `tokenizeLine()` while
+the job runs, `State: idle` + `lastNote` after it, and on the next 1.5 s refresh the stored
+training state again unless that state is `idle`. `AutoPrototype` passes the run's `cancelRequested` flag as
 `cancelled` in its tokenize step, so Stop ends a run in that step as `stopped` with the note
 `Stopped by user at step: tokenize`.
 

@@ -253,9 +253,10 @@ Kotlin object `CoreNative.kt`):
   date (`ima_core 0.15.0 (Rust)`) and a fresh Quick run added a second history entry, shown newest
   first on the Dashboard card and in the report. No engine, model, tokenizer or storage change.
 * **Cancellable tokenization (v1.49.15)** — the Training tab's Token stream card shows a `Cancel
-  tokenization` button while a raw file is tokenized (`TokenizeJob`: one job at a time, live
-  progress line, cancel removes the partial output and leaves the token list and the manifest
-  unchanged); the Rust file encoder can stop at a progress report and remove its `.tmp` file
+  tokenization` button while a raw file is tokenized (`TokenizeJob`: one job at a time, cancel removes the partial output and leaves the token list
+  and the manifest unchanged; the job's progress and result text is the Run control card's state
+  line below the Token stream card, and the result note shows only while the engine state is
+  `idle`); the Rust file encoder can stop at a progress report and remove its `.tmp` file
   (`nativeEncodeFileCancellable`, 12 tokenizer exports; the old `nativeEncodeFile` is unchanged);
   the automatic prototype's tokenize step now honours Stop (`Stopped by user at step: tokenize`);
   streaming tokenization opens its own vocabulary handle per job. `TokenizeJobTest` (4 tests);

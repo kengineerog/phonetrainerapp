@@ -103,6 +103,21 @@ remaining report text helpers stay Kotlin because Java and Rust float formats di
 - Tapping `Install update` through the Android system installer was not exercised.
 - arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
 
+### 9. Audit follow-up (v1.49.15, docs only)
+The v1.49.15 audit (release `500127954`, tag `v1.49.15` -> `59cabc9`, docs `a21b7eb`) found no
+defect in the exercised paths and named these gaps: the tokenize progress and result text is the
+Run control card's `stateText`, which sits below the Token stream card (not beside the `Cancel
+tokenization` button), and `refresh()` replaces it with the stored training state on the next
+1.5 s tick unless that state is `idle` (on the AVD the line read `State: done` right after
+cancel); the automatic tokenize step's Stop check (`Auto.kt`) and the Kotlin streaming cancel
+have no host test; `TokNative.nativeEncodeFile` / `EncodeProgress` stay in `Native.kt` without an
+app caller while the Rust side keeps both exports; `TokenizeJobTest.cancelledErrorTextIsShared
+WithTheRustEncoder` checks the Kotlin constant only; two FEATURES rows overstated what the device
+run showed. This follow-up fixes the doc wording (README, CHANGELOG, FEATURES, ARCHITECTURE,
+PROJECT_STATUS, TESTING) and records the open points above; no code, APK, tag or release asset
+changed. Next pass: give the job its own status label in the Token stream card beside the Cancel
+button, owned by `TokenizeJob`.
+
 ---
 
 ## 2026-12-27 — v1.49.14: Rust core migration step 4l — report text helpers of the automatic prototype in the core
