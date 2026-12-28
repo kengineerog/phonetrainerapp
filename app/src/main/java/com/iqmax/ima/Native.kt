@@ -28,13 +28,8 @@ object Native {
     external fun benchCpu(ptr: Long, rows: Int, cols: Int, iters: Int): String
 }
 
-/** Progress callback for the parallel Rust file encoder: bytes read, text tokens written. */
-interface EncodeProgress {
-    fun onProgress(read: Long, written: Long)
-}
-
 /**
- * Progress callback for the cancellable parallel Rust file encoder (v1.49.15): return `false` from
+ * Progress callback for the parallel Rust file encoder (v1.49.15): bytes read, text tokens written.: return `false` from
  * [onProgress] to stop the encode; the encoder then removes its `.tmp` file and returns
  * `{"ok":false,"error":"cancelled"}`.
  */
@@ -56,8 +51,8 @@ object TokNative {
     external fun nativeTrainerStep(h: Long, merges: Int): String
     external fun nativeTrainerFinish(h: Long, outPath: String): String
     external fun nativeTrainerFree(h: Long)
-    external fun nativeEncodeFile(inputPath: String, outputPath: String, vocabPath: String, threads: Int, cpus: String,
-                                  codeDomain: Boolean, eosEvery: Int, progress: EncodeProgress): String
+    // nativeEncodeFile (the old non-cancellable export) stays in libima_tokenizer.so; the app calls
+    // only the cancellable export since v1.49.15, and its Kotlin binding was removed in v1.49.16.
     external fun nativeEncodeFileCancellable(inputPath: String, outputPath: String, vocabPath: String, threads: Int, cpus: String,
                                              codeDomain: Boolean, eosEvery: Int, progress: EncodeProgressCancel): String
 }

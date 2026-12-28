@@ -190,23 +190,32 @@ object Tokenizer {
 
 /**
  * State of the single raw-file tokenization job started from the Training tab (v1.49.15). It lives
- * outside the screen so a tab switch or an activity recreation still shows the progress line and
- * the Cancel button. One job at a time; the worker in TrainingScreen updates [bytes] and [tokens].
+ * outside the screen so a tab switch or an activity recreation still shows the job status and the
+ * Cancel button. One job at a time; the worker in TrainingScreen updates [bytes] and [tokens] and
+ * ends the job with an outcome. Since v1.49.16 [statusLine] is the text of the Token stream card's
+ * job line (progress, result or error), written only by the screen's refresh().
  */
 object TokenizeJob {
+    const val IDLE = "idle"
+    const val RUNNING = "running"
+    const val DONE = "done"
+    const val CANCELLED = "cancelled"
+    const val FAILED = "failed"
+
     @Volatile var active = false; private set
+    @Volatile var phase = IDLE; private set
     @Volatile var label = ""; private set
     @Volatile var bytes = 0L; private set
     @Volatile var tokens = 0L; private set
     @Volatile var cancelRequested = false; private set
-    /** Note of the last finished job, shown on the Training tab's state line (" · tokenized …"). */
-    @Volatile var lastNote = ""; private set
+    /** Detail of the finished job: tokens, output file and speed for [DONE]; the error for [FAILED]. */
+    @Volatile var note = ""; private set
 
     /** Claims the job for [label]; false when another tokenization job is active. */
     @Synchronized
     fun begin(label: String): Boolean {
         if (active) return false
-        active = true; this.label = label; bytes = 0L; tokens = 0L; cancelRequested = false
+        active = true; phase = RUNNING; this.label = label; bytes = 0L; tokens = 0L; cancelRequested = false; note = ""
         return true
     }
 
@@ -214,11 +223,31 @@ object TokenizeJob {
 
     fun requestCancel() { if (active) cancelRequested = true }
 
-    /** Releases the job; [note] (null keeps the previous note) is the state-line text it leaves. */
+    /**
+     * Releases the job with its outcome ([DONE], [CANCELLED], [FAILED]; [IDLE] clears the line) and
+     * the detail [note] shown after the outcome. [bytes] and [tokens] keep the last progress values.
+     */
     @Synchronized
-    fun end(note: String? = null) {
-        if (note != null) lastNote = note
-        cancelRequested = false
-        active = false
+    fun end(outcome: String = IDLE, note: String = "") {
+        phase = outcome; this.note = note; cancelRequested = false; active = false
+    }
+
+    /** Progress line of the running job: `Tokenizing input.txt: 1.0 MB → 240000 tokens` (+ ` · cancelling…`). */
+    fun runningLine(): String =
+        "Tokenizing $label: ${fmtBytes(bytes)} → $tokens tokens" + (if (cancelRequested) " · cancelling…" else "")
+
+    /**
+     * Text of the Token stream card's job status line: the progress line while a job runs, else the
+     * outcome of the last job, or "" when no job ran since the screen was built:
+     * `Tokenized input.txt: 480812 tokens → input.txt_86849.tokens · parallel, 4 threads, 4364 ms`,
+     * `Tokenization cancelled: big_cancel.txt (4.0 MB read, 900000 tokens)`,
+     * `Tokenization failed: <error>`.
+     */
+    fun statusLine(): String = when {
+        active -> runningLine()
+        phase == DONE -> "Tokenized $label: $note"
+        phase == CANCELLED -> "Tokenization cancelled: $label" + (if (bytes > 0L || tokens > 0L) " (${fmtBytes(bytes)} read, $tokens tokens)" else "")
+        phase == FAILED -> if (note.isEmpty()) "Tokenization failed: $label" else "Tokenization failed: $note"
+        else -> ""
     }
 }
