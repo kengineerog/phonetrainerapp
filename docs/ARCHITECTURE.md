@@ -257,7 +257,7 @@ constants from `AutoPrototype`. No object calls back into the pipeline layer.
   with the v1.22.0 loss-mask rules below,
   `sampleRows`, `sampleMeta`, `sampleSummary`, `longSampleRow`, `longSampleMeta`, `longSampleBlock`,
   `manualLine`, `boundaryHit`, `checkRows`, `budgetName`, `budgetLabel`) and the
-  history lines (`historyLines`, `formatHistory`, private `HISTORY_SHOWN = 6`). The report's
+  history lines (`formatHistory`, `historyHeading`, `historyViewKey`, private `HISTORY_SHOWN = 6`). The report's
   `token stream:` line prints the storage as `microSD` (`saf`), `SAF folder` (`saf_folder`) or
   `internal` (any other value). Inputs: saved data
   from `PrototypeStore`, the live run state (`AutoPrototype.running`, `step`, `progress`,
@@ -408,8 +408,8 @@ ids)` and only the speed delta. The history entry (`historyEntry` in `protohisto
 through `PrototypeFormat.normalizeScale` (since v1.24.0), so an out-of-range stored value shows
 the rate the engine would use; the absent key defaults to 1.0 (no `has` guard needed). Since v1.22.1 all of these normalize
 the stored value through `PrototypeFormat.lossMask` (2..256,000, else 0), like the engine. The history entry (`historyEntry`
-in `protohistory.rs`) stores the same unseen NLL as `evalNll` (−1 when not measured); `historyLines`
-prints it as `eval` (or `–`). `previousLine` and `historyLines` live in `PrototypeReport`;
+in `protohistory.rs`) stores the same unseen NLL as `evalNll` (−1 when not measured); `formatHistory`
+prints it as `eval` (or `–`). `previousLine` and `formatHistory` live in `PrototypeReport`;
 the history file is written by `PrototypeStore` and the entry rule lives in `protohistory.rs`. A run interrupted by process death is reported as
 `interrupted` on the next load (`PrototypeStore.load`).
 
@@ -438,16 +438,14 @@ not re-checked.
 `PrototypeReport.specSummary(spec)` formats the `Native.specJson()` component lines and the
 `vocab · hidden · heads` line for the Dashboard spec card and the report. `otherDetail(r)` is the
 detail text for a saved non-ready result (`error`, `stopped`, `interrupted`, fallback `none`),
-shared by `cardState` and `report`. `historyLines(ctx, max = HISTORY_SHOWN, loaded = null)` uses
-the given array or loads the history and calls the pure `formatHistory(entries, max)` (three
-lines per entry); the card shows the newest 6, the report every saved run (up to 32 since v1.49.26, 12 before). `historyHeading(shown, total)` (v1.49.26) is the Dashboard history label: `RUN HISTORY — newest 6 of 13 runs` when more stored runs exist than the 6 shown, `RUN HISTORY — newest first (N run(s))` when every stored run is shown, `""` for none; `cardState()` stores it in `CardState.historyHeading` (stored count from `PrototypeStore.loadHistory(ctx)`, falling back to the shown count).
+shared by `cardState` and `report`. `cardState()` loads the history once (`PrototypeStore.loadHistory(ctx)`), formats the newest `HISTORY_SHOWN` (6) rows with the pure `formatHistory(entries, 6)` (three lines per entry) and stores the stored count in `CardState.historyTotal` (0 when none; v1.49.27; the preformatted `CardState.historyHeading` and the private `historyLines` wrapper were removed). `report` calls `formatHistory(hist, hist.length())` and prints every stored run (up to 32 since v1.49.26, 12 before). `historyHeading(shown, total)` (v1.49.26) builds the Dashboard history label from `history.size` and `historyTotal`: `RUN HISTORY — newest 6 of 13 runs` when more stored runs exist than the 6 shown, `RUN HISTORY — newest first (N run(s))` when every stored run is shown, `""` for none. `historyViewKey(heading, rows)` (v1.49.27) = `heading|row|row…` is the redraw key of the history block in `DashboardScreen.refreshAuto`, so a heading change with the same rows rebuilds it.
 
 `PrototypeReport.report(ctx)` builds the plain-text report from saved files and native spec data
 only: app and device header (`ReportEnv.app(ctx)` / `ReportEnv.device()` since v1.46.1: `PackageManager`, `Build`, `SUPPORTED_ABIS`; plus time),
 `Native.specJson()` with `specSummary`, the saved result (for `running` the live `step` /
 `progress`; for non-ready results `otherDetail`; a fixed sentence when no result is saved), the
 automatic checks, samples, the saved manual check and `RUN HISTORY` from
-`PrototypeStore.loadHistory` + `historyLines(ctx, n, history)`. `DashboardScreen.showReport()`
+`PrototypeStore.loadHistory` + `formatHistory(hist, hist.length())`. `DashboardScreen.showReport()`
 shows it in an `AlertDialog` with a selectable monospace `TextView` in a `ScrollView` and Copy
 (`ClipboardManager.setPrimaryClip`), Share (`ACTION_SEND` `text/plain` chooser) and Close; the
 report is built when the dialog opens and changes no state.

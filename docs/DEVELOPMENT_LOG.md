@@ -5,6 +5,96 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.27: history redraw key, single owner for the stored run count
+
+### 1. What problem or opportunity was identified
+The v1.49.26 audit left two code notes on the Dashboard run-history block. First, the
+redraw key `hSig` in `DashboardScreen.refreshAuto` was `cs.history.joinToString("|")` and did
+not include the heading, so a history file change that left the six formatted rows identical
+(for example an external trim from 13 to 7 entries) would keep the old `RUN HISTORY — newest
+6 of 13 runs` heading on screen. Second, `CardState.history` and the preformatted
+`CardState.historyHeading` string were filled separately in `cardState()`, which also read
+the history file a second time (`historyLines` loaded it, then `loadHistory` was called again
+for the stored count). This round puts the heading into the redraw key, makes `historyTotal`
+the single stored-count field and reads the file once.
+
+### 2. What was investigated
+`PrototypeReport.kt` (`CardState`, `cardState`, `historyLines`, `historyHeading`, `report`),
+`DashboardScreen.kt` (`refreshAuto` history block, `historySig`), `PrototypeStore.loadHistory`
+(returns an empty array when no file and no seeded result), the v1.49.26 tests
+(`historyHeadingNamesTheShownAndStoredRuns`) and the docs that named `historyLines` or
+`CardState.historyHeading` (ARCHITECTURE, PROJECT_STATUS, README, TESTING, DEVELOPMENT_LOG).
+
+### 3. What changes were implemented
+- `PrototypeReport.kt` (500 lines, was 494): `CardState.historyHeading: String = ""` is
+  replaced by `historyTotal: Int = 0` (KDoc: stored run count behind `history`). `cardState()`
+  loads the history once: `val history = runCatching { PrototypeStore.loadHistory(ctx) }
+  .getOrNull()`, `val rows = if (history == null) emptyList() else formatHistory(history,
+  HISTORY_SHOWN)`, `val histTotal = history?.length() ?: 0`; the ready branch passes `rows`,
+  `histTotal` positionally, the other four branches by name. `report()` calls
+  `formatHistory(hist, hn)` directly inside `if (hist != null && hist.length() > 0)`. The
+  private `historyLines` wrapper is removed. New pure `historyViewKey(heading, rows): String`
+  = `heading + "|" + rows.joinToString("|")`.
+- `DashboardScreen.kt` (625 lines, was 624): `val hh = PrototypeReport.historyHeading(
+  cs.history.size, cs.historyTotal)`; `val hSig = PrototypeReport.historyViewKey(hh,
+  cs.history)`; the history label uses `hh`.
+- `PrototypeTextTest.kt` (1,205 lines, was 1,188): +1 test
+  `historyViewKeyIncludesTheHeading` (same rows with headings `newest 6 of 13 runs` vs
+  `newest 6 of 7 runs` differ; same heading and rows are equal; the key text is the heading
+  then the rows; `newest first (3 runs)` vs `newest 3 of 4 runs` with the same three rows
+  differ); new import `org.junit.Assert.assertNotEquals`. 77 → 78 tests.
+- `app/build.gradle.kts`: versionCode 113, versionName 1.49.27; `dist/IMA-Trainer-1.49.27.apk`.
+
+### 4. Which files and components were affected
+Kotlin: `PrototypeReport.kt`, `DashboardScreen.kt`; test `PrototypeTextTest.kt`;
+`app/build.gradle.kts`; `dist/IMA-Trainer-1.49.27.apk`; docs. No Rust, engine, tokenizer,
+storage or format change (all native libraries byte-identical to v1.49.26).
+
+### 5. Why the chosen implementation was appropriate
+`historyHeading(shown, total)` and `formatHistory(arr, max)` are already pure and tested; the
+only missing piece was a pure key that includes both. `historyViewKey` puts the heading in
+front of the rows, so the Dashboard keeps one string compare per tick and the rule is covered
+by a host test (it stays green only while the key includes the heading). Replacing the
+preformatted heading with `historyTotal` removes the second, hand-kept field and the second
+`loadHistory` read: `cardState` loads the array once and passes the count; the Dashboard
+derives the heading at the render site. Removing the one-line `historyLines` wrapper lets the
+report call `formatHistory` with the array it already has.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 85 passed, 0 failed (no
+  Rust file changed; `libima_core.so` unchanged: arm64-v8a 782,712 B `39cf78a7…`, x86_64
+  879,656 B `97842837…`, 104 exports each).
+- Host JVM: 270 tests in 34 classes, 0 failed (`PrototypeTextTest` 78, `TokenizeJobTest` 15,
+  `ExperimentReportTest` 12, `ConfigSplitIndexTest` 12, `PrototypeStoreTest` 10,
+  `TokenStreamsTest` 10, `CoreHistoryTest` 8, `FmtBytesTest` 4, `DownloadTextTest` 4).
+- Build 559: `./gradlew --no-daemon testDebugUnitTest assembleRelease`. First run: BUILD
+  SUCCESSFUL in 3m 7s, EXIT=0, `grep -c 'warning'` = 0, `grep -c '^w: '` = 0.
+- APK: 12,649,141 B, SHA-256 `d053616bf659a40f7c4ed397053acfb947e53163b8676f2fce95742374fcc74b`, versionCode 113 / 1.49.27, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.26; `AndroidManifest.xml`,
+  `classes.dex` (9,038,332 B, was 9,038,568), `assets/dexopt/baseline.prof` (2,446 B, content
+  differs), `META-INF/version-control-info.textproto` differ; `libima_core.so`,
+  `libima_engine.so` and `libima_tokenizer.so` byte-identical to v1.49.26.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.26 with its data): the AVD held v1.49.26 (versionCode 112) and its data (latest valid checkpoint proto_1228_014317, 2,501 tokens trained; data stream input.txt_72666.tokens 480,812 tokens; vocabulary 11,262 tokens); boot 60 s; the script's launch dialog loop tapped `Close app` three times on dialogs at cold start (the log does not record the process name), then the next launch opened the app and the Settings tab opened on attempt 1; the network was up this time, so the v1.49.26 launch check at 2026-12-28 02:16:34 downloaded the v1.49.27 APK (`Installed: v1.49.26 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.27 downloaded (12.1 MB, SHA-256 verified). Tap Install update.` / `Last check: 2026-12-28 02:16:34`; the first Settings read already showed the ready text, so the `Downloading` state was not observed), Check now at 02:18:45 read `Update v1.49.27 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.` (cached, no new download); the runner then installed the released APK with `adb install -r` (`Performing Streamed Install` / `Success`; the `Install update` button itself was not tapped); afterwards `versionCode=113 minSdk=29 targetSdk=36`, `versionName=1.49.27`; the v1.49.27 launch check at 02:18:58 read `Installed: v1.49.27 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.27 (latest release: v1.49.27).` / `Last check: 2026-12-28 02:18:58` and Check now at 02:20:16 the same text with `Last check: 2026-12-28 02:20:16`; Hardware card: `Computed by the Rust core: ima_core 0.23.0 (Rust).`; the Start mode was `continue from a checkpoint` (kept from the previous session; the script picked the Quick budget only), so the run continued from proto_1228_014317: 32 chunks · 497 tokens of max 512 (a chunk ended early at EOS), starts at token 2,501, READY at 159 s, 3.96 tok/s, 3967 ms/chunk, checkpoint `proto_1228_022253` (2,998 tokens trained), unseen NLL 8.873 on the 128 tokens after the trained part (token 2,998), card and report probe line `probe: same 128 tokens at token 3,013: NLL 8.880 before training → 8.993 after (0.112 higher)`, card and report `vs previous Quick run (32 chunks): next-token loss +0.033 · loss EMA +0.462 · top-1 accuracy +2.8% · unseen NLL −0.086 · probe gain +0.156 · speed +0.18 tok/s`; Dashboard history before the run (13 stored runs): heading `RUN HISTORY — newest 6 of 13 runs`, rows #1–#6 from `#1  12-28 01:45 · Quick 32 chunks · from proto_1228_004824 (2,004 tokens before)` to `#6  12-27 22:50 · Quick 32 chunks · fresh weights`; after the run (14 stored runs): heading `RUN HISTORY — newest 6 of 14 runs`, #1 `#1  12-28 02:25 · Quick 32 chunks · from proto_1228_014317 (2,501 tokens before)` / `497 tokens · EMA 15.781 · next 9.111 · top-1 4.8% · eval 8.873` / `3.96 tok/s · proto_1228_022253 · loss masked to 11,262 ids · probe 8.880→8.993`, #2–#6 as before (probe notes on #2–#4, none on #5–#6); the report (opened with `Report (view, copy, share)` after 6 swipes) was 6,302 chars / 106 lines, `RUN HISTORY (newest first, 14 runs)`, and listed all 14 rows (#14 `proto_1227_170825`, 12-27 17:10, still stored); the crash buffer held 0 lines.
+
+### 7. Results
+v1.49.27 released: commit `712c850`, tag `v1.49.27`, release id `500674596`. The
+history heading is derived at the Dashboard from `history.size` and `CardState.historyTotal`
+and is part of the history block's redraw key (`historyViewKey`); `cardState` reads the
+history file once; the report uses `formatHistory` directly; `PrototypeTextTest` has 78 tests.
+
+### 8. What remains unresolved
+- The redraw-key rule is host-tested through `historyViewKey`; the device run shows the
+  heading before and after a normal run (rows and heading change together), not a
+  heading-only change (external trim with identical rows) — no in-app flow does that.
+- Priority 1 (physical phone), 2 (a learning lever beyond the current 1-bit prototype) and 3
+  (the declared-tensor list) remain open; the Android emulator runs x86_64 under translation,
+  and arm64 and a physical phone were not tested.
+- As before: the `Install update` button and the system installer screen (installed with
+  `adb install -r`), the ANR dialog's process name and the remaining not-exercised paths
+  listed in TESTING were not exercised.
+
+---
+
 ## 2026-12-28 — v1.49.26: 32-run history, stored count in the Dashboard heading, probe helper cleanup
 
 ### 1. What problem or opportunity was identified
