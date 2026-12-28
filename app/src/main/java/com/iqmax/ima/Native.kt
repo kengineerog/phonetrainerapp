@@ -29,9 +29,9 @@ object Native {
 }
 
 /**
- * Progress callback for the parallel Rust file encoder (v1.49.15): bytes read, text tokens written.: return `false` from
- * [onProgress] to stop the encode; the encoder then removes its `.tmp` file and returns
- * `{"ok":false,"error":"cancelled"}`.
+ * Progress callback for the parallel Rust file encoder (v1.49.15): [onProgress] receives the bytes
+ * read and the text tokens written. Return `false` to stop the encode; the encoder then removes
+ * its `.tmp` file and returns `{"ok":false,"error":"cancelled"}`.
  */
 interface EncodeProgressCancel {
     fun onProgress(read: Long, written: Long): Boolean

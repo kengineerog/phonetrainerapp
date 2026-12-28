@@ -3,25 +3,34 @@ package com.iqmax.ima
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
  * Host tests of the Training-tab tokenization job state [TokenizeJob] (v1.49.15; status line text
- * since v1.49.16): one job at a time, progress values, the cancel request, the outcome stored on
- * `end` and the text of the job status line in the Token stream card. No native code is loaded.
+ * since v1.49.16; typed phases, text-token unit and the file name in the failure line since
+ * v1.49.17): one job at a time, progress values, the cancel request, the outcome stored on `end`
+ * and the text of the job status line in the Token stream card. No native code is loaded.
  * The encoder side of cancel (progress callback returns false, `.tmp` removed, `Err("cancelled")`)
  * is tested in `tokenizer/src/lib.rs` `stream_tests::cancelled_encode_stops_and_removes_partial_tmp`.
  */
 class TokenizeJobTest {
+    @Before
+    fun reset() { TokenizeJob.end() }
+
+    private fun beginJob(label: String) {
+        assertTrue(TokenizeJob.begin(label))
+        assertTrue(TokenizeJob.active)
+        assertEquals(TokenizeJob.Phase.RUNNING, TokenizeJob.phase)
+    }
+
     @Test
     fun beginClaimsTheJobOnceAndClearsTheLastResult() {
-        TokenizeJob.end()
         assertFalse(TokenizeJob.active)
-        assertEquals(TokenizeJob.IDLE, TokenizeJob.phase)
-        assertTrue(TokenizeJob.begin("input.txt"))
-        assertTrue(TokenizeJob.active)
-        assertEquals(TokenizeJob.RUNNING, TokenizeJob.phase)
+        assertEquals(TokenizeJob.Phase.IDLE, TokenizeJob.phase)
+        beginJob("input.txt")
         assertEquals("input.txt", TokenizeJob.label)
         assertEquals(0L, TokenizeJob.bytes)
         assertEquals(0L, TokenizeJob.tokens)
@@ -35,29 +44,34 @@ class TokenizeJobTest {
         assertEquals(123456L, TokenizeJob.tokens)
         TokenizeJob.requestCancel()
         assertTrue(TokenizeJob.cancelRequested)
-        TokenizeJob.end(TokenizeJob.DONE, "123456 tokens → input_1.tokens")
+        TokenizeJob.end(TokenizeJob.Phase.DONE, "123456 text tokens → input_1.tokens")
         assertFalse(TokenizeJob.active)
         assertFalse(TokenizeJob.cancelRequested)
-        assertEquals(TokenizeJob.DONE, TokenizeJob.phase)
-        assertEquals("123456 tokens → input_1.tokens", TokenizeJob.note)
+        assertEquals(TokenizeJob.Phase.DONE, TokenizeJob.phase)
+        assertEquals("123456 text tokens → input_1.tokens", TokenizeJob.note)
         // The next job starts clean: RUNNING, no cancel flag, zero progress, no old note.
-        assertTrue(TokenizeJob.begin("second.txt"))
-        assertEquals(TokenizeJob.RUNNING, TokenizeJob.phase)
+        beginJob("second.txt")
         assertEquals("second.txt", TokenizeJob.label)
         assertEquals(0L, TokenizeJob.bytes)
         assertEquals(0L, TokenizeJob.tokens)
         assertEquals("", TokenizeJob.note)
         assertFalse(TokenizeJob.cancelRequested)
-        TokenizeJob.end()
+    }
+
+    @Test
+    fun beginNeedsAFileName() {
+        assertThrows(IllegalArgumentException::class.java) { TokenizeJob.begin("") }
+        assertEquals(TokenizeJob.Phase.IDLE, TokenizeJob.phase)
+        assertFalse(TokenizeJob.active)
+        assertEquals("", TokenizeJob.label)
     }
 
     @Test
     fun cancelRequestNeedsAnActiveJob() {
-        TokenizeJob.end()
         assertFalse(TokenizeJob.active)
         TokenizeJob.requestCancel()
         assertFalse("an idle job cannot be cancelled", TokenizeJob.cancelRequested)
-        assertTrue(TokenizeJob.begin("x.txt"))
+        beginJob("x.txt")
         TokenizeJob.requestCancel()
         assertTrue(TokenizeJob.cancelRequested)
         TokenizeJob.end()
@@ -65,72 +79,86 @@ class TokenizeJobTest {
     }
 
     @Test
+    fun endRefusesTheRunningPhase() {
+        beginJob("x.txt")
+        TokenizeJob.progress(4096L, 900L)
+        assertThrows(IllegalArgumentException::class.java) { TokenizeJob.end(TokenizeJob.Phase.RUNNING) }
+        // The job is still running and keeps its progress and note.
+        assertTrue(TokenizeJob.active)
+        assertEquals(TokenizeJob.Phase.RUNNING, TokenizeJob.phase)
+        assertEquals(4096L, TokenizeJob.bytes)
+        assertEquals(900L, TokenizeJob.tokens)
+        assertEquals("", TokenizeJob.note)
+        assertEquals("Tokenizing x.txt: 4.0 KB → 900 text tokens", TokenizeJob.statusLine())
+    }
+
+    @Test
     fun runningLineShowsProgressAndTheCancelRequest() {
-        TokenizeJob.end()
-        assertTrue(TokenizeJob.begin("big_cancel.txt"))
-        assertEquals("Tokenizing big_cancel.txt: 0 B → 0 tokens", TokenizeJob.runningLine())
-        assertEquals("Tokenizing big_cancel.txt: 0 B → 0 tokens", TokenizeJob.statusLine())
+        beginJob("big_cancel.txt")
+        assertEquals("Tokenizing big_cancel.txt: 0 B → 0 text tokens", TokenizeJob.statusLine())
         TokenizeJob.progress(1048576L, 480812L)
-        assertEquals("Tokenizing big_cancel.txt: 1.0 MB → 480812 tokens", TokenizeJob.runningLine())
+        assertEquals("Tokenizing big_cancel.txt: 1.0 MB → 480812 text tokens", TokenizeJob.statusLine())
         TokenizeJob.requestCancel()
-        assertEquals("Tokenizing big_cancel.txt: 1.0 MB → 480812 tokens · cancelling…", TokenizeJob.runningLine())
-        assertEquals(TokenizeJob.runningLine(), TokenizeJob.statusLine())
-        TokenizeJob.end()
+        assertEquals("Tokenizing big_cancel.txt: 1.0 MB → 480812 text tokens · cancelling…", TokenizeJob.statusLine())
     }
 
     @Test
     fun statusLineIsEmptyWhenIdleOrCleared() {
-        TokenizeJob.end()
         assertEquals("", TokenizeJob.statusLine())
-        assertTrue(TokenizeJob.begin("a.txt"))
+        beginJob("a.txt")
         TokenizeJob.progress(2048L, 5L)
-        TokenizeJob.end(TokenizeJob.DONE, "5 tokens → a_1.tokens")
+        TokenizeJob.end(TokenizeJob.Phase.DONE, "5 text tokens → a_1.tokens")
         assertNotEquals("", TokenizeJob.statusLine())
-        // end() with no outcome clears the line (used by the tests; the app always sets an outcome).
+        // end() with no outcome clears the line and the job text (used by the tests and @Before;
+        // the app always sets an outcome).
         TokenizeJob.end()
         assertEquals("", TokenizeJob.statusLine())
         assertEquals("", TokenizeJob.note)
+        assertEquals("", TokenizeJob.label)
+        assertEquals(0L, TokenizeJob.bytes)
+        assertEquals(0L, TokenizeJob.tokens)
+        assertEquals(TokenizeJob.Phase.IDLE, TokenizeJob.phase)
     }
 
     @Test
     fun statusLineShowsTheDoneResult() {
-        TokenizeJob.end()
-        assertTrue(TokenizeJob.begin("input.txt"))
+        beginJob("input.txt")
         TokenizeJob.progress(1153433L, 480812L)
-        TokenizeJob.end(TokenizeJob.DONE, "480812 tokens → input.txt_86849.tokens · parallel, 4 threads, 4364 ms")
-        assertEquals("Tokenized input.txt: 480812 tokens → input.txt_86849.tokens · parallel, 4 threads, 4364 ms",
+        TokenizeJob.end(TokenizeJob.Phase.DONE, "480812 text tokens → input.txt_86849.tokens · parallel, 4 threads, 4364 ms")
+        assertEquals("Tokenized input.txt: 480812 text tokens → input.txt_86849.tokens · parallel, 4 threads, 4364 ms",
             TokenizeJob.statusLine())
         // Streaming encoder result (no "parallel, N threads" part).
-        assertTrue(TokenizeJob.begin("test.csv"))
+        beginJob("test.csv")
         TokenizeJob.progress(9331L, 9331L)
-        TokenizeJob.end(TokenizeJob.DONE, "9331 tokens → test.csv_9331.tokens")
-        assertEquals("Tokenized test.csv: 9331 tokens → test.csv_9331.tokens", TokenizeJob.statusLine())
+        TokenizeJob.end(TokenizeJob.Phase.DONE, "9331 text tokens → test.csv_9331.tokens")
+        assertEquals("Tokenized test.csv: 9331 text tokens → test.csv_9331.tokens", TokenizeJob.statusLine())
     }
 
     @Test
     fun statusLineShowsCancelledWithTheProgressReached() {
-        TokenizeJob.end()
-        assertTrue(TokenizeJob.begin("big_cancel.txt"))
+        beginJob("big_cancel.txt")
         TokenizeJob.progress(4194304L, 1048576L)
         TokenizeJob.requestCancel()
-        TokenizeJob.end(TokenizeJob.CANCELLED)
-        assertEquals("Tokenization cancelled: big_cancel.txt (4.0 MB read, 1048576 tokens)", TokenizeJob.statusLine())
+        TokenizeJob.end(TokenizeJob.Phase.CANCELLED)
+        assertEquals("Tokenization cancelled: big_cancel.txt (4.0 MB read, 1048576 text tokens)", TokenizeJob.statusLine())
         // Cancelled before the first progress report: the name only.
-        assertTrue(TokenizeJob.begin("x.txt"))
-        TokenizeJob.end(TokenizeJob.CANCELLED)
+        beginJob("x.txt")
+        TokenizeJob.end(TokenizeJob.Phase.CANCELLED)
         assertEquals("Tokenization cancelled: x.txt", TokenizeJob.statusLine())
     }
 
     @Test
-    fun statusLineShowsTheFailureText() {
-        TokenizeJob.end()
-        assertTrue(TokenizeJob.begin("x.txt"))
-        TokenizeJob.end(TokenizeJob.FAILED, "open failed: EACCES")
-        assertEquals("Tokenization failed: open failed: EACCES", TokenizeJob.statusLine())
+    fun statusLineShowsTheFailureTextWithTheFileName() {
+        beginJob("x.txt")
+        TokenizeJob.end(TokenizeJob.Phase.FAILED, "open failed: EACCES")
+        assertEquals("Tokenization failed: x.txt: open failed: EACCES", TokenizeJob.statusLine())
         // No error text: the source name tells which file failed.
-        assertTrue(TokenizeJob.begin("y.txt"))
-        TokenizeJob.end(TokenizeJob.FAILED)
+        beginJob("y.txt")
+        TokenizeJob.end(TokenizeJob.Phase.FAILED)
         assertEquals("Tokenization failed: y.txt", TokenizeJob.statusLine())
-        TokenizeJob.end()
+        // An error that names another file keeps both: the job's file first, then the error text.
+        beginJob("z.txt")
+        TokenizeJob.end(TokenizeJob.Phase.FAILED, "cannot create z.txt_123.tokens on the storage folder")
+        assertEquals("Tokenization failed: z.txt: cannot create z.txt_123.tokens on the storage folder", TokenizeJob.statusLine())
     }
 }

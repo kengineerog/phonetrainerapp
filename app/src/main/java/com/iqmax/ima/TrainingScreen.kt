@@ -380,8 +380,9 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                     act.runOnUiThread {
                         val via = if (res.has("threads")) String.format(" · parallel, %d threads, %.0f ms", res.optInt("threads"), res.optDouble("ms", 0.0)) else ""
                         // v1.49.16: the job result goes to the Token stream card's job line (TokenizeJob).
-                        TokenizeJob.end(TokenizeJob.DONE, "${res.optLong("tokens")} tokens → $outName$via")
-                        act.toast("Tokenized: ${res.optLong("tokens")} tokens → $outName$via" + (if (outDoc != null) " on " + safTarget.label else ""))
+                        // v1.49.17: the count is text tokens (the stream adds the markers).
+                        TokenizeJob.end(TokenizeJob.Phase.DONE, "${res.optLong("tokens")} text tokens → $outName$via")
+                        act.toast("Tokenized: ${res.optLong("tokens")} text tokens → $outName$via" + (if (outDoc != null) " on " + safTarget.label else ""))
                         // Pass the key of the new stream itself (path or URI), not its name: an
                         // internal file and a microSD file can share a name (v1.30.1).
                         refreshTokens(if (outFile != null) outFile.absolutePath else outDoc!!.uri.toString())
@@ -391,10 +392,10 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                     val msg = t.message ?: t.toString()
                     act.runOnUiThread {
                         if (msg == Tokenizer.CANCELLED) {
-                            TokenizeJob.end(TokenizeJob.CANCELLED)
+                            TokenizeJob.end(TokenizeJob.Phase.CANCELLED)
                             act.toast("Tokenization cancelled")
                         } else {
-                            TokenizeJob.end(TokenizeJob.FAILED, msg)
+                            TokenizeJob.end(TokenizeJob.Phase.FAILED, msg)
                             act.toast("Tokenization failed: $msg")
                         }
                         refreshTokens()
