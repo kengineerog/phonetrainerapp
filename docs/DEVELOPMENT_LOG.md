@@ -91,6 +91,14 @@ train_after_lines=True train_after_hists=True exp=True ok=True`.
   device; `ChartTextTest` covers `1 point, …` and `no data yet`.
 - Priority 1 (physical phone), 2 (a learning lever beyond the current 1-bit prototype) and 3
   (the declared-tensor list) remain open; arm64 and a physical phone were not tested.
+- The v1.49.35 audit named these items and they are left for a later round: the histogram row
+  text has two owners (`BarHistView.onDraw` and `ChartText.bars` repeat the label fallback, total
+  rule and `%d (%.0f%%)`), the histogram headings are written twice in `TrainingScreen.kt`
+  (label + title), all-zero histograms announce five `0 (0%)` rows instead of `no data yet`, the
+  Experiments chart text names no metric (`arm A: …`), and non-finite series values pass through
+  raw. Fixed by the audit pass (no behaviour change; compiled, released APK unchanged): the two
+  dead `?: series[0]` fallbacks in `ChartText.line` are gone and `ChartText` has a decision row in
+  `RUST_MIGRATION.md` (stays Kotlin).
 - The v1.49.34 audit's notes remain open: routing the 40 direct `String.format(Locale.US, …)`
   calls in `Auto.kt`, `PrototypeCard`, `PrototypeFormat`, `PrototypeHistoryText` and
   `ExperimentReport` and the two `"%02x".format(it)` calls through `fmtUs`, the six other

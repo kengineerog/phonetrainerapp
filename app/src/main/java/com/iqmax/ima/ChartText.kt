@@ -27,8 +27,8 @@ object ChartText {
         val title = name.ifEmpty { "Line chart" }
         if (series.isEmpty()) return "$title: no data yet"
         if (series.size == 1) return "$title: 1 point, " + fmtUs("%.3f", series[0])
-        val mn = series.minOrNull() ?: series[0]
-        val mx = series.maxOrNull() ?: series[0]
+        val mn = series.minOrNull()!!
+        val mx = series.maxOrNull()!!
         return "$title: ${series.size} points, last ${fmtUs("%.3f", series.last())}, " +
             "min ${fmtUs("%.3f", mn)}, max ${fmtUs("%.3f", mx)}"
     }
