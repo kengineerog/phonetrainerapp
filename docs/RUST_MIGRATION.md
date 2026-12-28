@@ -7,12 +7,12 @@ rewrite. Kotlin stays where Android needs it (UI, navigation, lifecycle, permiss
 pickers, SharedPreferences glue, foreground service). Core logic moves to Rust in small,
 tested steps, one step per release, with parity tests and measurements before any claim.
 
-## Where the code is (v1.49.36)
+## Where the code is (v1.49.37)
 
 | Part | Language | Size | Runs on | Built by |
 |---|---|---|---|---|
-| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 52 files, 10,421 lines | ART (JVM) | Gradle |
-| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 35 files, 6,269 lines, 286 tests | Desktop JVM (Gradle) | Gradle |
+| UI, screens, lifecycle, Android glue (`app/src/main/java/com/iqmax/ima/*.kt`) | Kotlin | 52 files, 10,460 lines | ART (JVM) | Gradle |
+| Host JVM unit tests (`app/src/test/java/com/iqmax/ima/*.kt`) | Kotlin | 35 files, 6,310 lines, 288 tests | Desktop JVM (Gradle) | Gradle |
 | Rust core (`appcore/`: `src/lib.rs`, `src/bridge.rs`, `src/hash.rs`, `src/hf.rs`, `src/hfmeta.rs`, `src/prefs.rs`, `src/forms.rs`, `src/download.rs`, `src/configsplit.rs`, `src/restoreindex.rs`, `src/streamidentity.rs`, `src/jsonfields.rs`, `src/netupdate.rs`, `src/protohistory.rs`, `src/protoeval.rs`, `src/protoformat.rs`, `src/protostream.rs`, `src/protoreport.rs`, `examples/bench.rs`; benchmarks `tools/CoreBench.java` JNI and `tools/HashBench.java`, `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java`, `tools/FormsBench.java` Java baselines) | Rust | 8,223 lines + 416-line bench, 407/86/84/191/146/245-line Java harnesses | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Rust tokenizer (`tokenizer/`: byte-level BPE, trainer, streaming encode, host CLI) | Rust | 1,364 lines | arm64-v8a, x86_64, host | `cargo` (Android libs prebuilt into `jniLibs`) |
 | Binary engine (`engine/src/*.cpp`, `engine/include/ima/*.hpp`) | C++17 | 9 sources + 7 headers, 5,388 lines | arm64-v8a, x86_64, host | CMake/NDK (prebuilt into `jniLibs`) |
@@ -1498,6 +1498,18 @@ and 4.1×; the small inputs were 9-18× pure (noisy); the step is for one core i
   Windows (57 on Unix hosts), Kotlin 47 files / 9332 lines with 196 tests in 26 classes
   (`UpdateCacheTest` 6 tests, `UpdateVersionTest` 5 tests); libraries 692,328 / 774,336 B; APK
   12,548,397 B; stored data and formats unchanged.
+* v1.49.37 (`ChartText.hasBars` / `allFinite` and the words `NO_DATA` / `NOT_FINITE` drawn by the views,
+  the one name `LOSS_NEXT_TITLE`) changes no Rust file: `ima_core` stays 0.23.0, 104 JNI exports,
+  `libima_core.so` 782,712 / 879,656 B unchanged, 85 Rust tests on Windows (run in v1.49.30), Rust
+  core 8,223 lines. Kotlin 52 files / 10,460 lines (was 52 / 10,424) with 288 tests in 35 classes
+  (`ChartTextTest` 9), tests 35 files / 6,310 lines (was 35 / 6,277); the native libraries in the APK
+  are byte-identical to v1.49.36; stored data and formats unchanged.
+* v1.49.37 (`ChartText.hasBars` / `allFinite` and the words `NO_DATA` / `NOT_FINITE` drawn by the views,
+  the one name `LOSS_NEXT_TITLE`) changes no Rust file: `ima_core` stays 0.23.0, 104 JNI exports,
+  `libima_core.so` 782,712 / 879,656 B unchanged, 85 Rust tests on Windows (run in v1.49.30), Rust
+  core 8,223 lines. Kotlin 52 files / 10,460 lines (was 52 / 10,424) with 288 tests in 35 classes
+  (`ChartTextTest` 9), tests 35 files / 6,310 lines (was 35 / 6,277); the native libraries in the APK
+  are byte-identical to v1.49.36; stored data and formats unchanged.
 * v1.49.36 (`ChartText.rowLabel` / `rowValue` as the one histogram row rule, `no data yet` for a zero
   total, `not a finite value` for non-finite series values, Experiments title `loss next-token per
   chunk`) changes no Rust file: `ima_core` stays 0.23.0, 104 JNI exports, `libima_core.so` 782,712 /

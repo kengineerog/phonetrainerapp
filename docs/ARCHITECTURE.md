@@ -62,7 +62,7 @@ app/src/main/java/com/iqmax/ima/
   StreamIdentity.kt         StreamIdentity: token-stream fingerprint (name, bytes, tokens, SHA-256) and the checkpoint sidecar stream.json; since v1.36.0 `hash(File)` uses the Rust core file hash; since v1.45.0 `parse` / `toJson` of the sidecar use the Rust core
   ConfigSplit.kt            ConfigSplitIndex: dataset config/split resolver, thin wrapper over the Rust core (v1.43.0)
   Ui.kt                     Palette, reusable views, LineChartView, BarHistView, spinner helpers; fmtUs / fmtBytes (Locale.US number text, v1.49.34)
-  ChartText.kt              screen-reader text of the charts: line(name, series), bars(name, labels, values), rowLabel, rowValue (v1.49.35; rowLabel / rowValue also drawn by BarHistView, v1.49.36)
+  ChartText.kt              chart rules and text: line(name, series), bars(name, labels, values), rowLabel, rowValue, row, hasBars, allFinite, NO_DATA, NOT_FINITE, LOSS_NEXT_TITLE (v1.49.35; shared row text v1.49.36; drawn edge states and one loss title v1.49.37)
   MainActivity.kt           Screen base class, 8-tab activity, 1.5 s refresh ticker, SAF pickers
   DashboardScreen.kt        Dashboard screen
   DatasetsScreen.kt         Datasets screen
@@ -719,6 +719,14 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   Since v1.49.36 `BarHistView.onDraw` calls `ChartText.rowLabel` / `rowValue` (one row rule), a zero
   total reads `no data yet`, a non-finite series value reads `not a finite value`, the Training
   histogram headings are one literal each, and the Experiments chart title is `loss next-token per chunk`.
+  Since v1.49.37 both views draw through `ChartText` rules too: `BarHistView.onDraw` draws `NO_DATA`
+  when `hasBars` is false, `LineChartView.onDraw` draws `NOT_FINITE` when `allFinite` is false, and
+  `LOSS_NEXT_TITLE` (`next-token loss per chunk`) is the title of the loss charts on Dashboard,
+  Training and Experiments.
+  Since v1.49.37 both views draw through `ChartText` rules too: `BarHistView.onDraw` draws `NO_DATA`
+  when `hasBars` is false, `LineChartView.onDraw` draws `NOT_FINITE` when `allFinite` is false, and
+  `LOSS_NEXT_TITLE` (`next-token loss per chunk`) is the title of the loss charts on Dashboard,
+  Training and Experiments.
 * `appcore/src/configsplit.rs` (v1.43.0, audit fixes v1.43.1): `Pattern { path, config, split }`,
   `patterns_from_fields` (flat triples), `normalize` (non-empty, first position kept),
   `fixed_fields` (`[config count, configs…, split count, splits…]`), `is_data_name`, `label`,
