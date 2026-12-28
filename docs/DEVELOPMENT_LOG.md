@@ -114,8 +114,9 @@ fresh Quick run and a Train more pass (see §6). No change to the engine, tokeni
   evaluation; the fresh-weights before score is a real measurement of the deterministic
   starting weights, not a theoretical uniform value.
 - When the unseen window and the probe window differ (a chunk ended early at EOS) the probe
-  costs one more forward pass; that path and a probe error (`probe: not measured`) are
-  host-tested only unless the device check shows them.
+  costs one more forward pass; the device check's Train more pass took that path (498 tokens,
+  probe window token 1,024, unseen window token 1,010), while a probe error (`probe: not
+  measured`) is host-tested only.
 - As before: the ` · cancelling…` job-line suffix, the automatic run's Stop during its
   tokenize step, the SAF streaming cancel path, the delete-flow toasts and tapping `Install
   update` through the system installer are host-tested or code-reviewed only.

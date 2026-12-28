@@ -256,7 +256,7 @@ Kotlin object `CoreNative.kt`):
   the run scores the tokens that start at the planned trained end on the starting weights
   before training and on the trained session at the end (the after score is the unseen
   evaluation itself when both cover the same window), and the card and the report print
-  `probe: same 128 tokens at token 512: NLL 9.318 before training → 9.015 after (0.303 lower)`
+  `probe: same 128 tokens at token 512: NLL 10.039 before training → 9.015 after (1.024 lower)`
   after the unseen line (`probe: not measured: <why>` when it cannot run). A forward pass only,
   with the training vocabulary mask; it shows the run's own learning gain on one fixed
   window. `PrototypeTextTest` 72 tests (+4), 264 JVM tests in 34 classes, Rust core unchanged
