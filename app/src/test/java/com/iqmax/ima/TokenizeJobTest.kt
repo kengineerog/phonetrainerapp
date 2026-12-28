@@ -13,7 +13,8 @@ import org.junit.Test
  * since v1.49.16; typed phases, text-token unit and the file name in the failure line since
  * v1.49.17; one [TokenizeJob.State] snapshot, ignores progress/cancel after the end and the
  * [TokenizeJob.doneNote] helper since v1.49.18; `statusLine(state)` since v1.49.19; source size
- * in the running line since v1.49.20): one job at a time, progress values, the cancel request,
+ * in the running line since v1.49.20; the `isRunning(state)` rule since v1.49.21): one job at a
+ * time, progress values, the cancel request,
  * the outcome stored on `end`, the text of the job status line in the Token stream card and the
  * text of a captured snapshot. No native code is loaded.
  * The encoder side of cancel (progress callback returns false, `.tmp` removed, `Err("cancelled")`)
@@ -74,6 +75,22 @@ class TokenizeJobTest {
         assertEquals(TokenizeJob.Phase.IDLE, s.phase)
         assertFalse(TokenizeJob.active)
         assertEquals("", s.label)
+    }
+
+    @Test
+    fun isRunningIsTrueOnlyForTheRunningPhase() {
+        for (p in TokenizeJob.Phase.values()) {
+            val s = TokenizeJob.State(phase = p, label = "input.txt", bytes = 5L, tokens = 2L, total = 9L)
+            assertEquals("phase $p", p == TokenizeJob.Phase.RUNNING, TokenizeJob.isRunning(s))
+        }
+        // active is the same rule on the current snapshot, through begin/end.
+        beginJob("input.txt")
+        assertTrue(TokenizeJob.isRunning())
+        assertTrue(TokenizeJob.isRunning(TokenizeJob.state))
+        TokenizeJob.end(TokenizeJob.Phase.FAILED, "open failed: ENOENT")
+        assertFalse(TokenizeJob.active)
+        assertFalse(TokenizeJob.isRunning())
+        assertFalse(TokenizeJob.isRunning(TokenizeJob.state))
     }
 
     @Test

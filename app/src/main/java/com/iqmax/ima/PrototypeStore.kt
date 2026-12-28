@@ -8,8 +8,9 @@ import java.io.File
 
 /**
  * Saved files of the automatic prototype in `Engine.logsDir()`: the last result
- * (`prototype.json`), the run history (`prototype_history.json`, newest first, at most
- * `HISTORY_MAX` runs) and the last manual check (`manual_check.json`). It is the only writer of
+ * (`prototype.json`), the run history (`prototype_history.json`, newest first, at most 12 runs:
+ * `MAX` in `appcore/src/protohistory.rs`) and the last manual check (`manual_check.json`). It is
+ * the only writer of
  * these three files; a missing or unreadable file reads as null / empty and nothing is invented.
  * The pipeline is in [AutoPrototype], the card and report text in [PrototypeReport].
  *

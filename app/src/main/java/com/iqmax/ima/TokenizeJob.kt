@@ -13,7 +13,9 @@ package com.iqmax.ima
  * `val s = TokenizeJob.state` once always formats one consistent job (never an old label with a
  * new byte count). [progress] and [requestCancel] do nothing unless the job is RUNNING. Since
  * v1.49.20 [begin] also takes the source size ([State.total]) so the running line shows how far
- * the job got, and the screen disables its `Tokenize raw file…` button while a job runs.
+ * the job got, and the screen disables its `Tokenize raw file…` button while a job runs. Since
+ * v1.49.21 [isRunning] is the one rule for the running phase: [active] and the screen (the
+ * Cancel button and the Tokenize button) use it.
  */
 object TokenizeJob {
     /** Lifecycle of the job; [RUNNING] is the only phase with an active job. */
@@ -39,8 +41,15 @@ object TokenizeJob {
     @Volatile var state = State()
         private set
 
+    /**
+     * The one-job rule (v1.49.21): true when the snapshot [s] is the RUNNING phase. The screen
+     * passes its `job` snapshot here for the Cancel button and the `Tokenize raw file…` button;
+     * [active] is the same rule on the current [state].
+     */
+    fun isRunning(s: State = state): Boolean = s.phase == Phase.RUNNING
+
     /** True while a tokenization job runs: the Cancel button and the progress line show. */
-    val active: Boolean get() = state.phase == Phase.RUNNING
+    val active: Boolean get() = isRunning()
 
     /** True after the user tapped Cancel for the running job (the worker stops at its next check). */
     val cancelRequested: Boolean get() = state.cancelRequested
@@ -64,7 +73,7 @@ object TokenizeJob {
     @Synchronized
     fun progress(bytes: Long, tokens: Long) {
         val s = state
-        if (s.phase != Phase.RUNNING) return
+        if (!isRunning(s)) return
         state = s.copy(bytes = bytes, tokens = tokens)
     }
 
@@ -72,7 +81,7 @@ object TokenizeJob {
     @Synchronized
     fun requestCancel() {
         val s = state
-        if (s.phase == Phase.RUNNING && !s.cancelRequested) state = s.copy(cancelRequested = true)
+        if (isRunning(s) && !s.cancelRequested) state = s.copy(cancelRequested = true)
     }
 
     /**
