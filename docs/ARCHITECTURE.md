@@ -703,13 +703,16 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   1 GiB − 52,428 B reads `1.00 GB`), so no size text reads `1024.0 KB` or `1024.0 MB`. The
   switch points are the named constants `BYTES_KB`, `BYTES_MB_SWITCH` and `BYTES_GB_SWITCH` in
   `fmt_bytes` and the same private constants in `fmtBytes` (v1.49.19). Since v1.49.34 `Ui.fmtUs(pattern, vararg args)`
-  (`String.format(Locale.US, pattern, *args)`) is the one owner of the screen number format: `fmtBytes`, the
+  (`String.format(Locale.US, pattern, *args)`) is the one helper for the converted screen number text: `fmtBytes`, the
   `LineChartView` / `BarHistView` labels and the 44 screen call sites that used default-locale `String.format`
   (Dashboard 9, Training 15, Hardware 7, TrainingService 5, Checkpoints 2, Vocabulary 2, Settings 1, Ui.kt 3)
-  call it, so every screen number matches `fmt_bytes`, the report and the prompt-format text on every phone
+  call it, so every converted screen number matches `fmt_bytes`, the report and the prompt-format text on every phone
   language (before, an app with the locale de-DE showed `0,00e+00`, `0,0 s` and `0,000 tok/s` on the Dashboard
   next to the core's dot decimals; seen on the emulator). `FmtBytesTest.screenNumbersUseTheUsLocale` checks it
-  under `Locale.GERMANY`.
+  under `Locale.GERMANY`. Forty direct `String.format(Locale.US, ...)` calls remain in `Auto.kt` (8),
+  `PrototypeCard.kt` (11), `PrototypeFormat.kt` (10), `PrototypeHistoryText.kt` (10) and
+  `ExperimentReport.kt` (1), plus hex `"%02x".format(it)` in `StreamIdentity.kt` and `Update.kt`
+  (locale-independent); routing them through `fmtUs` is left for a later round (the v1.49.34 audit named it).
 * `appcore/src/configsplit.rs` (v1.43.0, audit fixes v1.43.1): `Pattern { path, config, split }`,
   `patterns_from_fields` (flat triples), `normalize` (non-empty, first position kept),
   `fixed_fields` (`[config count, configs…, split count, splits…]`), `is_data_name`, `label`,

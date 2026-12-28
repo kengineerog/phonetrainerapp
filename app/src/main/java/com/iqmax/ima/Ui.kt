@@ -234,11 +234,11 @@ private const val BYTES_GB_SWITCH = 1_073_689_396L
  * Screen number text with [Locale.US] (`.` decimal point, `,` thousands grouping): the same
  * format as the report, the Rust core and [fmtBytes], on every phone language (v1.49.34).
  * Before, the screen formats other than [fmtBytes] called `String.format` with the default
- * locale, so on a decimal-comma phone (for example German) the Dashboard and Training cards
- * showed `0,00e+00`, `0,0 s` and `5.483` while the automatic card, the report and the core
- * showed `0.00e+00`, `0.0 s` and `5,483` (seen on the emulator with the app locale de-DE).
- * The pattern and arguments are those of `String.format`; only screen text uses it, stored
- * values and report text are unchanged.
+ * locale: on a decimal-comma phone (for example German) the Dashboard and Training cards
+ * showed `0,00e+00` and `0,0 s` and the Checkpoints screen showed `5.483`, where the auto
+ * card, the report and the core showed `0.00e+00`, `0.0 s` and `5,483` (emulator, app locale
+ * de-DE). The pattern and arguments are those of `String.format`; only screen text uses it;
+ * stored values and report text are unchanged.
  */
 fun fmtUs(pattern: String, vararg args: Any?): String = String.format(Locale.US, pattern, *args)
 

@@ -16,7 +16,7 @@ import org.junit.Test
  * away-from-the-boundary values sit in the two switch tests): 0/1/1023 B and the last KB
  * value; the KB/MB switch with 200.0 KB and 1.1 MB; the MB/GB switch with 1.50 GB, 12.0 MB
  * and 2.50 GB; and scans around both boundaries. Five tests since v1.49.34:
- * `screenNumbersUseTheUsLocale` checks [fmtUs], the one owner of the screen number format
+ * `screenNumbersUseTheUsLocale` checks [fmtUs], one helper for the screen number text
  * (Locale.US), under `Locale.GERMANY`; before, the other screen formats called `String.format`
  * with the default locale and a German app showed `0,00e+00`, `0,0 s` and `0,000 tok/s` on the
  * Dashboard while the report and the core showed dots.
