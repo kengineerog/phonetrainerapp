@@ -231,18 +231,31 @@ private const val BYTES_MB_SWITCH = 1_048_525L
 private const val BYTES_GB_SWITCH = 1_073_689_396L
 
 /**
+ * Screen number text with [Locale.US] (`.` decimal point, `,` thousands grouping): the same
+ * format as the report, the Rust core and [fmtBytes], on every phone language (v1.49.34).
+ * Before, the screen formats other than [fmtBytes] called `String.format` with the default
+ * locale, so on a decimal-comma phone (for example German) the Dashboard and Training cards
+ * showed `0,00e+00`, `0,0 s` and `5.483` while the automatic card, the report and the core
+ * showed `0.00e+00`, `0.0 s` and `5,483` (seen on the emulator with the app locale de-DE).
+ * The pattern and arguments are those of `String.format`; only screen text uses it, stored
+ * values and report text are unchanged.
+ */
+fun fmtUs(pattern: String, vararg args: Any?): String = String.format(Locale.US, pattern, *args)
+
+/**
  * Byte sizes as the UI shows them: `B`, `KB` (1 decimal), `MB` (1 decimal), `GB` (2 decimals),
- * binary units (1024). `Locale.US` since v1.42.1: the `.` decimal separator matches the Rust
- * core `fmt_bytes` (manifest, dataset download status lines) on decimal-comma locales too.
+ * binary units (1024). Formatted with [fmtUs] (`Locale.US` since v1.42.1): the `.` decimal
+ * separator matches the Rust core `fmt_bytes` (manifest, dataset download status lines) on
+ * decimal-comma locales too.
  * Since v1.49.18 the unit follows the rounded value, with the same thresholds as the Rust
  * `fmt_bytes`, so the text never reads `1024.0 KB` or `1024.0 MB`: a value that would round to
  * 1024.0 in one unit shows in the next unit (1 MiB − 51 B reads `1.0 MB`, 1 GiB − 52,428 B
  * reads `1.00 GB`). The switch points are [BYTES_MB_SWITCH] and [BYTES_GB_SWITCH].
  */
 fun fmtBytes(b: Long): String = when {
-    b >= BYTES_GB_SWITCH -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
-    b >= BYTES_MB_SWITCH -> String.format(Locale.US, "%.1f MB", b / 1048576.0)
-    b >= BYTES_KB -> String.format(Locale.US, "%.1f KB", b / 1024.0)
+    b >= BYTES_GB_SWITCH -> fmtUs("%.2f GB", b / 1073741824.0)
+    b >= BYTES_MB_SWITCH -> fmtUs("%.1f MB", b / 1048576.0)
+    b >= BYTES_KB -> fmtUs("%.1f KB", b / 1024.0)
     else -> "$b B"
 }
 
@@ -295,8 +308,8 @@ class LineChartView(private val ctx: Context) : View(ctx) {
         paint.color = lineColor
         canvas.drawCircle(px, py, ctx.dp(2.5f).toFloat(), paint)
         textPaint.color = Palette.dim
-        canvas.drawText(String.format("%.3f", mx), left + 2, top - 2, textPaint)
-        canvas.drawText(String.format("%.3f", mn), left + 2, h - 2, textPaint)
+        canvas.drawText(fmtUs("%.3f", mx), left + 2, top - 2, textPaint)
+        canvas.drawText(fmtUs("%.3f", mn), left + 2, h - 2, textPaint)
         if (title.isNotEmpty()) canvas.drawText(title, w - textPaint.measureText(title) - 2, top - 2, textPaint)
     }
 }
@@ -328,7 +341,7 @@ class BarHistView(private val ctx: Context) : View(ctx) {
             val frac = values[i].toFloat() / total
             canvas.drawRoundRect(RectF(labelW, y, labelW + barMax * frac, y + bh), 4f, 4f, paint)
             textPaint.color = Palette.text
-            canvas.drawText(String.format("%d (%.0f%%)", values[i], frac * 100), labelW + barMax + 4f, y + bh * 0.85f, textPaint)
+            canvas.drawText(fmtUs("%d (%.0f%%)", values[i], frac * 100), labelW + barMax + 4f, y + bh * 0.85f, textPaint)
             textPaint.color = Palette.dim
         }
     }

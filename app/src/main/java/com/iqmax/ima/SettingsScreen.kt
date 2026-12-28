@@ -116,7 +116,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         val tps = st.optDouble("tokensPerSec", 0.0)
         val est = if (tps > 0) {
             val years = 256e9 / tps / (365.25 * 86400.0)
-            String.format("At the last measured %.4f tok/s, 256B processed tokens would take %.0f years of continuous compute on this device.", tps, years)
+            fmtUs("At the last measured %.4f tok/s, 256B processed tokens would take %.0f years of continuous compute on this device.", tps, years)
         } else "No throughput measured yet on this device. Start a training run and the estimate will use the measured tokens/s."
         aboutText.text = "Model: 256,000,000 params = 32,000,000 bytes packed; optimizer state 1 bit/param (32,000,000 bytes); KV cache 1 bit/value (${fmtBytes(st.optLong("kvBytes", 3096576))}).\n" +
             "Engine build: C++17 (NDK 28.2), tokenizer Rust (port of Gigatoken-style byte-level BPE; the upstream Python/PyO3 package cannot run on Android).\n" +

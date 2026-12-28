@@ -246,7 +246,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
                     val merges = p.optInt("merges"); val target = 256000 - 272
                     main.post {
                         progressBar.progress = ((merges.toLong() * 1000) / target).toInt().coerceIn(0, 1000)
-                        progressText.text = "merges ${p.optInt("merges")} / $target · vocab ${p.optInt("vocabSize")} · unique words ${p.optInt("uniqueWords")}\nbytes read ${fmtBytes(p.optLong("bytesRead"))} of ${fmtBytes(p.optLong("maxBytes"))} · best pair count ${p.optLong("bestPairCount")} · elapsed ${String.format("%.1f", p.optDouble("elapsedMs") / 1000.0)} s"
+                        progressText.text = "merges ${p.optInt("merges")} / $target · vocab ${p.optInt("vocabSize")} · unique words ${p.optInt("uniqueWords")}\nbytes read ${fmtBytes(p.optLong("bytesRead"))} of ${fmtBytes(p.optLong("maxBytes"))} · best pair count ${p.optLong("bestPairCount")} · elapsed ${fmtUs("%.1f", p.optDouble("elapsedMs") / 1000.0)} s"
                     }
                     if (p.optBoolean("done")) break
                 }
@@ -285,7 +285,7 @@ class VocabularyScreen(act: MainActivity) : Screen(act) {
         val ids = Tokenizer.encode(text)
         val back = Tokenizer.decode(ids)
         val shown = ids.take(28).joinToString(" ")
-        testOut.text = "tokens: ${ids.size} · chars/token: ${String.format("%.2f", text.length.toFloat() / ids.size.coerceAtLeast(1))}\nids: $shown${if (ids.size > 28) " …" else ""}\nroundtrip: ${if (back == text) "exact match ✓" else "MISMATCH ✗"}\ndecoded: $back"
+        testOut.text = "tokens: ${ids.size} · chars/token: ${fmtUs("%.2f", text.length.toFloat() / ids.size.coerceAtLeast(1))}\nids: $shown${if (ids.size > 28) " …" else ""}\nroundtrip: ${if (back == text) "exact match ✓" else "MISMATCH ✗"}\ndecoded: $back"
     }
 
     private fun exportVocab() {

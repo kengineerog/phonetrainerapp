@@ -427,7 +427,7 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                     }
                     Datasets.saveManifest(act, manifest)
                     act.runOnUiThread {
-                        val via = if (res.has("threads")) String.format(" · parallel, %d threads, %.0f ms", res.optInt("threads"), res.optDouble("ms", 0.0)) else ""
+                        val via = if (res.has("threads")) fmtUs(" · parallel, %d threads, %.0f ms", res.optInt("threads"), res.optDouble("ms", 0.0)) else ""
                         // v1.49.16: the job result goes to the Token stream card's job line (TokenizeJob).
                         // v1.49.17: the count is text tokens (the stream adds the markers).
                         // v1.49.18: one doneNote() text for the job line and the toast.
@@ -583,8 +583,8 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
                         "vocab mask: [$mlo, $mhi) " + (if (mlo > 0 && mhi > mlo) "(byte tokens + merges)" else "(all 256,000 ids; no vocabulary loaded)") + "\n" +
                         "all ids inside mask: ${c.optBoolean("inMask")}\n" +
                         "scope: ${scopeName(c.optInt("scope"))} · boundary: ${boundaryName(c.optInt("boundary"))} · cycles: ${c.optInt("cycles")}\n" +
-                        "draft checks: ${c.optInt("draftChecks")} · accepted: ${c.optInt("acceptedDrafts")} · acceptance: ${String.format("%.1f%%", c.optDouble("acceptanceRate", 0.0) * 100)}\n" +
-                        "stopped by boundary: ${c.optBoolean("stoppedByBoundary")} · ${String.format("%.0f ms", c.optDouble("ms", 0.0))}"
+                        "draft checks: ${c.optInt("draftChecks")} · accepted: ${c.optInt("acceptedDrafts")} · acceptance: ${fmtUs("%.1f%%", c.optDouble("acceptanceRate", 0.0) * 100)}\n" +
+                        "stopped by boundary: ${c.optBoolean("stoppedByBoundary")} · ${fmtUs("%.0f ms", c.optDouble("ms", 0.0))}"
                 }
             } catch (t: Throwable) { act.runOnUiThread { genOut.text = "Generation error: ${t.message}" } }
         }
@@ -630,15 +630,15 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         kvs["Chunks"]?.set("${st.optLong("chunksDone")} / ${if (st.optLong("chunksTarget") > 0) st.optLong("chunksTarget") else "∞"} (total ${st.optLong("chunksTotal")})")
         kvs["Tokens (run)"]?.set("${st.optLong("tokensThisRun")} (model ${st.optLong("modelProcessedTokens")})")
         val tps = st.optDouble("tokensPerSec", 0.0)
-        kvs["Tokens/s"]?.set(String.format("%.4f tok/s · %.1f ms/token", tps, if (tps > 0) 1000.0 / tps else 0.0))
-        kvs["Elapsed"]?.set(String.format("%.2f s", st.optDouble("sessionMs", 0.0) / 1000.0))
+        kvs["Tokens/s"]?.set(fmtUs("%.4f tok/s · %.1f ms/token", tps, if (tps > 0) 1000.0 / tps else 0.0))
+        kvs["Elapsed"]?.set(fmtUs("%.2f s", st.optDouble("sessionMs", 0.0) / 1000.0))
         val cTarget = st.optLong("chunksTarget"); val cDone = st.optLong("chunksDone")
         val eta = if (cTarget > cDone && tps > 0 && cDone > 0) {
             val perChunk = st.optLong("tokensThisRun").toDouble() / cDone
             ((cTarget - cDone) * perChunk / tps).toLong()
         } else -1L
-        kvs["ETA"]?.set(if (eta >= 0) String.format("%d:%02d", eta / 60, eta % 60) else "–")
-        fun d(k: String) = st.optDouble(k, -1.0).let { if (it < 0) "–" else String.format("%.4f", it) }
+        kvs["ETA"]?.set(if (eta >= 0) fmtUs("%d:%02d", eta / 60, eta % 60) else "–")
+        fun d(k: String) = st.optDouble(k, -1.0).let { if (it < 0) "–" else fmtUs("%.4f", it) }
         kvs["Loss (EMA)"]?.set(d("loss"))
         kvs["Loss next-token"]?.set(d("lossNext"))
         kvs["Loss MTP"]?.set(d("lossMtp"))
@@ -646,14 +646,14 @@ class TrainingScreen(act: MainActivity) : Screen(act) {
         kvs["Loss ponder"]?.set(d("lossPonder"))
         kvs["Loss scope"]?.set(d("lossScope"))
         kvs["Loss boundary"]?.set(d("lossBoundary"))
-        kvs["Avg recurrent depth"]?.set(if (st.optLong("tokensThisRun") > 0) String.format("%.3f", st.optDouble("avgCycles", 0.0)) else "–")
-        kvs["Flip rate"]?.set(String.format("%.3e · total flips %d", st.optDouble("flipRate", 0.0), st.optLong("flipsTotal")))
-        kvs["Top-1 acc"]?.set(String.format("%.2f%%", st.optDouble("top1Acc", 0.0) * 100))
-        kvs["MTP top-1 acc"]?.set(String.format("%.2f%%", st.optDouble("mtpTop1Acc", 0.0) * 100))
-        kvs["Scope acc"]?.set(String.format("%.2f%%", st.optDouble("scopeAcc", 0.0) * 100))
-        kvs["Boundary acc"]?.set(String.format("%.2f%%", st.optDouble("boundaryAcc", 0.0) * 100))
-        kvs["Engram hit rate"]?.set(String.format("%.2f%%", st.optDouble("engramHitRate", 0.0) * 100))
-        kvs["Engram confidence"]?.set(String.format("%.3f", st.optDouble("engramConfidence", 0.0)))
+        kvs["Avg recurrent depth"]?.set(if (st.optLong("tokensThisRun") > 0) fmtUs("%.3f", st.optDouble("avgCycles", 0.0)) else "–")
+        kvs["Flip rate"]?.set(fmtUs("%.3e · total flips %d", st.optDouble("flipRate", 0.0), st.optLong("flipsTotal")))
+        kvs["Top-1 acc"]?.set(fmtUs("%.2f%%", st.optDouble("top1Acc", 0.0) * 100))
+        kvs["MTP top-1 acc"]?.set(fmtUs("%.2f%%", st.optDouble("mtpTop1Acc", 0.0) * 100))
+        kvs["Scope acc"]?.set(fmtUs("%.2f%%", st.optDouble("scopeAcc", 0.0) * 100))
+        kvs["Boundary acc"]?.set(fmtUs("%.2f%%", st.optDouble("boundaryAcc", 0.0) * 100))
+        kvs["Engram hit rate"]?.set(fmtUs("%.2f%%", st.optDouble("engramHitRate", 0.0) * 100))
+        kvs["Engram confidence"]?.set(fmtUs("%.3f", st.optDouble("engramConfidence", 0.0)))
         val series = st.optJSONArray("lossNextSeries")
         if (series != null && series.length() > 0) {
             val list = ArrayList<Float>()

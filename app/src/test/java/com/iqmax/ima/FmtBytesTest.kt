@@ -15,7 +15,11 @@ import org.junit.Test
  * (manifest and download status lines come from the core). Four tests since v1.49.19 (the
  * away-from-the-boundary values sit in the two switch tests): 0/1/1023 B and the last KB
  * value; the KB/MB switch with 200.0 KB and 1.1 MB; the MB/GB switch with 1.50 GB, 12.0 MB
- * and 2.50 GB; and scans around both boundaries.
+ * and 2.50 GB; and scans around both boundaries. Five tests since v1.49.34:
+ * `screenNumbersUseTheUsLocale` checks [fmtUs], the one owner of the screen number format
+ * (Locale.US), under `Locale.GERMANY`; before, the other screen formats called `String.format`
+ * with the default locale and a German app showed `0,00e+00`, `0,0 s` and `0,000 tok/s` on the
+ * Dashboard while the report and the core showed dots.
  */
 class FmtBytesTest {
     @Test
@@ -46,6 +50,24 @@ class FmtBytesTest {
         assertEquals("1.50 GB", fmtBytes(1_610_612_736))
         assertEquals("12.0 MB", fmtBytes(12_600_000))
         assertEquals("2.50 GB", fmtBytes(2_684_354_560))
+    }
+
+    @Test
+    fun screenNumbersUseTheUsLocale() {
+        val old = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY)
+            assertEquals("0.00e+00", fmtUs("%.2e", 0.0))
+            assertEquals("0.0 s", fmtUs("%.1f s", 0.0))
+            assertEquals("0.000 tok/s · 0 ms/token", fmtUs("%.3f tok/s · %.0f ms/token", 0.0, 0.0))
+            assertEquals("5,483 tokens", fmtUs("%,d tokens", 5483))
+            assertEquals("9.0810  (next-token 9.0810)", fmtUs("%.4f  (next-token %.4f)", 9.081, 9.081))
+            assertEquals("7  |", fmtUs("%-3d|", 7))
+            assertEquals("3.7%", fmtUs("%.1f%%", 3.7))
+            assertEquals("1.1 MB", fmtBytes(1_200_000))
+        } finally {
+            java.util.Locale.setDefault(old)
+        }
     }
 
     @Test

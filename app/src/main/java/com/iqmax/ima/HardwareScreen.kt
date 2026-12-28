@@ -246,7 +246,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
             val cores = topo.optJSONArray("cores") ?: JSONArray()
             for (i in 0 until cores.length()) {
                 val o = cores.getJSONObject(i)
-                s.append(String.format("cpu%-2d %s  max %5d kHz  cap %4d  cluster %2d  %s%s\n", o.optInt("id"), if (o.optBoolean("online")) "on " else "off",
+                s.append(fmtUs("cpu%-2d %s  max %5d kHz  cap %4d  cluster %2d  %s%s\n", o.optInt("id"), if (o.optBoolean("online")) "on " else "off",
                     o.optInt("maxFreqKHz"), o.optInt("capacity"), o.optInt("cluster"),
                     if (o.optBoolean("performance")) "P" else "E", if (o.optBoolean("excluded")) " (reserved)" else ""))
             }
@@ -289,7 +289,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
         s.append("selected backend: ${g.optString("selectedBackend")}\n")
         s.append("OpenCL loader: ${oc.optBoolean("loader")} · device: ${oc.optBoolean("device")} ${oc.optString("deviceName")}\n")
         if (oc.optBoolean("device")) s.append("  version: ${oc.optString("version")} · units: ${oc.optInt("computeUnits")} · mem: ${oc.optInt("globalMemMB")} MB\n")
-        s.append("  kernel build: ${oc.optBoolean("kernelBuild")} · ran: ${oc.optBoolean("kernelRan")} · correct: ${oc.optBoolean("kernelCorrect")} · matvec: ${String.format("%.2f", oc.optDouble("matvecMs", -1.0))} ms\n")
+        s.append("  kernel build: ${oc.optBoolean("kernelBuild")} · ran: ${oc.optBoolean("kernelRan")} · correct: ${oc.optBoolean("kernelCorrect")} · matvec: ${fmtUs("%.2f", oc.optDouble("matvecMs", -1.0))} ms\n")
         if (oc.optString("buildLog").isNotEmpty()) s.append("  log: ${oc.optString("buildLog").take(240)}\n")
         s.append("Vulkan loader: ${vk.optBoolean("loader")} · devices: ${vk.optInt("devices")} ${vk.optString("deviceName")}\n")
         s.append("Vulkan compute backend: ${vk.optBoolean("computeBackend")} (probe only in v1)\n")
@@ -306,7 +306,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
             val st = Engine.refreshStatus()
             main.post {
                 benchLast = if (r.optBoolean("ok"))
-                    String.format("rows %d × cols %d × %d iters: %.2f ms → %.2f Gbit-ops/s\nkernel acc=%d\nlast measured training throughput: %.4f tok/s",
+                    fmtUs("rows %d × cols %d × %d iters: %.2f ms → %.2f Gbit-ops/s\nkernel acc=%d\nlast measured training throughput: %.4f tok/s",
                         r.optInt("rows"), r.optInt("cols"), r.optInt("iters"), r.optDouble("ms"), r.optDouble("gops"), r.optInt("acc"), st.optDouble("tokensPerSec", 0.0))
                 else "benchmark failed"
                 benchText.text = benchLast
@@ -330,7 +330,7 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
                 name.startsWith("Experiments") -> u.optLong("logsBytes")
                 else -> 0L
             }
-            s.append(String.format("%-30s %9s / %6.0f GB (%5.2f%%)\n", name, fmtBytes(used), budget / Storage.GB.toDouble(), used * 100.0 / budget))
+            s.append(fmtUs("%-30s %9s / %6.0f GB (%5.2f%%)\n", name, fmtBytes(used), budget / Storage.GB.toDouble(), used * 100.0 / budget))
         }
         if (u.optBoolean("freeKnown", true) && u.optLong("freeBytes") < 5L * Storage.GB) s.append("⚠ Free space is below 5 GB: free storage before starting new downloads or training.\n")
         storageText.text = s.toString()
@@ -347,8 +347,8 @@ class HardwareScreen(act: MainActivity) : Screen(act) {
                     if (t != null && ::teleText.isInitialized) {
                         val freqs = t.optJSONArray("coreFreqKHz")
                         teleText.text = "RAM total ${fmtBytes(t.optLong("memTotalKB") * 1024)} · available ${fmtBytes(t.optLong("memAvailKB") * 1024)}\n" +
-                            "device CPU load ${if (t.optDouble("cpuLoad", -1.0) >= 0) String.format("%.1f%%", t.optDouble("cpuLoad") * 100) else "unavailable (Android 8+ blocks /proc/stat for apps)"}\n" +
-                            "max SoC/CPU temp: ${if (t.optDouble("maxTempC", -1.0) > 0) String.format("%.1f °C", t.optDouble("maxTempC")) else "not exposed"} · battery: ${if (t.optDouble("batteryTempC", -1000.0) > -100) String.format("%.1f °C", t.optDouble("batteryTempC")) else "not exposed"}\n" +
+                            "device CPU load ${if (t.optDouble("cpuLoad", -1.0) >= 0) fmtUs("%.1f%%", t.optDouble("cpuLoad") * 100) else "unavailable (Android 8+ blocks /proc/stat for apps)"}\n" +
+                            "max SoC/CPU temp: ${if (t.optDouble("maxTempC", -1.0) > 0) fmtUs("%.1f °C", t.optDouble("maxTempC")) else "not exposed"} · battery: ${if (t.optDouble("batteryTempC", -1000.0) > -100) fmtUs("%.1f °C", t.optDouble("batteryTempC")) else "not exposed"}\n" +
                             "core freq kHz: ${freqs ?: "[]"}"
                     }
                 }

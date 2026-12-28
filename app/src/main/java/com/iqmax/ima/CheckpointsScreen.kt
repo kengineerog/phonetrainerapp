@@ -112,10 +112,10 @@ class CheckpointsScreen(act: MainActivity) : Screen(act) {
                 val s = info.summary
                 val nll = s.optDouble("lastNll", 0.0)
                 val lock = if (info.vocabLock.isEmpty()) "not recorded" else info.vocabLock.take(16) + "…"
-                val stream = info.stream?.let { "${it.short()} · ${String.format("%,d", it.tokens)} tokens" } ?: "not recorded"
+                val stream = info.stream?.let { "${it.short()} · ${fmtUs("%,d", it.tokens)} tokens" } ?: "not recorded"
                 card.addV(act.label(
                     "optimizer: ${s.optString("optimizer", "?")} · tokens: ${s.optString("processedTokens", "?")} · steps: ${s.optString("steps", "?")}\n" +
-                        "last NLL: ${if (nll > 0.0) String.format("%.4f", nll) else "n/a"} · cycles(last): ${s.optString("lastCycles", "n/a")} · flips: ${s.optString("flipsTotal", "?")}\n" +
+                        "last NLL: ${if (nll > 0.0) fmtUs("%.4f", nll) else "n/a"} · cycles(last): ${s.optString("lastCycles", "n/a")} · flips: ${s.optString("flipsTotal", "?")}\n" +
                         "vocab lock: $lock\nstream: $stream",
                     11f, Palette.text, mono = true))
                 card.addRow(

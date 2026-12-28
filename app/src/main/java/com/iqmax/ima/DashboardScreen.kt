@@ -310,18 +310,18 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         val cfg = st.optJSONObject("config") ?: JSONObject()
         kState.set(st.optString("state", "idle") + (if (st.optBoolean("paused")) " (paused)" else "") + (if (st.optString("error").isNotEmpty()) " · ${st.optString("error")}" else ""))
         val cTarget = st.optLong("chunksTarget")
-        kChunks.set("${st.optLong("chunksDone")} / ${if (cTarget > 0) cTarget else "∞"} · session ${String.format("%.1f s", st.optDouble("sessionMs", 0.0) / 1000.0)}")
+        kChunks.set("${st.optLong("chunksDone")} / ${if (cTarget > 0) cTarget else "∞"} · session ${fmtUs("%.1f s", st.optDouble("sessionMs", 0.0) / 1000.0)}")
         kTokens.set("${st.optLong("tokensThisRun")} (run) · ${st.optLong("tokensTotal")} (all runs) · model ${st.optLong("modelProcessedTokens")}")
         val loss = st.optDouble("loss", -1.0)
         val lnext = st.optDouble("lossNext", -1.0)
-        kLoss.set(if (loss < 0) "–" else String.format("%.4f  (next-token %.4f)", loss, lnext))
+        kLoss.set(if (loss < 0) "–" else fmtUs("%.4f  (next-token %.4f)", loss, lnext))
         kLossParts.set("MTP ${f3(st.optDouble("lossMtp", -1.0))} · halt ${f3(st.optDouble("lossHalt", -1.0))} · ponder ${f3(st.optDouble("lossPonder", -1.0))}\n" +
-            "scope ${f3(st.optDouble("lossScope", -1.0))} · boundary ${f3(st.optDouble("lossBoundary", -1.0))} · engram hit ${String.format("%.1f%%", st.optDouble("engramHitRate", 0.0) * 100)}")
-        kAcc.set(String.format("top-1 %.2f%% · MTP top-1 %.2f%%\nscope %.1f%% · boundary %.1f%% · conf %.2f", st.optDouble("top1Acc", 0.0) * 100, st.optDouble("mtpTop1Acc", 0.0) * 100, st.optDouble("scopeAcc", 0.0) * 100, st.optDouble("boundaryAcc", 0.0) * 100, st.optDouble("engramConfidence", 0.0)))
+            "scope ${f3(st.optDouble("lossScope", -1.0))} · boundary ${f3(st.optDouble("lossBoundary", -1.0))} · engram hit ${fmtUs("%.1f%%", st.optDouble("engramHitRate", 0.0) * 100)}")
+        kAcc.set(fmtUs("top-1 %.2f%% · MTP top-1 %.2f%%\nscope %.1f%% · boundary %.1f%% · conf %.2f", st.optDouble("top1Acc", 0.0) * 100, st.optDouble("mtpTop1Acc", 0.0) * 100, st.optDouble("scopeAcc", 0.0) * 100, st.optDouble("boundaryAcc", 0.0) * 100, st.optDouble("engramConfidence", 0.0)))
         val tps = st.optDouble("tokensPerSec", 0.0)
-        kSpeed.set(String.format("%.3f tok/s · %.0f ms/token", tps, if (tps > 0) 1000.0 / tps else 0.0))
-        kCycles.set(if (st.optLong("tokensThisRun") > 0) String.format("%.2f cycles", st.optDouble("avgCycles", 0.0)) else "–")
-        kFlips.set(String.format("%.2e", st.optDouble("flipRate", 0.0)))
+        kSpeed.set(fmtUs("%.3f tok/s · %.0f ms/token", tps, if (tps > 0) 1000.0 / tps else 0.0))
+        kCycles.set(if (st.optLong("tokensThisRun") > 0) fmtUs("%.2f cycles", st.optDouble("avgCycles", 0.0)) else "–")
+        kFlips.set(fmtUs("%.2e", st.optDouble("flipRate", 0.0)))
         kOpt.set(cfg.optString("optimizer", "–"))
         kCkpt.set("${st.optInt("checkpointCount", 0)} · last: ${st.optString("lastCheckpoint", "–").substringAfterLast('/')}")
         kRam.set(fmtBytes(st.optLong("ramBytes", 0)) + " (params 32 MB + optimizer 32 MB + KV " + fmtBytes(st.optLong("kvBytes", 0).toLong()) + ")")
@@ -334,7 +334,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         refreshAuto(st)
     }
 
-    private fun f3(v: Double) = if (v < 0) "–" else String.format("%.3f", v)
+    private fun f3(v: Double) = if (v < 0) "–" else fmtUs("%.3f", v)
 
     private fun chipFg(state: String) = when (state) {
         "ready" -> Palette.accent
@@ -487,7 +487,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             "completion: $text\n" +
             "tokens: ${jo.optInt("tokens")} · ids: ${jo.optString("ids")}\n" +
             "mask: [${jo.optInt("maskMin")}, ${jo.optInt("maskMax")}) · all ids inside: ${jo.optBoolean("inMask")} · readable chars: ${jo.optInt("readable")}\n" +
-            "stopped by boundary: ${jo.optBoolean("stoppedByBoundary")} · ${String.format("%.0f", jo.optDouble("ms", 0.0))} ms" +
+            "stopped by boundary: ${jo.optBoolean("stoppedByBoundary")} · ${fmtUs("%.0f", jo.optDouble("ms", 0.0))} ms" +
             " · draft checks: ${jo.optInt("draftChecks")} · accepted: ${jo.optInt("acceptedDrafts")}" +
             (if (jo.has("stopAtBoundary")) "\nboundary stop: " + (if (jo.optBoolean("stopAtBoundary", true)) "on" else "off") +
                 " · " + PrototypeCard.boundaryHit(jo.optInt("firstBoundaryStep", -1)) else "")
