@@ -562,7 +562,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.21.1, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.22.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -948,8 +948,8 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (780,224 B) and `x86_64`
-  (878,408 B) since v1.49.19 (`ima_core` 0.21.1), NDK 28.2.13676358, Android 29, 104 JNI exports.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (782,712 B) and `x86_64`
+  (879,656 B) since v1.49.25 (`ima_core` 0.22.0; 780,224 / 878,408 B in v1.49.19–v1.49.24), NDK 28.2.13676358, Android 29, 104 JNI exports.
   Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
@@ -1013,6 +1013,22 @@ runs. The result stores `probeStartToken`, `probeTokens`, `probeBeforeNll`, `pro
 or `probeError`; `PrototypeFormat.probeLine()` turns them into the `probe:` line appended
 after the `unseen:` line by `PrototypeReport.readyDetail()` (card and report). The running
 card shows the step name `probe` while the before score runs.
+
+Probe in the history entry and the comparison line (v1.49.25): every history entry now keeps
+the four probe fields (`entry_json` in `appcore/src/protohistory.rs`, 17 fields, `ima_core`
+0.22.0); `PrototypeReport.formatHistory()` appends `PrototypeFormat.probeHistoryNote(h)`
+(` · probe <before>→<after>`) after the loss-range note and before the repeat marker, and
+`PrototypeReport.previousLine()` adds `probe gain ±0.000` (this run's gain minus the previous
+run's, `PrototypeFormat.probeGain`) inside the same-loss-range branch when both gains are
+finite. `PrototypeFormat.probe(r)` is the one validity rule (`Probe`: no `probeError`, both
+NLLs ≥ 0, `probeStartToken` ≥ 0, `probeTokens` > 0), shared by `probeLine`, `probeHistoryNote`
+and `probeGain`. In `AutoPrototype.run()` the probe start comes from `probeWindowStart(streamOffset,
+maxChunks, CHUNK_TOKENS)`, the `Engine.setConfig` result is checked (a rejected config records
+`probeError = "the engine did not accept the run config"` and no probe numbers), the before,
+unseen and after evaluations all call `scoreWindow(tk, start, emptyText)` (`ok`, `tokens`,
+`startToken`, `nll` or `error`), `probeReuseWindow(ev, probeStart)` decides the reuse of the
+unseen evaluation, and `prevSummary` carries the four probe fields of the older result into
+`previous`. `sameResult` does not compare probe fields.
 
 Repeat marker (v1.49.23): `PrototypeReport.repeatOfNewest(arr)` and `sameResult(a, b)`
 (`PrototypeReport.kt`, host-tested in `PrototypeTextTest`) compare the newest history entry

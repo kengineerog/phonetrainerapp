@@ -5,6 +5,131 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.25: probe gain in the history rows and the vs-previous line, probe hardening
+
+### 1. What problem or opportunity was identified
+The held-out probe of v1.49.24 is printed on the result card and in the report, but the
+history entry kept 13 fields and did not carry the probe: history rows could not show it, and
+the `vs previous …` line could not compare two runs' learning gain. The v1.49.24 audit also
+left four code notes for the next pass: the probe start and the reuse rule were inline
+expressions in `Auto.kt`, the three window evaluations repeated the same call-and-parse
+block, the `Engine.setConfig` return value was ignored before the before-probe score, and
+the `AutoPrototype` KDoc did not mention the probe. This round makes the probe part of the
+history record (Rust core `protohistory.rs`), shows it in the history rows and the
+comparison line, and does those four hardening items.
+
+### 2. What was investigated
+`appcore/src/protohistory.rs` (`entry_json` field list and org.json readers, its tests for
+defaults, coercion and non-finite doubles), `appcore/src/lib.rs` (version test),
+`PrototypeFormat.kt` (`probeLine`, `f3`, `lossMask`), `PrototypeReport.kt` (`formatHistory`,
+`sameResult`, `repeatOfNewest`, `previousLine`), `Auto.kt` (`prevSummary`, the probe block of
+`run()`, `evaluateUnseen`, `train`), `CoreNative.kt` / `PrototypeStore.kt` KDoc, and the
+history tests in `CoreHistoryTest.kt` and `PrototypeTextTest.kt`.
+
+### 3. What changes were implemented
+- `appcore/src/protohistory.rs` (303 lines, was 275): `entry_json` adds `probeAfterNll`,
+  `probeBeforeNll` (`optDouble(..., -1.0)`, non-finite refuses the entry), `probeStartToken`
+  (`optLong(..., -1)`) and `probeTokens` (`optInt(..., 0)`); the entry has 17 fields. Tests:
+  length 17, probe values kept, defaults for old results, coercion of numeric strings and
+  odd types, non-finite refusal. `ima_core` 0.21.1 → 0.22.0 (`Cargo.toml`, `Cargo.lock`,
+  `lib.rs` test). `libima_core.so` rebuilt: arm64-v8a 782,712 B `eb98a4e4…`, x86_64
+  879,656 B `d870ad98…`; 104 JNI exports each.
+- `PrototypeFormat.kt` (502 lines, was 441): `internal class Probe(start, tokens, before,
+  after)` with `gain`; `probe(r)` is the one validity rule (no `probeError`, both NLLs ≥ 0,
+  start ≥ 0, tokens > 0) used by `probeLine`, `probeHistoryNote` and `probeGain`;
+  `probeHistoryNote(r)` → ` · probe 10.039→9.015`; `probeGain(r)` → gain or NaN;
+  `probeWindowStart(streamOffset, chunks, chunkTokens)` = `streamOffset + chunks × chunkTokens`;
+  `probeReuseWindow(ev, probeStart)` = `ok` true, `tokens` > 0 and `startToken == probeStart`.
+- `PrototypeReport.kt` (478 lines, was 461): `formatHistory` appends `probeHistoryNote(h)`
+  after the loss-range note and before the same-numbers marker; `previousLine` adds
+  `probe gain ±x.xxx` (this gain minus the previous gain, U+2212 minus, three decimals)
+  inside the `curMask == prevMask` branch after the unseen NLL delta, only when both gains
+  are finite. `sameResult` does not compare probe fields (KDoc says so), so the repeat
+  marker keeps the meaning of the five training numbers.
+- `Auto.kt` (908 lines, was 876): `probeStart = PrototypeFormat.probeWindowStart(streamOffset,
+  maxChunks, CHUNK_TOKENS)`; `val probeCfgOk = Engine.setConfig(autoConfig(maskHi,
+  flipScale))` — if false, `probeError = "the engine did not accept the run config"`, tokens 0,
+  before NLL -1.0 (no probe score); new `private fun scoreWindow(tk, start, emptyText)` returns
+  `ok`, `tokens`, `startToken`, `nll` or `error`, used for the before score, the unseen
+  evaluation and the after score; `probeReuseWindow(ev, probeStart)` decides the reuse;
+  `prevSummary` copies the four probe fields from the previous result into `previous`.
+- `CoreNative.kt` (687 lines), `PrototypeStore.kt` (125 lines): KDoc names the 17 entry fields.
+- Tests: `PrototypeTextTest.kt` (1,175 lines, was 1,077): 4 new tests and probe defaults in
+  `historyEntryKeepsTheKeyNumbers` (72 → 76 tests); `CoreHistoryTest.kt` (272 lines): probe
+  fields in the field lists, 17-field length, probe asserts, defaults, coercion, non-finite
+  refusal (still 8 tests).
+- `app/build.gradle.kts`: versionCode 111, versionName 1.49.25; `dist/IMA-Trainer-1.49.25.apk`.
+
+### 4. Which files and components were affected
+Rust core: `appcore/src/protohistory.rs`, `appcore/Cargo.toml`, `appcore/Cargo.lock`,
+`appcore/src/lib.rs`, both `libima_core.so` files. Kotlin: `PrototypeFormat.kt`,
+`PrototypeReport.kt`, `Auto.kt`, `CoreNative.kt`, `PrototypeStore.kt`; tests
+`PrototypeTextTest.kt`, `CoreHistoryTest.kt`; `app/build.gradle.kts`;
+`dist/IMA-Trainer-1.49.25.apk`; docs. No engine, tokenizer, storage or checkpoint change.
+
+### 5. Why the chosen implementation was appropriate
+The probe numbers are already in the result JSON, so storing them in the history entry is an
+additive change to one Rust function with defaults that keep old results readable (`-1` /
+`0` mean "no probe"). The text stays in pure Kotlin helpers next to `probeLine`, so the row
+note, the gain and the delta share one validity rule (`probe(r)`) and are host-tested; the
+report and the card both go through `formatHistory` / `previousLine`, so the history row in
+the report matches the dashboard row. The probe gain delta sits in the same-loss-range branch
+as the other loss-like deltas, because a gain compares two NLL values; it is left out when
+either run has no valid probe instead of printing a number against a default. Naming the
+start and reuse rules and folding the three evaluations into `scoreWindow` removes repeated
+JSON handling without touching the engine; checking `Engine.setConfig` closes the case where a
+rejected config would have scored the probe without the training mask. `sameResult` is left
+unchanged so the repeat marker still means that the five training numbers repeat.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 85 passed, 0 failed;
+  `bash /tmp/imatest/build_libs.sh` rebuilt both `libima_core.so` files (arm64-v8a 782,712 B
+  `eb98a4e4…`, x86_64 879,656 B `d870ad98…`, 104 exports each).
+- Host JVM: 268 tests in 34 classes, 0 failed (`PrototypeTextTest` 76, `TokenizeJobTest` 15,
+  `ExperimentReportTest` 12, `ConfigSplitIndexTest` 12, `PrototypeStoreTest` 10,
+  `TokenStreamsTest` 10, `CoreHistoryTest` 8, `FmtBytesTest` 4, `DownloadTextTest` 4).
+- Build 557: `./gradlew --no-daemon testDebugUnitTest assembleRelease`. Run 1 (10m 41s)
+  failed the new test `previousLineShowsTheProbeGainDelta` — the test's `previous` object
+  lacked `budgetChunks` (the line printed `vs previous run (0 chunks)`). After adding
+  `budgetChunks`, run 2 (1m 8s) failed the same test — the test's third assertion's `previous`
+  object lacked `vocabLossMask`, so the masks differed. After adding `vocabLossMask`, run 3:
+  BUILD SUCCESSFUL in 57s (incremental), EXIT=0, `grep -c 'warning'` = 0, `grep -c '^w: '` = 0.
+- APK: 12,648,425 B, SHA-256 `3ec47cc66964729a699803eca3c65ccfb8cde883e9ea070aeebf11c3ed74ddb9`, versionCode 111 / 1.49.25, minSdk 29, targetSdk 36,
+  cert SHA-256 `ee3194a2…40853`; 891 entries like v1.49.24; `AndroidManifest.xml`,
+  `classes.dex` (9,037,600 B, was 9,035,232), `assets/dexopt/baseline.prof` (2,458 B, was
+  2,446), `assets/dexopt/baseline.profm` (229 B, differs),
+  `META-INF/version-control-info.textproto` and both `libima_core.so` files differ;
+  `libima_engine.so` and `libima_tokenizer.so` byte-identical to v1.49.24.
+- Emulator (main AVD `ima_test`, API 37; the AVD had v1.49.24 with its data): the AVD held v1.49.24 (versionCode 110) and its data (latest valid checkpoint proto_1227_234107, 1,010 tokens trained; data stream input.txt_72666.tokens 480,812 tokens; vocabulary 11,262 tokens); boot 64 s, then the script's launch dialog loop tapped `Close app` on an ANR dialog once at cold start (the log does not record the process name), the next launch opened the app and the Settings tab opened on attempt 1; update flow from v1.49.24: the v1.49.24 launch check at 2026-12-28 00:37:29 downloaded the v1.49.25 APK (`Installed: v1.49.24 · source: github.com/kengineerog/phonetrainerapp` / `Update v1.49.25 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.`; the `Downloading` state was not observed — the first Settings read already showed the ready text), Check now at 00:39:15 read `Update v1.49.25 is downloaded (12.1 MB, SHA-256 verified). Tap Install update.` (cached, no new download); the runner then installed the released APK with `adb install -r` (`Performing Streamed Install` / `Success`; the `Install update` button itself was not tapped); afterwards `versionCode=111 minSdk=29 targetSdk=36`, `versionName=1.49.25`; the v1.49.25 launch check at 00:39:40 read `Installed: v1.49.25 · source: github.com/kengineerog/phonetrainerapp` / `Up to date: v1.49.25 (latest release: v1.49.25).` and Check now at 00:41:04 the same text; Hardware card: `Computed by the Rust core: ima_core 0.22.0 (Rust).`; the Start mode was `continue from a checkpoint` (kept from the previous session; the script picked the Quick budget only), so both runs of this round continued from the latest valid checkpoint and no fresh-weights run was made; first run (continue from proto_1227_234107): 32 chunks · 497 tokens of max 512 (a chunk ended early at EOS), starts at token 1,010, READY at 158 s, 3.90 tok/s, 4053 ms/chunk, checkpoint `proto_1228_004232` (1,507 tokens trained), unseen NLL 8.965 on the 128 tokens after the trained part (token 1,507), card and report probe line `probe: same 128 tokens at token 1,522: NLL 9.071 before training → 9.125 after (0.054 higher)` (the probe went up; the probe window at token 1,522 differed from the unseen window at token 1,507 because the pass trained 497 of the 512 planned tokens), `vs previous Quick run (32 chunks): next-token loss +0.002 · loss EMA +0.629 · top-1 accuracy +1.4% · unseen NLL −0.307 · probe gain −0.145 · speed −0.04 tok/s` (−0.054 − 0.091 = −0.145, against the v1.49.24 Train more run's gain 0.091), history `#1  12-28 00:45 · Quick 32 chunks · from proto_1227_234107 (1,010 tokens before) / 497 tokens · EMA 15.832 · next 9.067 · top-1 3.2% · eval 8.965 / 3.90 tok/s · proto_1228_004232 · loss masked to 11,262 ids · probe 9.071→9.125` (no repeat marker), `#2` = the v1.49.24 Train more entry (`proto_1227_234107`, saved before v1.49.25) ends with `loss masked to 11,262 ids` and no probe note; the report (6,106 characters, 100 lines, `RUN HISTORY (newest first, 12 runs)`) shows the `probe:` line after `unseen:` and before the `vs previous` line, the `vs previous` line carries `probe gain −0.145`, its `#1` row ends with ` · probe 9.071→9.125` and its `#2` row has no probe note; Train more (continue from proto_1228_004232): READY at 176 s, 32 chunks · 497 tokens of max 512 (EOS-short), starts at token 1,507, 3.48 tok/s, 4509 ms/chunk, checkpoint `proto_1228_004824` (2,004 tokens trained); unseen NLL 9.077 at token 2,004; probe line on the card and in the report `probe: same 128 tokens at token 2,019: NLL 9.266 before training → 9.096 after (0.170 lower)`; `vs previous Quick run (32 chunks): next-token loss −0.080 · loss EMA −0.019 · top-1 accuracy +0.8% · unseen NLL +0.112 · probe gain +0.224 · speed −0.42 tok/s` (+0.170 − (−0.054) = +0.224); history `#1` ends `loss masked to 11,262 ids · probe 9.266→9.096`, `#2` ends `loss masked to 11,262 ids · probe 9.071→9.125`, `#3` (the v1.49.24 Train more run, proto_1227_234107) and `#4` (the v1.49.24 fresh Quick run, proto_1227_233203) have no probe note; the report shows the same lines and rows; crash buffer 0 lines; emulator killed (`qemu` 0).
+
+### 7. Results
+v1.49.25 released: commit `81d07b8`, tag `v1.49.25`, release id `500566003`. History
+rows show ` · probe <before>→<after>` for runs that measured a probe, the `vs previous` line
+adds `probe gain ±0.000`, and history entries keep the probe fields (17 fields, `ima_core`
+0.22.0). The device showed the notes on two continued runs and the gain delta against the
+v1.49.24 run (`−0.145`, then `+0.224`); rows saved before v1.49.25 kept their old text.
+
+### 8. What remains unresolved
+- The Start mode on the AVD was `continue from a checkpoint` (kept from the previous session;
+  the script picked only the Quick budget), so both runs of this round continued from a
+  checkpoint; no fresh-weights run was made on the device this round (the probe fields and
+  the history note do not depend on the start mode).
+- The probe is still one fixed window per run (the 128 tokens after the planned trained end),
+  not a validation set, and a run's probe gain can be negative: the first continued run scored
+  9.071 → 9.125 (0.054 higher). Rows saved before v1.49.25 show no probe note (the stored
+  history holds at most 12 entries, so the first probed runs age out after 12 newer runs).
+- A `probe gain` left out because one run has no valid probe, the repeat marker on a row that
+  also has a probe note, and every `probe: not measured` path (including the new engine
+  config rejection) are host-tested only. A fresh-weights probe run, a Standard or Long
+  probe, a Stop during the `probe` step and the `step: probe` card text were not exercised.
+- As before: the `Install update` button and the system installer screen (installed with
+  `adb install -r`), the ANR dialog's process name, the ` · cancelling…` job-line suffix, the
+  automatic run's Stop during its tokenize step, the SAF streaming cancel path, and the
+  delete-flow toasts are host-tested or code-reviewed only.
+- arm64 and a physical phone were not tested; priority 1 (physical phone), 2 and 3 remain open.
+
+---
+
 ## 2026-12-27 — v1.49.24: held-out probe — the same 128 tokens scored before and after training
 
 ### 1. What problem or opportunity was identified
