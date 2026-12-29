@@ -333,22 +333,33 @@ pub(crate) fn csv_records(text: &str) -> Vec<Vec<String>> {
     out
 }
 
-/// One whole-number cell of an imported run: trimmed; empty, not a whole number or outside
-/// [lo]..=[hi] gives the row error. A negative value below a lower bound of 0 reads `cannot be
-/// negative`; any other bound reads `is out of range`.
-fn import_int(cell: &str, run: usize, col: &str, lo: i64, hi: i64) -> Result<i64, String> {
+/// One whole-number cell of an imported run: trimmed; empty, not a whole number, negative or
+/// above [hi] gives the row error. Every whole-number column (times, counts, the vocabulary
+/// mask and the probe index) starts at 0; the export never writes a negative value.
+fn import_int(cell: &str, run: usize, col: &str, hi: i64) -> Result<i64, String> {
     let t = cell.trim();
     if t.is_empty() {
         return Err(run_error(run, format!("{} is empty", col)));
     }
     let v: i64 = t.parse().map_err(|_| run_error(run, format!("{} \"{}\" is not a whole number", col, short_cell(t))))?;
-    if v < lo {
-        return Err(run_error(run, if lo == 0 { format!("{} cannot be negative", col) } else { format!("{} {} is out of range", col, t) }));
+    if v < 0 {
+        return Err(run_error(run, format!("{} cannot be negative", col)));
     }
     if v > hi {
         return Err(run_error(run, format!("{} {} is out of range", col, t)));
     }
     Ok(v)
+}
+
+/// One whole-number cell whose empty cell is a default (`probe_tokens` = 0 and
+/// `probe_start_token` = -1, the two columns the export leaves empty when there is no value):
+/// empty gives [empty], otherwise [import_int] (0 or more, at most [hi]).
+fn import_opt_int(cell: &str, run: usize, col: &str, empty: i64, hi: i64) -> Result<i64, String> {
+    if cell.trim().is_empty() {
+        Ok(empty)
+    } else {
+        import_int(cell, run, col, hi)
+    }
 }
 
 /// One decimal cell of an imported run: trimmed; empty gives [empty] (-1.0 for a not-measured
@@ -369,25 +380,43 @@ fn import_double(cell: &str, run: usize, col: &str, empty: f64, non_negative: bo
     Ok(v)
 }
 
+/// One imported cell as its JSON value, read by the column [kind] of [CSV_COLUMNS] (v1.49.44):
+/// the one place that turns a CSV cell into an entry field. Whole-number columns (`Long`, `Int`)
+/// take 0 or more; measured values take empty (= -1.0) or 0 or more; the rate takes empty
+/// (= 0.0) or any finite number; `probe_tokens` takes empty (= 0) or 0 or more;
+/// `probe_start_token` takes empty (= -1) or 0 or more; text cells are kept as they are.
+fn import_cell(cell: &str, run: usize, col: &str, kind: CsvKind) -> Result<Value, String> {
+    Ok(match kind {
+        CsvKind::Long(_) => Value::Number(import_int(cell, run, col, i64::MAX)?.into()),
+        CsvKind::Int(_) => Value::Number((import_int(cell, run, col, i32::MAX as i64)? as i32).into()),
+        CsvKind::Text => Value::String(cell.to_string()),
+        // import_double returns a finite number only, so Value::from makes a JSON number.
+        CsvKind::Measured => Value::from(import_double(cell, run, col, -1.0, true)?),
+        CsvKind::Rate => Value::from(import_double(cell, run, col, 0.0, false)?),
+        CsvKind::Positive => Value::Number((import_opt_int(cell, run, col, 0, i32::MAX as i64)? as i32).into()),
+        CsvKind::Index => Value::Number(import_opt_int(cell, run, col, -1, i64::MAX)?.into()),
+    })
+}
+
 /// Run-history array JSON text imported from a run-history CSV text ([csv] output, v1.49.43).
 ///
 /// The first record must be the [CSV_HEADER] column names in order (spaces around a name are
 /// ignored); then each record is one history entry of the 17 fields of [CSV_COLUMNS], read by
-/// the same kinds the export writes: whole-number cells (`time_ms`, `budget_chunks`,
-/// `resumed_tokens`, `trained_tokens`, `vocab_loss_mask`, `probe_tokens`, `probe_start_token`),
+/// the same kinds the export writes ([import_cell]): whole-number cells (`time_ms`,
+/// `budget_chunks`, `resumed_tokens`, `trained_tokens`, `vocab_loss_mask`: 0 or more;
+/// `probe_tokens`: empty = 0, else 0 or more; `probe_start_token`: empty = -1, else 0 or more),
 /// measured cells (`loss`, `loss_next`, `top1_acc`, `eval_nll`, `probe_before_nll`,
 /// `probe_after_nll`: empty = not measured = -1.0, else 0 or more), the rate `tokens_per_sec`
-/// (empty = 0.0, else any finite number), `probe_tokens` (empty = 0, else 0 or more) and
-/// `probe_start_token` (empty = -1, else 0 or more); text cells are kept as they are (RFC 4180
-/// quotes removed). Rows stay in file order (the export writes newest first) and are stored as
-/// JSON objects with the 17 entry keys of [entry_value], so `csv` of the result gives the
-/// imported text back. Blank lines are skipped.
+/// (empty = 0.0, else any finite number) and text cells kept as they are (RFC 4180 quotes
+/// removed). Rows stay in file order (the export writes newest first) and are stored as JSON
+/// objects with the 17 entry keys of [entry_value], so `csv` of the result gives the imported
+/// text back. Blank lines are skipped.
 ///
 /// Errors are plain texts for the user and name the problem: `The file is empty`, `The first row
 /// is not the run-history CSV header (17 columns, time_ms first)`, `The file holds no runs`,
 /// `The file holds N runs; the run history keeps at most 32`, or `Run N: …` for a row with the
-/// wrong field count, an empty whole number, a number that is not valid, a negative measured
-/// value or a value out of range.
+/// wrong field count, an empty whole number, a number that is not valid, a negative whole
+/// number or measured value, or a value out of range.
 pub fn import_csv(text: &str) -> Result<String, String> {
     let records = csv_records(text);
     let Some(header) = records.first() else {
@@ -413,29 +442,7 @@ pub fn import_csv(text: &str) -> Result<String, String> {
         }
         let mut m = Map::new();
         for (ci, &(col, key, kind)) in CSV_COLUMNS.iter().enumerate() {
-            let cell = row[ci].as_str();
-            let v: Value = match kind {
-                CsvKind::Long(_) => Value::Number(import_int(cell, run, col, i64::MIN, i64::MAX)?.into()),
-                CsvKind::Int(_) => Value::Number((import_int(cell, run, col, i32::MIN as i64, i32::MAX as i64)? as i32).into()),
-                CsvKind::Text => Value::String(cell.to_string()),
-                CsvKind::Measured => {
-                    let v = import_double(cell, run, col, -1.0, true)?;
-                    Value::Number(Number::from_f64(v).ok_or_else(|| run_error(run, format!("{} is not a finite number", col)))?)
-                }
-                CsvKind::Rate => {
-                    let v = import_double(cell, run, col, 0.0, false)?;
-                    Value::Number(Number::from_f64(v).ok_or_else(|| run_error(run, format!("{} is not a finite number", col)))?)
-                }
-                CsvKind::Positive => {
-                    let v = if cell.trim().is_empty() { 0 } else { import_int(cell, run, col, 0, i32::MAX as i64)? };
-                    Value::Number((v as i32).into())
-                }
-                CsvKind::Index => {
-                    let v = if cell.trim().is_empty() { -1 } else { import_int(cell, run, col, 0, i64::MAX)? };
-                    Value::Number(v.into())
-                }
-            };
-            m.insert(key.to_string(), v);
+            m.insert(key.to_string(), import_cell(row[ci].as_str(), run, col, kind)?);
         }
         entries.push(Value::Object(m));
     }
@@ -790,12 +797,18 @@ mod tests {
         // Spaces around a header name are ignored.
         let spaced = header.split(',').map(|s| format!(" {} ", s)).collect::<Vec<_>>().join(",");
         assert_eq!(list(&import_csv(&format!("{}\n{}\n", spaced, base.join(","))).unwrap()).len(), 1);
-        // Whole-number cells: empty, not a whole number, negative where 0 is the floor, out of range.
+        // Whole-number cells: empty, not a whole number, negative (0 is the floor for every
+        // whole-number column since v1.49.44), out of range.
         assert_eq!(err(&with(0, "")), "Run 1: time_ms is empty");
         assert_eq!(err(&with(0, "1.5")), "Run 1: time_ms \"1.5\" is not a whole number");
+        assert_eq!(err(&with(0, "-5")), "Run 1: time_ms cannot be negative");
         assert_eq!(err(&with(1, "x")), "Run 1: budget_chunks \"x\" is not a whole number");
+        assert_eq!(err(&with(1, "-1")), "Run 1: budget_chunks cannot be negative");
         assert_eq!(err(&with(1, "3000000000")), "Run 1: budget_chunks 3000000000 is out of range");
+        assert_eq!(err(&with(4, "-512")), "Run 1: resumed_tokens cannot be negative");
+        assert_eq!(err(&with(5, "-7")), "Run 1: trained_tokens cannot be negative");
         assert_eq!(err(&with(5, "9223372036854775808")), "Run 1: trained_tokens \"9223372036854775808\" is not a whole number");
+        assert_eq!(err(&with(11, "-11262")), "Run 1: vocab_loss_mask cannot be negative");
         // Measured cells: not a number, not finite, negative.
         assert_eq!(err(&with(6, "abc")), "Run 1: loss \"abc\" is not a number");
         assert_eq!(err(&with(6, "-0.5")), "Run 1: loss cannot be negative");

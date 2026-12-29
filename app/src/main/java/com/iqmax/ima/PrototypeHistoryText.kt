@@ -67,15 +67,17 @@ internal object PrototypeHistoryText {
      * the saved `.csv` file; entries keep the file order (newest first). A bad file gives the
      * core's reason text (`Run 2: loss "x" is not a number`, `The first row is not the
      * run-history CSV header (17 columns, time_ms first)`, `The file holds 33 runs; the run
-     * history keeps at most 32`, ...); a failed native call gives "the core did not answer".
-     * Pure text in, JSON array out.
+     * history keeps at most 32`, ...); a failed native call gives "the core did not answer";
+     * an `ok` answer without a usable history array gives "the core returned an unreadable
+     * history" (v1.49.44; the audit of v1.49.43 noted that "the core did not answer" was
+     * misleading there). Pure text in, JSON array out.
      */
     internal fun importCsv(text: String): ImportedHistory {
         val r = CoreNative.historyImportCsv(text)
         if (r == null || r.size != 2) return ImportedHistory(null, "the core did not answer")
         if (r[0] != "ok") return ImportedHistory(null, r[1].ifEmpty { "the file is not a run-history CSV" })
         val arr = runCatching { JSONArray(r[1]) }.getOrNull()
-        if (arr == null || arr.length() == 0) return ImportedHistory(null, "the core did not answer")
+        if (arr == null || arr.length() == 0) return ImportedHistory(null, "the core returned an unreadable history")
         return ImportedHistory(arr, "")
     }
 

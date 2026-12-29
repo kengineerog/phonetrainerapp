@@ -1,0 +1,66 @@
+package com.iqmax.ima
+
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+
+/**
+ * Pure rules of the run-history CSV import (v1.49.43; moved out of `DashboardScreen` in
+ * v1.49.44): the 256 KiB read cap ([read]), the strict UTF-8 decode ([decode]), the busy guard
+ * ([busyMessage]) and every text of the confirmation dialog and the toasts ([confirmMessage],
+ * [confirmButton], [importedToast]). No Android calls, so host JVM tests pin the texts and the
+ * limits (`PrototypeHistoryImportTest`). The file I/O, the core call and the dialog stay in
+ * `DashboardScreen.importHistory`.
+ */
+internal object PrototypeHistoryImport {
+    /** Largest CSV file accepted (bytes); 32 runs are about 5 KB. */
+    const val MAX_BYTES = 256 * 1024
+
+    /**
+     * Reads [ins] to the end and returns the bytes; null when the stream fails or holds more
+     * than [MAX_BYTES] bytes (the read stops at the first byte over the cap). The caller closes
+     * the stream.
+     */
+    fun read(ins: InputStream): ByteArray? = runCatching {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (true) {
+            val r = ins.read(buf)
+            if (r < 0) break
+            out.write(buf, 0, r)
+            if (out.size() > MAX_BYTES) return null
+        }
+        out.toByteArray()
+    }.getOrNull()
+
+    /** Strict UTF-8 text of [bytes]; null when a byte sequence is not valid UTF-8. */
+    fun decode(bytes: ByteArray): String? = runCatching {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes)).toString()
+    }.getOrNull()
+
+    /**
+     * Why an import must wait, or null when no run is active. A running automatic prototype run
+     * would append to the history when it finishes, and a training run holds the engine.
+     */
+    fun busyMessage(running: Boolean, training: Boolean): String? =
+        if (running || training) "A run is active. Import the history after it ends." else null
+
+    /** Message of the `Import run history` dialog: replace the stored runs or load into an empty history. */
+    fun confirmMessage(stored: Int, incoming: Int): String {
+        val add = incoming.toString() + " " + runs(incoming)
+        return if (stored > 0) "Replace the stored run history ($stored " + runs(stored) + ") with the $add in this CSV file?"
+        else "Load the $add from this CSV file into the run history?"
+    }
+
+    /** Positive button of the dialog: `Replace` when runs are stored, else `Import`. */
+    fun confirmButton(stored: Int): String = if (stored > 0) "Replace" else "Import"
+
+    /** Toast after a successful write: `Imported 2 runs`. */
+    fun importedToast(n: Int): String = "Imported $n " + runs(n)
+
+    private fun runs(n: Int): String = if (n == 1) "run" else "runs"
+}

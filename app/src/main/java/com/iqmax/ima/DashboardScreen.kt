@@ -10,11 +10,9 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Spinner
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.concurrent.thread
-
-/** Largest run-history CSV file the import reads (32 runs are about 5 KB). */
-private const val MAX_CSV_BYTES = 256 * 1024
 
 class DashboardScreen(act: MainActivity) : Screen(act) {
     override val title = "Dashboard"
@@ -407,6 +405,12 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 // CSV dialog with Copy / Save file… / Close. v1.49.43 adds the CSV import beside it.
                 autoHistoryHolder.addRow(act.button("Export history (CSV)") { showHistoryCsv() }, importHistoryButton())
             } else {
+                // v1.49.44: the empty block names itself and says what the button does; the audit of
+                // v1.49.43 found the lone import button had no context.
+                autoHistoryHolder.addView(act.label("RUN HISTORY — no runs stored yet", 10f, Palette.accent, bold = true).apply {
+                    letterSpacing = 0.08f; setPadding(0, act.dp(6f), 0, act.dp(2f))
+                })
+                autoHistoryHolder.addView(act.label("Import a run-history CSV file to start with an earlier history.", 11f, Palette.dim))
                 autoHistoryHolder.addRow(importHistoryButton())
             }
         }
@@ -575,56 +579,56 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     }
 
     /**
-     * CSV import (v1.49.43): reads the picked file (at most [MAX_CSV_BYTES]), decodes UTF-8
-     * strictly, validates it with the core ([PrototypeHistoryText.importCsv]) and asks before
-     * the stored run history is replaced. A running run would append to the history when it
-     * finishes, so an import waits until it ends.
+     * CSV import (v1.49.43): reads the picked file (at most `PrototypeHistoryImport.MAX_BYTES`),
+     * decodes UTF-8 strictly and validates it with the core ([PrototypeHistoryText.importCsv]).
+     * Since v1.49.44 the read, the decode and the core call run on a worker thread, so a slow
+     * document provider does not block the UI; the dialog and the write run on the UI thread.
+     * A running run would append to the history when it finishes, so an import waits until it
+     * ends (checked before the read, before the dialog and on `Replace` / `Import`).
      */
     private fun importHistory(uri: Uri) {
-        if (AutoPrototype.running || Engine.training) { act.toast("A run is active. Import the history after it ends."); return }
-        val bytes = readCsvBytes(uri)
-        if (bytes == null) { act.toast("Could not read the CSV file, or it is larger than 256 KB"); return }
-        val text = runCatching {
-            Charsets.UTF_8.newDecoder()
-                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-        }.getOrNull()
-        if (text == null) { act.toast("CSV not imported: the file is not UTF-8 text"); return }
-        val imp = PrototypeHistoryText.importCsv(text)
-        val arr = imp.history
-        if (arr == null) { act.toast("CSV not imported: " + imp.error); return }
+        PrototypeHistoryImport.busyMessage(AutoPrototype.running, Engine.training)?.let { act.toast(it); return }
+        thread {
+            val bytes = runCatching {
+                act.applicationContext.contentResolver.openInputStream(uri)?.use { PrototypeHistoryImport.read(it) }
+            }.getOrNull()
+            val text = bytes?.let { PrototypeHistoryImport.decode(it) }
+            val imp = text?.let { PrototypeHistoryText.importCsv(it) }
+            act.runOnUiThread {
+                if (!::autoHistoryHolder.isInitialized) return@runOnUiThread
+                if (bytes == null) { act.toast("Could not read the CSV file, or it is larger than 256 KB"); return@runOnUiThread }
+                if (text == null) { act.toast("CSV not imported: the file is not UTF-8 text"); return@runOnUiThread }
+                val arr = imp?.history
+                if (arr == null) { act.toast("CSV not imported: " + (imp?.error ?: "the core did not answer")); return@runOnUiThread }
+                showImportConfirm(arr)
+            }
+        }
+    }
+
+    /**
+     * Confirmation dialog of the CSV import (v1.49.43; its own function since v1.49.44): names
+     * the stored runs and the runs in the file ([PrototypeHistoryImport.confirmMessage]), asks
+     * before the stored history is replaced and writes the imported array through
+     * [PrototypeStore.replaceHistory]. The busy state is checked again here, because a run can
+     * start while the file is read.
+     */
+    private fun showImportConfirm(arr: JSONArray) {
+        PrototypeHistoryImport.busyMessage(AutoPrototype.running, Engine.training)?.let { act.toast(it); return }
         val stored = runCatching { PrototypeStore.loadHistory(act).length() }.getOrDefault(0)
         val n = arr.length()
-        val runs = if (n == 1) "run" else "runs"
-        val msg = if (stored > 0) "Replace the stored run history ($stored " + (if (stored == 1) "run" else "runs") + ") with the $n $runs in this CSV file?"
-        else "Load the $n $runs from this CSV file into the run history?"
         android.app.AlertDialog.Builder(act)
             .setTitle("Import run history")
-            .setMessage(msg)
-            .setPositiveButton(if (stored > 0) "Replace" else "Import") { _, _ ->
+            .setMessage(PrototypeHistoryImport.confirmMessage(stored, n))
+            .setPositiveButton(PrototypeHistoryImport.confirmButton(stored)) { _, _ ->
+                val busy = PrototypeHistoryImport.busyMessage(AutoPrototype.running, Engine.training)
+                if (busy != null) { act.toast(busy); return@setPositiveButton }
                 val ok = PrototypeStore.replaceHistory(act, arr)
-                act.toast(if (ok) "Imported $n $runs" else "Could not save the run history")
+                act.toast(if (ok) PrototypeHistoryImport.importedToast(n) else "Could not save the run history")
                 refreshAuto()
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
-
-    /** Reads the picked CSV file; null on a read error or when it holds more than [MAX_CSV_BYTES]. */
-    private fun readCsvBytes(uri: Uri): ByteArray? = runCatching {
-        act.applicationContext.contentResolver.openInputStream(uri)?.use { ins ->
-            val out = java.io.ByteArrayOutputStream()
-            val buf = ByteArray(8192)
-            while (true) {
-                val r = ins.read(buf)
-                if (r < 0) break
-                out.write(buf, 0, r)
-                if (out.size() > MAX_CSV_BYTES) return null
-            }
-            out.toByteArray()
-        }
-    }.getOrNull()
 
     private fun startAuto() {
         if (AutoPrototype.running) { act.toast("Automatic run already active"); return }

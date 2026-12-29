@@ -373,6 +373,10 @@ class CoreHistoryTest {
         assertEquals("Run 1: 3 fields found, 17 are needed", bad("$header\n1,2,3\n"))
         assertEquals("Run 2: loss \"x\" is not a number", bad("$header\n$row\n" + row.replace("15.3133", "x") + "\n"))
         assertEquals("Run 1: loss cannot be negative", bad("$header\n" + row.replaceFirst(",15.3133,", ",-1,") + "\n"))
+        // Whole-number cells are 0 or more since v1.49.44: a negative counter is a bad row.
+        assertEquals("Run 1: budget_chunks cannot be negative", bad("$header\n" + row.replaceFirst(",32,", ",-32,") + "\n"))
+        assertEquals("Run 1: time_ms cannot be negative", bad("$header\n" + row.replaceFirst("1,32,", "-1,32,") + "\n"))
+        assertEquals("Run 1: probe_start_token cannot be negative", bad("$header\n" + row.dropLast(3) + "-512\n"))
         assertEquals("The file holds 33 runs; the run history keeps at most 32", bad("$header\n" + (1..33).joinToString("\n") { row } + "\n"))
         // The error through the raw core call is an array of 2 strings: "error" and the reason.
         val raw = CoreNative.historyImportCsv("nope")!!
