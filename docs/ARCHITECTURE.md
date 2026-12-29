@@ -585,7 +585,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.25.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.25.1, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -829,7 +829,9 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   stored entries kept, an imported entry equal to a kept entry skipped, newest first by `time`, equal
   times keep the stored entry first, at most 32 entries) and writes the merged array through
   `PrototypeStore.replaceHistory`; texts `mergeButton()` / `mergedToast(added, total)` in
-  `PrototypeHistoryImport` (7 host tests).
+  `PrototypeHistoryImport` (7 host tests; since v1.50.1 an imported entry matches a kept entry by its
+  canonical 17 fields, the dialog ends `A run that is already stored is skipped.` and a failed merge call
+  toasts `Could not merge the run history`).
   `jsonfields.rs` gains `opt_double` = org.json `optDouble` (2 new tests; hex float strings are
   the documented difference).
 * `appcore/src/protoeval.rs` (v1.49.10, step 4i; audit follow-up v1.49.11): `normalize_mask(mask)` (2..256,000 else 0),
@@ -1029,8 +1031,8 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (828,648 B) and `x86_64`
-  (927,272 B) since v1.50.0 (`ima_core` 0.25.0; 802,576 / 903,784 B in v1.49.44–v1.49.45; 799,792 / 900,992 B in v1.49.43; 788,920 / 887,560 B in v1.49.42; 791,528 / 891,816 B in v1.49.41; 782,712 / 879,656 B in v1.49.25–v1.49.40; 780,224 / 878,408 B in v1.49.19–v1.49.24), NDK 28.2.13676358, Android 29, 107 JNI exports.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (829,880 B) and `x86_64`
+  (929,016 B) since v1.50.1 (`ima_core` 0.25.1; 828,648 / 927,272 B in v1.50.0; 802,576 / 903,784 B in v1.49.44–v1.49.45; 799,792 / 900,992 B in v1.49.43; 788,920 / 887,560 B in v1.49.42; 791,528 / 891,816 B in v1.49.41; 782,712 / 879,656 B in v1.49.25–v1.49.40; 780,224 / 878,408 B in v1.49.19–v1.49.24), NDK 28.2.13676358, Android 29, 107 JNI exports.
   Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the
