@@ -9,10 +9,11 @@ import java.nio.charset.CodingErrorAction
  * Pure rules of the run-history CSV import (v1.49.43; moved out of `DashboardScreen` in
  * v1.49.44): the 256 KiB read cap ([read]), the strict UTF-8 decode ([decode]), the busy guard
  * ([busyMessage]) and every text of the dialog and the toasts: [confirmMessage],
- * [confirmButton], [importedToast], [cancelToast], [readErrorToast], [notUtf8Toast],
- * [coreErrorToast] and [saveFailedToast] (the last five since v1.49.45). No Android calls, so
- * host JVM tests pin the texts and the limits (`PrototypeHistoryImportTest`). The file I/O, the
- * core call and the dialog stay in `DashboardScreen.importHistory`.
+ * [confirmButton], [mergeButton], [importedToast], [mergedToast], [cancelToast],
+ * [readErrorToast], [notUtf8Toast], [coreErrorToast] and [saveFailedToast] (the last five since
+ * v1.49.45, the merge texts since v1.50.0). No Android calls, so host JVM tests pin the texts
+ * and the limits (`PrototypeHistoryImportTest`). The file I/O, the core call and the dialog stay
+ * in `DashboardScreen.importHistory`.
  */
 internal object PrototypeHistoryImport {
     /** Largest CSV file accepted (bytes); 32 runs are about 5 KB. */
@@ -50,18 +51,33 @@ internal object PrototypeHistoryImport {
     fun busyMessage(running: Boolean, training: Boolean): String? =
         if (running || training) "A run is active. Import the history after it ends." else null
 
-    /** Message of the `Import run history` dialog: replace the stored runs or load into an empty history. */
+    /**
+     * Message of the `Import run history` dialog: replace the stored runs or merge the file
+     * into them (v1.50.0), or load into an empty history.
+     */
     fun confirmMessage(stored: Int, incoming: Int): String {
         val add = incoming.toString() + " " + runs(incoming)
-        return if (stored > 0) "Replace the stored run history ($stored " + runs(stored) + ") with the $add in this CSV file?"
+        return if (stored > 0) "Replace the stored run history ($stored " + runs(stored) + ") with the $add in this CSV file, or merge the $add into it?"
         else "Load the $add from this CSV file into the run history?"
     }
 
     /** Positive button of the dialog: `Replace` when runs are stored, else `Import`. */
     fun confirmButton(stored: Int): String = if (stored > 0) "Replace" else "Import"
 
+    /** Neutral button of the dialog (v1.50.0, only when runs are stored): `Merge`. */
+    fun mergeButton(): String = "Merge"
+
     /** Toast after a successful write: `Imported 2 runs`. */
     fun importedToast(n: Int): String = "Imported $n " + runs(n)
+
+    /**
+     * Toast after a merge (v1.50.0): `Merged 2 runs: 4 runs stored` when [added] imported runs
+     * entered the history, else that no run was added (every imported run is already stored or
+     * older than the newest 32 runs).
+     */
+    fun mergedToast(added: Int, total: Int): String =
+        if (added > 0) "Merged $added " + runs(added) + ": $total " + runs(total) + " stored"
+        else "No new runs: every imported run is already stored or older than the newest 32 runs"
 
     /** Toast when the document picker returned without a file. */
     fun cancelToast(): String = "Import cancelled"

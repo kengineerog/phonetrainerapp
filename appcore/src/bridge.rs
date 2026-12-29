@@ -42,7 +42,10 @@
 //! one row per object entry, 17 columns; header only for no object entry or invalid text).
 //! Since v1.49.43 `nativeHistoryImportCsv` takes a run-history CSV text and returns `String[2]`
 //! = `ok` and the imported history array JSON text, or `error` and the reason text (bad header,
-//! wrong field count, a number that is not valid, more than 32 runs, no runs).
+//! wrong field count, a number that is not valid, more than 32 runs, no runs). Since v1.50.0
+//! `nativeHistoryMerge` takes the stored history array text and an imported array text and
+//! returns `String[2]` = the merged history array JSON text (newest first, at most 32, equal
+//! entries once) and the number of imported entries in it as decimal text.
 //! Mask and evaluation rules of the automatic prototype (`protoeval.rs`; v1.49.10, step 4i,
 //! audit follow-up v1.49.11): `nativeEvalNormalizeMask`, `nativeEvalVocabMask`,
 //! `nativeEvalVocabLabel` and `nativeEvalIdsFromLabel` are the mask and uniform-reference label
@@ -802,6 +805,19 @@ pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeHistoryImportCsv(
         Ok(json) => str_array(&mut env, &[String::from("ok"), json]),
         Err(msg) => str_array(&mut env, &[String::from("error"), msg]),
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_iqmax_ima_CoreNative_nativeHistoryMerge(
+    mut env: JNIEnv,
+    _this: JObject,
+    stored: JString,
+    imported: JString,
+) -> jobjectArray {
+    let s = jstr(&mut env, &stored);
+    let i = jstr(&mut env, &imported);
+    let (json, added) = protohistory::merge_json(&s, &i);
+    str_array(&mut env, &[json, added.to_string()])
 }
 
 // ---- Step 4i (v1.49.10; audit follow-up v1.49.11): mask and evaluation rules of the automatic prototype (appcore/src/protoeval.rs) ----

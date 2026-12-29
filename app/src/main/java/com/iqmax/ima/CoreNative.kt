@@ -400,6 +400,16 @@ object CoreNative {
     fun historyImportCsv(csv: String): Array<String>? =
         runCatching { nativeHistoryImportCsv(csv) }.getOrNull()
 
+    /**
+     * Merge of a stored run-history array and an imported one (v1.50.0): the core
+     * `protohistory::merge_json`. The result is the 2-element array: the merged history array
+     * JSON text (stored entries kept, an imported entry equal to a kept entry skipped, newest
+     * first by `time`, at most 32 entries) and the number of imported entries in it as decimal
+     * text. null only when the native call fails.
+     */
+    fun historyMerge(storedJson: String, importedJson: String): Array<String>? =
+        runCatching { nativeHistoryMerge(storedJson, importedJson) }.getOrNull()
+
     // ---- Step 4i (v1.49.10): mask and evaluation rules of the automatic prototype (appcore/src/protoeval.rs) ----
 
     /**
@@ -665,6 +675,7 @@ object CoreNative {
     private external fun nativeHistorySeed(resultJson: String): String?
     private external fun nativeHistoryCsv(historyJson: String): String?
     private external fun nativeHistoryImportCsv(historyCsv: String): Array<String>?
+    private external fun nativeHistoryMerge(storedJson: String, importedJson: String): Array<String>?
     private external fun nativeEvalNormalizeMask(mask: Int): Int
     private external fun nativeEvalVocabMask(vocabSize: Int, minVocab: Int): Int
     private external fun nativeEvalVocabLabel(mask: Int): String?

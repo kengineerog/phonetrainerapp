@@ -82,6 +82,30 @@ internal object PrototypeHistoryText {
     }
 
     /**
+     * Result of [merge] (v1.50.0): [history] is the merged run-history array (newest first, at
+     * most 32 entries, stored entries kept, an imported entry equal to a kept entry skipped) and
+     * [added] is the number of imported entries in it. [history] is null when the native call
+     * failed or returned unusable text.
+     */
+    internal class MergedHistory(val history: JSONArray?, val added: Int)
+
+    /**
+     * Merge an imported run-history array into the stored one (v1.50.0): the core
+     * `protohistory::merge_json` via `CoreNative.historyMerge`. The stored entries stay, an
+     * imported entry equal to a kept entry (a stored entry or an earlier imported one) is
+     * skipped, the result is ordered newest first by `time` (an equal time keeps the stored
+     * entry first) and holds at most 32 entries, so merging the same CSV file twice adds
+     * nothing. Pure JSON in, JSON array out.
+     */
+    internal fun merge(stored: JSONArray, imported: JSONArray): MergedHistory {
+        val r = CoreNative.historyMerge(stored.toString(), imported.toString())
+        if (r == null || r.size != 2) return MergedHistory(null, 0)
+        val arr = runCatching { JSONArray(r[0]) }.getOrNull() ?: return MergedHistory(null, 0)
+        val added = r[1].toIntOrNull() ?: return MergedHistory(null, 0)
+        return MergedHistory(arr, added)
+    }
+
+    /**
      * Redraw key of the Dashboard run-history block (v1.49.27): the heading and the shown rows,
      * so the block is rebuilt when the heading changes alone (a stored-count change with the same
      * rows), not only when a row changes. Pure text.

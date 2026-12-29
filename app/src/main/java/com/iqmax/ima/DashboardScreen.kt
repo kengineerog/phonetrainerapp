@@ -610,25 +610,54 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
      * Confirmation dialog of the CSV import (v1.49.43; its own function since v1.49.44): names
      * the stored runs and the runs in the file ([PrototypeHistoryImport.confirmMessage]), asks
      * before the stored history is replaced and writes the imported array through
-     * [PrototypeStore.replaceHistory]. The busy state is checked again here, because a run can
-     * start while the file is read.
+     * [PrototypeStore.replaceHistory]. Since v1.50.0, when runs are stored, it also offers
+     * `Merge` ([PrototypeHistoryImport.mergeButton]): the stored runs stay and the new imported
+     * runs are added ([mergeImported]). The busy state is checked again here and on both
+     * buttons, because a run can start while the file is read or the dialog is open.
      */
     private fun showImportConfirm(arr: JSONArray) {
         PrototypeHistoryImport.busyMessage(AutoPrototype.running, Engine.training)?.let { act.toast(it); return }
         val stored = runCatching { PrototypeStore.loadHistory(act).length() }.getOrDefault(0)
         val n = arr.length()
-        android.app.AlertDialog.Builder(act)
+        val b = android.app.AlertDialog.Builder(act)
             .setTitle("Import run history")
             .setMessage(PrototypeHistoryImport.confirmMessage(stored, n))
-            .setPositiveButton(PrototypeHistoryImport.confirmButton(stored)) { _, _ ->
-                val busy = PrototypeHistoryImport.busyMessage(AutoPrototype.running, Engine.training)
-                if (busy != null) { act.toast(busy); return@setPositiveButton }
-                val ok = PrototypeStore.replaceHistory(act, arr)
-                act.toast(if (ok) PrototypeHistoryImport.importedToast(n) else PrototypeHistoryImport.saveFailedToast())
-                refreshAuto()
-            }
+            .setPositiveButton(PrototypeHistoryImport.confirmButton(stored)) { _, _ -> replaceImported(arr, n) }
             .setNegativeButton("Cancel", null)
-            .show()
+        if (stored > 0) b.setNeutralButton(PrototypeHistoryImport.mergeButton()) { _, _ -> mergeImported(arr) }
+        b.show()
+    }
+
+    /** True (after a toast) when a run started while the import dialog was open. */
+    private fun importBusy(): Boolean {
+        val busy = PrototypeHistoryImport.busyMessage(AutoPrototype.running, Engine.training)
+        if (busy != null) act.toast(busy)
+        return busy != null
+    }
+
+    /** `Replace` / `Import` of the dialog: writes the imported array over the stored history. */
+    private fun replaceImported(arr: JSONArray, n: Int) {
+        if (importBusy()) return
+        val ok = PrototypeStore.replaceHistory(act, arr)
+        act.toast(if (ok) PrototypeHistoryImport.importedToast(n) else PrototypeHistoryImport.saveFailedToast())
+        refreshAuto()
+    }
+
+    /**
+     * `Merge` of the dialog (v1.50.0): reads the stored history again (a run can have finished
+     * while the dialog was open), merges the imported runs into it in the core
+     * ([PrototypeHistoryText.merge]) and writes the merged array. The toast names the added and
+     * stored runs, or that no run was added.
+     */
+    private fun mergeImported(arr: JSONArray) {
+        if (importBusy()) return
+        val stored = runCatching { PrototypeStore.loadHistory(act) }.getOrNull() ?: JSONArray()
+        val m = PrototypeHistoryText.merge(stored, arr)
+        val merged = m.history
+        if (merged == null) { act.toast(PrototypeHistoryImport.saveFailedToast()); return }
+        val ok = PrototypeStore.replaceHistory(act, merged)
+        act.toast(if (ok) PrototypeHistoryImport.mergedToast(m.added, merged.length()) else PrototypeHistoryImport.saveFailedToast())
+        refreshAuto()
     }
 
     private fun startAuto() {

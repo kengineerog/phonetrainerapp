@@ -36,6 +36,11 @@
 //! the run history of another device. The two directions share [CSV_COLUMNS], so a CSV file
 //! exported here imports back to the same 17-field entries.
 //!
+//! Since v1.50.0 [merge_json] adds an imported history array to the stored one: the stored
+//! entries are kept, an imported entry equal to a kept entry is skipped, the result is ordered
+//! newest first by `time` and keeps at most `MAX` entries. The returned count is the number of
+//! imported entries in that result.
+//!
 //! There are no Android or JNI types here.
 
 use crate::jsonfields::{opt_double, opt_int, opt_long, opt_string};
@@ -449,6 +454,47 @@ pub fn import_csv(text: &str) -> Result<String, String> {
     Ok(Value::Array(entries).to_string())
 }
 
+/// Merged run-history array JSON text of the stored history and an imported one (v1.50.0).
+///
+/// Every entry of [stored_array_json] is kept; an entry of [imported_array_json] is dropped
+/// when it is equal to a kept entry (a stored entry or an earlier imported entry), so merging
+/// the same CSV file twice adds nothing. The kept entries are sorted by `time` (newest first;
+/// `opt_long(o, "time", 0)`, a non-object or timeless entry counts as time 0) with a stable
+/// sort, so an equal time keeps the stored entry before the imported one; at most `MAX`
+/// entries are kept (the oldest are dropped). An invalid or non-array text counts as empty,
+/// like [append_json]. Returns the merged array text and the number of imported entries in the
+/// result: `0` when every imported entry was a duplicate or older than the kept runs.
+pub fn merge_json(stored_array_json: &str, imported_array_json: &str) -> (String, usize) {
+    fn array_of(text: &str) -> Vec<Value> {
+        match serde_json::from_str::<Value>(text) {
+            Ok(Value::Array(a)) => a,
+            _ => Vec::new(),
+        }
+    }
+    fn time_of(v: &Value) -> i64 {
+        match v {
+            Value::Object(o) => opt_long(o, "time", 0),
+            _ => 0,
+        }
+    }
+    let stored = array_of(stored_array_json);
+    let imported = array_of(imported_array_json);
+    let mut kept: Vec<(Value, bool)> = Vec::with_capacity(stored.len() + imported.len());
+    for v in stored {
+        kept.push((v, false));
+    }
+    for v in imported {
+        if !kept.iter().any(|(k, _)| *k == v) {
+            kept.push((v, true));
+        }
+    }
+    kept.sort_by(|a, b| time_of(&b.0).cmp(&time_of(&a.0)));
+    kept.truncate(MAX);
+    let added = kept.iter().filter(|(_, imp)| *imp).count();
+    let out: Vec<Value> = kept.into_iter().map(|(v, _)| v).collect();
+    (Value::Array(out).to_string(), added)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -838,5 +884,83 @@ mod tests {
         assert_eq!(list(&import_csv(&format!("{}\n{}\n", header, rows32)).unwrap()).len(), MAX);
         let rows33 = vec![row.as_str(); MAX + 1].join("\n");
         assert_eq!(err(&format!("{}\n{}\n", header, rows33)), "The file holds 33 runs; the run history keeps at most 32");
+    }
+
+    #[test]
+    fn merge_adds_imported_runs_newest_first_without_duplicates() {
+        // Stored history in an old order (s1 older than s2); the imported file holds i3 (200),
+        // a copy of s2 (300, a duplicate) and i4 (300, the same time as s2).
+        let row = |t: i64, name: &str| format!("{t},32,fresh,,0,512,15.5,9.5,0.02,3.5,9.2,11262,{name},,,,");
+        let stored = import_csv(&format!("{}\n{}\n{}\n", CSV_HEADER, row(100, "s1"), row(300, "s2"))).unwrap();
+        let imported = import_csv(&format!("{}\n{}\n{}\n{}\n", CSV_HEADER, row(200, "i3"), row(300, "s2"), row(300, "i4"))).unwrap();
+        let (merged, added) = merge_json(&stored, &imported);
+        assert_eq!(added, 2);
+        let rows = list(&merged);
+        let names: Vec<&str> = rows.iter().map(|v| text(v.as_object().unwrap(), "checkpoint")).collect();
+        // Newest first; the equal time keeps the stored entry s2 before the imported i4.
+        assert_eq!(names, vec!["s2", "i4", "i3", "s1"]);
+        // Merging the same file again adds nothing and keeps the same entries.
+        let (again, added_again) = merge_json(&merged, &imported);
+        assert_eq!(added_again, 0);
+        assert_eq!(list(&again), rows);
+    }
+
+    #[test]
+    fn merge_caps_at_thirty_two_and_counts_only_kept_imports() {
+        let row = |t: i64, name: &str| format!("{t},32,fresh,,0,512,15.5,9.5,0.02,3.5,9.2,11262,{name},,,,");
+        // Stored: 32 runs, times 1..=32 (newest 32, oldest 1).
+        let stored_rows: Vec<String> = (1..=MAX as i64).map(|t| row(t, &format!("s{t}"))).collect();
+        let stored = import_csv(&format!("{}\n{}\n", CSV_HEADER, stored_rows.join("\n"))).unwrap();
+        // Imported: 34 and 33 (newer than every stored run) and 0 (older than all).
+        let imported = import_csv(&format!("{}\n{}\n{}\n{}\n", CSV_HEADER, row(34, "a"), row(33, "b"), row(0, "old"))).unwrap();
+        let (merged, added) = merge_json(&stored, &imported);
+        assert_eq!(added, 2);
+        let rows = list(&merged);
+        assert_eq!(rows.len(), MAX);
+        let names: Vec<&str> = rows.iter().map(|v| text(v.as_object().unwrap(), "checkpoint")).collect();
+        assert_eq!(names[0], "a");
+        assert_eq!(names[1], "b");
+        assert_eq!(names[2], "s32");
+        assert_eq!(names[MAX - 1], "s3");
+        // The stored runs s2, s1 and the imported old run were dropped by the cap.
+        assert!(!names.contains(&"old") && !names.contains(&"s1") && !names.contains(&"s2"));
+        // An imported run older than the 32 kept runs adds nothing.
+        let older = import_csv(&format!("{}\n{}\n", CSV_HEADER, row(0, "older"))).unwrap();
+        let (same, added_older) = merge_json(&merged, &older);
+        assert_eq!(added_older, 0);
+        assert_eq!(list(&same), rows);
+    }
+
+    #[test]
+    fn merge_keeps_loose_values_last_and_counts_file_duplicates_once() {
+        // Stored history with non-object values and a timeless object, plus one dated entry.
+        let dated = entry(r#"{"status":"ready","finishedAt":10,"checkpoint":"d"}"#, 0);
+        let stored = Value::Array(vec![
+            Value::from(5),
+            Value::String("x".to_string()),
+            Value::Object(Map::new()),
+            Value::Object(dated),
+        ])
+        .to_string();
+        // Imported: one run (time 5) twice: the first is kept, the second equals it.
+        let row = "5,32,fresh,,0,512,15.5,9.5,0.02,3.5,9.2,11262,i1,,,,";
+        let imported = import_csv(&format!("{}\n{}\n{}\n", CSV_HEADER, row, row)).unwrap();
+        let (merged, added) = merge_json(&stored, &imported);
+        assert_eq!(added, 1);
+        let rows = list(&merged);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(int(rows[0].as_object().unwrap(), "time"), 10);
+        assert_eq!(text(rows[1].as_object().unwrap(), "checkpoint"), "i1");
+        // Time 0 entries keep their stored order after the dated ones: 5, "x", {}.
+        assert_eq!(rows[2], Value::from(5));
+        assert_eq!(rows[3], Value::String("x".to_string()));
+        assert_eq!(rows[4], Value::Object(Map::new()));
+        // Invalid or non-array texts count as empty, like append_json.
+        let (empty, none) = merge_json("nope", "{}");
+        assert_eq!(empty, "[]");
+        assert_eq!(none, 0);
+        let (sorted_stored, none_again) = merge_json(&stored, "[]");
+        assert_eq!(none_again, 0);
+        assert_eq!(list(&sorted_stored)[0], rows[0]);
     }
 }

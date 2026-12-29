@@ -119,9 +119,10 @@ object PrototypeStore {
     }
 
     /**
-     * Replaces the whole history array with [arr] (CSV import, v1.49.43); true when the write
-     * succeeded. The Dashboard writes the imported entries and reports the result; the history
-     * stamp changes, so the card and its history block rebuild on the next refresh.
+     * Replaces the whole history array with [arr] (CSV import, v1.49.43; merged history,
+     * v1.50.0); true when the write succeeded. The Dashboard writes the imported or merged
+     * entries and reports the result; the history stamp changes, so the card and its history
+     * block rebuild on the next refresh.
      */
     fun replaceHistory(ctx: Context, arr: JSONArray): Boolean = replaceHistory(Engine.logsDir(), arr)
 

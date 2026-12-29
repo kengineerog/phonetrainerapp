@@ -11,7 +11,8 @@ import java.io.InputStream
 /**
  * Host JVM tests for the rules of the run-history CSV import moved out of `DashboardScreen` in
  * v1.49.44 (`PrototypeHistoryImport`): the 256 KiB read cap, the strict UTF-8 decode, the busy
- * guard and every text of the confirmation dialog and the toasts. Pure Kotlin; no Android calls.
+ * guard and every text of the confirmation dialog and the toasts (the merge texts since
+ * v1.50.0). Pure Kotlin; no Android calls.
  */
 class PrototypeHistoryImportTest {
     @Test
@@ -56,13 +57,23 @@ class PrototypeHistoryImportTest {
 
     @Test
     fun confirmTextsNameBothCounts() {
-        assertEquals("Replace the stored run history (29 runs) with the 2 runs in this CSV file?", PrototypeHistoryImport.confirmMessage(29, 2))
-        assertEquals("Replace the stored run history (1 run) with the 1 run in this CSV file?", PrototypeHistoryImport.confirmMessage(1, 1))
+        assertEquals("Replace the stored run history (29 runs) with the 2 runs in this CSV file, or merge the 2 runs into it?", PrototypeHistoryImport.confirmMessage(29, 2))
+        assertEquals("Replace the stored run history (1 run) with the 1 run in this CSV file, or merge the 1 run into it?", PrototypeHistoryImport.confirmMessage(1, 1))
         assertEquals("Load the 2 runs from this CSV file into the run history?", PrototypeHistoryImport.confirmMessage(0, 2))
         assertEquals("Load the 1 run from this CSV file into the run history?", PrototypeHistoryImport.confirmMessage(0, 1))
         assertEquals("Replace", PrototypeHistoryImport.confirmButton(29))
         assertEquals("Replace", PrototypeHistoryImport.confirmButton(1))
         assertEquals("Import", PrototypeHistoryImport.confirmButton(0))
+        assertEquals("Merge", PrototypeHistoryImport.mergeButton())
+    }
+
+    @Test
+    fun mergedToastNamesTheAddedAndStoredCounts() {
+        assertEquals("Merged 2 runs: 4 runs stored", PrototypeHistoryImport.mergedToast(2, 4))
+        assertEquals("Merged 1 run: 32 runs stored", PrototypeHistoryImport.mergedToast(1, 32))
+        assertEquals("Merged 3 runs: 5 runs stored", PrototypeHistoryImport.mergedToast(3, 5))
+        assertEquals("No new runs: every imported run is already stored or older than the newest 32 runs", PrototypeHistoryImport.mergedToast(0, 3))
+        assertEquals("No new runs: every imported run is already stored or older than the newest 32 runs", PrototypeHistoryImport.mergedToast(0, 32))
     }
 
     @Test

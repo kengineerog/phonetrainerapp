@@ -423,4 +423,76 @@ class CoreHistoryTest {
             dir.walkBottomUp().forEach { it.delete() }
         }
     }
+
+    /**
+     * v1.50.0: `PrototypeHistoryText.merge` / `CoreNative.historyMerge` (`protohistory::merge_json`):
+     * the stored runs stay, an imported run already stored is skipped, the result is newest
+     * first, and a second merge of the same file adds nothing.
+     */
+    @Test
+    fun mergeAddsImportedRunsNewestFirstWithoutDuplicates() {
+        val r1 = JSONObject("""{"status":"ready","finishedAt":555,"budgetChunks":32,"trainedTokens":512,"loss":18.7,"checkpoint":"proto_x"}""")
+        val r2 = JSONObject("""{"status":"ready","finishedAt":999,"budgetChunks":32,"trainedTokens":512,"loss":17.5,"checkpoint":"proto_y"}""")
+        val r3 = JSONObject("""{"status":"ready","finishedAt":1500,"budgetChunks":32,"trainedTokens":512,"loss":16.25,"checkpoint":"proto_z"}""")
+        val stored = JSONArray(CoreNative.historyAppend(CoreNative.historyAppend("[]", r1.toString(), 0L)!!, r2.toString(), 0L)!!)
+        var h = CoreNative.historyAppend("[]", r3.toString(), 0L)!!
+        h = CoreNative.historyAppend(h, r2.toString(), 0L)!!
+        h = CoreNative.historyAppend(h, r1.toString(), 0L)!!
+        val imported = PrototypeHistoryText.importCsv(PrototypeHistoryText.csvText(JSONArray(h))).history!!
+        val m = PrototypeHistoryText.merge(stored, imported)
+        assertEquals(1, m.added)
+        val merged = m.history!!
+        assertEquals(3, merged.length())
+        assertEquals(listOf("proto_z", "proto_y", "proto_x"), (0 until 3).map { merged.getJSONObject(it).getString("checkpoint") })
+        assertEquals(listOf(1500L, 999L, 555L), (0 until 3).map { merged.getJSONObject(it).getLong("time") })
+        // The stored runs (proto_y time 999, proto_x time 555) stay as they were, not the imported copies.
+        for (i in 0 until stored.length()) {
+            val s = stored.getJSONObject(i)
+            val at = (0 until merged.length()).first { merged.getJSONObject(it).getLong("time") == s.getLong("time") }
+            assertSameEntry(s, merged.getJSONObject(at), "stored ${s.getString("checkpoint")}")
+        }
+        // Raw core result: a 2-element array, the merged array JSON text and the added count text.
+        val raw = CoreNative.historyMerge(stored.toString(), imported.toString())!!
+        assertEquals(2, raw.size)
+        assertEquals("1", raw[1])
+        assertEquals(3, JSONArray(raw[0]).length())
+        // Merging the same file again adds nothing and keeps the same CSV text.
+        val again = PrototypeHistoryText.merge(merged, imported)
+        assertEquals(0, again.added)
+        assertEquals(PrototypeHistoryText.csvText(merged), PrototypeHistoryText.csvText(again.history!!))
+        // Invalid texts count as empty in the core.
+        val none = CoreNative.historyMerge("nope", "{}")!!
+        assertEquals("[]", none[0])
+        assertEquals("0", none[1])
+    }
+
+    /**
+     * v1.50.0: the merged history keeps at most 32 runs (newest first by time): imported runs
+     * newer than the stored ones enter and push out the oldest, an imported run older than 32
+     * newer runs is dropped and counts as not added.
+     */
+    @Test
+    fun mergeCapsAtThirtyTwoAndReportsNoNewRunsForOlderRows() {
+        var h = "[]"
+        for (t in 100L..131L) {
+            val r = JSONObject("""{"status":"ready","finishedAt":$t,"budgetChunks":32,"trainedTokens":512,"loss":17.0,"checkpoint":"s$t"}""")
+            h = CoreNative.historyAppend(h, r.toString(), 0L)!!
+        }
+        val stored = JSONArray(h)
+        assertEquals(32, stored.length())
+        assertEquals(131L, stored.getJSONObject(0).getLong("time"))
+        val older = JSONArray(CoreNative.historyAppend("[]", JSONObject("""{"status":"ready","finishedAt":50,"budgetChunks":32,"trainedTokens":512,"loss":17.0,"checkpoint":"older"}""").toString(), 0L)!!)
+        val capped = PrototypeHistoryText.merge(stored, older)
+        assertEquals(0, capped.added)
+        assertEquals(32, capped.history!!.length())
+        assertEquals(PrototypeHistoryText.csvText(stored), PrototypeHistoryText.csvText(capped.history!!))
+        val newer = JSONArray(CoreNative.historyAppend("[]", JSONObject("""{"status":"ready","finishedAt":500,"budgetChunks":32,"trainedTokens":512,"loss":17.0,"checkpoint":"newer"}""").toString(), 0L)!!)
+        val m = PrototypeHistoryText.merge(stored, newer)
+        assertEquals(1, m.added)
+        val merged = m.history!!
+        assertEquals(32, merged.length())
+        assertEquals("newer", merged.getJSONObject(0).getString("checkpoint"))
+        assertEquals(131L, merged.getJSONObject(1).getLong("time"))
+        assertEquals(101L, merged.getJSONObject(31).getLong("time"))
+    }
 }
