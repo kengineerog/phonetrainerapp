@@ -9,9 +9,9 @@ import java.nio.charset.CodingErrorAction
  * Pure rules of the run-history CSV import (v1.49.43; moved out of `DashboardScreen` in
  * v1.49.44): the 256 KiB read cap ([read]), the strict UTF-8 decode ([decode]), the busy guard
  * ([busyMessage]) and every text of the dialog and the toasts: [confirmMessage],
- * [confirmButton], [mergeButton], [importedToast], [mergedToast], [cancelToast],
+ * [mergePreview], [confirmButton], [mergeButton], [importedToast], [mergedToast], [cancelToast],
  * [readErrorToast], [notUtf8Toast], [coreErrorToast] and [saveFailedToast] (the last five since
- * v1.49.45, the merge texts since v1.50.0). No Android calls, so host JVM tests pin the texts
+ * v1.49.45, the merge texts since v1.50.0, [mergePreview] since v1.51.0). No Android calls, so host JVM tests pin the texts
  * and the limits (`PrototypeHistoryImportTest`). The file I/O, the import core call and the
  * dialog stay in `DashboardScreen.importHistory` / `showImportConfirm`; the merge core call is
  * in `DashboardScreen.mergeImported` (v1.50.0).
@@ -61,6 +61,22 @@ internal object PrototypeHistoryImport {
         val add = incoming.toString() + " " + runs(incoming)
         return if (stored > 0) "Replace the stored run history ($stored " + runs(stored) + ") with the $add in this CSV file, or merge the $add into it? A run that is already stored is skipped."
         else "Load the $add from this CSV file into the run history?"
+    }
+
+    /**
+     * Preview line under the dialog message when runs are stored (v1.51.0): what `Merge` would
+     * do with the picked file, from the core merge of the stored and imported arrays (shown
+     * before the tap; `Merge` repeats the merge on the tap). [added] imported runs would enter
+     * the history, [incoming] is the run count of the CSV file, [total] is the merged history
+     * size (at most 32). `Merge would add 2 new runs: 5 runs stored.`; `Merge would add 1 new
+     * run and skip 3 runs (already stored or older than the newest 32): 4 runs stored.`;
+     * `Merge would add no new runs: the history stays at 4 runs.`
+     */
+    fun mergePreview(added: Int, incoming: Int, total: Int): String {
+        if (added <= 0) return "Merge would add no new runs: the history stays at $total " + runs(total) + "."
+        val skipped = incoming - added
+        val skip = if (skipped > 0) " and skip $skipped " + runs(skipped) + " (already stored or older than the newest 32)" else ""
+        return "Merge would add $added new " + runs(added) + skip + ": $total " + runs(total) + " stored."
     }
 
     /** Positive button of the dialog: `Replace` when runs are stored, else `Import`. */

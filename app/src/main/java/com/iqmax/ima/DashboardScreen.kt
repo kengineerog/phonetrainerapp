@@ -612,16 +612,28 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
      * before the stored history is replaced and writes the imported array through
      * [PrototypeStore.replaceHistory]. Since v1.50.0, when runs are stored, it also offers
      * `Merge` ([PrototypeHistoryImport.mergeButton]): the stored runs stay and the new imported
-     * runs are added ([mergeImported]). The busy state is checked again here and on both
-     * buttons as a guard; a run cannot start through the UI while the modal dialog is open.
+     * runs are added ([mergeImported]). Since v1.51.0 the message ends with a preview of the
+     * merge ([PrototypeHistoryImport.mergePreview]): the merge is computed from the stored and
+     * imported arrays before the dialog opens, and its added, skipped and stored counts are
+     * shown; `Merge` repeats the merge on the tap. When that preview merge call fails, the
+     * dialog opens without the preview line and `Merge` toasts the merge failure. The busy
+     * state is checked again here and on both buttons as a guard; a run cannot start through
+     * the UI while the modal dialog is open.
      */
     private fun showImportConfirm(arr: JSONArray) {
         PrototypeHistoryImport.busyMessage(AutoPrototype.running, Engine.training)?.let { act.toast(it); return }
-        val stored = runCatching { PrototypeStore.loadHistory(act).length() }.getOrDefault(0)
+        val storedArr = runCatching { PrototypeStore.loadHistory(act) }.getOrNull() ?: JSONArray()
+        val stored = storedArr.length()
         val n = arr.length()
+        var message = PrototypeHistoryImport.confirmMessage(stored, n)
+        if (stored > 0) {
+            val m = PrototypeHistoryText.merge(storedArr, arr)
+            val merged = m.history
+            if (merged != null) message += "\n\n" + PrototypeHistoryImport.mergePreview(m.added, n, merged.length())
+        }
         val b = android.app.AlertDialog.Builder(act)
             .setTitle("Import run history")
-            .setMessage(PrototypeHistoryImport.confirmMessage(stored, n))
+            .setMessage(message)
             .setPositiveButton(PrototypeHistoryImport.confirmButton(stored)) { _, _ -> replaceImported(arr, n) }
             .setNegativeButton("Cancel", null)
         if (stored > 0) b.setNeutralButton(PrototypeHistoryImport.mergeButton()) { _, _ -> mergeImported(arr) }

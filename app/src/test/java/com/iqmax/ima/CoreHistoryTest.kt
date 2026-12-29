@@ -522,4 +522,33 @@ class CoreHistoryTest {
         assertEquals("legacy", m2.history!!.getJSONObject(0).getString("checkpoint"))
         assertEquals("other", m2.history!!.getJSONObject(1).getString("checkpoint"))
     }
+
+    /**
+     * v1.51.0: the import dialog preview is built from the core merge result: the added count
+     * of `merge`, the run count of the file and the merged history size give the preview line.
+     */
+    @Test
+    fun mergePreviewFollowsTheCoreMerge() {
+        val a = JSONObject("""{"status":"ready","finishedAt":555,"budgetChunks":32,"trainedTokens":512,"loss":18.7,"checkpoint":"proto_x"}""")
+        val b = JSONObject("""{"status":"ready","finishedAt":999,"budgetChunks":32,"trainedTokens":512,"loss":17.5,"checkpoint":"proto_y"}""")
+        val c = JSONObject("""{"status":"ready","finishedAt":1500,"budgetChunks":32,"trainedTokens":512,"loss":16.25,"checkpoint":"proto_z"}""")
+        val stored = JSONArray(CoreNative.historyAppend(CoreNative.historyAppend("[]", a.toString(), 0L)!!, b.toString(), 0L)!!)
+        var h = CoreNative.historyAppend("[]", c.toString(), 0L)!!
+        h = CoreNative.historyAppend(h, b.toString(), 0L)!!
+        h = CoreNative.historyAppend(h, a.toString(), 0L)!!
+        val imported = PrototypeHistoryText.importCsv(PrototypeHistoryText.csvText(JSONArray(h))).history!!
+        val m = PrototypeHistoryText.merge(stored, imported)
+        assertEquals("Merge would add 1 new run and skip 2 runs (already stored or older than the newest 32): 3 runs stored.",
+            PrototypeHistoryImport.mergePreview(m.added, imported.length(), m.history!!.length()))
+        // Merging the same file again would add nothing.
+        val again = PrototypeHistoryText.merge(m.history!!, imported)
+        assertEquals("Merge would add no new runs: the history stays at 3 runs.",
+            PrototypeHistoryImport.mergePreview(again.added, imported.length(), again.history!!.length()))
+        // Legacy 13-field stored entry: its exported row is a duplicate, so the preview says so.
+        val legacy = JSONArray("""[{"time":100,"budgetChunks":32,"startWeights":"fresh","resumedFrom":"","resumedTokens":0,"trainedTokens":512,"loss":9,"lossNext":8,"top1Acc":0,"tokensPerSec":3,"evalNll":9,"vocabLossMask":11262,"checkpoint":"legacy"}]""")
+        val row = PrototypeHistoryText.importCsv(PrototypeHistoryText.csvText(legacy)).history!!
+        val lm = PrototypeHistoryText.merge(legacy, row)
+        assertEquals("Merge would add no new runs: the history stays at 1 run.",
+            PrototypeHistoryImport.mergePreview(lm.added, row.length(), lm.history!!.length()))
+    }
 }

@@ -12,7 +12,7 @@ import java.io.InputStream
  * Host JVM tests for the rules of the run-history CSV import moved out of `DashboardScreen` in
  * v1.49.44 (`PrototypeHistoryImport`): the 256 KiB read cap, the strict UTF-8 decode, the busy
  * guard and every text of the confirmation dialog and the toasts (the merge texts since
- * v1.50.0). Pure Kotlin; no Android calls.
+ * v1.50.0, the merge preview since v1.51.0). Pure Kotlin; no Android calls.
  */
 class PrototypeHistoryImportTest {
     @Test
@@ -65,6 +65,18 @@ class PrototypeHistoryImportTest {
         assertEquals("Replace", PrototypeHistoryImport.confirmButton(1))
         assertEquals("Import", PrototypeHistoryImport.confirmButton(0))
         assertEquals("Merge", PrototypeHistoryImport.mergeButton())
+    }
+
+    @Test
+    fun mergePreviewNamesTheAddedSkippedAndStoredCounts() {
+        assertEquals("Merge would add 2 new runs: 5 runs stored.", PrototypeHistoryImport.mergePreview(2, 2, 5))
+        assertEquals("Merge would add 1 new run: 2 runs stored.", PrototypeHistoryImport.mergePreview(1, 1, 2))
+        assertEquals("Merge would add 3 new runs: 6 runs stored.", PrototypeHistoryImport.mergePreview(3, 3, 6))
+        assertEquals("Merge would add 1 new run and skip 3 runs (already stored or older than the newest 32): 4 runs stored.", PrototypeHistoryImport.mergePreview(1, 4, 4))
+        assertEquals("Merge would add 2 new runs and skip 1 run (already stored or older than the newest 32): 32 runs stored.", PrototypeHistoryImport.mergePreview(2, 3, 32))
+        assertEquals("Merge would add no new runs: the history stays at 4 runs.", PrototypeHistoryImport.mergePreview(0, 3, 4))
+        assertEquals("Merge would add no new runs: the history stays at 1 run.", PrototypeHistoryImport.mergePreview(0, 1, 1))
+        assertEquals("Merge would add no new runs: the history stays at 32 runs.", PrototypeHistoryImport.mergePreview(0, 4, 32))
     }
 
     @Test
