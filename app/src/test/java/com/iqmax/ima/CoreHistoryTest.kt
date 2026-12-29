@@ -495,4 +495,31 @@ class CoreHistoryTest {
         assertEquals(131L, merged.getJSONObject(1).getLong("time"))
         assertEquals(101L, merged.getJSONObject(31).getLong("time"))
     }
+
+    /**
+     * v1.50.1: duplicates match by the canonical 17 fields, not by exact JSON: a stored legacy
+     * entry (13 fields, integers for whole double values) matches its exported and re-imported
+     * row and stays unchanged; only a row with another field value is a new run.
+     */
+    @Test
+    fun mergeMatchesLegacyThirteenFieldEntries() {
+        val stored = JSONArray("""[{"time":100,"budgetChunks":32,"startWeights":"fresh","resumedFrom":"","resumedTokens":0,"trainedTokens":512,"loss":9,"lossNext":8,"top1Acc":0,"tokensPerSec":3,"evalNll":9,"vocabLossMask":11262,"checkpoint":"legacy"}]""")
+        val csv = PrototypeHistoryText.csvText(stored)
+        val imported = PrototypeHistoryText.importCsv(csv).history!!
+        assertEquals(17, imported.getJSONObject(0).length())
+        val m = PrototypeHistoryText.merge(stored, imported)
+        assertEquals(0, m.added)
+        assertEquals(1, m.history!!.length())
+        val kept = m.history!!.getJSONObject(0)
+        assertEquals(13, kept.length())
+        assertEquals("legacy", kept.getString("checkpoint"))
+        assertEquals(100L, kept.getLong("time"))
+        // A row whose checkpoint differs is a new run; the equal time keeps the stored entry first.
+        val other = PrototypeHistoryText.importCsv(csv.replaceFirst("legacy", "other")).history!!
+        val m2 = PrototypeHistoryText.merge(stored, other)
+        assertEquals(1, m2.added)
+        assertEquals(2, m2.history!!.length())
+        assertEquals("legacy", m2.history!!.getJSONObject(0).getString("checkpoint"))
+        assertEquals("other", m2.history!!.getJSONObject(1).getString("checkpoint"))
+    }
 }

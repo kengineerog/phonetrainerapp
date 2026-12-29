@@ -585,7 +585,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
      * document provider does not block the UI; the dialog and the write run on the UI thread.
      * Every text of the import is in [PrototypeHistoryImport] (since v1.49.45).
      * A running run would append to the history when it finishes, so an import waits until it
-     * ends (checked before the read, before the dialog and on `Replace` / `Import`).
+     * ends (checked before the read, before the dialog and on `Replace` / `Import` / `Merge`).
      */
     private fun importHistory(uri: Uri) {
         PrototypeHistoryImport.busyMessage(AutoPrototype.running, Engine.training)?.let { act.toast(it); return }
@@ -613,7 +613,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
      * [PrototypeStore.replaceHistory]. Since v1.50.0, when runs are stored, it also offers
      * `Merge` ([PrototypeHistoryImport.mergeButton]): the stored runs stay and the new imported
      * runs are added ([mergeImported]). The busy state is checked again here and on both
-     * buttons, because a run can start while the file is read or the dialog is open.
+     * buttons as a guard; a run cannot start through the UI while the modal dialog is open.
      */
     private fun showImportConfirm(arr: JSONArray) {
         PrototypeHistoryImport.busyMessage(AutoPrototype.running, Engine.training)?.let { act.toast(it); return }
@@ -644,17 +644,18 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     }
 
     /**
-     * `Merge` of the dialog (v1.50.0): reads the stored history again (a run can have finished
-     * while the dialog was open), merges the imported runs into it in the core
-     * ([PrototypeHistoryText.merge]) and writes the merged array. The toast names the added and
-     * stored runs, or that no run was added.
+     * `Merge` of the dialog (v1.50.0): reads the stored history again (a guard: the modal dialog
+     * blocks starting a run, but the write should use the latest stored array), merges the
+     * imported runs into it in the core ([PrototypeHistoryText.merge]) and writes the merged
+     * array. The toast names the added and stored runs, or that no run was added; a failed
+     * merge call toasts [PrototypeHistoryImport.mergeFailedToast] (v1.50.1).
      */
     private fun mergeImported(arr: JSONArray) {
         if (importBusy()) return
         val stored = runCatching { PrototypeStore.loadHistory(act) }.getOrNull() ?: JSONArray()
         val m = PrototypeHistoryText.merge(stored, arr)
         val merged = m.history
-        if (merged == null) { act.toast(PrototypeHistoryImport.saveFailedToast()); return }
+        if (merged == null) { act.toast(PrototypeHistoryImport.mergeFailedToast()); return }
         val ok = PrototypeStore.replaceHistory(act, merged)
         act.toast(if (ok) PrototypeHistoryImport.mergedToast(m.added, merged.length()) else PrototypeHistoryImport.saveFailedToast())
         refreshAuto()

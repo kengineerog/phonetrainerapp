@@ -57,8 +57,8 @@ class PrototypeHistoryImportTest {
 
     @Test
     fun confirmTextsNameBothCounts() {
-        assertEquals("Replace the stored run history (29 runs) with the 2 runs in this CSV file, or merge the 2 runs into it?", PrototypeHistoryImport.confirmMessage(29, 2))
-        assertEquals("Replace the stored run history (1 run) with the 1 run in this CSV file, or merge the 1 run into it?", PrototypeHistoryImport.confirmMessage(1, 1))
+        assertEquals("Replace the stored run history (29 runs) with the 2 runs in this CSV file, or merge the 2 runs into it? A run that is already stored is skipped.", PrototypeHistoryImport.confirmMessage(29, 2))
+        assertEquals("Replace the stored run history (1 run) with the 1 run in this CSV file, or merge the 1 run into it? A run that is already stored is skipped.", PrototypeHistoryImport.confirmMessage(1, 1))
         assertEquals("Load the 2 runs from this CSV file into the run history?", PrototypeHistoryImport.confirmMessage(0, 2))
         assertEquals("Load the 1 run from this CSV file into the run history?", PrototypeHistoryImport.confirmMessage(0, 1))
         assertEquals("Replace", PrototypeHistoryImport.confirmButton(29))
@@ -92,5 +92,6 @@ class PrototypeHistoryImportTest {
         assertEquals("CSV not imported: the core did not answer", PrototypeHistoryImport.coreErrorToast(null))
         assertEquals("CSV not imported: the core did not answer", PrototypeHistoryImport.coreErrorToast(""))
         assertEquals("Could not save the run history", PrototypeHistoryImport.saveFailedToast())
+        assertEquals("Could not merge the run history", PrototypeHistoryImport.mergeFailedToast())
     }
 }

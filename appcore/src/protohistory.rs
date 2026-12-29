@@ -37,9 +37,10 @@
 //! exported here imports back to the same 17-field entries.
 //!
 //! Since v1.50.0 [merge_json] adds an imported history array to the stored one: the stored
-//! entries are kept, an imported entry equal to a kept entry is skipped, the result is ordered
-//! newest first by `time` and keeps at most `MAX` entries. The returned count is the number of
-//! imported entries in that result.
+//! entries are kept, an imported entry that matches a kept entry is skipped (the same canonical
+//! 17 fields since v1.50.1, so a legacy 13-field entry matches its imported row), the result is
+//! ordered newest first by `time` and keeps at most `MAX` entries. The returned count is the
+//! number of imported entries in that result.
 //!
 //! There are no Android or JNI types here.
 
@@ -56,6 +57,35 @@ fn object_of(text: &str) -> Map<String, Value> {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     }
+}
+
+/// Entries of a history array text; an invalid or non-array text counts as empty.
+fn array_of(text: &str) -> Vec<Value> {
+    match serde_json::from_str::<Value>(text) {
+        Ok(Value::Array(a)) => a,
+        _ => Vec::new(),
+    }
+}
+
+/// Canonical 17-field form of a history entry (v1.50.1): the readers of [entry_value] with time
+/// fallback 0. A legacy 13-field entry and an imported row whose probe fields are the defaults
+/// have the same canonical form, and numbers written differently (`9`, `9.0`) compare equal.
+/// `None` for a non-object value or a non-finite double.
+fn canonical_entry(v: &Value) -> Option<Value> {
+    match v {
+        Value::Object(o) => entry_value(o, 0),
+        _ => None,
+    }
+}
+
+/// True when [a] matches an entry already kept: the same canonical 17-field form when both are
+/// objects ([canonical_entry]), else the same JSON value.
+fn already_kept(kept: &[(Value, bool)], a: &Value) -> bool {
+    let ca = canonical_entry(a);
+    kept.iter().any(|(k, _)| match (ca.as_ref(), canonical_entry(k)) {
+        (Some(x), Some(y)) => *x == y,
+        _ => *k == *a,
+    })
 }
 
 /// A finite double as a JSON number; `None` for NaN and ±Infinity (org.json refuses them too).
@@ -99,10 +129,7 @@ pub fn entry_json(result_json: &str, fallback_time: i64) -> Option<String> {
 /// empty. `None` when the entry cannot be written (non-finite number).
 pub fn append_json(old_array_json: &str, result_json: &str, now: i64) -> Option<String> {
     let entry = entry_value(&object_of(result_json), now)?;
-    let old: Vec<Value> = match serde_json::from_str::<Value>(old_array_json) {
-        Ok(Value::Array(a)) => a,
-        _ => Vec::new(),
-    };
+    let old = array_of(old_array_json);
     let mut out = Vec::with_capacity(MAX);
     out.push(entry);
     out.extend(old.into_iter().take(MAX - 1));
@@ -234,10 +261,7 @@ fn csv_cell(o: &Map<String, Value>, key: &str, kind: CsvKind) -> String {
 pub fn csv(history_json: &str) -> String {
     let mut out = String::from(CSV_HEADER);
     out.push('\n');
-    let entries: Vec<Value> = match serde_json::from_str::<Value>(history_json) {
-        Ok(Value::Array(a)) => a,
-        _ => Vec::new(),
-    };
+    let entries = array_of(history_json);
     for v in &entries {
         let Value::Object(o) = v else { continue };
         for (i, &(_, key, kind)) in CSV_COLUMNS.iter().enumerate() {
@@ -457,20 +481,16 @@ pub fn import_csv(text: &str) -> Result<String, String> {
 /// Merged run-history array JSON text of the stored history and an imported one (v1.50.0).
 ///
 /// Every entry of [stored_array_json] is kept; an entry of [imported_array_json] is dropped
-/// when it is equal to a kept entry (a stored entry or an earlier imported entry), so merging
-/// the same CSV file twice adds nothing. The kept entries are sorted by `time` (newest first;
-/// `opt_long(o, "time", 0)`, a non-object or timeless entry counts as time 0) with a stable
-/// sort, so an equal time keeps the stored entry before the imported one; at most `MAX`
-/// entries are kept (the oldest are dropped). An invalid or non-array text counts as empty,
-/// like [append_json]. Returns the merged array text and the number of imported entries in the
-/// result: `0` when every imported entry was a duplicate or older than the kept runs.
+/// when it matches a kept entry (a stored entry or an earlier imported entry): the same
+/// canonical 17-field form when both are objects ([canonical_entry]), so a legacy 13-field entry
+/// matches an imported row with default probe fields and `9` matches `9.0` (v1.50.1), else the
+/// same JSON value. Merging the same CSV file twice adds nothing. The kept entries are sorted by
+/// `time` (newest first; `opt_long(o, "time", 0)`, a non-object or timeless entry counts as time
+/// 0) with a stable sort, so an equal time keeps the stored entry before the imported one; at
+/// most `MAX` entries are kept (the oldest are dropped). An invalid or non-array text counts as
+/// empty, like [append_json]. Returns the merged array text and the number of imported entries
+/// in the result: `0` when every imported entry was a duplicate or older than the kept runs.
 pub fn merge_json(stored_array_json: &str, imported_array_json: &str) -> (String, usize) {
-    fn array_of(text: &str) -> Vec<Value> {
-        match serde_json::from_str::<Value>(text) {
-            Ok(Value::Array(a)) => a,
-            _ => Vec::new(),
-        }
-    }
     fn time_of(v: &Value) -> i64 {
         match v {
             Value::Object(o) => opt_long(o, "time", 0),
@@ -484,7 +504,7 @@ pub fn merge_json(stored_array_json: &str, imported_array_json: &str) -> (String
         kept.push((v, false));
     }
     for v in imported {
-        if !kept.iter().any(|(k, _)| *k == v) {
+        if !already_kept(&kept, &v) {
             kept.push((v, true));
         }
     }
@@ -962,5 +982,31 @@ mod tests {
         let (sorted_stored, none_again) = merge_json(&stored, "[]");
         assert_eq!(none_again, 0);
         assert_eq!(list(&sorted_stored)[0], rows[0]);
+    }
+
+    #[test]
+    fn merge_matches_legacy_thirteen_field_entries_by_fields() {
+        // A stored entry saved before v1.49.25 (13 fields, no probe fields), with the numbers
+        // written as integers: plain JSON equality does not match the imported 17-field copy.
+        let legacy = r#"{"time":100,"budgetChunks":32,"startWeights":"fresh","resumedFrom":"","resumedTokens":0,"trainedTokens":512,"loss":9,"lossNext":8,"top1Acc":0,"tokensPerSec":3,"evalNll":9,"vocabLossMask":11262,"checkpoint":"legacy"}"#;
+        let stored = format!("[{legacy}]");
+        let imported = import_csv(&csv(&stored)).unwrap();
+        assert_ne!(list(&imported)[0], list(&stored)[0]);
+        let (merged, added) = merge_json(&stored, &imported);
+        assert_eq!(added, 0);
+        // The stored legacy entry stays as it was: 13 keys, not the imported 17-key copy.
+        let rows = list(&merged);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0], list(&stored)[0]);
+        assert_eq!(rows[0].as_object().unwrap().len(), 13);
+        // A row with another checkpoint name is a new run; the equal time keeps the stored
+        // entry first.
+        let other = imported.replacen("\"legacy\"", "\"other\"", 1);
+        let (two, added_two) = merge_json(&stored, &other);
+        assert_eq!(added_two, 1);
+        let rows_two = list(&two);
+        assert_eq!(rows_two.len(), 2);
+        assert_eq!(text(rows_two[0].as_object().unwrap(), "checkpoint"), "legacy");
+        assert_eq!(text(rows_two[1].as_object().unwrap(), "checkpoint"), "other");
     }
 }

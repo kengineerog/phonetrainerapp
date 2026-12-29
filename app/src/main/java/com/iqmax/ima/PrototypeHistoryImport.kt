@@ -12,8 +12,9 @@ import java.nio.charset.CodingErrorAction
  * [confirmButton], [mergeButton], [importedToast], [mergedToast], [cancelToast],
  * [readErrorToast], [notUtf8Toast], [coreErrorToast] and [saveFailedToast] (the last five since
  * v1.49.45, the merge texts since v1.50.0). No Android calls, so host JVM tests pin the texts
- * and the limits (`PrototypeHistoryImportTest`). The file I/O, the core call and the dialog stay
- * in `DashboardScreen.importHistory`.
+ * and the limits (`PrototypeHistoryImportTest`). The file I/O, the import core call and the
+ * dialog stay in `DashboardScreen.importHistory` / `showImportConfirm`; the merge core call is
+ * in `DashboardScreen.mergeImported` (v1.50.0).
  */
 internal object PrototypeHistoryImport {
     /** Largest CSV file accepted (bytes); 32 runs are about 5 KB. */
@@ -53,11 +54,12 @@ internal object PrototypeHistoryImport {
 
     /**
      * Message of the `Import run history` dialog: replace the stored runs or merge the file
-     * into them (v1.50.0), or load into an empty history.
+     * into them (v1.50.0; since v1.50.1 it says that a run that is already stored is skipped),
+     * or load into an empty history.
      */
     fun confirmMessage(stored: Int, incoming: Int): String {
         val add = incoming.toString() + " " + runs(incoming)
-        return if (stored > 0) "Replace the stored run history ($stored " + runs(stored) + ") with the $add in this CSV file, or merge the $add into it?"
+        return if (stored > 0) "Replace the stored run history ($stored " + runs(stored) + ") with the $add in this CSV file, or merge the $add into it? A run that is already stored is skipped."
         else "Load the $add from this CSV file into the run history?"
     }
 
@@ -94,6 +96,9 @@ internal object PrototypeHistoryImport {
 
     /** Toast when the core validated the CSV but the history file could not be written. */
     fun saveFailedToast(): String = "Could not save the run history"
+
+    /** Toast when the core merge call failed or returned unusable text (v1.50.1); nothing was written. */
+    fun mergeFailedToast(): String = "Could not merge the run history"
 
     private fun runs(n: Int): String = if (n == 1) "run" else "runs"
 }

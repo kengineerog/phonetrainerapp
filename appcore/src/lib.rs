@@ -40,7 +40,8 @@
 //!   fields include the four held-out probe fields (`probeStartToken`, `probeTokens`,
 //!   `probeBeforeNll`, `probeAfterNll`). Since v1.49.41 `csv` turns a history array into CSV
 //!   text for the Dashboard export button (header line plus one row per object entry). Since
-//!   v1.50.0 `merge_json` adds an imported history array to the stored one.
+//!   v1.50.0 `merge_json` adds an imported history array to the stored one (v1.50.1: duplicates
+//!   match by the canonical 17 fields).
 //! - mask and evaluation rules of the automatic prototype (`protoeval.rs`, v1.49.10, migration
 //!   step 4i; audit follow-up v1.49.11; the arm mask note since v1.49.12): the vocabulary mask
 //!   and uniform-reference label rules, the org.json mask reads, the held-out reference
@@ -520,7 +521,7 @@ mod tests {
         assert_eq!(fmt_bytes(1_073_741_823), "1.00 GB");
         assert_eq!(fmt_fixed(41.26, 1), "41.3");
         assert_eq!(fmt_fixed(0.42, 2), "0.42");
-        assert_eq!(version(), "ima_core 0.25.0 (Rust)");
+        assert_eq!(version(), "ima_core 0.25.1 (Rust)");
         // UTF-16 code units like Kotlin String.length/take/takeLast: 3 + 4 emoji x 2 units = 11.
         assert_eq!(mask_token("hf_😀😀😀😀"), "hf_😀😀…😀😀");
     }
