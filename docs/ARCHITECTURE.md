@@ -28,7 +28,8 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
   CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.49.10: fail-safe `eval*` wrappers; v1.49.11: reference value as a JNI `double`; v1.49.12: fail-safe `proto*` wrappers and `evalArmMaskNote`; v1.49.13: stream-choice and refusal `proto*` wrappers; v1.49.14: report text `protoReport*` wrappers, 104 JNI functions; v1.49.41: `historyCsv`, 105 JNI functions) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`)
-  Engine.kt                 Engine: native session controller, training, generation
+  Engine.kt                 Engine: native session controller, training, generation; since v1.49.45 `init` binds the app and `warmUp()` builds the session on a worker thread
+  EngineStart.kt            pure start-up status rule of the engine session: `pendingStatus(cached)` = cached status with state `starting` while the worker builds the session (v1.49.45; 2 host tests)
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
   Datasets.kt               Datasets: Hugging Face catalogue, API access, resumable verified downloads, manifest; get() catches IOException and returns code 0 on a network error (v1.31.1), disconnects in finally (v1.31.2); since v1.36.0 `sha256File` and the SAF verify step of `download` use the Rust core (`CoreNative.sha256File` / `sha256Fd` through a detached descriptor); since v1.39.0 `search` returns the raw body (`DatasetsResults.fromSearch` maps it, `searchRowsOf` builds the display rows)
   DatasetsForm.kt           saved Datasets-tab inputs: Form (query, datasetId, selected), clamped, toJson/fromJson, keepListed (v1.31.1), load/save in prefs key datasets_form_json (v1.31.0)
@@ -171,7 +172,13 @@ swap is in progress it returns the last saved status instead of waiting.
   otherwise). `loadCheckpoint(dir)` loads one and sets `sessionStream` from its `stream.json`
   (null when absent or invalid). `resetSession()` clears `sessionStream`.
 
-`Engine.init(ctx)` applies the saved scheduler profile and excluded core.
+`Engine.init(ctx)` binds the application context and starts the session on a worker thread (v1.49.45:
+`warmUp()`, thread `ima-engine-warmup`; the worker calls `ensure()` and then applies the saved scheduler
+profile and excluded core). `Engine.init` used to call `ensure()` on the UI thread inside
+`MainActivity.onCreate`, so the first launch after an install could hit the 5 s input timeout
+(`IMA Trainer isn't responding`). `refreshStatus()` never builds the session on the caller's thread:
+while `ptr == 0` it calls `warmUp()` and returns `EngineStart.pendingStatus(statusJson)` (cached status,
+state `starting`). A failed creation stays marked as warming, so the 1.5 s UI ticker does not retry it.
 
 ### AutoPrototype (Auto.kt), PrototypeStore, PrototypeFormat, StreamIdentity, PrototypeCard, PrototypeHistoryText and PrototypeReport
 
@@ -813,8 +820,8 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   most 256 KiB UTF-8, asks in the `Import run history` dialog and writes the imported array through
   `PrototypeStore.replaceHistory` (the history stamp change rebuilds the card). Since v1.49.44 the read,
   the strict UTF-8 decode and the core call run on a worker thread, the dialog and the write on the UI
-  thread; `PrototypeHistoryImport` holds the 256 KiB cap, the decode, the busy text and the dialog /
-  button / toast texts (`PrototypeHistoryImportTest`, 5 host tests); the busy state is checked again in
+  thread; `PrototypeHistoryImport` holds the 256 KiB cap, the decode, the busy text and every text of the
+  dialog and the toasts (`PrototypeHistoryImportTest`, 6 host tests; every import text since v1.49.45); the busy state is checked again in
   `showImportConfirm` and on `Replace` / `Import`; the empty block reads `RUN HISTORY — no runs stored
   yet` with a hint.
   `jsonfields.rs` gains `opt_double` = org.json `optDouble` (2 new tests; hex float strings are
