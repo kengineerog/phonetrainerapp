@@ -71,4 +71,15 @@ class PrototypeHistoryImportTest {
         assertEquals("Imported 1 run", PrototypeHistoryImport.importedToast(1))
         assertEquals("Imported 32 runs", PrototypeHistoryImport.importedToast(32))
     }
+
+    @Test
+    fun failureToastsNameTheReason() {
+        assertEquals("Import cancelled", PrototypeHistoryImport.cancelToast())
+        assertEquals("Could not read the CSV file, or it is larger than 256 KB", PrototypeHistoryImport.readErrorToast())
+        assertEquals("CSV not imported: the file is not UTF-8 text", PrototypeHistoryImport.notUtf8Toast())
+        assertEquals("CSV not imported: Run 1: loss is not a number", PrototypeHistoryImport.coreErrorToast("Run 1: loss is not a number"))
+        assertEquals("CSV not imported: the core did not answer", PrototypeHistoryImport.coreErrorToast(null))
+        assertEquals("CSV not imported: the core did not answer", PrototypeHistoryImport.coreErrorToast(""))
+        assertEquals("Could not save the run history", PrototypeHistoryImport.saveFailedToast())
+    }
 }

@@ -50,13 +50,44 @@ object Engine {
         } finally { r.unlock() }
     }
 
+    /**
+     * Binds the engine to the application and starts the native session on a worker thread
+     * (v1.49.45). Building the session allocates the 256M-parameter model, which takes seconds on
+     * a slow device: it used to run inside `MainActivity.onCreate` on the UI thread, so the first
+     * launch after an install or an update could show the system dialog `IMA Trainer isn't
+     * responding`. Returns at once.
+     */
     fun init(ctx: Context) {
         app = ctx.applicationContext
-        ensure()
-        val p = Storage.prefs(app)
-        withSession { Native.setSchedulerProfile(it, p.getInt("sched_profile", 1)) }
-        val ex = p.getInt("excluded_core", -1)
-        if (ex != -1) withSession { Native.schedulerRefresh(it, ex) }
+        warmUp()
+    }
+
+    @Volatile private var warming = false
+    private val warmLock = Any()
+
+    /**
+     * Starts the native session on a worker thread when it does not exist yet (v1.49.45): the
+     * worker calls [ensure] and then applies the saved scheduler profile and excluded core. A
+     * failed creation (`Native.create()` returned 0) stays marked as warming, so the 1.5 s UI
+     * ticker does not retry it; the next explicit [ensure] call tries again. Returns at once.
+     */
+    fun warmUp() {
+        if (ptr != 0L) return
+        synchronized(warmLock) {
+            if (warming) return
+            warming = true
+        }
+        Thread({
+            runCatching {
+                if (ensure() != 0L) {
+                    val p = Storage.prefs(app)
+                    withSession { Native.setSchedulerProfile(it, p.getInt("sched_profile", 1)) }
+                    val ex = p.getInt("excluded_core", -1)
+                    if (ex != -1) withSession { Native.schedulerRefresh(it, ex) }
+                }
+            }
+            if (ptr != 0L) warming = false
+        }, "ima-engine-warmup").start()
     }
 
     @Synchronized
@@ -93,12 +124,24 @@ object Engine {
         return null
     }
 
-    /** Fresh status from the native session. It never waits on a session swap: during one it returns the last saved status. */
+    /**
+     * Fresh status from the native session. It never waits on a session swap (during one it
+     * returns the last saved status) and never builds the session on the caller's thread: while
+     * the worker thread builds the first session (v1.49.45) it makes sure the worker runs and
+     * returns the cached status with state `starting` ([EngineStart.pendingStatus]).
+     */
     fun refreshStatus(): JSONObject {
         return try {
             val rl = sessionLock.readLock()
             if (!rl.tryLock()) return JSONObject(statusJson).put("state", phase)
-            try { JSONObject(Native.statusJson(ensure())) } finally { rl.unlock() }
+            try {
+                val p = ptr
+                if (p == 0L) {
+                    warmUp()
+                    return EngineStart.pendingStatus(statusJson)
+                }
+                JSONObject(Native.statusJson(p))
+            } finally { rl.unlock() }
         } catch (e: Exception) { JSONObject().put("state", "idle") }
     }
 

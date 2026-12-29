@@ -558,7 +558,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
     override fun onPick(action: String, uri: Uri?, arg: String) {
         when (action) {
             PickAction.EXPORT_HISTORY_CSV -> saveHistoryCsvFile(uri, arg)
-            PickAction.IMPORT_HISTORY_CSV -> if (uri == null) act.toast("Import cancelled") else importHistory(uri)
+            PickAction.IMPORT_HISTORY_CSV -> if (uri == null) act.toast(PrototypeHistoryImport.cancelToast()) else importHistory(uri)
         }
     }
 
@@ -583,6 +583,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
      * decodes UTF-8 strictly and validates it with the core ([PrototypeHistoryText.importCsv]).
      * Since v1.49.44 the read, the decode and the core call run on a worker thread, so a slow
      * document provider does not block the UI; the dialog and the write run on the UI thread.
+     * Every text of the import is in [PrototypeHistoryImport] (since v1.49.45).
      * A running run would append to the history when it finishes, so an import waits until it
      * ends (checked before the read, before the dialog and on `Replace` / `Import`).
      */
@@ -596,10 +597,10 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             val imp = text?.let { PrototypeHistoryText.importCsv(it) }
             act.runOnUiThread {
                 if (!::autoHistoryHolder.isInitialized) return@runOnUiThread
-                if (bytes == null) { act.toast("Could not read the CSV file, or it is larger than 256 KB"); return@runOnUiThread }
-                if (text == null) { act.toast("CSV not imported: the file is not UTF-8 text"); return@runOnUiThread }
+                if (bytes == null) { act.toast(PrototypeHistoryImport.readErrorToast()); return@runOnUiThread }
+                if (text == null) { act.toast(PrototypeHistoryImport.notUtf8Toast()); return@runOnUiThread }
                 val arr = imp?.history
-                if (arr == null) { act.toast("CSV not imported: " + (imp?.error ?: "the core did not answer")); return@runOnUiThread }
+                if (arr == null) { act.toast(PrototypeHistoryImport.coreErrorToast(imp?.error)); return@runOnUiThread }
                 showImportConfirm(arr)
             }
         }
@@ -623,7 +624,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                 val busy = PrototypeHistoryImport.busyMessage(AutoPrototype.running, Engine.training)
                 if (busy != null) { act.toast(busy); return@setPositiveButton }
                 val ok = PrototypeStore.replaceHistory(act, arr)
-                act.toast(if (ok) PrototypeHistoryImport.importedToast(n) else "Could not save the run history")
+                act.toast(if (ok) PrototypeHistoryImport.importedToast(n) else PrototypeHistoryImport.saveFailedToast())
                 refreshAuto()
             }
             .setNegativeButton("Cancel", null)

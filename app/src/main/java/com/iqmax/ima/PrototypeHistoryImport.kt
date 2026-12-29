@@ -8,10 +8,11 @@ import java.nio.charset.CodingErrorAction
 /**
  * Pure rules of the run-history CSV import (v1.49.43; moved out of `DashboardScreen` in
  * v1.49.44): the 256 KiB read cap ([read]), the strict UTF-8 decode ([decode]), the busy guard
- * ([busyMessage]) and every text of the confirmation dialog and the toasts ([confirmMessage],
- * [confirmButton], [importedToast]). No Android calls, so host JVM tests pin the texts and the
- * limits (`PrototypeHistoryImportTest`). The file I/O, the core call and the dialog stay in
- * `DashboardScreen.importHistory`.
+ * ([busyMessage]) and every text of the dialog and the toasts: [confirmMessage],
+ * [confirmButton], [importedToast], [cancelToast], [readErrorToast], [notUtf8Toast],
+ * [coreErrorToast] and [saveFailedToast] (the last five since v1.49.45). No Android calls, so
+ * host JVM tests pin the texts and the limits (`PrototypeHistoryImportTest`). The file I/O, the
+ * core call and the dialog stay in `DashboardScreen.importHistory`.
  */
 internal object PrototypeHistoryImport {
     /** Largest CSV file accepted (bytes); 32 runs are about 5 KB. */
@@ -61,6 +62,22 @@ internal object PrototypeHistoryImport {
 
     /** Toast after a successful write: `Imported 2 runs`. */
     fun importedToast(n: Int): String = "Imported $n " + runs(n)
+
+    /** Toast when the document picker returned without a file. */
+    fun cancelToast(): String = "Import cancelled"
+
+    /** Toast when the picked file could not be read or holds more than [MAX_BYTES] bytes. */
+    fun readErrorToast(): String = "Could not read the CSV file, or it is larger than 256 KB"
+
+    /** Toast when the picked file is not valid UTF-8 text. */
+    fun notUtf8Toast(): String = "CSV not imported: the file is not UTF-8 text"
+
+    /** Toast when the core refused the CSV: `CSV not imported: <reason>` (or that the core did not answer). */
+    fun coreErrorToast(reason: String?): String =
+        "CSV not imported: " + (if (reason.isNullOrEmpty()) "the core did not answer" else reason)
+
+    /** Toast when the core validated the CSV but the history file could not be written. */
+    fun saveFailedToast(): String = "Could not save the run history"
 
     private fun runs(n: Int): String = if (n == 1) "run" else "runs"
 }
