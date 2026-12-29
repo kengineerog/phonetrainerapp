@@ -27,7 +27,7 @@ The top-level source map (`engine/` C++ files, `appcore/` and `tokenizer/` Rust 
 ```
 app/src/main/java/com/iqmax/ima/
   Native.kt                 JNI declarations for engine and tokenizer
-  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.49.10: fail-safe `eval*` wrappers; v1.49.11: reference value as a JNI `double`; v1.49.12: fail-safe `proto*` wrappers and `evalArmMaskNote`; v1.49.13: stream-choice and refusal `proto*` wrappers; v1.49.14: report text `protoReport*` wrappers, 104 JNI functions; v1.49.41: `historyCsv`, 105 JNI functions) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`)
+  CoreNative.kt             JNI declarations for the Rust core (libima_core.so); loads the host build when ima.core.dir is set (v1.35.0) (v1.49.10: fail-safe `eval*` wrappers; v1.49.11: reference value as a JNI `double`; v1.49.12: fail-safe `proto*` wrappers and `evalArmMaskNote`; v1.49.13: stream-choice and refusal `proto*` wrappers; v1.49.14: report text `protoReport*` wrappers, 104 JNI functions; v1.49.41: `historyCsv`, 105 JNI functions) (v1.36.0: also `FileHash`, `sha256File`, `sha256Fd`, `verifyManifest`; v1.37.0: `TreeFile`, `parseTree`, `firstFile`; v1.38.0: `SearchRow`, `searchRows`, `metaJson` (`metaFields` returning `List<String>` since v1.41.0); v1.39.0: saved Datasets JSON wrappers; 30 JNI functions; v1.41.0: typed `Meta` fields; v1.42.0: fail-safe download status line wrappers `downloadBegin`, `downloadProgress`, `downloadFailed`, `downloadFinished`, `downloadFixed`; v1.43.0: config/split resolution wrappers `configSplitFixed`, `configSplitResolve`, `configSplitLabel`, `configSplitTag`, `configSplitIsDataName`; v1.44.0: spinner index wrapper `restoreIndex`; v1.45.0: sidecar wrappers `streamIdentityParse`, `streamIdentityJson`; v1.50.0: `historyMerge` wrapper)
   Engine.kt                 Engine: native session controller, training, generation; since v1.49.45 `init` binds the app and `warmUp()` builds the session on a worker thread
   EngineStart.kt            pure start-up status rule of the engine session: `pendingStatus(cached)` = cached status with state `starting` while the worker builds the session (v1.49.45; 2 host tests)
   Storage.kt                Storage (budgets, SAF root, settings) and ProfileStore
@@ -585,7 +585,7 @@ row texts and numbers come from the Rust core (`appcore/`, `CoreNative`), see "R
 
 ### Rust core (appcore/)
 
-`appcore/` is the Rust core crate (`ima_core` 0.22.0, cdylib `libima_core.so`; plan and
+`appcore/` is the Rust core crate (`ima_core` 0.25.0, cdylib `libima_core.so`; plan and
 evaluation in `docs/RUST_MIGRATION.md`). Step 1 (v1.35.0) moved the System checks logic
 (`SystemChecks`) into it; step 2 (v1.36.0) added `src/hash.rs` (streaming SHA-256 and
 `verify_manifest`); step 3a (v1.37.0, audit fixes v1.37.1) added `src/hf.rs` (Hugging Face
@@ -823,7 +823,13 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   thread; `PrototypeHistoryImport` holds the 256 KiB cap, the decode, the busy text and every text of the
   dialog and the toasts (`PrototypeHistoryImportTest`, 6 host tests; every import text since v1.49.45); the busy state is checked again in
   `showImportConfirm` and on `Replace` / `Import`; the empty block reads `RUN HISTORY — no runs stored
-  yet` with a hint.
+  yet` with a hint. Since v1.50.0 the dialog adds the neutral `Merge` button when runs are stored:
+  `DashboardScreen.mergeImported` reads the stored history again, merges it with the imported array in
+  the core (`protohistory::merge_json` via `CoreNative.historyMerge` → `PrototypeHistoryText.merge`:
+  stored entries kept, an imported entry equal to a kept entry skipped, newest first by `time`, equal
+  times keep the stored entry first, at most 32 entries) and writes the merged array through
+  `PrototypeStore.replaceHistory`; texts `mergeButton()` / `mergedToast(added, total)` in
+  `PrototypeHistoryImport` (7 host tests).
   `jsonfields.rs` gains `opt_double` = org.json `optDouble` (2 new tests; hex float strings are
   the documented difference).
 * `appcore/src/protoeval.rs` (v1.49.10, step 4i; audit follow-up v1.49.11): `normalize_mask(mask)` (2..256,000 else 0),
@@ -1023,8 +1029,8 @@ v1.49.7 with the Kotlin-exact trim and digit rules); step 4h (v1.49.8) added
   the oracle and pins the Kotlin lists; `CoreSavedTest` compares the saved rows with
   the v1.38.1 composed path `searchRowsOf` → `fromSearch`). The JNI benchmark harness is `tools/CoreBench.java`; `tools/HashBench.java`,
   `tools/TreeBench.java`, `tools/MetaBench.java`, `tools/SavedBench.java` and `tools/FormsBench.java` are the Java baselines of steps 2, 3a, 3b, 3c and 3d.
-* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (802,576 B) and `x86_64`
-  (903,784 B) since v1.49.44 (`ima_core` 0.24.3; 799,792 / 900,992 B in v1.49.43; 788,920 / 887,560 B in v1.49.42; 791,528 / 891,816 B in v1.49.41; 782,712 / 879,656 B in v1.49.25–v1.49.40; 780,224 / 878,408 B in v1.49.19–v1.49.24), NDK 28.2.13676358, Android 29, 106 JNI exports.
+* Android libraries: prebuilt `libima_core.so` for `arm64-v8a` (828,648 B) and `x86_64`
+  (927,272 B) since v1.50.0 (`ima_core` 0.25.0; 802,576 / 903,784 B in v1.49.44–v1.49.45; 799,792 / 900,992 B in v1.49.43; 788,920 / 887,560 B in v1.49.42; 791,528 / 891,816 B in v1.49.41; 782,712 / 879,656 B in v1.49.25–v1.49.40; 780,224 / 878,408 B in v1.49.19–v1.49.24), NDK 28.2.13676358, Android 29, 107 JNI exports.
   Dependencies `jni` 0.21, `sha2` 0.10.9 and
   `serde_json` 1.0.157 (with serde 1.0.230; feature `arbitrary_precision` since v1.40.0 for the
   exact form decimals); the

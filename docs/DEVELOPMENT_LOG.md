@@ -7,6 +7,92 @@ files, why, checks, results, and what remains open.
 
 ---
 
+---
+
+## 2026-12-28 — v1.50.0: Merge option for the run-history CSV import (protohistory::merge_json, nativeHistoryMerge, Merge button, mergedToast)
+
+### 1. What problem or opportunity was identified
+The CSV import replaced the whole stored run history (`Replace`). A user who imported a backup or
+another device's runs lost the local runs, and the v1.49.44 audit recorded "the import still
+replaces the stored history (no merge mode)" as an open product gap. The next worthwhile step was
+a `Merge` choice that keeps the stored runs and adds only the new imported runs.
+
+### 2. What was investigated
+`protohistory.rs` (`entry_json`, `append_json`, `csv`, `import_csv`; the 17-field entries, `MAX` =
+32, JSON value equality after an export → import round trip, pinned by
+`import_csv_round_trips_the_exported_history`), `bridge.rs` (`str_array`, `nativeHistoryImportCsv`),
+`CoreNative.kt`, `PrototypeHistoryText.kt` (`importCsv`, `csvText`), `PrototypeHistoryImport.kt`
+(dialog and toast texts), `DashboardScreen.kt` (`importHistory`, `showImportConfirm`),
+`PrototypeStore.kt` (`replaceHistory`), and the Android Rust build script (`build_libs.sh`: NDK
+28.2.13676358 clang wrappers, `llvm-strip`, `llvm-nm` export count).
+
+### 3. What changes were implemented
+- `protohistory::merge_json(stored_json, imported_json)` → `(String, usize)`: stored entries kept,
+  imported entry skipped when it equals a kept entry, stable sort by `time` newest first (equal
+  times keep the stored entry first; non-objects and timeless entries count as 0 and go last),
+  `MAX` = 32, returns the added (kept imported) count. 3 Rust tests.
+- JNI `nativeHistoryMerge` → `String[2]` (merged array text, added count text); `CoreNative.historyMerge`.
+- `PrototypeHistoryText.MergedHistory` / `merge(stored, imported)`.
+- `PrototypeHistoryImport`: new message with "or merge the N runs into it?", `mergeButton()`,
+  `mergedToast(added, total)`.
+- `DashboardScreen`: neutral `Merge` button when runs are stored, `importBusy()`, `replaceImported`,
+  `mergeImported` (reads the stored history again on tap, merges, writes via `replaceHistory`).
+- `ima_core` 0.24.3 → 0.25.0, `libima_core.so` rebuilt (arm64-v8a, x86_64), 106 → 107 exports;
+  `app/build.gradle.kts` 132 / 1.50.0.
+- Docs: README, CHANGELOG, DEVELOPMENT_LOG, PROJECT_STATUS, FEATURES, ARCHITECTURE, TESTING,
+  RUST_MIGRATION.
+
+### 4. Which files and components were affected
+Rust: `appcore/src/protohistory.rs`, `appcore/src/bridge.rs`, `appcore/src/lib.rs`, `appcore/Cargo.toml`,
+`appcore/Cargo.lock`; binaries `app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`. Kotlin:
+`CoreNative.kt`, `PrototypeHistoryText.kt`, `PrototypeHistoryImport.kt`, `DashboardScreen.kt`,
+`PrototypeStore.kt` (KDoc), `app/build.gradle.kts`. Tests: `CoreHistoryTest.kt` (+2),
+`PrototypeHistoryImportTest.kt` (+1, 1 updated). No change to the engine, the tokenizer, the history
+entry format, the CSV format, checkpoints, token streams or preferences.
+
+### 5. Why the chosen implementation was appropriate
+The history JSON rules live in the Rust core since v1.49.8 (`entry`, `seed`, `append`, `csv`,
+`import_csv`), so the merge rule belongs there too and is host-tested in Rust and through JNI. JSON
+value equality makes an export → import round trip a no-op without a separate key; sorting by
+`time` with a stable sort gives one deterministic order and keeps the stored copy on equal times.
+Returning the added count lets the UI say truthfully whether anything was added (duplicates or runs
+older than the newest 32). Reading the stored history again on the tap closes the race with a run
+that finishes while the dialog is open; the busy guard is shared by both buttons.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --offline --locked` in `appcore/` → 95 passed, 0 failed (3 new).
+- Android libraries: `build_libs.sh` → arm64-v8a 828,648 B (`e411f127…`), x86_64 927,272 B
+  (`d8f99406…`), 107 JNI exports each, `LIBS_DONE`.
+- Host JVM: 307 tests in 37 classes, 0 failed (`CoreHistoryTest` 16, `PrototypeHistoryImportTest` 7).
+- Build 578: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` → BUILD
+  SUCCESSFUL in 2m 58s, EXIT=0, `grep -c '^w: '` = 0 (`g1500_build.log`).
+- APK: 12,717,397 B, SHA-256 `2ba8f4dd3e5e957906f9a465465b299f62639974e645a9ee9cce96bcf721c4e2`, versionCode 132 / 1.50.0, minSdk 29,
+  targetSdk 36, cert unchanged; 891 entries; 7 changed vs v1.49.45 (the two `libima_core.so` files,
+  `classes.dex`, `AndroidManifest.xml`, `version-control-info.textproto`, `baseline.prof`,
+  `baseline.profm`); `libima_engine.so` and `libima_tokenizer.so` identical. Kotlin 55 files /
+  10,957 lines; tests 37 / 6,712; Rust core 8,930 lines.
+- Emulator (main AVD `ima_test`, API 37, v1.50.0 installed over the v1.49.45 data): `ima_test` AVD (`emu1500.py`, outside the repo): v1.50.0 (versionCode 132) installed with `adb install -r` over the v1.49.45 data (the stored history held the 2 runs imported in v1.49.45: `imp_1228_one`, `imp_1228_two`); `merge_three.csv` (3 runs: a copy of `imp_1228_one` plus new `merge_new_a` at 1798500000000 and `merge_new_b` at 1798503600000) pushed to `/sdcard/Download/` and `/storage/0000-0000/ima_sd/`; no data clear. `am start` → Dashboard on screen (texts include `Start`), history block `RUN HISTORY — newest first (2 runs)` (once `RUN HISTORY — newest first (2 runs)` was read, one row was visible and the import/export buttons were below the fold; both buttons and the rows were read again in the scroll pass). `Import history (CSV)…` → picker → `merge_three.csv` → dialog `Import run history` / `Replace the stored run history (2 runs) with the 3 runs in this CSV file, or merge the 3 runs into it?` with buttons `MERGE`, `CANCEL`, `REPLACE` (screenshot `shot1500_b_dialog.png`) → `MERGE` → history block `RUN HISTORY — newest first (4 runs)` (screenshot `shot1500_b_after.png`, row `#1 12-28 16:20 · Quick 32 chunks · from merge_new_a (512 tokens before)`) → export dialog 4 rows, 653 chars, checkpoints in order `merge_new_b`, `merge_new_a`, `imp_1228_one`, `imp_1228_two` (B). Second import of the same file → dialog names the 4 stored runs → `MERGE` → history block still `RUN HISTORY — newest first (4 runs)`, export dialog 4 rows, 653 chars, the same CSV text (duplicates skipped; C). Third import → `REPLACE` → `RUN HISTORY — newest first (3 runs)`, export dialog 3 rows, 518 chars, checkpoints `imp_1228_one`, `merge_new_a`, `merge_new_b` (file order, as `Replace` documents); `peek1500.py` then read the 3 rows and both buttons in the scroll pass (D). 0 app crash lines. Harness `EMU1500_VERDICT ok=False`: its A check wanted the import/export buttons in the same dump as the heading (they sit below the rows) and its D check expected time order after `Replace` (Replace keeps the file order); B and C printed `ok=True`. Toasts are 2 s long and were not caught in a dump (their texts are pinned by `PrototypeHistoryImportTest`). On this fresh AVD boot the guest load average rose to 30 and the system showed `Pixel Launcher isn't responding` and `System UI isn't responding` dialogs; the launcher dialog was closed with `Close app`, the System UI dialog with `Wait`, and the harness started when the load average fell below 1.5 (49 × 6 s).
+
+### 7. Results
+v1.50.0 released: code commit `96a76cf`, dist commit `cd088db` (only
+`dist/IMA-Trainer-1.50.0.apk`), tag `v1.50.0`, release id `501745806`. Rust 95 tests, host JVM
+307 tests in 37 classes, build 578 with 0 warnings. On the emulator: `ima_test` AVD (API 37 x86_64), v1.50.0 installed over the v1.49.45 data (2 stored runs): history block `RUN HISTORY — newest first (2 runs)`; `Import history (CSV)…` → `merge_three.csv` (1 stored duplicate + 2 new runs) → dialog `…or merge the 3 runs into it?` with `MERGE` / `CANCEL` / `REPLACE` → `MERGE` → `RUN HISTORY — newest first (4 runs)`, export dialog 4 rows, 653 chars, order `merge_new_b`, `merge_new_a`, `imp_1228_one`, `imp_1228_two`; second merge of the same file → still 4 runs, same CSV text; `REPLACE` → 3 runs in file order (`imp_1228_one`, `merge_new_a`, `merge_new_b`), 3 rows, 518 chars; 0 crash lines; harness verdict `ok=False` from its A and D expectations only (buttons below the fold; Replace keeps file order), toasts not caught in a dump.
+
+### 8. What remains unresolved
+- The toast texts (`Merged 2 runs: 4 runs stored`, `No new runs: …`) were not caught in a device
+  dump (2 s toasts); `PrototypeHistoryImportTest.mergedToastNamesTheAddedAndStoredCounts` pins them.
+- A merge that fills the 32-run cap was checked by host tests only
+  (`mergeCapsAtThirtyTwoAndReportsNoNewRunsForOlderRows`, `merge_caps_at_thirty_two_and_counts_only_kept_imports`).
+- A run finishing while the import dialog is open and the busy guard on `Merge` were not exercised
+  on the device.
+- The updater card was not opened in this run; its code did not change.
+- Priority 2 (a learning lever beyond the current 1-bit prototype) and 3 (the declared-tensor list)
+  remain open.
+- TalkBack speech, `Install update` / the system installer and a physical phone / arm64 were not
+  tested.
+
+---
+
 ## 2026-12-28 — v1.49.45: cold start — engine session off the UI thread (Engine.warmUp, EngineStart, `starting`); last import toasts tested; v1.49.44 doc corrections
 
 ### 1. What problem or opportunity was identified
