@@ -5,6 +5,102 @@ files, why, checks, results, and what remains open.
 
 ---
 
+## 2026-12-28 — v1.49.44: audit follow-up — import off the UI thread, 0+ whole-number counters, PrototypeHistoryImport, empty-history hint
+
+### 1. What problem or opportunity was identified
+The single read-only audit of v1.49.43 (scores SPEC 8/10, DESIGN 7/10, CORRECTNESS 7/10,
+QUALITY 6/10) confirmed the run-history CSV import on the code, the tests and the emulator log
+and named these gaps: the picker result was read, decoded and parsed on the UI thread (a slow
+document provider could freeze the UI); negative whole-number cells (`budget_chunks=-5`,
+`time_ms=-1`) passed validation and would render nonsense rows; the busy state was not checked
+again on `Replace`; the dialog and toast texts had no test because they lived inside the
+730-line `DashboardScreen`; the empty run-history block showed only the import button; the
+`ok`-without-array branch of `PrototypeHistoryText.importCsv` said "the core did not answer";
+and `import_csv` duplicated the empty-cell handling of `probe_tokens` / `probe_start_token` and
+had two unreachable `Number::from_f64` guards.
+
+### 2. What was investigated
+`DashboardScreen.kt` (`refreshAuto` history block, `onPick`, `importHistory`, `readCsvBytes`),
+`PrototypeHistoryText.kt` (`ImportedHistory`, `importCsv`), `PrototypeStore.replaceHistory`,
+`protohistory.rs` (`CSV_COLUMNS`, `csv_cell`, `import_int`, `import_double`, `import_csv` and
+its 3 import tests), `CoreHistoryTest.kt`, the `thread { … act.runOnUiThread { … } }` pattern of
+`TrainingScreen.kt` / `DashboardScreen.runManualCheck` and the build/test scripts.
+
+### 3. What changes were implemented
+- Rust `protohistory.rs` (v1.49.44): `import_int(cell, run, col, hi)` (lower bound 0 always),
+  `import_opt_int(cell, run, col, empty, hi)` and `import_cell(cell, run, col, kind)` (one `match`
+  over the 7 `CsvKind`s; `Value::from` for the two doubles); `import_csv` uses `import_cell`;
+  `import_csv_explains_what_is_wrong` adds negatives for `time_ms`, `budget_chunks`,
+  `resumed_tokens`, `trained_tokens` and `vocab_loss_mask`. `ima_core` 0.24.3 (`Cargo.toml`,
+  `Cargo.lock`, `lib.rs`).
+- `DashboardScreen.kt`: `importHistory` on a worker thread (read, decode, core), dialog + write on
+  the UI thread; busy guard checked before the read, in `showImportConfirm` and on the positive
+  button; `showImportConfirm(arr)`; empty block shows `RUN HISTORY — no runs stored yet` and the
+  hint `Import a run-history CSV file to start with an earlier history.`; `MAX_CSV_BYTES` and
+  `readCsvBytes` removed.
+- New `PrototypeHistoryImport.kt` (cap, `read`, `decode`, `busyMessage`, `confirmMessage`,
+  `confirmButton`, `importedToast`) and `PrototypeHistoryImportTest.kt` (5 tests).
+- `PrototypeHistoryText.importCsv`: `the core returned an unreadable history` for an `ok` answer
+  without a usable array.
+- `libima_core.so` rebuilt for both ABIs; `app/build.gradle.kts` 129 / 1.49.43 → 130 / 1.49.44.
+- Harness (outside the repo): `emu1544.py` (fresh app data: empty block, import into the empty
+  history with the `Import` dialog, `Replace` with the saved 28-run file, bad CSV refused) and
+  `loc1544.py` (= `loc1543.py` with `Up to date: v1.49.44`).
+
+### 4. Which files and components were affected
+Rust: `appcore/src/protohistory.rs`, `lib.rs`, `Cargo.toml`, `Cargo.lock`. Kotlin:
+`DashboardScreen.kt`, `PrototypeHistoryText.kt`, new `PrototypeHistoryImport.kt`; tests
+`CoreHistoryTest.kt`, new `PrototypeHistoryImportTest.kt`; `app/build.gradle.kts`;
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libima_core.so`; `dist/IMA-Trainer-1.49.44.apk`; docs. No
+change to the history entry format, the history cap, the CSV text format, checkpoints, token
+streams, preferences, the engine, the JNI interface or the other native libraries.
+
+### 5. Why the chosen implementation was appropriate
+The app already runs its other file work in `thread { … act.runOnUiThread { … } }` blocks
+(`TrainingScreen` token import, `DashboardScreen.runManualCheck`), so the import follows the same
+pattern and needs no new dependency. Moving the texts and limits into `PrototypeHistoryImport`
+makes them host-testable and keeps `DashboardScreen` thinner without a new architecture. The
+Rust change keeps one schema list (`CSV_COLUMNS`) and one cell reader (`import_cell`), so export
+and import cannot drift, and the 0 floor matches what the app itself writes.
+
+### 6. What tests or checks were performed
+- Rust: `cargo test --release --offline` → 92 tests passed, 0 failed; 0 warnings in both Android
+  library builds (`rb1544_arm.log`, `rb1544_x86.log`); Rust core 18 files / 8,789 lines.
+- Host JVM: 301 tests in 36 classes, 0 failed (`PrototypeHistoryImportTest` 5; `CoreHistoryTest`
+  14 with the three negative-counter cases).
+- Build 576: `./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest` → BUILD
+  SUCCESSFUL in 2m 28s, EXIT=0, `grep -c '^w: '` = 0 (`g1544_build.log`).
+- APK: 12,689,997 B, SHA-256 `0f8cb930c6e9ca8717543e7f0b87264c3709c6aa7b6066057cc2c801bd2d1e15`, versionCode 130 / 1.49.44, minSdk 29, targetSdk 36,
+  cert unchanged; 891 entries; 7 changed: `AndroidManifest.xml`,
+  `META-INF/version-control-info.textproto`, `assets/dexopt/baseline.prof` (2,178 → 2,443 B),
+  `assets/dexopt/baseline.profm` (228 B, new CRC), `classes.dex` (9,056,180 → 9,058,388 B),
+  `lib/arm64-v8a/libima_core.so` (799,792 → 802,576 B), `lib/x86_64/libima_core.so` (900,992 →
+  903,784 B); the other four `.so` byte-identical; 106 JNI exports in both libraries. Kotlin 54
+  files / 10,792 lines; tests 36 / 6,588.
+- Emulator (main AVD `ima_test`, API 37, `pm clear` before the launch): On the API 37 x86_64 AVD with fresh app data (`pm clear com.iqmax.ima` before the launch; v1.49.44 installed, versionCode 130 / versionName 1.49.44; `imp_two.csv` (468 B), `bad_two.csv` (462 B) and the saved 28-run `ima_run_history_1228_141902.csv` (3,827 B) in `/sdcard/Download/` and `ima_sd`): the first launch after the data wipe was slow — the system showed `IMA Trainer isn't responding` (InputDispatcher: `spent 13563ms processing FocusEvent(hasFocus=true)`; the AVD had booted a few minutes earlier and the POST_NOTIFICATIONS `Allow` dialog was on screen); after that dialog was cleared the app was responsive and every later cold start opened the Dashboard at once (second cold start after `am force-stop`: Dashboard on screen at 3 s, no dialog). (A) Dashboard run-history block with no stored run: heading `RUN HISTORY — no runs stored yet`, hint `Import a run-history CSV file to start with an earlier history.`, the `Import history (CSV)…` button and no `Export history (CSV)` button. (B) `Import history (CSV)…` opened the system document picker in its last folder `ima_sd` (listed `bad_two.csv`, `ima_run_history_1228_141902.csv`, `imp_two.csv`); a tap on `imp_two.csv` returned to the app with the dialog `Import run history` / `Load the 2 runs from this CSV file into the run history?` and buttons `IMPORT` / `CANCEL`; `IMPORT` gave `RUN HISTORY — newest first (2 runs)` (row `#1 12-28 14:23 … imp_1228_one`) and the export dialog showed 2 rows, 468 chars (the `imp_two.csv` text, first row `1798496585508,32,fresh,,0,512,15.3133,…`). (C) Import of the saved 28-run file gave the dialog `Replace the stored run history (2 runs) with the 28 runs in this CSV file?` with `REPLACE` / `CANCEL`; `REPLACE` gave `RUN HISTORY — newest 6 of 28 runs` and the export dialog showed 28 rows, 3,827 chars (first row `1798493330554,32,fresh,,0,512,15.3133,…`); a scroll pass over that Dashboard read the six rows `#1 12-28 13:28 … proto_1228_132612`, `#2 12-28 12:13 … proto_1228_121023`, `#3 12-28 11:16 … proto_1228_111304`, `#4 12-28 10:37 … proto_1228_103335`, `#5 12-28 09:48 … proto_1228_094531`, `#6 12-28 09:05 … proto_1228_090231` and both buttons `Import history (CSV)…` and `Export history (CSV)`. (D) A tap on `bad_two.csv` (loss cell `x`) showed no dialog and left the history at 28 runs (`RUN HISTORY — newest 6 of 28 runs`); the crash buffer had 0 app entries (its FATAL lines are `com.android.commands.uiautomator` dumps that could not connect to UiAutomation while the ANR dialog was up). The harness printed `EMU1544_VERDICT ok=False` only from its row check: after the heading it stopped at the first visible row (1 instead of 2 / 6 rows) and so did not see the buttons below the fold; the scroll pass and the export dialogs (2 rows / 468 chars, 28 rows / 3,827 chars) confirm checks B, C and D..
+- Locale check (`loc1544.py`): `loc1544.py` printed `LOCALE_VERDICT dash_de=True vocab_11_262=True train_de=True hw_de=True exp_de=True ckpt_de=False vocab_de=True settings_de=True cleared_dot=True ar_ascii_name=True bad=0 ok=False` and exited 3: under `de-DE` 348 texts over seven tabs (Dashboard 78, Training 98, Hardware 62, Experiments 29, Checkpoints 18, Vocabulary 32, Settings 31) with no decimal comma and no non-ASCII digit; locale cleared → rows `0 / ∞ · session 0.0 s`, `0.000 tok/s · 0 ms/token`, `0.00e+00`; under `ar-EG` the manual save name was `MANUAL_1228_165208` (ASCII); the Settings tab under `de-DE` held `Up to date: v1.49.44`; locale cleared again. The only false check, `ckpt_de` (`VALID LAYOUT` among the Checkpoints texts), is a data-state effect: the de-DE pass ran on fresh app data (`pm clear`) before any checkpoint existed, so the Checkpoints tab showed 18 texts without a list entry; the manual checkpoint saved later under `ar-EG` reads `MANUAL_1228_165208 · VALID LAYOUT` on the Checkpoints tab (re-read after the locale was cleared)
+- Updater: v1.49.44 Settings card read `Installed: v1.49.44 · source: github.com/kengineerog/phonetrainerapp`, `Up to date: v1.49.44 (latest release: v1.49.44).`, `Last check: 2026-12-28 16:53:50`; a tap on `Check now` refreshed the card to `Last check: 2026-12-28 16:54:08` with the same `Up to date: v1.49.44 (latest release: v1.49.44).`; the de-DE pass of `loc1544.py` also held `Up to date: v1.49.44` (`settings_de=True`).
+- Screenshots: `shot1544_a_empty.png` (372,467 B): the empty run-history block `RUN HISTORY — no runs stored yet` with the hint `Import a run-history CSV file to start with an earlier history.` and the `Import history (CSV)…` button, no Export button; `shot1544_b_empty_confirm.png` (270,004 B): the dialog `Import run history` / `Load the 2 runs from this CSV file into the run history?` with `CANCEL` and `IMPORT`; `shot1544_c_two_runs.png` (379,338 B): `RUN HISTORY — newest first (2 runs)` with row `#1 … imp_1228_one`; `shot1544_d_restored_28.png` (379,065 B): `RUN HISTORY — newest 6 of 28 runs` with row `#1 … proto_1228_132612`; `shot1544_e_bad_nochange.png` (379,015 B): the same 28-run heading after `bad_two.csv` was refused..
+
+### 7. Results
+v1.49.44 released: code commit `6058096`, tag `v1.49.44`, release id `501649524`; dist commit
+`5729fa4` carries `dist/IMA-Trainer-1.49.44.apk` (12,689,997 B). 92 Rust tests, 301 host JVM tests in
+36 classes, build 576 with 0 warnings. On the emulator: On the API 37 x86_64 AVD with fresh app data (`pm clear com.iqmax.ima` before the launch; v1.49.44 installed, versionCode 130 / versionName 1.49.44; `imp_two.csv` (468 B), `bad_two.csv` (462 B) and the saved 28-run `ima_run_history_1228_141902.csv` (3,827 B) in `/sdcard/Download/` and `ima_sd`): the first launch after the data wipe was slow — the system showed `IMA Trainer isn't responding` (InputDispatcher: `spent 13563ms processing FocusEvent(hasFocus=true)`; the AVD had booted a few minutes earlier and the POST_NOTIFICATIONS `Allow` dialog was on screen); after that dialog was cleared the app was responsive and every later cold start opened the Dashboard at once (second cold start after `am force-stop`: Dashboard on screen at 3 s, no dialog). (A) Dashboard run-history block with no stored run: heading `RUN HISTORY — no runs stored yet`, hint `Import a run-history CSV file to start with an earlier history.`, the `Import history (CSV)…` button and no `Export history (CSV)` button. (B) `Import history (CSV)…` opened the system document picker in its last folder `ima_sd` (listed `bad_two.csv`, `ima_run_history_1228_141902.csv`, `imp_two.csv`); a tap on `imp_two.csv` returned to the app with the dialog `Import run history` / `Load the 2 runs from this CSV file into the run history?` and buttons `IMPORT` / `CANCEL`; `IMPORT` gave `RUN HISTORY — newest first (2 runs)` (row `#1 12-28 14:23 … imp_1228_one`) and the export dialog showed 2 rows, 468 chars (the `imp_two.csv` text, first row `1798496585508,32,fresh,,0,512,15.3133,…`). (C) Import of the saved 28-run file gave the dialog `Replace the stored run history (2 runs) with the 28 runs in this CSV file?` with `REPLACE` / `CANCEL`; `REPLACE` gave `RUN HISTORY — newest 6 of 28 runs` and the export dialog showed 28 rows, 3,827 chars (first row `1798493330554,32,fresh,,0,512,15.3133,…`); a scroll pass over that Dashboard read the six rows `#1 12-28 13:28 … proto_1228_132612`, `#2 12-28 12:13 … proto_1228_121023`, `#3 12-28 11:16 … proto_1228_111304`, `#4 12-28 10:37 … proto_1228_103335`, `#5 12-28 09:48 … proto_1228_094531`, `#6 12-28 09:05 … proto_1228_090231` and both buttons `Import history (CSV)…` and `Export history (CSV)`. (D) A tap on `bad_two.csv` (loss cell `x`) showed no dialog and left the history at 28 runs (`RUN HISTORY — newest 6 of 28 runs`); the crash buffer had 0 app entries (its FATAL lines are `com.android.commands.uiautomator` dumps that could not connect to UiAutomation while the ANR dialog was up). The harness printed `EMU1544_VERDICT ok=False` only from its row check: after the heading it stopped at the first visible row (1 instead of 2 / 6 rows) and so did not see the buttons below the fold; the scroll pass and the export dialogs (2 rows / 468 chars, 28 rows / 3,827 chars) confirm checks B, C and D..
+
+### 8. What remains unresolved
+- Priority 2 (a learning lever beyond the current 1-bit prototype) and 3 (the declared-tensor list) remain open.
+- Import replaces the stored history; there is no merge mode (the audit repeated this limit).
+- The busy refusal (`A run is active…` during a run), the toast texts, a >256 KiB file, a non-UTF-8
+  file and RFC 4180 quoting (comma, quote, newline in a checkpoint name) are covered by Rust and host
+  JVM tests only; toasts are not in the UI tree, and the bad-CSV device check saw no dialog and an
+  unchanged history, not the toast.
+- KDocs still mention release history in several files, and the same emulator paragraph is repeated across
+  the docs (named by the v1.49.39 audit; not changed this round).
+- TalkBack speech itself was not heard; `Install update` and the system installer screen were not tapped;
+  a physical phone and arm64 were not tested.
+
+---
+
 ## 2026-12-28 — v1.49.43: run-history CSV import (Rust `protohistory::import_csv`, JNI `nativeHistoryImportCsv`, Dashboard `Import history (CSV)…`)
 
 ### 1. What problem or opportunity was identified
